@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import math
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 
 import numpy as np
@@ -60,6 +61,19 @@ class Coefficients:  # pylint: disable=too-many-instance-attributes
         self.atcal: dict[int, float] = {}
         self.gofs: dict[int, dict[str, float]] = {}
         self.aofs: dict[int, dict[str, float]] = {}
+        self.ascale: dict[int, dict[str, float]] = {}
+
+    def copy_fit(self, imu: int, source: "Coefficients") -> None:
+        """Keep both sensor polynomials and their temperature bounds from the same save."""
+        self.acoef[imu] = deepcopy(source.acoef.get(imu, {}))
+        self.gcoef[imu] = deepcopy(source.gcoef.get(imu, {}))
+        self.tmin[imu], self.tmax[imu] = source.tmin[imu], source.tmax[imu]
+
+    def set_accel_scale(self, imu: int, axis: str, value: float) -> None:
+        self.ascale.setdefault(imu, {})[axis] = value or 1.0
+
+    def accel_scale(self, imu: int, axis: str) -> float:
+        return self.ascale.get(imu, {}).get(axis, 1.0)
 
     def set_accel_poly(self, imu: int, axis: str, values: np.ndarray | list[float]) -> None:
         self.acoef.setdefault(imu, {})[axis] = values
@@ -121,9 +135,9 @@ class Coefficients:  # pylint: disable=too-many-instance-attributes
         """Calculate accel correction from temperature calibration from log data using parameters."""
         cal_temp = self.atcal.get(imu, TEMP_REF)
         return Vector3(
-            self.correction(self.acoef[imu], imu, temperature, "X", cal_temp),
-            self.correction(self.acoef[imu], imu, temperature, "Y", cal_temp),
-            self.correction(self.acoef[imu], imu, temperature, "Z", cal_temp),
+            self.correction(self.acoef[imu], imu, temperature, "X", cal_temp) * self.accel_scale(imu, "X"),
+            self.correction(self.acoef[imu], imu, temperature, "Y", cal_temp) * self.accel_scale(imu, "Y"),
+            self.correction(self.acoef[imu], imu, temperature, "Z", cal_temp) * self.accel_scale(imu, "Z"),
         )
 
     def correction_gyro(self, imu: int, temperature: float) -> Vector3:
@@ -423,7 +437,9 @@ def _fit_imu(  # pylint: disable=too-many-arguments, too-many-positional-argumen
     for axis in AXES:
         polyfit = OnlineIMUfit().polyfit if online else np.polyfit
         offset = _accel_offset(data, clog, imu, axis, online)
-        c.set_accel_poly(imu, axis, polyfit(data.accel[imu]["T"] - TEMP_REF, data.accel[imu][axis] - offset, POLY_ORDER))
+        # Firmware applies TCAL before scaling. Validate and export the fit in sensor units.
+        accel = (data.accel[imu][axis] - offset) / clog.accel_scale(imu, axis)
+        c.set_accel_poly(imu, axis, polyfit(data.accel[imu]["T"] - TEMP_REF, accel, POLY_ORDER))
         c.set_gyro_poly(imu, axis, polyfit(data.gyro[imu]["T"] - TEMP_REF, data.gyro[imu][axis], POLY_ORDER))
         report_fit()
 

@@ -33,6 +33,7 @@ from ardupilot_methodic_configurator.backend_bin_log import close_log
 from ardupilot_methodic_configurator.data_model_imu_calibration_parameters import AXES, MIN_TEMPERATURE_SPAN
 from ardupilot_methodic_configurator.data_model_imu_temperature_calibration import (
     POLY_ORDER,
+    SCALE_FACTOR,
     SUPPORTED_IMUS,
     CalibrationError,
     Coefficients,
@@ -491,6 +492,119 @@ def test_generate_tempcal_figures_with_log_parm() -> None:
         # No assertions needed - just verifying it doesn't crash
 
 
+def _imu_learning_log(learning_result: str) -> SimpleNamespace:
+    def parameter(name: str, value: float, default: float | None = None) -> SimpleNamespace:
+        message = SimpleNamespace(Name=name, Value=value, get_type=lambda: "PARM")
+        if default is not None:
+            message.Default = default
+        return message
+
+    samples = [
+        SimpleNamespace(
+            I=0,
+            T=temp,
+            TimeUS=index * 1_000_000,
+            AccX=1.1 * (temp - 35),
+            AccY=0,
+            AccZ=-9.8,
+            GyrX=temp - 35,
+            GyrY=0,
+            GyrZ=0,
+            get_type=lambda: "IMU",
+        )
+        for index, temp in enumerate(range(25, 46))
+    ]
+    coefficient_names = [f"INS_TCAL1_{sensor}1_X" for sensor in ("ACC", "GYR")]
+    startup_default = None if learning_result == "legacy partial" else 0.0
+    startup = [
+        parameter("INS_TCAL1_ENABLE", 2),
+        parameter("INS_GYROFFS_X", 5),
+        parameter("INS_GYR1_CALTEMP", 24),
+        parameter("INS_ACCSCAL_X", 1.1),
+        parameter("INS_TCAL1_TMIN", 20, startup_default),
+        parameter("INS_TCAL1_TMAX", 40 if learning_result == "completed" else 60, startup_default),
+        *(parameter(name, 0.1 * SCALE_FACTOR, startup_default) for name in coefficient_names),
+    ]
+    update_default = None if startup_default is None else float("nan")
+    coefficients = [parameter(name, 0.5 * SCALE_FACTOR, update_default) for name in coefficient_names]
+    tmin = parameter("INS_TCAL1_TMIN", 30, update_default)
+    partial_save = [*coefficients, tmin, parameter("INS_TCAL1_TMAX", 40, update_default)]
+    enabled = parameter("INS_TCAL1_ENABLE", 1, update_default)
+    completion = SimpleNamespace(Message="TCAL[1]: completed calibration tmin=30.0 tmax=40.0", get_type=lambda: "MSG")
+    updates = {
+        "interrupted": [],
+        "manual stop": [enabled],
+        "accel only": coefficients[:1],
+        "partial": partial_save,
+        "legacy partial": partial_save,
+        "completed": [completion, *coefficients, tmin, enabled],
+        "truncated second save": [
+            *partial_save,
+            parameter(coefficient_names[0], 0.8 * SCALE_FACTOR, update_default),
+            parameter("INS_TCAL1_TMIN", 31, update_default),
+        ],
+    }[learning_result]
+    status_count = sum(message.get_type() == "MSG" for message in updates)
+    messages = iter([*startup, *samples, *updates])
+    return SimpleNamespace(
+        counts=[len(startup) + len(updates) - status_count, len(samples), status_count],
+        name_to_id={"PARM": 0, "IMU": 1, "MSG": 2},
+        recv_match=lambda **kwargs: next((msg for msg in messages if msg.get_type() in kwargs["type"]), None),
+        close=lambda: None,
+    )
+
+
+def _assert_tempcal_comparison(figures: list[Figure], accel_slope: float, *, saved: bool) -> None:
+    assert len(figures) == 2
+    # A two-second moving average puts the samples from 25 to 45 °C at half-degree midpoints.
+    temperature = np.arange(25.5, 45.0)
+    learned_temperature = np.clip(temperature, 30, 40)
+    onboard = (np.degrees(0.5 * (learned_temperature - 30)), 0.55 * (learned_temperature - 35))
+    offline = (np.degrees(temperature - 25.5), 1.1 * accel_slope * (temperature - 35))
+    for figure, offline_correction, onboard_correction in zip(figures, offline, onboard, strict=True):
+        lines = {line.get_label(): line for line in figure.axes[0].get_lines()}
+        raw = np.asarray(lines["Uncorrected X"].get_ydata(), dtype=np.float64)
+        offline_line = lines["Offline fit (X)"]
+        assert offline_line.get_linestyle() == "-"
+        np.testing.assert_allclose(
+            np.asarray(offline_line.get_ydata(), dtype=np.float64),
+            raw - np.asarray(offline_correction, dtype=np.float64),
+            atol=1e-10,
+        )
+        if saved:
+            onboard_line = lines["ArduPilot onboard fit (X)"]
+            assert onboard_line.get_linestyle() == "--"
+            np.testing.assert_allclose(
+                np.asarray(onboard_line.get_ydata(), dtype=np.float64),
+                raw - np.asarray(onboard_correction, dtype=np.float64),
+            )
+        else:
+            assert "ArduPilot onboard fit (X)" not in lines
+
+
+@pytest.mark.parametrize(
+    "learning_result",
+    ["interrupted", "manual stop", "accel only", "partial", "legacy partial", "completed", "truncated second save"],
+)
+def test_imu_learning_log_compares_offline_fit_with_saved_onboard_fit(tmp_path: Path, learning_result: str) -> None:
+    """Plot the saved onboard fit when available while fitting the uncorrected IMU samples."""
+    shown: list[list[Figure]] = []
+    outfile = tmp_path / "tcal.param"
+    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=_imu_learning_log(learning_result)):
+        result = IMUfit(
+            "learning.bin", str(outfile), options=FitOptions(log_parm=True), figpath=str(tmp_path), show_figures=shown.append
+        )
+
+    assert not result.warnings
+    assert (tmp_path / "tempcal_gyro.png").is_file()
+    assert (tmp_path / "tempcal_acc.png").is_file()
+    accel_slope = ParDict.from_file(str(outfile))["INS_TCAL1_ACC1_X"].value / SCALE_FACTOR
+    assert accel_slope == pytest.approx(1.0)
+    _assert_tempcal_comparison(
+        shown[0], accel_slope, saved=learning_result not in ("interrupted", "manual stop", "accel only")
+    )
+
+
 def test_generate_tempcal_figures_multiple_imus() -> None:
     """Test generating temperature calibration figures with multiple IMUs."""
     # Create test data for two IMUs
@@ -893,6 +1007,24 @@ def test_interpreter_removes_the_onboard_correction_only_while_it_is_enabled() -
 
     assert without_correction.data.accel[0]["X"][0] == pytest.approx(1.0)
     assert with_correction.data.accel[0]["X"][0] != pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("scale_name", ["INS_ACCSCAL_X", "INS_ACC1SCAL_X"])
+def test_imu_sample_uses_the_logged_accelerometer_scale_when_undoing_correction(scale_name: str) -> None:
+    """Recover the drift in scaled IMU units even when the scale follows the sample."""
+    messages = [
+        _parm("INS_TCAL1_ENABLE", 1),
+        _parm("INS_TCAL1_TMIN", 20),
+        _parm("INS_TCAL1_TMAX", 50),
+        *_onboard_coefficients("INS_TCAL1", ACC1_X=SCALE_FACTOR),
+        _parm("AHRS_ORIENTATION", 0),
+        _parm("INS_ACC1_CALTEMP", 30),
+        _parm("INS_GYR1_CALTEMP", 30),
+        _imu(0, 40, 1),
+        _parm(scale_name, 1.1),
+    ]
+    contents = _LogInterpreter(tclr=False).read(messages)
+    assert contents.data.accel[0]["X"][0] == pytest.approx(11.0)
 
 
 def test_interpreter_keeps_samples_interleaved_with_onboard_parameters() -> None:
@@ -1566,7 +1698,7 @@ def test_tclr_plots_the_new_correction_within_the_saved_limits(tmp_path: Path) -
 
     for figure, outside, boundary in zip(shown[0], (-1, 0), (-2, 1), strict=True):
         lines = {line.get_label(): np.asarray(line.get_ydata(), dtype=float) for line in figure.axes[0].lines}
-        correction = lines["Uncorrected X"] - lines["Corrected X"]
+        correction = lines["Uncorrected X"] - lines["Offline fit (X)"]
         assert correction[outside] == pytest.approx(correction[boundary])
 
 
@@ -1785,14 +1917,9 @@ def test_calibration_identifies_missing_required_log_parameters(
     assert outfile.read_text(encoding="utf-8") == _PREVIOUS_RESULTS
 
 
-def test_missing_logged_gyro_offsets_skip_only_the_overlay(tmp_path: Path) -> None:
-    """
-    The log-parameter overlay is optional when historic parameter records are missing.
-
-    GIVEN: A calibratable log with a historic gyro fit but no gyro offsets
-    WHEN: The user asks for plots with the historic fit overlaid
-    THEN: Both new fit plots are shown and a warning identifies the missing gyro overlay
-    """
+@pytest.mark.parametrize("tclr", [False, True])
+def test_only_raw_tclr_samples_need_logged_gyro_offsets(tmp_path: Path, *, tclr: bool) -> None:
+    """IMU records already have static offsets removed, while TCLR needs them for the overlay."""
     logfile = tmp_path / "bench.bin"
     outfile = tmp_path / "results.param"
     shown: list[list[Figure]] = []
@@ -1805,12 +1932,14 @@ def test_missing_logged_gyro_offsets_skip_only_the_overlay(tmp_path: Path) -> No
         *_onboard_coefficients("INS_TCAL1"),
     ]
     samples = [_imu(0, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
+    if tclr:
+        samples = [_tclr(0, sensor, s.T, i * 2.0) for i, s in enumerate(samples) for sensor in (0, 1)]
     _write_tempcal_log(logfile, [*params, *samples])
-    result = IMUfit(str(logfile), str(outfile), show_figures=shown.append, options=FitOptions(log_parm=True))
+    result = IMUfit(str(logfile), str(outfile), show_figures=shown.append, options=FitOptions(log_parm=True, tclr=tclr))
     assert [len(figures) for figures in shown] == [2]
-    assert len(shown[0][0].axes[0].lines) == 6
+    assert len(shown[0][0].axes[0].lines) == (6 if tclr else 9)
     assert len(shown[0][1].axes[0].lines) == 9
-    assert any("gyro offsets" in warning for warning in result.warnings)
+    assert any("gyro offsets" in warning for warning in result.warnings) == tclr
 
 
 def test_failed_plot_save_leaves_no_stale_calibration_graphs(tmp_path: Path) -> None:
@@ -1978,7 +2107,7 @@ def test_figures_are_drawn_for_imus_with_gaps_in_their_numbers() -> None:
     time = np.arange(5.0)
     samples = {imu: {"time": time, "T": time + 20.0, "X": time} for imu in (0, 2)}
 
-    figure = _draw_figure(samples, lambda imu: [("X", samples[imu]["X"])], "Gyro", 2, Figure, None)
+    figure = _draw_figure(samples, lambda imu: [("X", samples[imu]["X"], "-")], "Gyro", 2, Figure, None)
 
     titles = [ax.get_title() for ax in figure.get_axes() if ax.get_title()]
     assert titles == ["IMU[0] Gyro", "IMU[2] Gyro"]
