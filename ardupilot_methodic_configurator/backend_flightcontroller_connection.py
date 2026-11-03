@@ -966,6 +966,26 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
 
         return firmware_type
 
+    @staticmethod
+    def _extract_vehicle_type_from_banner(banner_msgs: list[str]) -> str:
+        """
+        Extract the vehicle type named by the firmware version banner line.
+
+        The firmware version line can precede the ChibiOS and board identification lines,
+        so it is searched independently of the board name.
+
+        Args:
+            banner_msgs: List of banner messages received from flight controller
+
+        Returns:
+            str: "ArduPlane" when the banner reports Plane firmware, empty string otherwise
+
+        """
+        for message in banner_msgs:
+            if message.startswith("ArduPlane V"):
+                return "ArduPlane"
+        return ""
+
     def _populate_flight_controller_info(self, m: MAVLink_autopilot_version_message) -> None:
         """
         Populate flight controller info from AUTOPILOT_VERSION message.
@@ -1019,6 +1039,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
 
         # Extract firmware type from banner messages
         firmware_type = self._extract_firmware_type_from_banner(banner_msgs, os_custom_version_index)
+        self.info.banner_vehicle_type = self._extract_vehicle_type_from_banner(banner_msgs)
 
         # Update firmware type if found and different from AUTOPILOT_VERSION
         if firmware_type and firmware_type != self.info.firmware_type:

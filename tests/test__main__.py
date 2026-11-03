@@ -29,6 +29,7 @@ from ardupilot_methodic_configurator import __main__ as amc_main
 from ardupilot_methodic_configurator.__main__ import (
     ApplicationState,
     backup_fc_parameters,
+    check_parameter_metadata_compatibility,
     check_updates,
     connect_to_fc_and_set_vehicle_type,
     create_and_configure_component_editor,
@@ -2463,6 +2464,40 @@ class TestConnectionAndFilesystemBranches:
         mock_fciw.assert_not_called()
 
 
+@pytest.mark.parametrize("refresh_failed", [True, False], ids=["fallback", "no-fallback"])
+def test_46_startup_reports_incompatible_parameter_metadata(
+    configured_application_state: ApplicationState,
+    mock_flight_controller: MagicMock,
+    mock_local_filesystem: MagicMock,
+    tmp_path: Path,
+    refresh_failed: bool,
+) -> None:
+    """Warn and keep fallback XML after a failed refresh, or remove incompatible XML and exit."""
+    xml_path = tmp_path / "apm.pdef.xml"
+    xml_path.write_text('<paramfile><param name="FSTRATE_ENABLE"/></paramfile>', encoding="utf-8")
+    mock_flight_controller.info.flight_sw_version = "4.6.3"
+    mock_local_filesystem.vehicle_dir = str(tmp_path)
+    mock_local_filesystem.doc_dict = {"FSTRATE_ENABLE": {}}
+    mock_local_filesystem.parameter_metadata_refresh_failed = refresh_failed
+
+    with (
+        patch.object(amc_main, "show_warning_message") as warning,
+        patch.object(amc_main, "show_error_message") as error,
+    ):
+        if refresh_failed:
+            check_parameter_metadata_compatibility(configured_application_state)
+            warning.assert_called_once()
+            error.assert_not_called()
+            assert xml_path.is_file()
+        else:
+            with pytest.raises(SystemExit) as exc_info:
+                check_parameter_metadata_compatibility(configured_application_state)
+            assert exc_info.value.code == 1
+            error.assert_called_once()
+            warning.assert_not_called()
+            assert not xml_path.exists()
+
+
 class TestEditorBackupAndMainOrchestration:
     """Feature: Component editor branches, backup error handling, GPS upgrade and main() flow."""
 
@@ -2692,13 +2727,13 @@ class TestEditorBackupAndMainOrchestration:
         assert events == ["run_initial_component_editor", "process_components", "parameter_editor"]
         local_filesystem.set_fc_fw_version_and_type_in_components_json.assert_not_called()
 
-    def test_main_saves_fc_version_for_directly_opened_project(self) -> None:
+    def test_main_uses_original_project_version_after_metadata_refresh(self) -> None:
         """
-        main() saves connected FC metadata for an existing project opened directly.
+        Parameter upgrades use the old version after metadata refresh saves the FC version.
 
         GIVEN: An existing project is selected directly with --vehicle-dir
         WHEN: main starts with newer firmware connected
-        THEN: It saves the connected FC metadata and compares upgrades against the previously stored version
+        THEN: Upgrades use the previously stored version without rewriting firmware metadata
         """
         # Arrange
         fc_mock = MagicMock()
@@ -2714,7 +2749,8 @@ class TestEditorBackupAndMainOrchestration:
             state.local_filesystem.file_parameters = {"01.param": {}}
             state.local_filesystem.doc_dict = {}
             state.local_filesystem.vehicle_dir = "/fake"
-            state.local_filesystem.get_fc_fw_version_from_vehicle_components_json.return_value = "4.6.0"
+            state.local_filesystem.get_fc_fw_version_from_vehicle_components_json.return_value = "4.7.1"
+            state.local_filesystem.get_parameter_files_firmware_version.return_value = "4.6.0"
             state.param_default_values_dirty = False  # type: ignore[union-attr]
 
         with (
@@ -2767,17 +2803,12 @@ class TestEditorBackupAndMainOrchestration:
         # Assert: disconnect
         fc_mock.disconnect.assert_called_once()
         mock_exit.assert_called_with(0)
-        # The new version is persisted only after the upgraded parameter files, so an interrupted start retries the upgrade.
-        fw_calls = [c for c in local_filesystem.mock_calls if c[0] == "set_fc_fw_version_and_type_in_components_json"]
-        assert [c.kwargs["save"] for c in fw_calls] == [False, True]
-        assert all(c.args == ("4.7.1", "ArduCopter", "/fake") for c in fw_calls)
-        names = [c[0] for c in local_filesystem.mock_calls]
-        fw_indexes = [i for i, name in enumerate(names) if name == "set_fc_fw_version_and_type_in_components_json"]
-        assert names.index("save_vehicle_params_to_files") < fw_indexes[1]
-        # Metadata is updated after its old version was captured for this startup's comparison.
+        local_filesystem.set_fc_fw_version_and_type_in_components_json.assert_not_called()
+        # The loaded component JSON already records the new version; upgrades use the old snapshot.
         assert mock_upgrade.call_args.args[0] == "4.6.0"
         assert mock_upgrade.call_args.args[1] == "4.7.1"
-        # The version on disk now matches the FC, so every upgraded file must be saved immediately.
+        # Save every changed file now, and keep the source version for verification on reopening.
         local_filesystem.save_vehicle_params_to_files.assert_called_once_with(["01.param", "02.param"])
+        local_filesystem.clear_completed_parameter_upgrade.assert_not_called()
         mock_component_editor.assert_not_called()
         mock_process_component_results.assert_called_once_with(fc_mock, local_filesystem)

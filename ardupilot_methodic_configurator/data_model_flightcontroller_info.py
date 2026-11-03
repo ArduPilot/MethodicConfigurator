@@ -8,7 +8,7 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from logging import info as logging_info
 from typing import Any, cast
 
@@ -47,6 +47,7 @@ class FlightControllerInfo:  # pylint: disable=too-many-instance-attributes
         self.hw_unique_id = ""
         self.autopilot = ""
         self.vehicle_type = ""
+        self.banner_vehicle_type = ""
         self.firmware_type = ""
         self.mav_type = ""
         self.flight_sw_version = ""
@@ -75,6 +76,7 @@ class FlightControllerInfo:  # pylint: disable=too-many-instance-attributes
         self.hw_unique_id = ""
         self.autopilot = ""
         self.vehicle_type = ""
+        self.banner_vehicle_type = ""
         self.firmware_type = ""
         self.mav_type = ""
         self.flight_sw_version = ""
@@ -312,3 +314,10 @@ class FlightControllerInfo:  # pylint: disable=too-many-instance-attributes
                 return ", ".join(value.keys())
             return str(value)
         return _("N/A")
+
+
+def vehicle_type_for_project_validation(info: FlightControllerInfo, parameters: Mapping[str, float]) -> str:
+    """Identify Plane firmware even when QuadPlane advertises a different MAV_TYPE."""
+    if info.banner_vehicle_type == "ArduPlane" or info.firmware_type == "ArduPlane" or "Q_MAV_TYPE" in parameters:
+        return "ArduPlane"
+    return info.vehicle_type

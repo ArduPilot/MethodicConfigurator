@@ -329,16 +329,6 @@ msgid ""
 "Could not download parameter metadata for the connected firmware from {url}"
 msgstr "无法从 {url} 下载已连接固件的参数元数据"
 
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:311
-msgid "Could not remove cached parameter metadata %s: %s"
-msgstr "无法删除缓存的参数元数据 %s：%s"
-
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:315
-msgid ""
-"Removed cached parameter metadata because project firmware %s differs from "
-"connected FC firmware %s."
-msgstr "由于项目固件 %s 与已连接飞控固件 %s 不同，已删除缓存的参数元数据。"
-
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:362
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:389
 msgid "File %s already exists. Will not rename file %s to %s."
@@ -17607,6 +17597,50 @@ msgstr "硬件的版本或修订号"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:134
 msgid "Web link to the product page or documentation"
 msgstr "产品页面或文档的网页链接"
+
+#: ardupilot_methodic_configurator/__main__.py:454
+#: ardupilot_methodic_configurator/data_model_vehicle_project.py:584
+msgid "Incompatible vehicle project"
+msgstr "载具项目不兼容"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:86
+#, python-brace-format
+msgid ""
+"Invalid vehicle_components.json: expected a JSON object containing '{key}'."
+msgstr "vehicle_components.json 无效：应为包含“{key}”的 JSON 对象。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:92
+msgid "Invalid vehicle_components.json: the firmware type must be a string."
+msgstr "vehicle_components.json 无效：固件类型必须为字符串。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:99
+#, python-brace-format
+msgid ""
+"Project vehicle type {project_type} does not match connected flight "
+"controller type {connected_type}."
+msgstr "项目的载具类型（{project_type}）与已连接的飞行控制器类型（{connected_type}）不匹配。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:384
+#, python-brace-format
+msgid "Could not load parameter metadata for firmware {version}."
+msgstr "无法加载固件 {version} 的参数元数据。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:387
+#, python-brace-format
+msgid ""
+"Parameter metadata for firmware {version} contains no parameter definitions."
+msgstr "固件 {version} 的参数元数据中没有参数定义。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:392
+#, python-brace-format
+msgid ""
+"The downloaded parameter metadata is incompatible with firmware {version}."
+msgstr "下载的参数元数据与固件 {version} 不兼容。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:415
+#, python-format
+msgid "Using cached parameter metadata after firmware refresh failed: %s"
+msgstr "固件参数元数据更新失败，正在使用缓存中的参数元数据：%s"
 
 #~ msgid "Defined in component editor"
 #~ msgstr "在组件编辑器中定义"

@@ -38,6 +38,7 @@ It directly uses:
 | [numpy](https://numpy.org/) | [BSD License](https://github.com/numpy/numpy/blob/main/LICENSE.txt) |
 | [pillow](https://python-pillow.github.io/) | [MIT-CMU License](https://github.com/python-pillow/Pillow/blob/main/LICENSE) |
 | [httpx2](https://github.com/pydantic/httpx2) | [BSD 3-Clause License](https://github.com/pydantic/httpx2/blob/main/LICENSE.md) |
+| [packaging](https://github.com/pypa/packaging) | [BSD 2-Clause License](packaging-LICENSE.BSD) or [Apache License 2.0](../LICENSES/Apache-2.0.txt) |
 | [Jinja2](https://jinja.palletsprojects.com/) | [BSD 3-Clause License](https://github.com/pallets/jinja/blob/main/LICENSE.txt) |
 | [setuptools](https://setuptools.pypa.io/) | [MIT License](https://github.com/pypa/setuptools/blob/main/LICENSE) |
 | [jsonschema](https://python-jsonschema.readthedocs.io/en/stable/) | [MIT License](https://github.com/python-jsonschema/jsonschema/blob/main/COPYING) |

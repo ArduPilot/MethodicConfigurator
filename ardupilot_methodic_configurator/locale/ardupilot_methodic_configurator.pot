@@ -14,6 +14,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: pygettext.py 1.5\n"
 
+#: ardupilot_methodic_configurator/__main__.py:454
+#: ardupilot_methodic_configurator/data_model_vehicle_project.py:584
+msgid "Incompatible vehicle project"
+msgstr ""
+
 
 #:
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/__main__.py:176
@@ -317,6 +322,40 @@ msgstr ""
 msgid "Could not compute flight duration: {error}"
 msgstr ""
 
+#: ardupilot_methodic_configurator/backend_filesystem.py:86
+#, python-brace-format
+msgid "Invalid vehicle_components.json: expected a JSON object containing '{key}'."
+msgstr ""
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:92
+msgid "Invalid vehicle_components.json: the firmware type must be a string."
+msgstr ""
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:99
+#, python-brace-format
+msgid "Project vehicle type {project_type} does not match connected flight controller type {connected_type}."
+msgstr ""
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:384
+#, python-brace-format
+msgid "Could not load parameter metadata for firmware {version}."
+msgstr ""
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:387
+#, python-brace-format
+msgid "Parameter metadata for firmware {version} contains no parameter definitions."
+msgstr ""
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:392
+#, python-brace-format
+msgid "The downloaded parameter metadata is incompatible with firmware {version}."
+msgstr ""
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:415
+#, python-format
+msgid "Using cached parameter metadata after firmware refresh failed: %s"
+msgstr ""
+
 #:
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:109
 msgid "Git rename failed for %s to %s; falling back to filesystem rename: %s"
@@ -335,16 +374,6 @@ msgstr ""
 #:
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:267
 msgid "Could not download parameter metadata for the connected firmware from {url}"
-msgstr ""
-
-#:
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:311
-msgid "Could not remove cached parameter metadata %s: %s"
-msgstr ""
-
-#:
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:315
-msgid "Removed cached parameter metadata because project firmware %s differs from connected FC firmware %s."
 msgstr ""
 
 #:

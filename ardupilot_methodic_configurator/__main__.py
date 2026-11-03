@@ -35,10 +35,15 @@ from sys import exit as sys_exit
 from tkinter import Tk, ttk
 
 import argcomplete
+from packaging.version import InvalidVersion, Version
 
 from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.backend_bin_log_validation import validate_bin_log as _run_bin_log_validation
-from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
+from ardupilot_methodic_configurator.backend_filesystem import (
+    LocalFilesystem,
+    is_incompatible_parameter_metadata,
+    validate_project_vehicle_type,
+)
 from ardupilot_methodic_configurator.backend_filesystem_freedesktop import FreeDesktop
 from ardupilot_methodic_configurator.backend_filesystem_migration import (
     VEHICLE_COMPONENTS_FORMAT_VERSION,
@@ -48,7 +53,8 @@ from ardupilot_methodic_configurator.backend_filesystem_program_settings import 
 from ardupilot_methodic_configurator.backend_flightcontroller import DEVICE_FC_PARAM_FROM_FILE, FlightController
 from ardupilot_methodic_configurator.backend_internet import verify_and_open_url, webbrowser_open_url
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
-from ardupilot_methodic_configurator.data_model_par_dict import ParamFileError, ParDict
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import vehicle_type_for_project_validation
+from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 from ardupilot_methodic_configurator.data_model_parameter_upgrade import upgrade_parameters_for_firmware_version
 from ardupilot_methodic_configurator.data_model_software_updates import UpdateManager, check_for_software_updates
@@ -437,6 +443,18 @@ def initialize_filesystem(state: ApplicationState) -> None:
         )
         return
 
+    # Check the controller's firmware family before migration or metadata refresh.
+    project_type = ""
+    try:
+        if state.flight_controller.master is not None:
+            connected_type = vehicle_type_for_project_validation(
+                state.flight_controller.info, state.flight_controller.fc_parameters
+            )
+            project_type = validate_project_vehicle_type(state.args.vehicle_dir, connected_type)
+    except (OSError, ValueError) as exp:
+        show_error_message(_("Incompatible vehicle project"), str(exp))
+        raise
+
     # Migrate the vehicle project to the latest format version if needed.
     # This must run before LocalFilesystem is created so that parameter files are
     # in their new locations when rename_parameter_files() runs inside re_init().
@@ -447,12 +465,12 @@ def initialize_filesystem(state: ApplicationState) -> None:
     try:
         state.local_filesystem = LocalFilesystem(
             state.args.vehicle_dir,
-            state.vehicle_type,
+            project_type or state.vehicle_type,
             state.flight_controller.info.flight_sw_version,
             state.args.allow_editing_template_files,
             state.args.save_component_to_system_templates,
         )
-    except ParamFileError as exp:
+    except (OSError, ValueError) as exp:
         show_error_message(_("Fatal error reading parameter files"), f"{exp}")
         raise
 
@@ -822,45 +840,61 @@ def _run_validation_command() -> bool:
     return False
 
 
-def sync_project_firmware_metadata(state: ApplicationState, save: bool) -> None:
-    """
-    Keep an existing project's firmware metadata aligned with the connected FC.
-
-    A missing project manager means the project was opened directly. The previous version must be read
-    before the first call, because the parameter-file upgrade compares against it.
-    """
-    project_manager = state.vehicle_project_manager
-    fc_info = state.flight_controller.info
-    if (
-        (project_manager is None or not project_manager.is_new_project)
-        and fc_info is not None
-        and fc_info.flight_sw_version
-        and state.local_filesystem.vehicle_type
-    ):
-        state.local_filesystem.set_fc_fw_version_and_type_in_components_json(
-            fc_info.flight_sw_version,
-            state.local_filesystem.vehicle_type,
-            state.local_filesystem.vehicle_dir,
-            save=save,
-        )
-
-
-def upgrade_and_save_parameter_files(state: ApplicationState, parameter_files_version_str: str) -> None:
-    """Upgrade the parameter files to the connected FC firmware and persist the changed ones to disk."""
+def upgrade_project_parameter_files(state: ApplicationState, parameter_files_version: str) -> set[str]:
+    """Return changed files to save and retain the source version until the files on disk need no changes."""
     project_file_and_fc_firmware_info_available = (
         state.flight_controller.fc_parameters
         and state.flight_controller.info
         and state.flight_controller.info.flight_sw_version
     )
     if not project_file_and_fc_firmware_info_available:
-        return
-    flight_controller_version_str = state.flight_controller.info.flight_sw_version.split(" ", maxsplit=1)[0]
+        return set()
+    flight_controller_version = state.flight_controller.info.flight_sw_version.split(" ", maxsplit=1)[0]
     upgraded_files = upgrade_parameters_for_firmware_version(
-        parameter_files_version_str, flight_controller_version_str, state.local_filesystem.file_parameters
+        parameter_files_version, flight_controller_version, state.local_filesystem.file_parameters
     )
-    # The project's firmware version was already updated on disk, so the upgrade would not run again
-    # on the next start. Save every upgraded file now, not only those the user visits.
-    state.local_filesystem.save_vehicle_params_to_files(sorted(upgraded_files))
+    if upgraded_files:
+        return upgraded_files  # Keep the source version to verify the files on reopening.
+    try:
+        upgrade_is_complete = Version(flight_controller_version) >= Version(parameter_files_version)
+    except InvalidVersion:
+        upgrade_is_complete = False
+    if upgrade_is_complete:
+        state.local_filesystem.clear_completed_parameter_upgrade()
+    return set()
+
+
+def check_parameter_metadata_compatibility(state: ApplicationState) -> None:
+    """Warn about incompatible fallback metadata or stop when the cache needs to be removed."""
+    if not state.flight_controller.fc_parameters or not is_incompatible_parameter_metadata(
+        state.flight_controller.info.flight_sw_version, state.local_filesystem.doc_dict
+    ):
+        return
+
+    title = _("Incompatible parameter definition file detected")
+    if state.local_filesystem.parameter_metadata_refresh_failed:
+        show_warning_message(
+            title,
+            _(
+                "Could not refresh parameter definitions for ArduPilot 4.6.x. "
+                "The cached 'apm.pdef.xml' is incompatible with the connected firmware and will be used for this session. "
+                "Parameter descriptions and limits may be incorrect."
+            ),
+        )
+        return
+
+    show_error_message(
+        title,
+        _(
+            "The parameter definition file 'apm.pdef.xml' is incompatible with ArduPilot 4.6.x firmware. "
+            "It appears to be from the master branch. The file will be deleted. "
+            "Please restart the ArduPilot Methodic Configurator."
+        ),
+    )
+    file_path = os.path.join(state.local_filesystem.vehicle_dir, "apm.pdef.xml")
+    if os.path.exists(file_path):
+        os.remove(file_path)
+    sys_exit(1)
 
 
 def main() -> None:
@@ -920,34 +954,12 @@ def main() -> None:
     # Validate that all configured plugins are registered after the filesystem has loaded configuration steps.
     plugin_factory.validate_configuration_steps(state.local_filesystem.configuration_steps)
 
-    # Extract parameter files version from vehicle_components.json (set when files were created)
-    # must be done before the component editor workflow updates the file with information from the connected FC
-    parameter_files_version_str = state.local_filesystem.get_fc_fw_version_from_vehicle_components_json()
+    # Metadata refresh can already have saved the FC version in vehicle_components.json.
+    # Use the original parameter-file version, including for projects copied from a template.
+    parameter_files_version_str = state.local_filesystem.get_parameter_files_firmware_version()
     logging_info(_("Parameter files firmware version from vehicle_components.json: %s"), parameter_files_version_str)
 
-    # Derived parameters and the upgrade need the connected firmware version in memory. It is saved to disk only
-    # after the upgraded parameter files are, so an interrupted start retries the upgrade on the next one.
-    sync_project_firmware_metadata(state, save=False)
-
-    if (
-        state.flight_controller.fc_parameters
-        and state.flight_controller.info.flight_sw_version.startswith("4.6.")
-        and state.local_filesystem.doc_dict
-        and "FSTRATE_ENABLE" in state.local_filesystem.doc_dict
-    ):
-        show_error_message(
-            _("Incompatible parameter definition file detected"),
-            _(
-                "The parameter definition file 'apm.pdef.xml' is incompatible with ArduPilot 4.6.x firmware. "
-                "It appears to be from the master branch. The file will be deleted. "
-                "Please restart the ArduPilot Methodic Configurator."
-            ),
-        )
-        # delete apm.pdef.xml file as it is from master and not from 4.6.x
-        file_path = os.path.join(state.local_filesystem.vehicle_dir, "apm.pdef.xml")
-        if os.path.exists(file_path):
-            os.remove(file_path)
-        sys_exit(1)
+    check_parameter_metadata_compatibility(state)
 
     run_initial_component_editor(state)
 
@@ -958,10 +970,10 @@ def main() -> None:
     # Create parameter backups
     backup_fc_parameters(state)
 
-    # upgrade the parameter files if the connected FC is running a newer firmware version than
-    #  the one used when the parameter files were created.
-    upgrade_and_save_parameter_files(state, parameter_files_version_str)
-    sync_project_firmware_metadata(state, save=True)
+    # Save all files changed by the firmware upgrade, including steps the user does not visit.
+    upgraded_files = upgrade_project_parameter_files(state, parameter_files_version_str)
+    if upgraded_files:
+        state.local_filesystem.save_vehicle_params_to_files(sorted(upgraded_files))
 
     # Start parameter editor
     parameter_editor_and_uploader(state)

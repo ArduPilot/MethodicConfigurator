@@ -41,7 +41,10 @@ from ardupilot_methodic_configurator.backend_flightcontroller_factory_serial imp
 )
 from ardupilot_methodic_configurator.data_model_fc_ids import VID_PID_PRODUCT_DICT
 from ardupilot_methodic_configurator.data_model_firmware_upload import FirmwareUploadError
-from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import (
+    FlightControllerInfo,
+    vehicle_type_for_project_validation,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -1701,13 +1704,23 @@ class TestFlightControllerConnectionProcessAutopilotVersion:
         assert result != ""
         assert "AUTOPILOT_VERSION" in result or "4.3.8" in result
 
-    def test_process_autopilot_version_firmware_mismatch_uses_banner_value(self) -> None:
+    @pytest.mark.parametrize(
+        ("banner_msgs", "expected_board_name"),
+        [
+            (["ChibiOS: abc1234", "ArduPlane V4.5.0 (dev)"], "ArduPlane"),
+            (["ArduPlane V4.5.0 (dev)", "ChibiOS: abc1234", "CubeOrange 12345678 12345678 12345678"], "CubeOrange"),
+        ],
+    )
+    def test_process_autopilot_version_firmware_mismatch_uses_banner_value(
+        self, banner_msgs: list[str], expected_board_name: str
+    ) -> None:
         """
         _process_autopilot_version uses banner firmware type when it differs from AUTOPILOT_VERSION.
 
         GIVEN: An AUTOPILOT_VERSION message and a banner with a different firmware type
         WHEN: _process_autopilot_version is called
-        THEN: firmware_type should be overridden with the banner value
+        THEN: firmware_type should be overridden with the banner board name
+        AND: banner_vehicle_type should identify the vehicle named by the firmware line
         AND: A debug log should be emitted about the mismatch
         """
         connection = FlightControllerConnection(info=FlightControllerInfo())
@@ -1722,18 +1735,40 @@ class TestFlightControllerConnectionProcessAutopilotVersion:
         mock_m.flight_custom_version = [0] * 8
         mock_m.os_custom_version = [0] * 8
 
-        # After _populate_flight_controller_info, firmware_type will be set by set_board_version
-        # We need banner to have a different firmware type
-        banner_msgs = ["ChibiOS: abc1234", "ArduPlane V4.5.0 (dev)"]
-
         with patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.logging_debug") as mock_debug:
             result = connection._process_autopilot_version(mock_m, banner_msgs)
 
         assert result == ""
-        # firmware_type should be overridden with 'ArduPlane' from the banner
-        assert connection.info.firmware_type == "ArduPlane"
+        assert connection.info.firmware_type == expected_board_name
+        assert connection.info.banner_vehicle_type == "ArduPlane"
         # Should have logged a debug message about the mismatch
         mock_debug.assert_called()
+
+    def test_plane_banner_keeps_board_name_and_identifies_plane_for_project_validation(self) -> None:
+        """
+        A Plane firmware banner must not replace the board name used by the rest of the application.
+
+        GIVEN: A banner whose firmware line precedes the ChibiOS and board identification lines
+        WHEN: _process_autopilot_version is called
+        THEN: firmware_type should keep the board name
+        AND: vehicle_type_for_project_validation should identify the connected vehicle as ArduPlane
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        banner_msgs = ["ArduPlane V4.6.0 (142aece2)", "ChibiOS: abc1234", "CubeOrange 12345678 12345678 12345678"]
+
+        mock_m = Mock()
+        mock_m.capabilities = 0
+        mock_m.flight_sw_version = 0x04060000
+        mock_m.vendor_id = 0
+        mock_m.product_id = 0
+        mock_m.board_version = 0
+        mock_m.flight_custom_version = [0] * 8
+        mock_m.os_custom_version = [0] * 8
+
+        assert connection._process_autopilot_version(mock_m, banner_msgs) == ""
+
+        assert connection.info.firmware_type == "CubeOrange"
+        assert vehicle_type_for_project_validation(connection.info, {}) == "ArduPlane"
 
     def test_process_autopilot_version_returns_empty_without_mismatch(self) -> None:
         """

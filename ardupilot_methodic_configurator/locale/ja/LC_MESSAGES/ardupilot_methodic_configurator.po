@@ -355,18 +355,6 @@ msgstr ""
 "接続されたファームウェアのパラメータメタデータを {url} からダウンロードできま"
 "せんでした"
 
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:311
-msgid "Could not remove cached parameter metadata %s: %s"
-msgstr "キャッシュされたパラメータメタデータ %s を削除できませんでした: %s"
-
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:315
-msgid ""
-"Removed cached parameter metadata because project firmware %s differs from "
-"connected FC firmware %s."
-msgstr ""
-"プロジェクトのファームウェア %s が接続中の FC ファームウェア %s と異なるた"
-"め、キャッシュされたパラメータメタデータを削除しました。"
-
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:362
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:389
 msgid "File %s already exists. Will not rename file %s to %s."
@@ -18768,6 +18756,50 @@ msgstr "ハードウェアのバージョンまたはリビジョン"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:134
 msgid "Web link to the product page or documentation"
 msgstr "製品ページまたはドキュメントへのウェブリンク"
+
+#: ardupilot_methodic_configurator/__main__.py:454
+#: ardupilot_methodic_configurator/data_model_vehicle_project.py:584
+msgid "Incompatible vehicle project"
+msgstr "機体プロジェクトに互換性がありません"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:86
+#, python-brace-format
+msgid ""
+"Invalid vehicle_components.json: expected a JSON object containing '{key}'."
+msgstr "vehicle_components.json が無効です。'{key}' を含む JSON オブジェクトが必要です。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:92
+msgid "Invalid vehicle_components.json: the firmware type must be a string."
+msgstr "vehicle_components.json が無効です。ファームウェアの種類は文字列で指定してください。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:99
+#, python-brace-format
+msgid ""
+"Project vehicle type {project_type} does not match connected flight "
+"controller type {connected_type}."
+msgstr "プロジェクトの機体タイプ（{project_type}）は、接続されたフライトコントローラーのタイプ（{connected_type}）と一致しません。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:384
+#, python-brace-format
+msgid "Could not load parameter metadata for firmware {version}."
+msgstr "ファームウェア {version} のパラメーターメタデータを読み込めませんでした。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:387
+#, python-brace-format
+msgid ""
+"Parameter metadata for firmware {version} contains no parameter definitions."
+msgstr "ファームウェア {version} のパラメーターメタデータにパラメーター定義が含まれていません。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:392
+#, python-brace-format
+msgid ""
+"The downloaded parameter metadata is incompatible with firmware {version}."
+msgstr "ダウンロードしたパラメーターメタデータはファームウェア {version} と互換性がありません。"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:415
+#, python-format
+msgid "Using cached parameter metadata after firmware refresh failed: %s"
+msgstr "ファームウェア用のメタデータを更新できなかったため、キャッシュ済みのパラメーターメタデータを使用します: %s"
 
 #~ msgid "Defined in component editor"
 #~ msgstr "コンポーネントエディターで定義"
