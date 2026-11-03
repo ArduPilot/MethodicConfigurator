@@ -363,19 +363,6 @@ msgstr ""
 "Impossibile scaricare i metadati dei parametri per il firmware collegato da "
 "{url}"
 
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:311
-msgid "Could not remove cached parameter metadata %s: %s"
-msgstr ""
-"Impossibile rimuovere i metadati dei parametri memorizzati nella cache %s: %s"
-
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:315
-msgid ""
-"Removed cached parameter metadata because project firmware %s differs from "
-"connected FC firmware %s."
-msgstr ""
-"Rimossi i metadati dei parametri memorizzati nella cache perché il firmware "
-"del progetto %s è diverso dal firmware %s della FC collegata."
-
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:362
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:389
 msgid "File %s already exists. Will not rename file %s to %s."
@@ -19411,6 +19398,50 @@ msgstr "Versione o revisione dell'hardware"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:134
 msgid "Web link to the product page or documentation"
 msgstr "Collegamento web alla pagina del prodotto o documentazione"
+
+#: ardupilot_methodic_configurator/__main__.py:454
+#: ardupilot_methodic_configurator/data_model_vehicle_project.py:584
+msgid "Incompatible vehicle project"
+msgstr "Progetto veicolo incompatibile"
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:86
+#, python-brace-format
+msgid ""
+"Invalid vehicle_components.json: expected a JSON object containing '{key}'."
+msgstr "File vehicle_components.json non valido: era previsto un oggetto JSON contenente '{key}'."
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:92
+msgid "Invalid vehicle_components.json: the firmware type must be a string."
+msgstr "File vehicle_components.json non valido: il tipo di firmware deve essere una stringa."
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:99
+#, python-brace-format
+msgid ""
+"Project vehicle type {project_type} does not match connected flight "
+"controller type {connected_type}."
+msgstr "Il tipo di veicolo del progetto ({project_type}) non corrisponde al tipo del controllore di volo connesso ({connected_type})."
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:384
+#, python-brace-format
+msgid "Could not load parameter metadata for firmware {version}."
+msgstr "Impossibile caricare i metadati dei parametri per il firmware {version}."
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:387
+#, python-brace-format
+msgid ""
+"Parameter metadata for firmware {version} contains no parameter definitions."
+msgstr "I metadati dei parametri per il firmware {version} non contengono definizioni dei parametri."
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:392
+#, python-brace-format
+msgid ""
+"The downloaded parameter metadata is incompatible with firmware {version}."
+msgstr "I metadati dei parametri scaricati non sono compatibili con il firmware {version}."
+
+#: ardupilot_methodic_configurator/backend_filesystem.py:415
+#, python-format
+msgid "Using cached parameter metadata after firmware refresh failed: %s"
+msgstr "Vengono usati i metadati dei parametri in cache perché l’aggiornamento per il firmware non è riuscito: %s"
 
 #~ msgid "Defined in component editor"
 #~ msgstr "Definito nell'editor dei componenti"

@@ -32,6 +32,11 @@ from ardupilot_methodic_configurator.data_model_template_overview import Templat
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
 
 
+def canonical_vehicle_type(vehicle_type: str) -> str:
+    """Return the AMC configuration type for a firmware type name."""
+    return {"ArduRover": "Rover", "ArduBlimp": "Blimp"}.get(vehicle_type, vehicle_type)
+
+
 class VehicleComponents:
     """Load and save vehicle components configurations from a JSON file."""
 
@@ -326,9 +331,11 @@ class VehicleComponents:
         data = self.vehicle_components_fs.data
         components = data["Components"] if data and "Components" in data else None
         if components:
-            fw_type: str = components.get("Flight Controller", {}).get("Firmware", {}).get("Type", "")
-            if fw_type in self.supported_vehicles():
-                return fw_type
+            fw_type = components.get("Flight Controller", {}).get("Firmware", {}).get("Type", "")
+            if isinstance(fw_type, str):
+                canonical_type = canonical_vehicle_type(fw_type)
+                if canonical_type in self.supported_vehicles():
+                    return canonical_type
             error_msg = _("Firmware type {fw_type} in {filename} is not supported")
             logging_error(error_msg.format(fw_type=fw_type, filename=self.vehicle_components_fs.json_filename))
         return ""

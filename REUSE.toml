@@ -172,6 +172,11 @@ SPDX-FileCopyrightText = "Copyright (c) 2005-2026, NumPy Developers."
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
+path = "credits/packaging-LICENSE.BSD"
+SPDX-FileCopyrightText = "Copyright (c) Donald Stufft and individual contributors."
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
 path = "credits/pillow-LICENSE"
 SPDX-FileCopyrightText = "Copyright © 2010 by Jeffrey A. Clark and contributors"
 SPDX-License-Identifier = "MIT-CMU"
