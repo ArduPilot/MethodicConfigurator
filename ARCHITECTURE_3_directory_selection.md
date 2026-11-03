@@ -220,6 +220,20 @@ Vehicle families without snapshots skip that fallback, allowing primary download
 Project loading and log analysis can use snapshots or generic development metadata after a failed primary download;
 the standalone parameter editor requires exact-release metadata.
 
+When the connected FC's firmware version differs from the recorded version or the project has no recorded version,
+`LocalFilesystem.re_init()` refreshes project metadata before allowing the project to open. It downloads into a
+temporary directory inside the project using the usual fallback sources, then verifies that the metadata is nonempty
+and compatible before publishing the XML. Project loading only uses XML from the project or from a fresh download.
+After the metadata and parameter files load, the refresh saves the FC firmware version to `vehicle_components.json`.
+Failures leave the recorded version unchanged and are reported through the project-opening error path.
+The original parameter-file firmware version is retained in `vehicle_components.json` while upgrades are pending,
+including when a new project was copied from an older template.
+On reopening, AMC reuses the saved metadata and retries the parameter upgrades, including when only some parameter
+files were saved in the preceding session. The pending version is removed after the files loaded from disk no longer
+need conversion. Before opening a project, AMC rejects a vehicle-family mismatch with the connected controller;
+Copter and Heli are treated as the same firmware family. The ArduPlane firmware banner or the presence of the
+`Q_MAV_TYPE` parameter identifies Plane even if a QuadPlane advertises another vehicle type in its heartbeat.
+
 #### Configuration Steps Backend
 
 - **File**: `backend_filesystem_configuration_steps.py`

@@ -818,6 +818,11 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             str: The extracted firmware type (e.g., "ArduCopter", "ArduPlane")
 
         """
+        # The firmware version can precede the ChibiOS and board identification lines.
+        for message in banner_msgs:
+            if message.startswith("ArduPlane V"):
+                return "ArduPlane"
+
         firmware_type = ""
 
         # Try to extract from message after ChibiOS version
