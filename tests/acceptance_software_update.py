@@ -16,6 +16,7 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import hashlib
 import time
 from unittest.mock import MagicMock, patch
 
@@ -28,11 +29,7 @@ from ardupilot_methodic_configurator.backend_internet import (
     download_and_install_pip_release,
     download_file_from_url,
 )
-from ardupilot_methodic_configurator.data_model_software_updates import (
-    UpdateManager,
-    check_for_software_updates,
-    format_version_info,
-)
+from ardupilot_methodic_configurator.data_model_software_updates import check_for_software_updates, format_version_info
 
 # pylint: disable=redefined-outer-name, too-few-public-methods
 
@@ -91,23 +88,18 @@ class TestAcceptanceVersionCheckAndDetection:
         # Arrange
         mock_get_release.return_value = mock_release_v2_stable
 
-        with (
-            patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url") as mock_browser,
-            patch("ardupilot_methodic_configurator.data_model_software_updates.UpdateDialog") as mock_dialog,
-        ):
-            mock_dialog_instance = MagicMock()
-            mock_dialog.return_value = mock_dialog_instance
-
+        presenter = MagicMock(return_value=True)
+        with patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url") as mock_browser:
             # Act
-            result = check_for_software_updates()
+            result = check_for_software_updates(presenter)
 
             # Assert - Version check occurred
             mock_get_release.assert_called_once_with("/latest", should_be_pre_release=False)
 
-            # Assert - User informed via browser and dialog
-            assert mock_browser.called or mock_dialog.called
-            # Result could be bool, None, or a mock object depending on mocking
-            assert result is not None  # Some result was returned
+            # Assert - User informed via browser and update prompt
+            assert mock_browser.called
+            presenter.assert_called_once()
+            assert result is True
 
     @patch("ardupilot_methodic_configurator.data_model_software_updates.get_release_info")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.current_version", "2.0.0")
@@ -126,7 +118,7 @@ class TestAcceptanceVersionCheckAndDetection:
         mock_get_release.return_value = mock_release_v2_stable
 
         # Act
-        result = check_for_software_updates()
+        result = check_for_software_updates(MagicMock())
 
         # Assert - No update dialog shown
         assert result is False
@@ -148,7 +140,7 @@ class TestAcceptanceVersionCheckAndDetection:
         mock_get_release.return_value = mock_release_v2_stable
 
         # Act
-        result = check_for_software_updates()
+        result = check_for_software_updates(MagicMock())
 
         # Assert - No update offered
         assert result is False
@@ -190,7 +182,7 @@ class TestAcceptanceVersionCheckAndDetection:
         mock_get_release.side_effect = error
 
         # Act - Should handle gracefully
-        result = check_for_software_updates()
+        result = check_for_software_updates(MagicMock())
 
         # Assert - Returns False when rate limited (error handled internally)
         assert result is False
@@ -392,19 +384,16 @@ class TestAcceptanceUserInterface:
         # Arrange
         mock_get_release.return_value = mock_release_v2_stable
 
-        with patch("ardupilot_methodic_configurator.data_model_software_updates.UpdateDialog") as mock_dialog_class:
-            mock_dialog = MagicMock()
-            mock_dialog_class.return_value = mock_dialog
+        presenter = MagicMock(return_value=True)
+        with patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url"):
+            # Act
+            check_for_software_updates(presenter)
 
-            with patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url"):
-                # Act
-                check_for_software_updates()
-
-                # Assert - Dialog created with proper information
-                if mock_dialog_class.called:
-                    call_kwargs = mock_dialog_class.call_args[1]
-                    # Dialog should have download_callback
-                    assert "download_callback" in call_kwargs
+            # Assert - Prompt receives the release information and a download action
+            presenter.assert_called_once()
+            version_info, download = presenter.call_args[0]
+            assert "What's New" in version_info
+            assert callable(download)
 
 
 class TestAcceptanceSecurityRequirements:
@@ -473,11 +462,8 @@ class TestAcceptancePerformanceRequirements:
 
         # Act
         start_time = time.time()
-        with (
-            patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url"),
-            patch("ardupilot_methodic_configurator.data_model_software_updates.UpdateDialog"),
-        ):
-            check_for_software_updates()
+        with patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url"):
+            check_for_software_updates(MagicMock(return_value=True))
         elapsed = time.time() - start_time
 
         # Assert - Completes quickly (mocked, but validates no blocking operations)
@@ -577,19 +563,34 @@ class TestAcceptanceCompleteEndToEndWorkflows:
         mock_get_release.return_value = mock_release_v2_stable
         mock_platform.return_value = "Windows"
 
+        installer = b"MZ" + bytes(2046)
+        asset = mock_release_v2_stable["assets"][0]
+        asset["digest"] = "sha256:" + hashlib.sha256(installer).hexdigest()
+        progress = MagicMock()
+        presenter = MagicMock(side_effect=lambda _info, download: download(progress))
         with (
-            patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url"),
-            patch("ardupilot_methodic_configurator.data_model_software_updates.UpdateDialog") as mock_dialog_class,
-            patch.object(UpdateManager, "_perform_download", return_value=True),
+            patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url") as browser,
+            patch("ardupilot_methodic_configurator.backend_internet.httpx2_stream") as stream,
+            patch(
+                "ardupilot_methodic_configurator.backend_internet._launch_installer_and_exit", side_effect=SystemExit(0)
+            ) as launch,
         ):
-            mock_dialog = MagicMock()
-            mock_dialog_class.return_value = mock_dialog
+            response = stream.return_value.__enter__.return_value
+            response.headers = {"content-length": str(len(installer))}
+            response.status_code = 200
+            response.iter_bytes.return_value = [installer[:1024], installer[1024:]]
 
-            # Act - Complete workflow
-            check_for_software_updates()
+            with pytest.raises(SystemExit) as exited:
+                check_for_software_updates(presenter)
 
-            # Assert - Workflow executed
-            mock_get_release.assert_called()
+        assert exited.value.code == 0
+        browser.assert_called_once()
+        presenter.assert_called_once()
+        assert "2.0.0" in presenter.call_args.args[0]
+        assert stream.call_args.args[1] == asset["browser_download_url"]
+        assert [event.args[0] for event in progress.call_args_list[:2]] == [50.0, 100.0]
+        launch.assert_called_once()
+        assert launch.call_args.args[1] is progress
 
     @patch("ardupilot_methodic_configurator.data_model_software_updates.get_release_info")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.current_version", "1.0.0")
@@ -607,21 +608,26 @@ class TestAcceptanceCompleteEndToEndWorkflows:
           AND: User is informed and reviews changes
           AND: User chooses to install via pip
           AND: Installation completes from PyPI
-          AND: Application continues with new version
+          AND: Application reports successful installation
         """
         # Arrange
         mock_get_release.return_value = mock_release_v2_stable
         mock_platform.return_value = "Linux"
 
+        progress = MagicMock()
+        presenter = MagicMock(side_effect=lambda _info, download: download(progress))
         with (
-            patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url"),
-            patch("ardupilot_methodic_configurator.data_model_software_updates.UpdateDialog") as mock_dialog_class,
+            patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url") as browser,
+            patch("shutil.which", return_value=None),
+            patch("subprocess.check_call", return_value=0) as install,
         ):
-            mock_dialog = MagicMock()
-            mock_dialog_class.return_value = mock_dialog
+            assert check_for_software_updates(presenter) is True
 
-            # Act - Complete workflow
-            check_for_software_updates()
-
-            # Assert - Workflow executed
-            assert mock_get_release.called
+        browser.assert_called_once()
+        presenter.assert_called_once()
+        assert "2.0.0" in presenter.call_args.args[0]
+        install.assert_called_once()
+        command = install.call_args.args[0]
+        assert command[1:5] == ["-m", "pip", "install", "--upgrade"]
+        assert command[-1] == "ardupilot_methodic_configurator"
+        assert [event.args[0] for event in progress.call_args_list] == [0.0, 100.0]
