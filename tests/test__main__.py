@@ -215,12 +215,13 @@ class TestApplicationStartup:
 
         with (
             patch("ardupilot_methodic_configurator.__main__.logging_basicConfig"),
-            patch("ardupilot_methodic_configurator.__main__.check_for_software_updates", return_value=True),
+            patch("ardupilot_methodic_configurator.__main__.check_for_software_updates", return_value=True) as mock_check,
         ):
             # Act: User starts outdated application
             should_exit = check_updates(application_state)
 
             # Assert: User informed and application exits
+            mock_check.assert_called_once_with(amc_main.present_update_dialog)
             assert should_exit is True
 
     def test_user_proceeds_normally_when_application_is_current(self, application_state: ApplicationState) -> None:
@@ -235,12 +236,13 @@ class TestApplicationStartup:
         application_state.args.skip_check_for_updates = False
 
         with (
-            patch("ardupilot_methodic_configurator.__main__.check_for_software_updates", return_value=False),
+            patch("ardupilot_methodic_configurator.__main__.check_for_software_updates", return_value=False) as mock_check,
         ):
             # Act: User starts current application
             should_exit = check_updates(application_state)
 
             # Assert: Application continues normally
+            mock_check.assert_called_once_with(amc_main.present_update_dialog)
             assert should_exit is False
 
     def test_user_sees_workflow_explanation_popup_on_first_startup(self) -> None:
