@@ -313,6 +313,16 @@ def get_esc_connection_sub_dict(
     return ESC_CONNECTION_DICT.get(vehicle_type, ESC_CONNECTION_DICT["ArduCopter"])
 
 
+def get_motor_pwm_type_param_name(vehicle_type: str) -> str:
+    """
+    Return the motor output protocol lookup key for ``vehicle_type``.
+
+    ArduPlane's QuadPlane motors use Q_M_PWM_TYPE. Copter and Rover use MOT_PWM_TYPE.
+    Heli's H_ motor group has no PWM_TYPE parameter, so ESC import defaults to 0.
+    """
+    return "Q_M_PWM_TYPE" if vehicle_type == "ArduPlane" else "MOT_PWM_TYPE"
+
+
 # RC_PROTOCOLS is a bitmask parameter, so keys are actual bitmask values (2^bit_position)
 # Special case: value 1 = All protocols enabled
 # Bit 1 (value 2) = PPM, Bit 2 (value 4) = IBUS, Bit 3 (value 8) = SBUS, etc.
