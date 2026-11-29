@@ -29,6 +29,7 @@ _MOT_SPIN_MIN_REQUIRED_MARGIN = 0.03
 _MIN_ZERO_RPM_OBSERVATION_SECONDS = 1.0
 _MIN_ZERO_RPM_ARMED_COVERAGE = 0.5
 _DSHOT_OUTPUT_RATE_WARN_THRESHOLD = 1000.0  # Amilcar's stated threshold, Hz
+_TAILSITTER_FRAME_CLASS = 10
 
 
 class EscLogAvailabilityModel(BaseLogAvailabilityModel):
@@ -164,16 +165,20 @@ class EscLogAvailabilityModel(BaseLogAvailabilityModel):
 
 
 class EscLogAnalysis(BaseLogAnalysisModel):
-    """
-    ESC analysis on the data from the log.
+    """Analyze ESC configuration and any available ESC telemetry."""
 
-    Runs after ESC availability model passes with the required data.
-    """
+    supports_analysis_without_telemetry = True
 
     def analyse(self) -> LogAnalysisResult:
+        bdmask_outcomes = self.check_bdmask_matches_motor_outputs()
         records = self.log_data.get_message_columns("ESC")
         if records is None or len(records) == 0:
-            return LogAnalysisResult(available=False, outcomes=[], name=_("ESC Analysis"), reason=_("No ESC data available"))
+            return LogAnalysisResult(
+                available=bool(bdmask_outcomes),
+                outcomes=bdmask_outcomes,
+                name=_("ESC Analysis"),
+                reason=_("No ESC data available"),
+            )
 
         outcomes: list[LogAnalysis] = []
         outcomes += self.check_motor_spin_spread()
@@ -181,7 +186,7 @@ class EscLogAnalysis(BaseLogAnalysisModel):
         outcomes += self.check_rpm_while_armed()
         outcomes += self.check_current_imbalance()
         outcomes += self.check_dshot_output_rate()
-        outcomes += self.check_bdmask_matches_motor_outputs()
+        outcomes += bdmask_outcomes
         outcomes += self.check_tkoff_rpm_min()
 
         step, _name = self.resolve_message_step("ESC", "ESC")
@@ -459,38 +464,42 @@ class EscLogAnalysis(BaseLogAnalysisModel):
             )
         ]
 
-    def _dshot_output_bitmask(self) -> int:
-        """Build an unsigned 32-bit bitmask of SERVOn_FUNCTION motor outputs and DShot SERVO_BLH_MASK outputs."""
-        if self.apm_doc is None:
+    def _non_dshot_output_bitmask(self, target_mask: int) -> int:
+        """Find targeted outputs whose logged configuration rules out DShot."""
+        # An auxiliary output may be DShot independently of its servo function.
+        blh_mask = self.parameters.get("SERVO_BLH_MASK")
+        if blh_mask is None or not math.isfinite(blh_mask):
             return 0
 
-        allowed_mask = 0
-        servo_func_values = self.apm_doc.get("SERVO1_FUNCTION", {}).get("values", {})
-        if isinstance(servo_func_values, dict):
-            is_rover = "rover" in (self.log_data.vehicle_type or "").lower()
-            motor_function_codes = {
-                int(code)
-                for code, name in servo_func_values.items()
-                if isinstance(name, str)
-                and (
-                    (name.startswith("Motor") and name.removeprefix("Motor").isdigit())
-                    or (is_rover and name.startswith("Throttle"))
-                )
-            }
-            for param_name, func in self.parameters.items():
-                if param_name.startswith("SERVO") and param_name.endswith("_FUNCTION") and math.isfinite(func):
-                    channel = param_name.removeprefix("SERVO").removesuffix("_FUNCTION")
-                    if channel.isdigit() and 1 <= int(channel) <= 32 and int(func) in motor_function_codes:
-                        allowed_mask |= 1 << (int(channel) - 1)
+        vehicle_type = self.log_data.vehicle_type or ""
+        throttle_outputs_are_motors = "rover" in vehicle_type.lower() or (
+            vehicle_type == "ArduPlane" and self.parameters.get("Q_FRAME_CLASS") == _TAILSITTER_FRAME_CLASS
+        )
+        non_dshot_mask = 0
+        for index in range(32):
+            bit = 1 << index
+            if not target_mask & bit:
+                continue
+            function = self.parameters.get(f"SERVO{index + 1}_FUNCTION")
+            if function is None or not math.isfinite(function):
+                continue
+            name = enum_value_name(self.apm_doc, "SERVO1_FUNCTION", function)
+            if name is None:
+                continue
+            base_name = name.partition("/")[0]  # Plane can label Motor7 as Motor7/TailTiltServo.
+            is_motor = base_name.startswith("Motor") and base_name.removeprefix("Motor").isdigit()
+            if not (is_motor or name == "BoostThrottle" or (throttle_outputs_are_motors and name.startswith("Throttle"))):
+                non_dshot_mask |= bit
 
-        blh_mask = self.parameters.get("SERVO_BLH_MASK")
-        blh_otype = self.parameters.get("SERVO_BLH_OTYPE")
-        if blh_mask is not None and blh_otype is not None and math.isfinite(blh_mask) and math.isfinite(blh_otype):
-            dshot_otypes = find_matching_param_values(self.apm_doc, "SERVO_BLH_OTYPE", "DShot")
-            if str(int(blh_otype)) in dshot_otypes:
-                allowed_mask |= ctypes.c_uint32(int(blh_mask)).value
-
-        return ctypes.c_uint32(allowed_mask).value
+        if blh_mask == 0:
+            return non_dshot_mask
+        otype = self.parameters.get("SERVO_BLH_OTYPE")
+        otype_name = (
+            enum_value_name(self.apm_doc, "SERVO_BLH_OTYPE", otype) if otype is not None and math.isfinite(otype) else None
+        )
+        if otype_name is None or "DShot" in otype_name:
+            non_dshot_mask &= ~ctypes.c_uint32(int(blh_mask)).value
+        return non_dshot_mask
 
     def check_bdmask_matches_motor_outputs(self) -> list[LogAnalysis]:
         """Check that SERVO_BLH_BDMASK only targets configured DShot motor or SERVO_BLH_MASK outputs."""
@@ -514,19 +523,19 @@ class EscLogAnalysis(BaseLogAnalysisModel):
         if str(int(pwm_type)) not in dshot_values:
             return []
 
-        allowed_mask = self._dshot_output_bitmask()
-        if allowed_mask == 0 or (actual_mask & ~allowed_mask) == 0:
+        non_dshot_mask = self._non_dshot_output_bitmask(actual_mask)
+        if non_dshot_mask == 0:
             return []
 
-        suggested_mask = ctypes.c_int32(actual_mask & allowed_mask).value
+        suggested_mask = ctypes.c_int32(actual_mask & ~non_dshot_mask).value
         return [
             self.build_parameter_outcome(
                 "SERVO_BLH_BDMASK",
                 bdmask,
                 _(
-                    "SERVO_BLH_BDMASK is {actual}, which sets bit(s) on output channel(s) not configured "
-                    "as DShot motor or SERVO_BLH_MASK outputs (configured DShot outputs mask: {allowed})."
-                ).format(actual=int(bdmask), allowed=ctypes.c_int32(allowed_mask).value),
+                    "SERVO_BLH_BDMASK is {actual}, which selects outputs that are not configured for DShot "
+                    "(non-DShot output mask: {invalid})."
+                ).format(actual=int(bdmask), invalid=ctypes.c_int32(non_dshot_mask).value),
                 suggested_value=float(suggested_mask),
             )
         ]

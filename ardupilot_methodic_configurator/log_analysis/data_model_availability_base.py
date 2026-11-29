@@ -10,7 +10,7 @@ SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
@@ -188,6 +188,8 @@ class BaseLogAvailabilityModel(BaseLogModel):
 
 class BaseLogAnalysisModel(BaseLogModel):
     """Base class for detailed analysis models requiring configuration evaluation."""
+
+    supports_analysis_without_telemetry: ClassVar[bool] = False
 
     def __init__(self, log_data: "LogData", context: LogAnalysisContext) -> None:
         BaseLogModel.__init__(self, log_data, context)
