@@ -151,7 +151,7 @@ The `analyze_log()` function performs the following operations:
 3. Check Performance Monitor data.
 4. Execute the registered availability models.
 5. Store each availability result.
-6. Execute an analysis model only when the required data is available.
+6. Execute each analysis model when its required data is available, including models that can use logged parameters alone.
 7. Validate configuration-step data.
 8. Extract the hardware report.
 9. Construct and return `LogSummary`.
@@ -186,7 +186,8 @@ The availability stage produces a `LogAvailabilityResult` containing:
 
 An analysis model determines what can be established from the available data.
 
-An analysis model is executed only when its corresponding availability result reports that the required data is available.
+The pipeline uses the availability result to decide whether to run a telemetry analysis. Models that can analyze logged parameters without telemetry can opt in to run
+when the corresponding telemetry is missing. The report retains the original telemetry availability result alongside any configuration findings.
 
 The analysis stage produces a `LogAnalysisResult` containing the analysis name, availability, reason, outcomes, and related configuration step.
 
@@ -216,7 +217,7 @@ The availability and analysis model registry is defined in [`data_model_log_anal
 | Automatic dynamic notch | Automatic dynamic notch |
 | ERR                     | None                    |
 | PM                      | None                    |
-| ARM                     | None                    |
+| ARM                     | Arming and safety       |
 | MODE                    | None                    |
 
 An entry with `None` as the analysis model means that the availability check exists but a corresponding analysis model is not currently registered.
@@ -229,7 +230,7 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
 
 1. **Battery** - Validates the required battery data and performs battery analysis when sufficient data is available.
 
-2. **ESC** - Validates ESC telemetry and performs ESC analysis when sufficient telemetry is available.
+2. **ESC** - Validates ESC telemetry and analyzes it when available. The bidirectional DShot output mask can also be checked from logged parameters alone.
 
 3. **IMU** - Validates IMU data and currently includes IMU temperature calibration analysis.
 
@@ -246,9 +247,11 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
 
 5. **FFT** - Provides an availability model. An analysis model is not currently registered.
 
-6. **GPS, ERR, PM, ARM, MODE** - Provide availability checks without currently registered analysis models.
+6. **GPS, ERR, PM, MODE** - Provide availability checks without currently registered analysis models.
 
 7. **Automatic dynamic notch** - Fits the first harmonic notch from pre-filter gyro batches using ESC RPM or average-throttle tracking.
+
+8. **ARM** - Checks ARM event availability and analyzes arming and safety configuration from logged parameters.
 
 ## Automatic Dynamic Notch Analysis
 
@@ -597,7 +600,7 @@ Verify that:
 * Logs are validated against the active vehicle.
 * The analysis context is constructed correctly.
 * Availability models execute.
-* Analysis models execute only when their availability requirements are satisfied.
+* Analysis models execute when their data requirements are satisfied, including configuration checks when telemetry is unavailable.
 * Configuration-step validation is performed.
 * Hardware information is extracted.
 * `LogSummary` contains all expected results.

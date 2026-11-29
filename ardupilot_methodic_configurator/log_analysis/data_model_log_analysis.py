@@ -171,7 +171,7 @@ def _run_subsystem_models(
     context: LogAnalysisContext,
     related_parameter_values: dict[str, float],
 ) -> tuple[list[LogAvailabilityResult], list[LogAnalysisResult], list[str]]:
-    """Run registered availability and available detailed-analysis models."""
+    """Run availability checks and any analysis supported by the available data."""
     availability_results: list[LogAvailabilityResult] = []
     analysis_results: list[LogAnalysisResult] = []
     analysis_subsystem_keys: list[str] = []
@@ -180,13 +180,17 @@ def _run_subsystem_models(
         availability_result.subsystem_key = subsystem_key
         availability_results.append(availability_result)
         _add_related_parameter_values(related_parameter_values, availability_result.issues, context.parameters)
-        if analysis_model_cls is not None:
-            analysis_subsystem_keys.append(subsystem_key)
-        if analysis_model_cls is not None and availability_result.available:
-            analysis_result = analysis_model_cls(log_data, context).analyse()
-            analysis_result.subsystem_key = subsystem_key
-            analysis_results.append(analysis_result)
-            _add_related_parameter_values(related_parameter_values, analysis_result.outcomes, context.parameters)
+        if analysis_model_cls is None:
+            continue
+        analysis_subsystem_keys.append(subsystem_key)
+        if not (availability_result.available or analysis_model_cls.supports_analysis_without_telemetry):
+            continue
+        analysis_result = analysis_model_cls(log_data, context).analyse()
+        if not (availability_result.available or analysis_result.available):
+            continue
+        analysis_result.subsystem_key = subsystem_key
+        analysis_results.append(analysis_result)
+        _add_related_parameter_values(related_parameter_values, analysis_result.outcomes, context.parameters)
     return availability_results, analysis_results, analysis_subsystem_keys
 
 
