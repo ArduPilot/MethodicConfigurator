@@ -141,6 +141,28 @@ def test_build_baro_info_uses_instance_specific_wind_compensation_metadata(value
     assert info.wind_compensation is expected
 
 
+@pytest.mark.parametrize(
+    "metadata_param",
+    [pytest.param("BARO1_WCF_ENABLE", id="missing-parameter"), pytest.param("BARO2_WCF_ENABLE", id="missing-enum-value")],
+)
+def test_build_baro_info_uses_logged_wind_compensation_when_enum_is_missing(metadata_param: str) -> None:
+    """
+    Fall back to the logged wind compensation flag when metadata is incomplete.
+
+    GIVEN: BARO2_WCF_ENABLE is enabled in the log and its value has no metadata label
+    WHEN: The barometer overview is built with the partial metadata
+    THEN: Barometer 2 wind compensation is shown as enabled
+    """
+    info = build_baro_info(
+        apm_doc={metadata_param: {"values": {"0": "Disabled"}}},
+        log_data=LogData(),
+        params={"BARO2_DEVID": 1.0, "BARO2_WCF_ENABLE": 1.0},
+        instance=2,
+    )
+
+    assert info.wind_compensation is True
+
+
 def test_extract_hardware_report_ignores_zero_placeholder_hardware_ids() -> None:
     """Zero-valued placeholder parameters must not create phantom hardware entries."""
     report = extract_hardware_report(
