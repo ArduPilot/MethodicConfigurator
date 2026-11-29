@@ -12,9 +12,13 @@ SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from collections.abc import Callable
+
 import pytest
 
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_arm import ArmLogAnalysis
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import analyze_log
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
 
 # pylint: disable=redefined-outer-name
@@ -30,6 +34,29 @@ def arm_apm_doc() -> dict:
         "ARMING_CHECK": {"fields": {"Bitmask": "0:All, 1:Barometer, 2:Compass, 3:GPS lock"}},
         "FENCE_ENABLE": {"values": {"0": "Disabled", "1": "Enabled"}},
     }
+
+
+def test_user_sees_safety_findings_in_a_log_without_arm_events(
+    arm_apm_doc: dict, make_context: Callable[..., LogAnalysisContext]
+) -> None:
+    """
+    Show arming and safety configuration findings before the first arming event.
+
+    GIVEN a log with unsafe parameters and no ARM records,
+    WHEN the user opens the analysis report,
+    THEN the report shows both the missing event data and the configuration findings.
+    """
+    parameters = {"FRAME_CLASS": 0.0, "ARMING_CHECK": 0.0, "FENCE_ENABLE": 0.0}
+
+    summary = analyze_log(LogData(), make_context(parameters, apm_doc=arm_apm_doc))
+
+    availability, analysis = next(
+        pair for pair in summary.paired_availability_and_analysis_results() if pair[0].subsystem_key == "arm"
+    )
+    assert not availability.available
+    assert analysis is not None
+    assert analysis.available
+    assert {outcome.param_name for outcome in analysis.outcomes} == set(parameters)
 
 
 class TestArmLogAnalysisFrameClass:

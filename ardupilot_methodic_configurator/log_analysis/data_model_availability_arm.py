@@ -52,6 +52,8 @@ class ArmLogAvailabilityModel(BaseLogAvailabilityModel):
 class ArmLogAnalysis(BaseLogAnalysisModel):
     """Pre flight safety and frame setup checks paired with ARM availability."""
 
+    supports_analysis_without_telemetry = True
+
     def analyse(self) -> LogAnalysisResult:
         outcomes: list[LogAnalysis] = []
         for check in (
