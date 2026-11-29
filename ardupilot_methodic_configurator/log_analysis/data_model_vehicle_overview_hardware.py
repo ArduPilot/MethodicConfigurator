@@ -199,11 +199,8 @@ def build_baro_info(apm_doc: APMDoc | None, log_data: LogData, params: dict[str,
     wcf_enable = params.get(wcf_param)
     wind_compensation = None
     if wcf_enable is not None:
-        if apm_doc is not None:
-            wcf_name = enum_value_name(apm_doc, wcf_param, wcf_enable)
-            wind_compensation = wind_compensation_enabled_from_name(wcf_name)
-        else:
-            wind_compensation = wcf_enable == 1
+        wcf_name = enum_value_name(apm_doc, wcf_param, wcf_enable)
+        wind_compensation = wcf_enable == 1 if wcf_name is None else wind_compensation_enabled_from_name(wcf_name)
 
     healthy = baro_health(log_data, instance)
 
