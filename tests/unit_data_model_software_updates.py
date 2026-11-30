@@ -17,13 +17,14 @@ import pytest
 from httpx2 import ConnectError as httpx2_ConnectError
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_internet import download_and_install_on_macos, download_and_install_on_windows
 from ardupilot_methodic_configurator.data_model_software_updates import (
-    InstallerPlan,
-    PipPlan,
+    InstallPlan,
     UpdateManager,
     _find_asset,
     _install_from_asset,
+    _install_on_macos,
+    _install_on_windows,
+    _install_with_pip,
     check_for_software_updates,
     format_version_info,
     select_install_plan,
@@ -340,24 +341,53 @@ class TestSelectInstallPlan:
 
     def test_windows_prefers_exe_over_other_assets(self) -> None:
         assets = [{"name": "source.tar.gz"}, {"name": "setup.exe"}]
-        assert select_install_plan("Windows", assets) == InstallerPlan({"name": "setup.exe"}, download_and_install_on_windows)
+        assert select_install_plan("Windows", assets) == InstallPlan(_install_on_windows, {"name": "setup.exe"})
 
     def test_windows_without_exe_has_no_plan(self) -> None:
         assert select_install_plan("Windows", [{"name": "source.tar.gz"}, {"name": "app.dmg"}]) is None
 
     def test_macos_uses_dmg_when_available(self) -> None:
         assets = [{"name": "source.tar.gz"}, {"name": "app.dmg"}]
-        assert select_install_plan("Darwin", assets) == InstallerPlan({"name": "app.dmg"}, download_and_install_on_macos)
+        assert select_install_plan("Darwin", assets) == InstallPlan(_install_on_macos, {"name": "app.dmg"})
 
     def test_macos_without_dmg_falls_back_to_pip(self) -> None:
-        assert select_install_plan("Darwin", []) == PipPlan(macos_without_dmg=True)
-        assert select_install_plan("Darwin", [{"name": "setup.exe"}]) == PipPlan(macos_without_dmg=True)
+        assert select_install_plan("Darwin", []) == InstallPlan(_install_with_pip, macos_without_dmg=True)
+        assert select_install_plan("Darwin", [{"name": "setup.exe"}]) == InstallPlan(_install_with_pip, macos_without_dmg=True)
 
     def test_linux_uses_pip_regardless_of_assets(self) -> None:
-        assert select_install_plan("Linux", [{"name": "app.dmg"}, {"name": "setup.exe"}]) == PipPlan()
+        assert select_install_plan("Linux", [{"name": "app.dmg"}, {"name": "setup.exe"}]) == InstallPlan(_install_with_pip)
 
     def test_unknown_platform_uses_pip(self) -> None:
-        assert select_install_plan("FreeBSD", []) == PipPlan()
+        assert select_install_plan("FreeBSD", []) == InstallPlan(_install_with_pip)
+
+
+class TestInstallPlanRun:
+    """Every plan is run the same way, whatever the platform installer behind it."""
+
+    def test_windows_plan_installs_the_asset_through_the_windows_backend(self) -> None:
+        asset = {"browser_download_url": "https://github.com/ArduPilot/r/v1/app.exe", "name": "app.exe"}
+        progress = Mock()
+        with (
+            patch(
+                "ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release",
+                return_value="ab",
+            ),
+            patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows") as backend,
+        ):
+            backend.return_value = True
+            assert InstallPlan(_install_on_windows, asset).run({"assets": [asset]}, progress) is True
+
+        backend.assert_called_once_with(
+            download_url=asset["browser_download_url"], file_name="app.exe", progress_callback=progress, expected_sha256="ab"
+        )
+
+    def test_pip_plan_ignores_assets_and_forwards_progress(self) -> None:
+        progress = Mock()
+        with patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_pip_release") as backend:
+            backend.return_value = False
+            assert InstallPlan(_install_with_pip).run({"assets": []}, progress) is False
+
+        backend.assert_called_once_with(progress_callback=progress)
 
 
 def test_update_manager_perform_download_windows_without_assets_logs_error(update_manager, caplog) -> None:  # pylint: disable=redefined-outer-name
