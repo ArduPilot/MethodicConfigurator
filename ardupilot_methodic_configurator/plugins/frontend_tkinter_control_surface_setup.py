@@ -326,11 +326,16 @@ class ControlSurfaceSetupView(ttk.Frame):
             show_tooltip(spinbox, tooltips[name])
         if self.model.tilt_type() in self.model.tilt_type_options():
             ttk.Label(settings, text=self.model.tilt_type_options()[self.model.tilt_type()]).grid(row=0, column=2, sticky="w")
-        ttk.Button(
+        acknowledge = ttk.Button(
             settings,
             text=_("Acknowledge settings"),
             command=lambda: self._save(list(TILT_SETTING_PARAMETERS), _("Tilt-rotor settings verified")),
-        ).grid(row=len(TILT_SETTING_PARAMETERS), column=0, columnspan=2, sticky="w", pady=4)
+        )
+        acknowledge.grid(row=len(TILT_SETTING_PARAMETERS), column=0, columnspan=2, sticky="w", pady=4)
+        show_tooltip(
+            acknowledge,
+            _("Verify the tilt settings on the flight controller and record them in the current configuration step."),
+        )
 
         channels = self.model.tilt_servo_channels()
         forward = ttk.LabelFrame(tab, text=_("Forward flight (MANUAL)"))
@@ -350,12 +355,14 @@ class ControlSurfaceSetupView(ttk.Frame):
             self._pwm_label(forward, channel).grid(row=row, column=1, padx=4)
             var = tk.BooleanVar(value=self.model.is_servo_reversed(channel))
             self._servo_reversed_vars[channel.number] = var
-            ttk.Checkbutton(
+            check = ttk.Checkbutton(
                 forward,
                 text=_("Reversed"),
                 variable=var,
                 command=lambda ch=channel, v=var: self._on_tilt_reversed(ch, reversed_=v.get()),  # type: ignore[misc]
-            ).grid(row=row, column=2, sticky="w")
+            )
+            check.grid(row=row, column=2, sticky="w")
+            show_tooltip(check, _("Live-write %(param)s") % {"param": channel.param("REVERSED")})
             self._tilt_endpoint_cell(forward, channel, row, hover=False)
 
         hover = ttk.LabelFrame(tab, text=_("Hover (QSTABILIZE)"))
