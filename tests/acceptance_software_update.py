@@ -306,7 +306,7 @@ class TestAcceptanceInstallationProcess:
         with (
             patch("platform.system", return_value="Windows"),
             patch("ardupilot_methodic_configurator.backend_internet.download_file_from_url", return_value=True),
-            patch("ardupilot_methodic_configurator.backend_internet._compute_sha256", return_value="a" * 64),
+            patch("ardupilot_methodic_configurator.backend_release_assets._compute_sha256", return_value="a" * 64),
             patch("subprocess.DETACHED_PROCESS", 0x00000008, create=True),
             patch("subprocess.CREATE_NO_WINDOW", 0x08000000, create=True),
             patch("subprocess.Popen"),
@@ -324,11 +324,14 @@ class TestAcceptanceInstallationProcess:
             mock_tempdir.return_value.__enter__.return_value = test_temp_dir
 
             # Act
-            download_and_install_on_windows(
-                "https://github.com/ArduPilot/MethodicConfigurator/releases/download/v2.0.0/installer.exe",
-                "installer.exe",
-                expected_sha256="a" * 64,
-            )
+            asset = {
+                "name": "installer.exe",
+                "browser_download_url": (
+                    "https://github.com/ArduPilot/MethodicConfigurator/releases/download/v2.0.0/installer.exe"
+                ),
+                "digest": "sha256:" + "a" * 64,
+            }
+            download_and_install_on_windows(asset, {"assets": [asset]})
 
             # Assert - Installation prepared successfully
             # Verify os._exit was called to exit process for installer

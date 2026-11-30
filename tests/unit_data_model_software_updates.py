@@ -17,13 +17,11 @@ import pytest
 from httpx2 import ConnectError as httpx2_ConnectError
 
 from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator.backend_internet import download_and_install_on_macos, download_and_install_on_windows
 from ardupilot_methodic_configurator.data_model_software_updates import (
     InstallPlan,
     UpdateManager,
     _find_asset,
-    _install_from_asset,
-    _install_on_macos,
-    _install_on_windows,
     _install_with_pip,
     check_for_software_updates,
     format_version_info,
@@ -287,52 +285,6 @@ class TestFindAsset:
         assert _find_asset(assets, ".dmg") == {"name": "app.dmg"}
 
 
-class TestInstallFromAsset:
-    """Tests for the _install_from_asset helper."""
-
-    def test_calls_install_fn_with_correct_kwargs(self) -> None:
-        asset = {"browser_download_url": "https://github.com/ArduPilot/r/v1/app.exe", "name": "app.exe"}
-        latest_release = {"assets": [asset]}
-        install_fn = Mock(return_value=True)
-
-        with patch(
-            "ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release",
-            return_value="deadbeef",
-        ):
-            result = _install_from_asset(asset, latest_release, install_fn, progress_callback=None)
-
-        assert result is True
-        install_fn.assert_called_once_with(
-            download_url="https://github.com/ArduPilot/r/v1/app.exe",
-            file_name="app.exe",
-            progress_callback=None,
-            expected_sha256="deadbeef",
-        )
-
-    def test_returns_false_when_install_fn_fails(self) -> None:
-        asset = {"browser_download_url": "https://github.com/ArduPilot/r/v1/app.exe", "name": "app.exe"}
-        install_fn = Mock(return_value=False)
-
-        with patch(
-            "ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release",
-            return_value=None,
-        ):
-            assert _install_from_asset(asset, {}, install_fn, None) is False
-
-    def test_passes_progress_callback_through(self) -> None:
-        asset = {"browser_download_url": "https://github.com/ArduPilot/r/v1/app.exe", "name": "app.exe"}
-        install_fn = Mock(return_value=True)
-        cb = Mock()
-
-        with patch(
-            "ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release",
-            return_value=None,
-        ):
-            _install_from_asset(asset, {}, install_fn, cb)
-
-        assert install_fn.call_args.kwargs["progress_callback"] is cb
-
-
 class TestSelectInstallPlan:
     """Tests for select_install_plan, the pure decision of how to install a release."""
 
@@ -341,14 +293,14 @@ class TestSelectInstallPlan:
 
     def test_windows_prefers_exe_over_other_assets(self) -> None:
         assets = [{"name": "source.tar.gz"}, {"name": "setup.exe"}]
-        assert select_install_plan("Windows", assets) == InstallPlan(_install_on_windows, {"name": "setup.exe"})
+        assert select_install_plan("Windows", assets) == InstallPlan(download_and_install_on_windows, {"name": "setup.exe"})
 
     def test_windows_without_exe_has_no_plan(self) -> None:
         assert select_install_plan("Windows", [{"name": "source.tar.gz"}, {"name": "app.dmg"}]) is None
 
     def test_macos_uses_dmg_when_available(self) -> None:
         assets = [{"name": "source.tar.gz"}, {"name": "app.dmg"}]
-        assert select_install_plan("Darwin", assets) == InstallPlan(_install_on_macos, {"name": "app.dmg"})
+        assert select_install_plan("Darwin", assets) == InstallPlan(download_and_install_on_macos, {"name": "app.dmg"})
 
     def test_macos_without_dmg_falls_back_to_pip(self) -> None:
         assert select_install_plan("Darwin", []) == InstallPlan(_install_with_pip, macos_without_dmg=True)
@@ -364,22 +316,19 @@ class TestSelectInstallPlan:
 class TestInstallPlanRun:
     """Every plan is run the same way, whatever the platform installer behind it."""
 
-    def test_windows_plan_installs_the_asset_through_the_windows_backend(self) -> None:
+    def test_asset_plan_hands_asset_release_and_progress_to_its_installer(self) -> None:
         asset = {"browser_download_url": "https://github.com/ArduPilot/r/v1/app.exe", "name": "app.exe"}
+        release = {"assets": [asset]}
         progress = Mock()
-        with (
-            patch(
-                "ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release",
-                return_value="ab",
-            ),
-            patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows") as backend,
-        ):
-            backend.return_value = True
-            assert InstallPlan(_install_on_windows, asset).run({"assets": [asset]}, progress) is True
+        installer = Mock(return_value=True)
 
-        backend.assert_called_once_with(
-            download_url=asset["browser_download_url"], file_name="app.exe", progress_callback=progress, expected_sha256="ab"
-        )
+        assert InstallPlan(installer, asset).run(release, progress) is True
+
+        installer.assert_called_once_with(asset, release, progress)
+
+    def test_failing_installer_makes_the_plan_fail(self) -> None:
+        asset = {"name": "app.exe"}
+        assert InstallPlan(Mock(return_value=False), asset).run({}, None) is False
 
     def test_pip_plan_ignores_assets_and_forwards_progress(self) -> None:
         progress = Mock()
@@ -536,7 +485,6 @@ def test_update_manager_perform_download_mac_with_dmg(update_manager, mock_dialo
     """Test download on macOS uses DMG when a .dmg asset is available."""
     dmg_url = "https://github.com/ArduPilot/MethodicConfigurator/releases/download/v2/app.dmg"
     dmg_name = "app.dmg"
-    expected_sha = "abc123"
     latest_release = {
         "assets": [
             {
@@ -551,18 +499,9 @@ def test_update_manager_perform_download_mac_with_dmg(update_manager, mock_dialo
         patch(
             "ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_macos", return_value=True
         ) as mock_dmg_install,
-        patch(
-            "ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release",
-            return_value=expected_sha,
-        ),
     ):
         assert update_manager._perform_download(latest_release, mock_dialog.update_progress) is True
-        mock_dmg_install.assert_called_once_with(
-            download_url=dmg_url,
-            file_name=dmg_name,
-            progress_callback=mock_dialog.update_progress,
-            expected_sha256=expected_sha,
-        )
+        mock_dmg_install.assert_called_once_with(latest_release["assets"][0], latest_release, mock_dialog.update_progress)
 
 
 def test_update_manager_perform_download_mac_dmg_failure(update_manager) -> None:  # pylint: disable=redefined-outer-name
@@ -579,10 +518,6 @@ def test_update_manager_perform_download_mac_dmg_failure(update_manager) -> None
     with (
         patch("ardupilot_methodic_configurator.data_model_software_updates.platform.system", return_value="Darwin"),
         patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_macos", return_value=False),
-        patch(
-            "ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release",
-            return_value=None,
-        ),
     ):
         assert update_manager._perform_download(latest_release) is False
 
@@ -603,10 +538,6 @@ def test_update_manager_perform_download_mac_exception(update_manager) -> None: 
         patch(
             "ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_macos",
             side_effect=RuntimeError("Unexpected error"),
-        ),
-        patch(
-            "ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release",
-            return_value=None,
         ),
         patch("ardupilot_methodic_configurator.data_model_software_updates.logging_error"),
     ):
@@ -803,15 +734,7 @@ def test_update_manager_perform_download_windows_asset_selection(update_manager,
         patch(
             "ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows", return_value=True
         ) as mock_download,
-        patch(
-            "ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release", return_value=None
-        ),
     ):
         assert update_manager._perform_download(latest_release, mock_dialog.update_progress) is True
         # Should have chosen the .exe file
-        mock_download.assert_called_once_with(
-            download_url="https://example.com/setup.exe",
-            file_name="setup.exe",
-            progress_callback=mock_dialog.update_progress,
-            expected_sha256=None,
-        )
+        mock_download.assert_called_once_with(latest_release["assets"][1], latest_release, mock_dialog.update_progress)

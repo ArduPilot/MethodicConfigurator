@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-Unit tests for checksum parsing helpers in backend_internet.
+Unit tests for checksum parsing helpers in backend_release_assets.
 
 These tests exercise `get_expected_sha256_from_release` implementation details
 against different asset and release body formats.
@@ -18,7 +18,7 @@ from typing import NoReturn
 
 from httpx2 import ConnectError
 
-from ardupilot_methodic_configurator.backend_internet import get_expected_sha256_from_release
+from ardupilot_methodic_configurator.backend_release_assets import get_expected_sha256_from_release
 
 
 class DummyResp:  # pylint: disable=too-few-public-methods, missing-class-docstring
@@ -40,7 +40,7 @@ def test_parse_sha256_from_asset_exact_match(monkeypatch) -> None:
     }
 
     monkeypatch.setattr(
-        "ardupilot_methodic_configurator.backend_internet.httpx2_get",
+        "ardupilot_methodic_configurator.backend_release_assets.httpx2_get",
         lambda *_, **__: DummyResp(text),
     )
 
@@ -56,7 +56,7 @@ def test_parse_sha256_from_asset_first_hash(monkeypatch) -> None:
     release_info = {"assets": [{"name": "checksums.txt", "browser_download_url": "u"}], "body": ""}
 
     monkeypatch.setattr(
-        "ardupilot_methodic_configurator.backend_internet.httpx2_get",
+        "ardupilot_methodic_configurator.backend_release_assets.httpx2_get",
         lambda *_, **__: DummyResp(text),
     )
 
@@ -98,7 +98,7 @@ def test_network_error_skips_asset_and_uses_body(monkeypatch) -> None:
         raise ConnectError(msg)
 
     monkeypatch.setattr(
-        "ardupilot_methodic_configurator.backend_internet.httpx2_get",
+        "ardupilot_methodic_configurator.backend_release_assets.httpx2_get",
         _raise,
     )
 
@@ -110,7 +110,7 @@ def test_network_error_skips_asset_and_uses_body(monkeypatch) -> None:
 def test_no_hash_found_returns_none(monkeypatch) -> None:
     release_info = {"assets": [{"name": "notes.txt", "browser_download_url": "u"}], "body": ""}
     monkeypatch.setattr(
-        "ardupilot_methodic_configurator.backend_internet.httpx2_get",
+        "ardupilot_methodic_configurator.backend_release_assets.httpx2_get",
         lambda *_, **__: DummyResp(""),
     )
 
