@@ -20,6 +20,11 @@ concurrency:
 permissions:
   contents: read
 
+# The macOS and Linux builds use pip, which does not read tool.uv.find-links.
+# Remove once PyPI has the missing lxml 6.2.1 wheels, including CPython 3.15.
+env:
+  PIP_FIND_LINKS: https://github.com/lxml/lxml/releases/expanded_assets/lxml-6.2.1
+
 jobs:
   build_windows:
     runs-on: 'windows-latest'
