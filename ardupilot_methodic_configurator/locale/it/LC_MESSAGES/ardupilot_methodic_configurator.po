@@ -7412,7 +7412,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:392
 msgid "Invalid non-integer value for %s %s"
-msgstr ""
+msgstr "Valore non intero non valido per %s %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:439
 msgid "BATT_MONITOR value %s not found in BATT_MONITOR_CONNECTION"

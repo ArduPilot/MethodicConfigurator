@@ -7093,7 +7093,7 @@ msgstr "{serial}_PROTOCOL {serial_protocol_nr}に対する無効な非整数値"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:392
 msgid "Invalid non-integer value for %s %s"
-msgstr ""
+msgstr "%s %s の値が整数ではないため無効です"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:439
 msgid "BATT_MONITOR value %s not found in BATT_MONITOR_CONNECTION"
