@@ -1936,7 +1936,7 @@ def main() -> int:
             capture_target(target, output_path, args)
         except Exception:  # pylint: disable=broad-exception-caught
             failures.append(target.filename)
-            logging.exception("Failed to generate %s:", target.filename)
+            logging.exception("Failed to generate %s", target.filename)
 
     # Keep the historical alias in sync in case only one of the two was captured.
     alias_filenames = {"App_screenshot_Parameter_file_editor_and_uploader4.png", "App_screenshot1.png"}

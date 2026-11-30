@@ -166,9 +166,9 @@ def extract_strings_from_config_steps(config_file: str) -> dict[str, set[str]]:
                     extracted_strings["phase_descriptions"].add(phase_data["description"])
 
     except json.JSONDecodeError:
-        logger.exception("Error parsing %s:", config_file)
+        logger.exception("Error parsing %s", config_file)
     except Exception:  # pylint: disable=broad-exception-caught
-        logger.exception("Error processing %s:", config_file)
+        logger.exception("Error processing %s", config_file)
 
     return extracted_strings
 
@@ -240,9 +240,9 @@ def extract_descriptions_from_schema(schema_file: str) -> list[str]:
         extract_descriptions_recursively(schema)
 
     except json.JSONDecodeError:
-        logger.exception("Error parsing schema file %s:", schema_file)
+        logger.exception("Error parsing schema file %s", schema_file)
     except Exception:  # pylint: disable=broad-exception-caught
-        logger.exception("Error processing schema file %s:", schema_file)
+        logger.exception("Error processing schema file %s", schema_file)
 
     return sorted(descriptions)
 
