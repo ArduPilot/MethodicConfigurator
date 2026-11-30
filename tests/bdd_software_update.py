@@ -19,14 +19,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from httpx2 import ReadTimeout
 
-from ardupilot_methodic_configurator.backend_internet import (
-    download_and_install_on_windows,
-    download_file_from_url,
-    get_expected_sha256_from_release,
-)
-from ardupilot_methodic_configurator.data_model_software_updates import UpdateManager, format_version_info
+from ardupilot_methodic_configurator.backend_internet import download_and_install_on_windows, download_file_from_url
+from ardupilot_methodic_configurator.backend_release_assets import get_expected_sha256_from_release
+from ardupilot_methodic_configurator.data_model_software_updates import format_version_info, install_release, offer_update
 
-# pylint: disable=redefined-outer-name, protected-access
+# pylint: disable=redefined-outer-name
 
 
 @pytest.fixture
@@ -55,9 +52,9 @@ def mock_release_info() -> dict:
 
 
 @pytest.fixture
-def update_manager() -> UpdateManager:
-    """Fixture providing an UpdateManager instance."""
-    return UpdateManager()
+def presenter() -> MagicMock:
+    """Fixture providing a presenter whose user always accepts and succeeds in updating."""
+    return MagicMock(return_value=True)
 
 
 class TestUserChecksForUpdates:
@@ -106,47 +103,103 @@ class TestUserChecksForUpdates:
         assert "    " not in formatted  # Multiple spaces cleaned
         assert "\n" in formatted  # Newlines preserved
 
+    @patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url")
+    def test_user_can_read_release_notes_in_browser_before_deciding(self, mock_browser, mock_release_info) -> None:
+        """
+        User reads the full release notes in the browser before being asked to update.
+
+        GIVEN: A newer version is available
+        WHEN: The update is offered
+        THEN: The releases page is already open when the user is asked for consent
+          AND: The user can use it to decide whether to update
+        """
+        # Arrange
+        browser_was_open_when_asked: list[bool] = []
+
+        def ask_user(_version_info, _download) -> bool:
+            browser_was_open_when_asked.append(mock_browser.called)
+            return True
+
+        # Act
+        offer_update(mock_release_info, "1.0.0", ask_user)
+
+        # Assert
+        assert browser_was_open_when_asked == [True]
+        assert mock_browser.call_args.kwargs["url"] == "https://github.com/ArduPilot/MethodicConfigurator/releases"
+
+    @patch("ardupilot_methodic_configurator.data_model_software_updates.install_release")
+    @patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url")
+    def test_user_who_declines_has_still_seen_the_release_page_and_nothing_is_installed(
+        self, mock_browser, mock_install, mock_release_info
+    ) -> None:
+        """
+        User who declines the update is not installed anything.
+
+        GIVEN: A newer version is available
+        WHEN: The user reads the release notes and declines
+        THEN: Nothing is installed
+          AND: The releases page was opened for them to decide
+        """
+        # Act
+        result = offer_update(mock_release_info, "1.0.0", MagicMock(return_value=False))
+
+        # Assert
+        assert result is False
+        mock_browser.assert_called_once()
+        mock_install.assert_not_called()
+
+    @patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url")
+    def test_user_running_the_latest_version_is_not_disturbed(self, mock_browser, mock_release_info, presenter) -> None:
+        """
+        User running the latest version gets neither a browser tab nor a prompt.
+
+        GIVEN: The running version equals the latest release
+        WHEN: The update check runs
+        THEN: No browser is opened and the user is not asked
+        """
+        # Act
+        result = offer_update(mock_release_info, "2.0.0", presenter)
+
+        # Assert
+        assert result is False
+        mock_browser.assert_not_called()
+        presenter.assert_not_called()
+
 
 class TestWindowsUserInstallsUpdate:
     """Test Windows user workflows for installing software updates."""
 
     @patch("platform.system")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows")
-    @patch("ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release")
-    def test_windows_user_can_download_verified_update(
-        self, mock_get_sha256, mock_download, mock_platform, update_manager, mock_release_info
-    ) -> None:
+    def test_windows_user_can_download_verified_update(self, mock_download, mock_platform, mock_release_info) -> None:
         """
         Windows user can download and install update with integrity verification.
 
         GIVEN: A Windows user with internet connection
           AND: A new release is available with checksum
         WHEN: The user chooses to install the update
-        THEN: The system should download with SHA256 verification
+        THEN: The installer should receive the .exe asset and its release,
+              so the checksum published with that release can be verified
           AND: Installation should be initiated
         """
         # Arrange
         mock_platform.return_value = "Windows"
-        mock_get_sha256.return_value = "a" * 64  # Mock SHA256
         mock_download.return_value = True
 
         # Act
-        result = update_manager._perform_download(mock_release_info)
+        result = install_release(mock_release_info)
 
         # Assert
         assert result is True
         mock_download.assert_called_once()
-        call_kwargs = mock_download.call_args.kwargs
-        assert "expected_sha256" in call_kwargs
-        assert call_kwargs["expected_sha256"] == "a" * 64
-        assert call_kwargs["download_url"].startswith("https://github.com/")
+        asset, release, _progress = mock_download.call_args.args
+        assert asset["name"].endswith(".exe")
+        assert asset["browser_download_url"].startswith("https://github.com/")
+        assert release is mock_release_info
 
     @patch("platform.system")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows")
-    @patch("ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release")
-    def test_windows_user_sees_progress_during_download(
-        self, mock_get_sha256, mock_download, mock_platform, update_manager, mock_release_info
-    ) -> None:
+    def test_windows_user_sees_progress_during_download(self, mock_download, mock_platform, mock_release_info) -> None:
         """
         Windows user sees progress feedback during download.
 
@@ -156,21 +209,18 @@ class TestWindowsUserInstallsUpdate:
         """
         # Arrange
         mock_platform.return_value = "Windows"
-        mock_get_sha256.return_value = None
         mock_download.return_value = True
-        update_manager.dialog = MagicMock()
+        progress_sink = MagicMock()
 
         # Act
-        update_manager._perform_download(mock_release_info, update_manager.dialog.update_progress)
+        install_release(mock_release_info, progress_sink.update_progress)
 
         # Assert
-        call_kwargs = mock_download.call_args.kwargs
-        assert "progress_callback" in call_kwargs
-        assert call_kwargs["progress_callback"] is not None
+        assert mock_download.call_args.args[2] is progress_sink.update_progress
 
     @patch("platform.system")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows")
-    def test_windows_user_is_informed_when_no_installer_available(self, mock_download, mock_platform, update_manager) -> None:
+    def test_windows_user_is_informed_when_no_installer_available(self, mock_download, mock_platform) -> None:
         """
         Windows user is informed when no installer is available.
 
@@ -185,7 +235,7 @@ class TestWindowsUserInstallsUpdate:
         release_no_assets = {"tag_name": "v2.0.0", "assets": []}
 
         # Act
-        result = update_manager._perform_download(release_no_assets)
+        result = install_release(release_no_assets)
 
         # Assert
         assert result is False
@@ -197,7 +247,7 @@ class TestLinuxMacUserInstallsUpdate:  # pylint: disable=too-few-public-methods
 
     @patch("platform.system")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_pip_release")
-    def test_linux_user_can_install_from_pypi(self, mock_pip, mock_platform, update_manager, mock_release_info) -> None:
+    def test_linux_user_can_install_from_pypi(self, mock_pip, mock_platform, mock_release_info) -> None:
         """
         Linux/macOS user can install updates from PyPI.
 
@@ -208,10 +258,10 @@ class TestLinuxMacUserInstallsUpdate:  # pylint: disable=too-few-public-methods
         """
         # Arrange
         mock_platform.return_value = "Linux"
-        mock_pip.return_value = 0  # Success
+        mock_pip.return_value = True  # Success
 
         # Act
-        result = update_manager._perform_download(mock_release_info)
+        result = install_release(mock_release_info)
 
         # Assert
         assert result is True
@@ -223,7 +273,7 @@ class TestUpdateErrorHandling:
 
     @patch("platform.system")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows")
-    def test_user_is_protected_from_corrupted_releases(self, mock_download, mock_platform, update_manager) -> None:
+    def test_user_is_protected_from_corrupted_releases(self, mock_download, mock_platform) -> None:
         """
         User is protected from installing corrupted release data.
 
@@ -237,7 +287,7 @@ class TestUpdateErrorHandling:
         malformed_release = {"tag_name": "v2.0.0", "assets": [{"invalid": "structure"}]}
 
         # Act
-        result = update_manager._perform_download(malformed_release)
+        result = install_release(malformed_release)
 
         # Assert
         assert result is False
@@ -245,9 +295,7 @@ class TestUpdateErrorHandling:
 
     @patch("platform.system")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows")
-    def test_user_is_informed_of_download_failures(
-        self, mock_download, mock_platform, update_manager, mock_release_info
-    ) -> None:
+    def test_user_is_informed_of_download_failures(self, mock_download, mock_platform, mock_release_info) -> None:
         """
         User is informed when download or installation fails.
 
@@ -261,7 +309,7 @@ class TestUpdateErrorHandling:
         mock_download.return_value = False  # Simulate failure
 
         # Act
-        result = update_manager._perform_download(mock_release_info)
+        result = install_release(mock_release_info)
 
         # Assert
         assert result is False
@@ -425,7 +473,7 @@ class TestUserExperienceDuringDownload:
 class TestSecurityAndIntegrity:
     """Test security and integrity verification during updates."""
 
-    @patch("ardupilot_methodic_configurator.backend_internet.httpx2_get")
+    @patch("ardupilot_methodic_configurator.backend_release_assets.httpx2_get")
     def test_user_is_protected_by_checksum_verification(self, mock_get) -> None:
         """
         User is protected from corrupted or tampered downloads.
@@ -461,7 +509,7 @@ class TestSecurityAndIntegrity:
         assert len(expected_hash) == 64  # Valid SHA256
         assert expected_hash.startswith("abc123")
 
-    def test_user_downloads_only_from_trusted_sources(self, update_manager) -> None:  # pylint: disable=unused-argument
+    def test_user_downloads_only_from_trusted_sources(self) -> None:
         """
         User is protected from downloads from untrusted sources.
 
@@ -472,9 +520,10 @@ class TestSecurityAndIntegrity:
         """
         # Arrange
         untrusted_url = "https://evil-site.com/malware.exe"
+        asset = {"name": "update.exe", "browser_download_url": untrusted_url}
 
         # Act
-        result = download_and_install_on_windows(untrusted_url, "update.exe")
+        result = download_and_install_on_windows(asset, {"assets": [asset]})
 
         # Assert - Rejected untrusted source
         assert result is False

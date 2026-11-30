@@ -85,14 +85,22 @@ Legend:
 
 - **File**: `data_model_software_updates.py`
 - **Purpose**: Contains the business logic for version checking, downloading, and installation orchestration
-- **Key Classes**:
-  - `UpdateManager`: Handles user interaction and installation coordination
+- **Key Types and Functions**:
+  - `UpdateOffer`: Frozen dataclass holding the `release` and the formatted `version_info` of an update worth offering
+  - `assess_release(release, current_version)`: Pure decision with no I/O and no logging
+    - Returns an `UpdateOffer`, or `None` when `current >= latest`
+    - Raises `KeyError` (no `tag_name`) or `ValueError` (unparsable version)
+  - `offer_update(release, current_version, presenter)`: Orchestrates one offer: assess, open the releases page, ask the presenter, install on consent
+    - Receives an injected `UpdatePresenter` callable instead of importing the GUI
+  - `install_release(release, progress_callback)`: Runs the `InstallPlan` chosen by `select_install_plan()` and handles installation errors
+  - `UpdatePresenter`: Type alias for `presenter(version_info, download) -> bool`, where `download(progress_callback) -> bool` runs the download and installation
   - `format_version_info()`: Cleans and formats release notes for display
-  - `check_for_software_updates()`: Main entry point function
+  - `add_update_argparse_arguments(parser)`: Adds the `--skip-check-for-updates` argument
+  - `check_for_software_updates(presenter)`: Main entry point function, called with the presenter by `__main__.py`
 - **Actual Dependencies**:
   - `packaging.version` for semantic version comparison ✅
   - `httpx2` for HTTP operations (via backend_internet) ✅
-  - `webbrowser` for opening GitHub releases page ✅
+  - `webbrowser` for opening the GitHub releases page before the user is asked for consent ✅
   - `platform` for OS-specific installation logic ✅
   - `re` for release notes formatting ✅
 
@@ -100,8 +108,9 @@ Legend:
 
 - **File**: `frontend_tkinter_software_update.py`
 - **Purpose**: Provides the GUI dialog for user interaction during update process
-- **Key Classes**:
+- **Key Classes and Functions**:
   - `UpdateDialog`: Main dialog window with version info and progress display
+  - `present_update_dialog()`: Tkinter presenter that shows `UpdateDialog` and returns the user's decision. `__main__.py` injects it into the core module
 - **Actual Dependencies**:
   - `tkinter` and `tkinter.ttk` for GUI components ✅
   - `ScrollFrame` for scrollable release notes display ✅
@@ -110,26 +119,38 @@ Legend:
 #### Backend Internet Module
 
 - **File**: `backend_internet.py`
-- **Purpose**: Handles actual download and installation operations
+- **Purpose**: Handles the GitHub API, the generic file download, and the platform installers
 - **Key Functions**:
   - `get_release_info()`: GitHub API communication with rate limit handling
-  - `get_expected_sha256_from_release()`: SHA256 checksum retrieval from release assets
   - `download_file_from_url()`: File download with retry, resume, and progress tracking
-  - `_validate_github_url()`: Shared URL whitelist validation (GitHub HTTPS only)
-  - `_validate_download_file()`: Shared file size, optional magic bytes, and permission validation
-  - `download_and_install_on_windows()`: Windows `.exe` installer with PE header and integrity validation
-  - `download_and_install_on_macos()`: macOS `.dmg` installer — mount, copy `.app`, unmount
-  - `download_and_install_pip_release()`: Linux pip/uv installation from PyPI
+  - `download_and_install_on_windows(asset, release, progress_callback)`: Windows `.exe` installer: obtains the verified asset, then launches it via a batch file
+  - `download_and_install_on_macos(asset, release, progress_callback)`: macOS `.dmg` installer: obtains the verified asset, then mounts, copies `.app`, and unmounts
+  - `download_and_install_pip_release()`: Linux pip/uv installation from PyPI, returns `bool`
 
 - **Actual Dependencies**:
   - `httpx2` with SSL verification and proxy support ✅
-  - `hashlib` for SHA256 computation ✅
   - `subprocess` for Windows batch file execution and pip operations ✅
   - `tempfile` for secure temporary directories ✅
   - `random` for retry backoff jitter ✅
   - `contextlib` for exception suppression ✅
   - `os` for system operations ✅
-  - `re` for checksum parsing ✅
+
+#### Backend Release Assets Module
+
+- **File**: `backend_release_assets.py`
+- **Purpose**: Owns the trust policy for update downloads: the one place that decides whether a release file may be installed
+- **Public Interface**:
+  - `download_verified_asset(release, asset, dest_path, download, progress_callback, magic_bytes, magic_error_msg)`:
+    returns `True` only for a file that passed every check below
+    - Otherwise returns `False`, logs the reason and deletes invalid files
+    - Raises `KeyError` if the asset has no `name` or `browser_download_url`
+    1. GitHub HTTPS URL whitelist, checked before any network access
+    2. Expected SHA256 discovery from the release (`get_expected_sha256_from_release()`: the asset `digest` field, else a checksum asset)
+    3. Download through the injected `Downloader`, which keeps this module free of the generic download engine (and of a circular import with `backend_internet`)
+    4. SHA256 verification. A release that publishes no checksum is accepted with a warning (fail-open, a documented limitation)
+    5. File size and optional magic bytes validation
+  - Progress is 0.0-100.0 and stays at 100% after the download completes
+- **Actual Dependencies**: `httpx2` (checksum asset download), `hashlib`, `re` for checksum parsing ✅
 
 ### Data Flow
 
@@ -144,20 +165,27 @@ Legend:
    - Compares versions using `packaging.version.parse()` for semantic versioning
 
 3. **Update Available Decision**
-   - If `current >= latest`, logs "Already running latest version" and returns False
-   - If update available, formats version info and opens GitHub releases page in browser
-   - Creates UpdateDialog with version information and download callback
+   - `assess_release()` decides purely: if `current >= latest` it returns `None`, and `offer_update()` logs "Already running latest version" and returns False
+   - If an update is available, `offer_update()` opens the GitHub releases page in the browser, **before** asking for consent
+     - This is intentional: the user reads the full release notes in the browser to decide whether to upgrade
+     - The page opens whatever the answer is, including when the user declines. Do not move it after the consent
+   - Then it calls the injected presenter with the version information and a download action. The core module does not import tkinter
 
 4. **User Interaction Phase**
+   - `present_update_dialog()` creates `UpdateDialog` with the version information and download action
    - UpdateDialog shows scrollable version information with release notes
    - User can choose to download/install or cancel via dialog buttons
    - Progress bar appears during download/installation process
 
 5. **Download and Installation Phase**
-   - **Windows**: Downloads .exe installer with SHA256 verification, validates PE header, creates batch file
-   - **macOS**: Downloads `.dmg` with SHA256 verification, mounts with `hdiutil`, copies `.app` bundle to `/Applications` using `ditto`, then unmounts
+   - `select_install_plan()` decides the installer from the platform and release assets without doing any I/O
+     - It returns an `InstallPlan` whose `run(release, progress_callback)` is the same for every platform, so `install_release()` never branches on the platform
+     - Windows uses the `.exe` (else the update fails), macOS uses the `.dmg` (else pip), other platforms use pip
+   - **Windows**: Obtains the verified `.exe` through `download_verified_asset()` (SHA256, PE header), creates batch file
+   - **macOS**: Obtains the verified `.dmg` through `download_verified_asset()`, mounts with `hdiutil`, copies `.app` bundle to `/Applications` using `ditto`, then unmounts
    - **Linux**: Installs via pip/uv from PyPI
    - ✅ Progress callback provides real-time feedback during download
+   - ✅ Post-download steps (checksum, file validation, install) keep progress at 100% with a status message, so the progress bar never drops back
    - ✅ SHA256 integrity validation of downloaded files (when checksums available)
    - ✅ File format validation (PE headers for .exe, ZIP headers for .whl)
    - ✅ Automatic cleanup of invalid downloads
@@ -219,12 +247,14 @@ Legend:
 ```text
 data_model_software_updates.py          # Core update logic and orchestration ✅
 frontend_tkinter_software_update.py     # GUI dialog interface ✅
-backend_internet.py                     # Download and installation backend ✅
+backend_internet.py                     # Download engine and platform installers ✅
+backend_release_assets.py               # Verified release asset: URL whitelist, SHA256, file validation ✅
 tests/acceptance_software_update.py     # Acceptance tests for the application requirements defined on top of this file ✅
-tests/bdd_software_updates.py           # BDD tests ✅
+tests/bdd_software_update.py             # BDD tests ✅
 tests/integration_software_update_github_api.py  # Integration tests with actual GitHub API calls ✅
-tests/unit_backend_internet.py          # Backend download and retry tests ✅
-tests/test_backend_internet_checksum_parsing.py  # SHA256 checksum parsing tests ✅
+tests/unit_backend_internet.py          # Backend download, retry and installer tests ✅
+tests/unit_backend_release_assets.py    # Verified release asset tests ✅
+tests/unit_backend_release_assets_checksum_parsing.py  # SHA256 checksum parsing tests ✅
 tests/unit_backend_internet_download_resume.py   # Unit tests for download_resume logic ✅
 tests/unit_data_model_software_updates.py        # Unit tests for core logic ✅
 tests/unit_frontend_tkinter_software_update.py   # UI dialog tests ✅
@@ -251,13 +281,18 @@ tests/unit_frontend_tkinter_software_update.py   # UI dialog tests ✅
 **Backend Internet (`backend_internet.py`)**:
 
 - `httpx2` with timeout, SSL verification, and proxy support
-- `hashlib` for SHA256 computation
 - `subprocess` for Windows batch file execution, macOS `hdiutil`/`ditto`, and pip operations
 - `tempfile` for secure temporary file handling
 - `contextlib` for exception suppression
 - `random` for retry backoff jitter
-- `re` for checksum parsing from release assets
 - `os` for system operations and environment variables
+- `backend_release_assets` for the verified download of release assets
+
+**Backend Release Assets (`backend_release_assets.py`)**:
+
+- `httpx2` to download checksum assets from a release
+- `hashlib` for SHA256 computation
+- `re` for checksum parsing from release assets
 
 **Frontend (`frontend_tkinter_software_update.py`)**:
 

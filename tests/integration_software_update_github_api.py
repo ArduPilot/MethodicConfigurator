@@ -28,7 +28,8 @@ from httpx2 import HTTPStatusError as httpx2_HTTPStatusError
 from httpx2 import TimeoutException as httpx2_TimeoutException
 from packaging.version import Version
 
-from ardupilot_methodic_configurator.backend_internet import get_expected_sha256_from_release, get_release_info
+from ardupilot_methodic_configurator.backend_internet import get_release_info
+from ardupilot_methodic_configurator.backend_release_assets import get_expected_sha256_from_release
 
 # Mark all tests in this module as integration tests
 pytestmark = pytest.mark.integration

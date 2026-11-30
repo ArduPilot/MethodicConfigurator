@@ -13,7 +13,9 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from collections.abc import Generator
+import hashlib
+import os
+from collections.abc import Callable, Generator
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -24,11 +26,10 @@ from httpx2 import HTTPStatusError as httpx2_HTTPStatusError
 from httpx2 import ReadTimeout as httpx2_ReadTimeout
 
 from ardupilot_methodic_configurator.backend_internet import (
+    _download_installer,
     _install_app_from_mount,
     _mount_dmg,
     _unmount_dmg,
-    _validate_download_file,
-    _validate_github_url,
     download_and_install_on_macos,
     download_and_install_on_windows,
     download_and_install_pip_release,
@@ -176,14 +177,14 @@ def test_get_release_info_prerelease_mismatch(mock_get) -> None:
 @patch("ardupilot_methodic_configurator.backend_internet.download_file_from_url")
 def test_download_and_install_windows_download_failure(mock_download) -> None:
     mock_download.return_value = False
-    assert not download_and_install_on_windows("http://test.com", "test.exe")
+    assert not download_and_install_on_windows(GITHUB_EXE_ASSET, RELEASE_WITH_EXE)
 
 
 @patch("shutil.which", return_value=None)  # No uv available, use pip
 @patch("subprocess.check_call")
 def test_download_and_install_pip_release(mock_check_call, mock_which) -> None:
     mock_check_call.return_value = 0
-    assert download_and_install_pip_release() == 0
+    assert download_and_install_pip_release() is True
     mock_which.assert_called_once_with("uv")
 
     # Verify pip was called
@@ -196,7 +197,7 @@ def test_download_and_install_pip_release(mock_check_call, mock_which) -> None:
 @patch("subprocess.check_call")
 def test_download_and_install_pip_release_with_uv(mock_check_call, mock_which) -> None:
     mock_check_call.return_value = 0
-    assert download_and_install_pip_release() == 0
+    assert download_and_install_pip_release() is True
     mock_which.assert_called_once_with("uv")
 
     # Verify uv was called
@@ -206,97 +207,19 @@ def test_download_and_install_pip_release_with_uv(mock_check_call, mock_which) -
 
 
 # ---------------------------------------------------------------------------
-# Tests for shared validation helpers
+# Constants shared by the installer tests
 # ---------------------------------------------------------------------------
 
 
 GITHUB_DOWNLOAD_URL = "https://github.com/ArduPilot/MethodicConfigurator/releases/download/v1/app.dmg"
 DMG_FILE_NAME = "app.dmg"
-
-
-class TestValidateGithubUrl:
-    """Tests for the _validate_github_url helper."""
-
-    @pytest.mark.parametrize(
-        "url",
-        [
-            "https://github.com/ArduPilot/MethodicConfigurator/releases/download/v1/file.exe",
-            "https://github.com/ArduPilot/MethodicConfigurator/releases/download/v2/app.dmg",
-            "HTTPS://github.com/ArduPilot/MethodicConfigurator/releases/download/v0.1/whl.whl",
-            "  https://github.com/ArduPilot/MethodicConfigurator/releases/download/v1/x.exe  ",
-        ],
-    )
-    def test_accepts_valid_github_https_urls(self, url: str) -> None:
-        assert _validate_github_url(url)
-
-    @pytest.mark.parametrize(
-        "url",
-        [
-            "https://example.com/installer.exe",  # wrong domain
-            "http://github.com/ArduPilot/MethodicConfigurator/releases/download/v1/x.exe",  # HTTP, not HTTPS
-            "https://evil.com/github.com/ArduPilot/MethodicConfigurator/releases/download/v1/x.exe",  # github.com in path
-            "ftp://github.com/ArduPilot/MethodicConfigurator/releases/download/v1/x.exe",  # wrong scheme
-            "https://github.com/user/repo/releases/download/v0.1/whl.whl",  # wrong owner/repo
-            "https://github.com/ArduPilot/MethodicConfigurator/",  # no releases/download prefix
-            "",  # empty
-        ],
-    )
-    def test_rejects_invalid_urls(self, url: str) -> None:
-        assert not _validate_github_url(url)
-
-    def test_logs_error_for_rejected_url(self, caplog) -> None:
-        _validate_github_url("https://evil.com/bad.exe")
-        assert "https://evil.com/bad.exe" in caplog.text  # the rejected URL must appear verbatim in the log
-
-
-class TestValidateDownloadFile:
-    """Tests for the _validate_download_file helper."""
-
-    @pytest.mark.parametrize("size", [1024, 2048, 10_000])
-    def test_accepts_files_at_or_above_minimum_size(self, tmp_path, size: int) -> None:
-        f = tmp_path / "test.bin"
-        f.write_bytes(b"X" * size)
-        assert _validate_download_file(str(f))
-
-    @pytest.mark.parametrize("size", [0, 512, 1023])
-    def test_rejects_files_below_minimum_size(self, tmp_path, size: int, caplog) -> None:
-        f = tmp_path / "tiny.bin"
-        f.write_bytes(b"X" * size)
-        assert not _validate_download_file(str(f))
-        assert "small" in caplog.text.lower() or "bytes" in caplog.text.lower()
-
-    def test_accepts_file_with_correct_magic_bytes(self, tmp_path) -> None:
-        f = tmp_path / "test.exe"
-        f.write_bytes(b"MZ" + b"X" * 2048)
-        assert _validate_download_file(str(f), magic_bytes=b"MZ")
-
-    def test_rejects_file_with_wrong_magic_bytes(self, tmp_path, caplog) -> None:
-        f = tmp_path / "bad.exe"
-        f.write_bytes(b"PK" + b"X" * 2048)  # ZIP signature instead of PE
-        assert not _validate_download_file(str(f), magic_bytes=b"MZ", magic_error_msg="Not a PE file")
-        assert "Not a PE file" in caplog.text
-
-    def test_uses_default_error_message_when_none_given(self, tmp_path, caplog) -> None:
-        f = tmp_path / "bad.bin"
-        f.write_bytes(b"?!" + b"X" * 2048)
-        assert not _validate_download_file(str(f), magic_bytes=b"MZ")
-        assert caplog.text  # some error was logged
-
-    def test_rejects_nonexistent_file(self, caplog) -> None:
-        assert not _validate_download_file("/nonexistent/path/file.dmg")
-        assert caplog.text  # error was logged
-
-    def test_cleans_up_too_small_file(self, tmp_path) -> None:
-        f = tmp_path / "tiny.bin"
-        f.write_bytes(b"X" * 512)
-        _validate_download_file(str(f))
-        assert not f.exists()
-
-    def test_cleans_up_wrong_magic_bytes_file(self, tmp_path) -> None:
-        f = tmp_path / "bad.exe"
-        f.write_bytes(b"PK" + b"X" * 2048)
-        _validate_download_file(str(f), magic_bytes=b"MZ")
-        assert not f.exists()
+GITHUB_DMG_ASSET = {"name": DMG_FILE_NAME, "browser_download_url": GITHUB_DOWNLOAD_URL}
+RELEASE_WITH_DMG = {"assets": [GITHUB_DMG_ASSET]}
+GITHUB_EXE_ASSET = {
+    "name": "installer.exe",
+    "browser_download_url": "https://github.com/ArduPilot/MethodicConfigurator/releases/download/v1/installer.exe",
+}
+RELEASE_WITH_EXE = {"assets": [GITHUB_EXE_ASSET]}
 
 
 # ---------------------------------------------------------------------------
@@ -410,8 +333,8 @@ class TestInstallAppFromMount:
         assert progress.call_count == 2
         first_call_progress = progress.call_args_list[0][0][0]
         last_call_progress = progress.call_args_list[-1][0][0]
-        assert first_call_progress == 60.0  # "Installing..." message at 60% of second phase
-        assert last_call_progress == 80.0  # "App installed" message at 80% of second phase
+        assert first_call_progress == 100.0  # "Installing..." status is held at 100% after the download
+        assert last_call_progress == 100.0  # "App installed" status is held at 100% after the download
 
     @patch("ardupilot_methodic_configurator.backend_internet.subprocess.check_call")
     @patch("ardupilot_methodic_configurator.backend_internet.os.listdir")
@@ -452,33 +375,45 @@ def macos_happy_path() -> Generator[dict[str, Any], None, None]:
     """
     Fixture that patches all backend helpers so download_and_install_on_macos succeeds end-to-end.
 
-    Tests override individual patches by using the returned dict of mocks.
+    The verified download is one interface (download_verified_asset), whose own stages are tested in
+    unit_backend_release_assets.py. Tests override individual patches by using the returned dict of mocks.
     """
     with (
-        patch("ardupilot_methodic_configurator.backend_internet.download_file_from_url", return_value=True) as dl,
-        patch("ardupilot_methodic_configurator.backend_internet._verify_installer_integrity", return_value=True) as sha,
-        patch("ardupilot_methodic_configurator.backend_internet._validate_download_file", return_value=True) as vf,
+        patch("ardupilot_methodic_configurator.backend_internet.download_verified_asset", return_value=True) as dl,
         patch("ardupilot_methodic_configurator.backend_internet._mount_dmg", return_value="/Volumes/App") as mount,
         patch("ardupilot_methodic_configurator.backend_internet._install_app_from_mount", return_value=True) as install,
         patch("ardupilot_methodic_configurator.backend_internet._unmount_dmg") as unmount,
     ):
-        yield {"download": dl, "sha256": sha, "validate": vf, "mount": mount, "install": install, "unmount": unmount}
+        yield {"download": dl, "mount": mount, "install": install, "unmount": unmount}
 
 
 class TestDownloadAndInstallOnMacos:
     """Tests for the download_and_install_on_macos function."""
 
     def test_rejects_non_github_url(self) -> None:
-        assert not download_and_install_on_macos("https://evil.com/app.dmg", DMG_FILE_NAME)
+        asset = {"name": DMG_FILE_NAME, "browser_download_url": "https://evil.com/app.dmg"}
+        with patch("ardupilot_methodic_configurator.backend_internet.download_file_from_url") as mock_dl:
+            assert not download_and_install_on_macos(asset, {"assets": [asset]})
+        mock_dl.assert_not_called()
 
-    @patch("ardupilot_methodic_configurator.backend_internet.download_file_from_url", return_value=False)
-    def test_returns_false_when_download_fails(self, mock_dl) -> None:
-        assert not download_and_install_on_macos(GITHUB_DOWNLOAD_URL, DMG_FILE_NAME)
+    def test_returns_false_when_verified_download_fails(self, macos_happy_path) -> None:
+        macos_happy_path["download"].return_value = False
+        assert not download_and_install_on_macos(GITHUB_DMG_ASSET, RELEASE_WITH_DMG)
+        # The unverified file must never be mounted
+        macos_happy_path["mount"].assert_not_called()
+
+    def test_asks_for_the_verified_download_of_the_asset_in_a_temp_dir(self, macos_happy_path) -> None:
+        progress = Mock()
+        download_and_install_on_macos(GITHUB_DMG_ASSET, RELEASE_WITH_DMG, progress)
+        release, asset, dest_path, downloader, progress_callback = macos_happy_path["download"].call_args.args
+        assert (release, asset, progress_callback) == (RELEASE_WITH_DMG, GITHUB_DMG_ASSET, progress)
+        assert os.path.basename(dest_path) == DMG_FILE_NAME
+        assert downloader is _download_installer
 
     def test_full_success_flow(self, macos_happy_path) -> None:
         """Given all steps succeed, returns True and reports 100% completion."""
         progress = Mock()
-        assert download_and_install_on_macos(GITHUB_DOWNLOAD_URL, DMG_FILE_NAME, progress_callback=progress)
+        assert download_and_install_on_macos(GITHUB_DMG_ASSET, RELEASE_WITH_DMG, progress_callback=progress)
         # Progress must be called with 100% at the end
         final_call = progress.call_args_list[-1]
         assert final_call[0][0] == 100.0
@@ -486,41 +421,77 @@ class TestDownloadAndInstallOnMacos:
     def test_unmount_is_always_called_even_when_install_fails(self, macos_happy_path) -> None:
         """_unmount_dmg must be called in the finally block regardless of install outcome."""
         macos_happy_path["install"].return_value = False
-        download_and_install_on_macos(GITHUB_DOWNLOAD_URL, DMG_FILE_NAME)
+        download_and_install_on_macos(GITHUB_DMG_ASSET, RELEASE_WITH_DMG)
         macos_happy_path["unmount"].assert_called_once_with("/Volumes/App")
 
     def test_unmount_is_called_with_correct_mount_point(self, macos_happy_path) -> None:
         macos_happy_path["mount"].return_value = "/Volumes/SpecificApp"
-        download_and_install_on_macos(GITHUB_DOWNLOAD_URL, DMG_FILE_NAME)
+        download_and_install_on_macos(GITHUB_DMG_ASSET, RELEASE_WITH_DMG)
         macos_happy_path["unmount"].assert_called_once_with("/Volumes/SpecificApp")
 
     def test_returns_false_when_install_fails(self, macos_happy_path) -> None:
         macos_happy_path["install"].return_value = False
-        assert not download_and_install_on_macos(GITHUB_DOWNLOAD_URL, DMG_FILE_NAME)
+        assert not download_and_install_on_macos(GITHUB_DMG_ASSET, RELEASE_WITH_DMG)
 
     def test_returns_false_and_skips_install_when_mount_fails(self, macos_happy_path) -> None:
         macos_happy_path["mount"].return_value = None
-        assert not download_and_install_on_macos(GITHUB_DOWNLOAD_URL, DMG_FILE_NAME)
+        assert not download_and_install_on_macos(GITHUB_DMG_ASSET, RELEASE_WITH_DMG)
         macos_happy_path["install"].assert_not_called()
 
-    def test_returns_false_when_file_validation_fails(self, macos_happy_path) -> None:
-        macos_happy_path["validate"].return_value = False
-        assert not download_and_install_on_macos(GITHUB_DOWNLOAD_URL, DMG_FILE_NAME)
-        # Validation failed before mount — mount should not be attempted
-        macos_happy_path["mount"].assert_not_called()
 
-    def test_returns_false_when_sha256_mismatch(self, macos_happy_path) -> None:
-        macos_happy_path["sha256"].return_value = False
-        assert not download_and_install_on_macos(GITHUB_DOWNLOAD_URL, DMG_FILE_NAME, expected_sha256="deadbeef")
-        # SHA256 failed before file validation — validate should not be attempted
-        macos_happy_path["validate"].assert_not_called()
+def test_download_installer_uses_the_long_timeout_that_large_installers_need() -> None:
+    """Given an installer download, the downloader handed to download_verified_asset allows 60 s timeouts."""
+    progress = Mock()
+    with patch("ardupilot_methodic_configurator.backend_internet.download_file_from_url", return_value=True) as mock_dl:
+        assert _download_installer(GITHUB_DOWNLOAD_URL, "dest.dmg", progress)
+    mock_dl.assert_called_once_with(GITHUB_DOWNLOAD_URL, "dest.dmg", timeout=60, progress_callback=progress)
 
-    def test_passes_expected_sha256_to_integrity_check(self, macos_happy_path) -> None:
-        sha = "abc123def456" * 4  # 48-char fake hash
-        download_and_install_on_macos(GITHUB_DOWNLOAD_URL, DMG_FILE_NAME, expected_sha256=sha)
-        macos_happy_path["sha256"].assert_called_once()
-        # Second positional arg is expected_sha256
-        assert sha in macos_happy_path["sha256"].call_args[0]
+
+def test_windows_install_progress_does_not_drop_after_download() -> None:
+    """Given a download that reports 0-100%, the post-download steps keep the progress at 100%."""
+    content = b"MZ" + b"X" * 2048
+    asset = {**GITHUB_EXE_ASSET, "digest": f"sha256:{hashlib.sha256(content).hexdigest()}"}
+
+    def fake_download(_url: str, dest: str, *, progress_callback: Callable[[float, str], None], **_kwargs: object) -> bool:
+        progress_callback(0.0, "Downloading...")
+        progress_callback(50.0, "Downloading...")
+        progress_callback(100.0, "Download complete")
+        with open(dest, "wb") as f:
+            f.write(content)
+        return True
+
+    progress = Mock()
+    with (
+        patch("ardupilot_methodic_configurator.backend_internet.download_file_from_url", side_effect=fake_download),
+        patch(
+            "ardupilot_methodic_configurator.backend_internet._create_installer_batch_file", return_value="run_installer.bat"
+        ),
+        patch("ardupilot_methodic_configurator.backend_internet._launch_installer_and_exit") as mock_launch,
+    ):
+        download_and_install_on_windows(asset, {"assets": [asset]}, progress_callback=progress)
+
+    reported = [call.args[0] for call in progress.call_args_list]
+    assert reported == [0.0, 50.0, 100.0, 100.0, 100.0, 100.0]
+    mock_launch.assert_called_once()
+
+
+def test_windows_install_rejects_file_that_is_not_an_executable() -> None:
+    """Given a download without the PE signature, the installer is never launched."""
+    content = b"PK" + b"X" * 2048
+    asset = {**GITHUB_EXE_ASSET, "digest": f"sha256:{hashlib.sha256(content).hexdigest()}"}
+
+    def fake_download(_url: str, dest: str, **_kwargs: object) -> bool:
+        with open(dest, "wb") as f:
+            f.write(content)
+        return True
+
+    with (
+        patch("ardupilot_methodic_configurator.backend_internet.download_file_from_url", side_effect=fake_download),
+        patch("ardupilot_methodic_configurator.backend_internet._launch_installer_and_exit") as mock_launch,
+    ):
+        assert not download_and_install_on_windows(asset, {"assets": [asset]})
+
+    mock_launch.assert_not_called()
 
 
 class TestDownloadFile:
