@@ -149,7 +149,8 @@ class TestDownloadVerifiedAsset:
         assert dest.read_bytes() == PE_CONTENT
 
     def test_rejects_non_github_url_without_downloading(self, tmp_path) -> None:
-        release, asset = release_for(PE_CONTENT, url="https://evil.com/app.exe")
+        release, asset = release_for(None, url="https://evil.com/app.exe")
+        release["assets"].append({"name": "SHA256SUMS", "browser_download_url": "https://github.com/sums"})
         download = downloader_writing(PE_CONTENT)
         with patch("ardupilot_methodic_configurator.backend_release_assets.httpx2_get") as mock_get:
             assert not download_verified_asset(release, asset, str(tmp_path / "app.exe"), download)
@@ -169,6 +170,30 @@ class TestDownloadVerifiedAsset:
         release, asset = release_for(b"what the release published")
         dest = tmp_path / "app.exe"
         assert not download_verified_asset(release, asset, str(dest), downloader_writing(PE_CONTENT))
+        assert not dest.exists()
+
+    def test_rejects_and_deletes_file_when_checksum_cannot_be_computed(self, tmp_path: Path) -> None:
+        """
+        Reject a downloaded asset when reading it for checksum verification fails.
+
+        GIVEN: The release provides a digest and the asset downloads successfully
+        WHEN: Reading the asset to compute its checksum raises an OSError
+        THEN: Verification returns False and deletes the downloaded file
+        """
+        # Given
+        release, asset = release_for(PE_CONTENT)
+        dest = tmp_path / "app.exe"
+        download = downloader_writing(PE_CONTENT)
+
+        # When
+        with patch(
+            "ardupilot_methodic_configurator.backend_release_assets._compute_sha256",
+            side_effect=OSError("read failed"),
+        ):
+            result = download_verified_asset(release, asset, str(dest), download)
+
+        # Then
+        assert result is False
         assert not dest.exists()
 
     def test_accepts_checksum_in_upper_case(self, tmp_path) -> None:
