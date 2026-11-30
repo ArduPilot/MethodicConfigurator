@@ -16,6 +16,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import hashlib
 import os
 from collections.abc import Callable, Generator
+from subprocess import CalledProcessError
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -204,6 +205,32 @@ def test_download_and_install_pip_release_with_uv(mock_check_call, mock_which) -
     call_args = mock_check_call.call_args[0][0]
     assert call_args[0] == "/usr/bin/uv"
     assert call_args[1] == "pip"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(CalledProcessError(2, "pip"), id="nonzero-exit"),
+        pytest.param(FileNotFoundError("pip executable unavailable"), id="missing-executable"),
+    ],
+)
+def test_download_and_install_pip_release_returns_false_when_installation_fails(
+    error: CalledProcessError | FileNotFoundError,
+) -> None:
+    """
+    Report a failed package update as a boolean failure.
+
+    GIVEN: The pip installation command exits unsuccessfully or cannot be started
+    WHEN: The application tries to install an update
+    THEN: The installer returns False
+    """
+    # Given
+    with patch("shutil.which", return_value=None), patch("subprocess.check_call", side_effect=error):
+        # When
+        result = download_and_install_pip_release()
+
+    # Then
+    assert result is False
 
 
 # ---------------------------------------------------------------------------
