@@ -169,6 +169,8 @@ changelog = "https://github.com/ArduPilot/MethodicConfigurator/releases"
 
 [tool.uv]
 required-version = ">=0.12.6"
+# Remove once PyPI has the missing lxml 6.2.1 wheels, including CPython 3.15.
+find-links = ["https://github.com/lxml/lxml/releases/expanded_assets/lxml-6.2.1"]
 # Pymavlink disables its native DataFlash indexer on Windows and macOS source builds.
 extra-build-variables = { pymavlink = { PYMAVLINK_FAST_INDEX = "1" } }
 
