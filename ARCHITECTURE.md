@@ -170,6 +170,7 @@ Plugins marked "none" currently have no standalone entry point and are exercised
   [`frontend_tkinter_battery_monitor.py`](ardupilot_methodic_configurator/plugins/frontend_tkinter_battery_monitor.py)
 - [Compass calibration](ARCHITECTURE_compass_calibration.md) -
   [`frontend_tkinter_compass_calibration.py`](ardupilot_methodic_configurator/plugins/frontend_tkinter_compass_calibration.py)
+- [Control surface setup](ARCHITECTURE_control_surface_setup.md) - none
 - [Data telemetry](ARCHITECTURE_data_telemetry.md) - none
 - [ESC telemetry and ESC RPM scaling](ARCHITECTURE_esc_telemetry.md) - none
 - [Flight modes](ARCHITECTURE_flight_modes.md) - none
