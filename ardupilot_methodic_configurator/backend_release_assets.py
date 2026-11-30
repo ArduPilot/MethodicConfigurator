@@ -6,7 +6,7 @@ match, and which size and format they must have. Callers only see download_verif
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2024-2026 Amilcar Lucas
+SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """
@@ -116,13 +116,20 @@ def _verify_installer_integrity(path: str, expected_sha256: str | None) -> bool:
     """
     Verify SHA256 checksum of downloaded installer.
 
-    A release without a published checksum is accepted with a warning, a mismatch is rejected.
+    If no expected SHA256 could be obtained, log a warning and let validation continue.
+    A checksum read error or mismatch rejects the file.
     """
     if not expected_sha256:
         logging_warning(_("could not get expected SHA256 checksum from github.com"))
         return True
 
-    actual_hash = _compute_sha256(path)
+    try:
+        actual_hash = _compute_sha256(path)
+    except OSError as e:
+        logging_error(_("Failed to verify downloaded file checksum: %s"), e)
+        with contextlib.suppress(OSError, FileNotFoundError):
+            os.remove(path)
+        return False
     if actual_hash.lower() != expected_sha256.lower():
         logging_error(_("SHA256 mismatch for downloaded installer: expected %s got %s"), expected_sha256, actual_hash)
         with contextlib.suppress(OSError, FileNotFoundError):
@@ -175,8 +182,10 @@ def download_verified_asset(  # pylint: disable=too-many-arguments, too-many-pos
     """
     Download *asset* of *release* to *dest_path* and verify it. Returns True only if the file can be trusted.
 
-    The asset URL must be a GitHub release download of this project. The file must match the SHA256 published
-    with the release (when there is one), be large enough, and start with *magic_bytes* (when given).
+    The asset URL must be a GitHub release download of this project. The file must match the expected SHA256
+    if one can be obtained. If no digest can be obtained, including when a published checksum file cannot
+    be fetched, checksum verification logs a warning and fails open. The file must still be large enough
+    and start with *magic_bytes* (when given).
     Files that fail verification are deleted. Failures are logged.
 
     Progress is reported in percent (0.0-100.0): *download* drives the progress bar from 0 to 100,

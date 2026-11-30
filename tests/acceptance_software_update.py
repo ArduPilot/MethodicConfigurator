@@ -29,7 +29,11 @@ from ardupilot_methodic_configurator.backend_internet import (
     download_and_install_pip_release,
     download_file_from_url,
 )
-from ardupilot_methodic_configurator.data_model_software_updates import check_for_software_updates, format_version_info
+from ardupilot_methodic_configurator.data_model_software_updates import (
+    check_for_software_updates,
+    format_version_info,
+    install_release,
+)
 
 # pylint: disable=redefined-outer-name, too-few-public-methods
 
@@ -333,6 +337,36 @@ class TestAcceptanceInstallationProcess:
             # Assert - Installation prepared successfully
             # Verify os._exit was called to exit process for installer
             mock_exit.assert_called_once_with(0)
+
+    def test_windows_user_cannot_install_an_update_with_a_mismatched_sha256(self, mock_release_v2_stable: dict) -> None:
+        """
+        Windows refuses to launch an installer whose SHA256 differs from the release digest.
+
+        GIVEN: The release digest differs from the SHA256 of the downloaded Windows installer
+        WHEN: The user installs the release
+        THEN: Installation returns False without launching the installer
+        """
+        # Arrange
+        installer = b"MZ" + bytes(2046)
+        asset = mock_release_v2_stable["assets"][0]
+        asset["digest"] = "sha256:" + "0" * 64
+        with (
+            patch("platform.system", return_value="Windows"),
+            patch("ardupilot_methodic_configurator.backend_internet.httpx2_stream") as stream,
+            patch("ardupilot_methodic_configurator.backend_internet._launch_installer_and_exit") as launch,
+        ):
+            response = stream.return_value.__enter__.return_value
+            response.headers = {"content-length": str(len(installer))}
+            response.status_code = 200
+            response.iter_bytes.return_value = [installer]
+
+            # Act
+            result = install_release(mock_release_v2_stable)
+
+        # Assert
+        assert result is False
+        assert stream.call_args.args[1] == asset["browser_download_url"]
+        launch.assert_not_called()
 
     @patch("platform.system")
     @patch("subprocess.check_call")

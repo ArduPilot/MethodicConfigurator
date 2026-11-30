@@ -16,6 +16,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import hashlib
 import os
 from collections.abc import Callable, Generator
+from pathlib import Path
+from subprocess import CalledProcessError
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -204,6 +206,32 @@ def test_download_and_install_pip_release_with_uv(mock_check_call, mock_which) -
     call_args = mock_check_call.call_args[0][0]
     assert call_args[0] == "/usr/bin/uv"
     assert call_args[1] == "pip"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(CalledProcessError(2, "pip"), id="nonzero-exit"),
+        pytest.param(FileNotFoundError("pip executable unavailable"), id="missing-executable"),
+    ],
+)
+def test_download_and_install_pip_release_returns_false_when_installation_fails(
+    error: CalledProcessError | FileNotFoundError,
+) -> None:
+    """
+    Report a failed package update as a boolean failure.
+
+    GIVEN: The pip installation command exits unsuccessfully or cannot be started
+    WHEN: The application tries to install an update
+    THEN: The installer returns False
+    """
+    # Given
+    with patch("shutil.which", return_value=None), patch("subprocess.check_call", side_effect=error):
+        # When
+        result = download_and_install_pip_release()
+
+    # Then
+    assert result is False
 
 
 # ---------------------------------------------------------------------------
@@ -410,13 +438,37 @@ class TestDownloadAndInstallOnMacos:
         assert os.path.basename(dest_path) == DMG_FILE_NAME
         assert downloader is _download_installer
 
-    def test_full_success_flow(self, macos_happy_path) -> None:
-        """Given all steps succeed, returns True and reports 100% completion."""
+    def test_install_progress_stays_at_100_after_download(self, tmp_path: Path) -> None:
+        """
+        Progress stays at 100% throughout macOS installation.
+
+        GIVEN: A DMG finishes downloading and its mounted volume contains an app
+        WHEN: The updater verifies and installs the DMG
+        THEN: Installation succeeds and every post-download progress update stays at 100%
+        """
+        # Arrange
+        content = bytes(2048)
+        asset = {**GITHUB_DMG_ASSET, "digest": f"sha256:{hashlib.sha256(content).hexdigest()}"}
+        (tmp_path / "MethodicConfigurator.app").mkdir()
+
+        def fake_download(_url: str, dest: str, *, progress_callback: Callable[[float, str], None], **_kwargs: object) -> bool:
+            Path(dest).write_bytes(content)
+            progress_callback(100.0, "Download complete")
+            return True
+
         progress = Mock()
-        assert download_and_install_on_macos(GITHUB_DMG_ASSET, RELEASE_WITH_DMG, progress_callback=progress)
-        # Progress must be called with 100% at the end
-        final_call = progress.call_args_list[-1]
-        assert final_call[0][0] == 100.0
+        with (
+            patch("ardupilot_methodic_configurator.backend_internet.download_file_from_url", side_effect=fake_download),
+            patch("ardupilot_methodic_configurator.backend_internet._mount_dmg", return_value=str(tmp_path)),
+            patch("ardupilot_methodic_configurator.backend_internet.subprocess.check_call"),
+            patch("ardupilot_methodic_configurator.backend_internet._unmount_dmg"),
+        ):
+            # Act
+            result = download_and_install_on_macos(asset, {"assets": [asset]}, progress_callback=progress)
+
+        # Assert
+        assert result is True
+        assert [event.args[0] for event in progress.call_args_list] == [100.0] * 7
 
     def test_unmount_is_always_called_even_when_install_fails(self, macos_happy_path) -> None:
         """_unmount_dmg must be called in the finally block regardless of install outcome."""
@@ -466,13 +518,19 @@ def test_windows_install_progress_does_not_drop_after_download() -> None:
         patch(
             "ardupilot_methodic_configurator.backend_internet._create_installer_batch_file", return_value="run_installer.bat"
         ),
-        patch("ardupilot_methodic_configurator.backend_internet._launch_installer_and_exit") as mock_launch,
+        patch("subprocess.CREATE_NO_WINDOW", 0x08000000, create=True),
+        patch("subprocess.DETACHED_PROCESS", 0x00000008, create=True),
+        patch("subprocess.Popen") as mock_popen,
+        patch("ardupilot_methodic_configurator.backend_internet.logging_shutdown"),
+        patch("ardupilot_methodic_configurator.backend_internet.time.sleep"),
+        patch("os._exit") as mock_exit,
     ):
         download_and_install_on_windows(asset, {"assets": [asset]}, progress_callback=progress)
 
     reported = [call.args[0] for call in progress.call_args_list]
-    assert reported == [0.0, 50.0, 100.0, 100.0, 100.0, 100.0]
-    mock_launch.assert_called_once()
+    assert reported == [0.0, 50.0] + [100.0] * 5
+    mock_popen.assert_called_once()
+    mock_exit.assert_called_once_with(0)
 
 
 def test_windows_install_rejects_file_that_is_not_an_executable() -> None:
