@@ -19,11 +19,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from httpx2 import ReadTimeout
 
-from ardupilot_methodic_configurator.backend_internet import (
-    download_and_install_on_windows,
-    download_file_from_url,
-    get_expected_sha256_from_release,
-)
+from ardupilot_methodic_configurator.backend_internet import download_and_install_on_windows, download_file_from_url
+from ardupilot_methodic_configurator.backend_release_assets import get_expected_sha256_from_release
 from ardupilot_methodic_configurator.data_model_software_updates import UpdateManager, format_version_info
 
 # pylint: disable=redefined-outer-name, protected-access
@@ -112,9 +109,8 @@ class TestWindowsUserInstallsUpdate:
 
     @patch("platform.system")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows")
-    @patch("ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release")
     def test_windows_user_can_download_verified_update(
-        self, mock_get_sha256, mock_download, mock_platform, update_manager, mock_release_info
+        self, mock_download, mock_platform, update_manager, mock_release_info
     ) -> None:
         """
         Windows user can download and install update with integrity verification.
@@ -122,12 +118,12 @@ class TestWindowsUserInstallsUpdate:
         GIVEN: A Windows user with internet connection
           AND: A new release is available with checksum
         WHEN: The user chooses to install the update
-        THEN: The system should download with SHA256 verification
+        THEN: The installer should receive the .exe asset and its release,
+              so the checksum published with that release can be verified
           AND: Installation should be initiated
         """
         # Arrange
         mock_platform.return_value = "Windows"
-        mock_get_sha256.return_value = "a" * 64  # Mock SHA256
         mock_download.return_value = True
 
         # Act
@@ -136,16 +132,15 @@ class TestWindowsUserInstallsUpdate:
         # Assert
         assert result is True
         mock_download.assert_called_once()
-        call_kwargs = mock_download.call_args.kwargs
-        assert "expected_sha256" in call_kwargs
-        assert call_kwargs["expected_sha256"] == "a" * 64
-        assert call_kwargs["download_url"].startswith("https://github.com/")
+        asset, release, _progress = mock_download.call_args.args
+        assert asset["name"].endswith(".exe")
+        assert asset["browser_download_url"].startswith("https://github.com/")
+        assert release is mock_release_info
 
     @patch("platform.system")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows")
-    @patch("ardupilot_methodic_configurator.data_model_software_updates.get_expected_sha256_from_release")
     def test_windows_user_sees_progress_during_download(
-        self, mock_get_sha256, mock_download, mock_platform, update_manager, mock_release_info
+        self, mock_download, mock_platform, update_manager, mock_release_info
     ) -> None:
         """
         Windows user sees progress feedback during download.
@@ -156,7 +151,6 @@ class TestWindowsUserInstallsUpdate:
         """
         # Arrange
         mock_platform.return_value = "Windows"
-        mock_get_sha256.return_value = None
         mock_download.return_value = True
         progress_sink = MagicMock()
 
@@ -164,9 +158,7 @@ class TestWindowsUserInstallsUpdate:
         update_manager._perform_download(mock_release_info, progress_sink.update_progress)
 
         # Assert
-        call_kwargs = mock_download.call_args.kwargs
-        assert "progress_callback" in call_kwargs
-        assert call_kwargs["progress_callback"] is not None
+        assert mock_download.call_args.args[2] is progress_sink.update_progress
 
     @patch("platform.system")
     @patch("ardupilot_methodic_configurator.data_model_software_updates.download_and_install_on_windows")
@@ -425,7 +417,7 @@ class TestUserExperienceDuringDownload:
 class TestSecurityAndIntegrity:
     """Test security and integrity verification during updates."""
 
-    @patch("ardupilot_methodic_configurator.backend_internet.httpx2_get")
+    @patch("ardupilot_methodic_configurator.backend_release_assets.httpx2_get")
     def test_user_is_protected_by_checksum_verification(self, mock_get) -> None:
         """
         User is protected from corrupted or tampered downloads.
@@ -472,9 +464,10 @@ class TestSecurityAndIntegrity:
         """
         # Arrange
         untrusted_url = "https://evil-site.com/malware.exe"
+        asset = {"name": "update.exe", "browser_download_url": untrusted_url}
 
         # Act
-        result = download_and_install_on_windows(untrusted_url, "update.exe")
+        result = download_and_install_on_windows(asset, {"assets": [asset]})
 
         # Assert - Rejected untrusted source
         assert result is False
