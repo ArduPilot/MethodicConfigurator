@@ -28,11 +28,7 @@ from ardupilot_methodic_configurator.backend_internet import (
     download_and_install_pip_release,
     download_file_from_url,
 )
-from ardupilot_methodic_configurator.data_model_software_updates import (
-    UpdateManager,
-    check_for_software_updates,
-    format_version_info,
-)
+from ardupilot_methodic_configurator.data_model_software_updates import check_for_software_updates, format_version_info
 
 # pylint: disable=redefined-outer-name, too-few-public-methods
 
@@ -572,7 +568,7 @@ class TestAcceptanceCompleteEndToEndWorkflows:
         presenter = MagicMock(return_value=True)
         with (
             patch("ardupilot_methodic_configurator.data_model_software_updates.webbrowser_open_url"),
-            patch.object(UpdateManager, "_perform_download", return_value=True),
+            patch("ardupilot_methodic_configurator.data_model_software_updates.install_release", return_value=True),
         ):
             # Act - Complete workflow
             check_for_software_updates(presenter)

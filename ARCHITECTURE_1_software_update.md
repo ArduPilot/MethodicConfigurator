@@ -85,15 +85,22 @@ Legend:
 
 - **File**: `data_model_software_updates.py`
 - **Purpose**: Contains the business logic for version checking, downloading, and installation orchestration
-- **Key Classes**:
-  - `UpdateManager`: Handles version decisions and installation coordination. Receives an injected `UpdatePresenter` callable instead of importing the GUI
+- **Key Types and Functions**:
+  - `UpdateOffer`: Frozen dataclass holding the `release` and the formatted `version_info` of an update worth offering
+  - `assess_release(release, current_version)`: Pure decision with no I/O and no logging
+    - Returns an `UpdateOffer`, or `None` when `current >= latest`
+    - Raises `KeyError` (no `tag_name`) or `ValueError` (unparsable version)
+  - `offer_update(release, current_version, presenter)`: Orchestrates one offer: assess, open the releases page, ask the presenter, install on consent
+    - Receives an injected `UpdatePresenter` callable instead of importing the GUI
+  - `install_release(release, progress_callback)`: Runs the `InstallPlan` chosen by `select_install_plan()` and handles installation errors
   - `UpdatePresenter`: Type alias for `presenter(version_info, download) -> bool`, where `download(progress_callback) -> bool` runs the download and installation
   - `format_version_info()`: Cleans and formats release notes for display
+  - `add_update_argparse_arguments(parser)`: Adds the `--skip-check-for-updates` argument
   - `check_for_software_updates(presenter)`: Main entry point function, called with the presenter by `__main__.py`
 - **Actual Dependencies**:
   - `packaging.version` for semantic version comparison ✅
   - `httpx2` for HTTP operations (via backend_internet) ✅
-  - `webbrowser` for opening GitHub releases page ✅
+  - `webbrowser` for opening the GitHub releases page before the user is asked for consent ✅
   - `platform` for OS-specific installation logic ✅
   - `re` for release notes formatting ✅
 
@@ -158,9 +165,11 @@ Legend:
    - Compares versions using `packaging.version.parse()` for semantic versioning
 
 3. **Update Available Decision**
-   - If `current >= latest`, logs "Already running latest version" and returns False
-   - If update available, formats version info and opens GitHub releases page in browser
-   - Calls the injected presenter with version information and a download action. The core module does not import tkinter
+   - `assess_release()` decides purely: if `current >= latest` it returns `None`, and `offer_update()` logs "Already running latest version" and returns False
+   - If an update is available, `offer_update()` opens the GitHub releases page in the browser, **before** asking for consent
+     - This is intentional: the user reads the full release notes in the browser to decide whether to upgrade
+     - The page opens whatever the answer is, including when the user declines. Do not move it after the consent
+   - Then it calls the injected presenter with the version information and a download action. The core module does not import tkinter
 
 4. **User Interaction Phase**
    - `present_update_dialog()` creates `UpdateDialog` with the version information and download action
@@ -170,7 +179,7 @@ Legend:
 
 5. **Download and Installation Phase**
    - `select_install_plan()` decides the installer from the platform and release assets without doing any I/O
-     - It returns an `InstallPlan` whose `run(release, progress_callback)` is the same for every platform, so `UpdateManager` never branches on the platform
+     - It returns an `InstallPlan` whose `run(release, progress_callback)` is the same for every platform, so `install_release()` never branches on the platform
      - Windows uses the `.exe` (else the update fails), macOS uses the `.dmg` (else pip), other platforms use pip
    - **Windows**: Obtains the verified `.exe` through `download_verified_asset()` (SHA256, PE header), creates batch file
    - **macOS**: Obtains the verified `.dmg` through `download_verified_asset()`, mounts with `hdiutil`, copies `.app` bundle to `/Applications` using `ditto`, then unmounts

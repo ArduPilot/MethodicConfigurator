@@ -40,6 +40,8 @@ ProgressCallback = Callable[[float, str], None]
 # Returns True when the update succeeded. The GUI adapter lives in frontend_tkinter_software_update.
 UpdatePresenter = Callable[[str, Callable[[ProgressCallback], bool]], bool]
 
+RELEASES_URL = "https://github.com/ArduPilot/MethodicConfigurator/releases"
+
 
 def format_version_info(_current_version: str, _latest_release: str, changes: str) -> str:
     # remove pull request information from the changelog as PRs are not relevant for the end user.
@@ -111,71 +113,91 @@ def select_install_plan(system: str, assets: list[dict[str, Any]]) -> InstallPla
     return InstallPlan(_install_with_pip)
 
 
-class UpdateManager:
-    """Manages the software update process including user interaction and installation."""
+@dataclass(frozen=True)
+class UpdateOffer:
+    """An update worth offering to the user: the *release* and the *version_info* text that describes it."""
 
-    def __init__(self, presenter: UpdatePresenter) -> None:
-        self.presenter = presenter
+    release: dict[str, Any]
+    version_info: str
 
-    def _perform_download(
-        self,
-        latest_release: dict[str, Any],
-        progress_callback: Callable[[float, str], None] | None = None,
-    ) -> bool:
-        try:
-            plan = select_install_plan(platform.system(), latest_release.get("assets", []))
-            if plan is None:
-                logging_error(_("No suitable assets found for Windows installation"))
-                return False
-            if plan.macos_without_dmg:
-                logging_info(_("No DMG asset found for macOS, falling back to pip installation"))
-            return plan.run(latest_release, progress_callback)
-        except (KeyError, IndexError) as e:
-            logging_error(_("Error accessing release assets: %s"), e)
-        except Exception as e:  # pylint: disable=broad-exception-caught
-            logging_error(_("Error during installation: %s"), e)
+
+def assess_release(latest_release: dict[str, Any], current_version_str: str) -> UpdateOffer | None:
+    """
+    Decide whether *latest_release* is newer than *current_version_str*. Performs no I/O and does not log.
+
+    Returns None when the running version is up to date.
+
+    Raises:
+        KeyError: If the release has no tag_name.
+        ValueError: If a version string cannot be parsed.
+
+    """
+    latest_version = latest_release["tag_name"].lstrip("v")
+    if version.parse(current_version_str) >= version.parse(latest_version):
+        return None
+    version_info = format_version_info(current_version_str, latest_version, latest_release.get("body", _("No changes listed")))
+    return UpdateOffer(latest_release, version_info)
+
+
+def install_release(latest_release: dict[str, Any], progress_callback: ProgressCallback | None = None) -> bool:
+    """Install *latest_release* on this platform. Returns False, after logging the reason, when it cannot be installed."""
+    try:
+        plan = select_install_plan(platform.system(), latest_release.get("assets", []))
+        if plan is None:
+            logging_error(_("No suitable assets found for Windows installation"))
+            return False
+        if plan.macos_without_dmg:
+            logging_info(_("No DMG asset found for macOS, falling back to pip installation"))
+        return plan.run(latest_release, progress_callback)
+    except (KeyError, IndexError) as e:
+        logging_error(_("Error accessing release assets: %s"), e)
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logging_error(_("Error during installation: %s"), e)
+    return False
+
+
+def offer_update(latest_release: dict[str, Any], current_version_str: str, presenter: UpdatePresenter) -> bool:
+    """
+    Offer *latest_release* to the user when it is newer than the running version.
+
+    The releases page is opened in the browser BEFORE the user is asked, and whatever the answer is.
+    This is intentional: the page shows the full release notes, which the user needs to read in order to decide
+    whether to update. It must not be moved after the consent.
+
+    Returns True when the update was installed.
+    """
+    try:
+        offer = assess_release(latest_release, current_version_str)
+        if offer is None:
+            logging_info(_("Already running latest version."))
+            return False
+
+        webbrowser_open_url(url=RELEASES_URL, new=0, autoraise=True)
+
+        return presenter(offer.version_info, lambda report: install_release(offer.release, report))
+
+    except KeyError as ke:
+        logging_error(_("Key error during update process: %s"), ke)
+        return False
+    except httpx2_HTTPError as req_ex:
+        logging_error(_("Network error during update process: %s"), req_ex)
+        return False
+    except ValueError as val_ex:
+        logging_error(_("Value error during update process: %s"), val_ex)
         return False
 
-    def check_and_update(self, latest_release: dict[str, Any], current_version_str: str) -> bool:
-        try:
-            latest_version = latest_release["tag_name"].lstrip("v")
-            latest = version.parse(latest_version)
-            current = version.parse(current_version_str)
 
-            if current >= latest:
-                logging_info(_("Already running latest version."))
-                return False
-
-            version_info = format_version_info(
-                current_version_str, latest_version, latest_release.get("body", _("No changes listed"))
-            )
-            url = "https://github.com/ArduPilot/MethodicConfigurator/releases"
-            webbrowser_open_url(url=url, new=0, autoraise=True)
-
-            return self.presenter(version_info, lambda report: self._perform_download(latest_release, report))
-
-        except KeyError as ke:
-            logging_error(_("Key error during update process: %s"), ke)
-            return False
-        except httpx2_HTTPError as req_ex:
-            logging_error(_("Network error during update process: %s"), req_ex)
-            return False
-        except ValueError as val_ex:
-            logging_error(_("Value error during update process: %s"), val_ex)
-            return False
-
-    @staticmethod
-    def add_argparse_arguments(parser: ArgumentParser) -> ArgumentParser:
-        parser.add_argument(
-            "--skip-check-for-updates",
-            action="store_true",
-            help=_("Skip check for software updates before staring the software. Default is %(default)s."),
-        )
-        return parser
+def add_update_argparse_arguments(parser: ArgumentParser) -> ArgumentParser:
+    parser.add_argument(
+        "--skip-check-for-updates",
+        action="store_true",
+        help=_("Skip check for software updates before staring the software. Default is %(default)s."),
+    )
+    return parser
 
 
 def check_for_software_updates(presenter: UpdatePresenter) -> bool:
-    """Main update orchestration function."""
+    """Fetch the latest release and offer it to the user. Returns True when the update was installed."""
     git_hash = LocalFilesystem.get_git_commit_hash()
 
     msg = _("Running version: {} (git hash: {})")
@@ -183,8 +205,7 @@ def check_for_software_updates(presenter: UpdatePresenter) -> bool:
 
     try:
         latest_release = get_release_info("/latest", should_be_pre_release=False)
-        update_manager = UpdateManager(presenter)
-        return update_manager.check_and_update(latest_release, current_version)
+        return offer_update(latest_release, current_version, presenter)
     except (httpx2_HTTPError, httpx2_InvalidURL, OSError, ValueError) as e:
         msg = _("Update check failed: {}")
         logging_error(msg.format(e))

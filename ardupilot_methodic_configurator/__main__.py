@@ -51,7 +51,10 @@ from ardupilot_methodic_configurator.common_arguments import add_common_argument
 from ardupilot_methodic_configurator.data_model_par_dict import ParamFileError, ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 from ardupilot_methodic_configurator.data_model_parameter_upgrade import upgrade_parameters_for_firmware_version
-from ardupilot_methodic_configurator.data_model_software_updates import UpdateManager, check_for_software_updates
+from ardupilot_methodic_configurator.data_model_software_updates import (
+    add_update_argparse_arguments,
+    check_for_software_updates,
+)
 from ardupilot_methodic_configurator.data_model_vehicle_project import VehicleProjectManager
 from ardupilot_methodic_configurator.data_model_vehicle_project_creator import VehicleProjectCreationError
 from ardupilot_methodic_configurator.frontend_tkinter_component_editor import ComponentEditorWindow
@@ -186,7 +189,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
             "The process gets repeated for each intermediate parameter file."
         )
     )
-    parser = UpdateManager.add_argparse_arguments(parser)
+    parser = add_update_argparse_arguments(parser)
     parser = FlightController.add_argparse_arguments(parser)
     parser = LocalFilesystem.add_argparse_arguments(parser)
     parser = ComponentEditorWindow.add_argparse_arguments(parser)
