@@ -112,27 +112,38 @@ Legend:
 #### Backend Internet Module
 
 - **File**: `backend_internet.py`
-- **Purpose**: Handles actual download and installation operations
+- **Purpose**: Handles the GitHub API, the generic file download, and the platform installers
 - **Key Functions**:
   - `get_release_info()`: GitHub API communication with rate limit handling
-  - `get_expected_sha256_from_release()`: SHA256 checksum retrieval from release assets
   - `download_file_from_url()`: File download with retry, resume, and progress tracking
-  - `_validate_github_url()`: Shared URL whitelist validation (GitHub HTTPS only)
-  - `_validate_download_file()`: Shared file size, optional magic bytes, and permission validation
-  - `_download_and_verify_installer()`: Shared download, SHA256 check, and file validation for the Windows and macOS installers. Progress is 0.0-100.0
-  - `download_and_install_on_windows()`: Windows `.exe` installer: runs the shared stage with PE header check, then launches it via a batch file
-  - `download_and_install_on_macos()`: macOS `.dmg` installer: runs the shared stage, then mounts, copies `.app`, and unmounts
+  - `download_and_install_on_windows(asset, release, progress_callback)`: Windows `.exe` installer: obtains the verified asset, then launches it via a batch file
+  - `download_and_install_on_macos(asset, release, progress_callback)`: macOS `.dmg` installer: obtains the verified asset, then mounts, copies `.app`, and unmounts
   - `download_and_install_pip_release()`: Linux pip/uv installation from PyPI, returns `bool`
 
 - **Actual Dependencies**:
   - `httpx2` with SSL verification and proxy support ✅
-  - `hashlib` for SHA256 computation ✅
   - `subprocess` for Windows batch file execution and pip operations ✅
   - `tempfile` for secure temporary directories ✅
   - `random` for retry backoff jitter ✅
   - `contextlib` for exception suppression ✅
   - `os` for system operations ✅
-  - `re` for checksum parsing ✅
+
+#### Backend Release Assets Module
+
+- **File**: `backend_release_assets.py`
+- **Purpose**: Owns the trust policy for update downloads: the one place that decides whether a release file may be installed
+- **Public Interface**:
+  - `download_verified_asset(release, asset, dest_path, download, progress_callback, magic_bytes, magic_error_msg)`:
+    returns `True` only for a file that passed every check below
+    - Otherwise returns `False`, logs the reason and deletes invalid files
+    - Raises `KeyError` if the asset has no `name` or `browser_download_url`
+    1. GitHub HTTPS URL whitelist, checked before any network access
+    2. Expected SHA256 discovery from the release (`get_expected_sha256_from_release()`: the asset `digest` field, else a checksum asset)
+    3. Download through the injected `Downloader`, which keeps this module free of the generic download engine (and of a circular import with `backend_internet`)
+    4. SHA256 verification. A release that publishes no checksum is accepted with a warning (fail-open, a documented limitation)
+    5. File size and optional magic bytes validation
+  - Progress is 0.0-100.0 and stays at 100% after the download completes
+- **Actual Dependencies**: `httpx2` (checksum asset download), `hashlib`, `re` for checksum parsing ✅
 
 ### Data Flow
 
@@ -161,8 +172,8 @@ Legend:
    - `select_install_plan()` decides the installer from the platform and release assets without doing any I/O
      - It returns an `InstallPlan` whose `run(release, progress_callback)` is the same for every platform, so `UpdateManager` never branches on the platform
      - Windows uses the `.exe` (else the update fails), macOS uses the `.dmg` (else pip), other platforms use pip
-   - **Windows**: Downloads .exe installer with SHA256 verification, validates PE header, creates batch file
-   - **macOS**: Downloads `.dmg` with SHA256 verification, mounts with `hdiutil`, copies `.app` bundle to `/Applications` using `ditto`, then unmounts
+   - **Windows**: Obtains the verified `.exe` through `download_verified_asset()` (SHA256, PE header), creates batch file
+   - **macOS**: Obtains the verified `.dmg` through `download_verified_asset()`, mounts with `hdiutil`, copies `.app` bundle to `/Applications` using `ditto`, then unmounts
    - **Linux**: Installs via pip/uv from PyPI
    - ✅ Progress callback provides real-time feedback during download
    - ✅ Post-download steps (checksum, file validation, install) keep progress at 100% with a status message, so the progress bar never drops back
@@ -227,12 +238,14 @@ Legend:
 ```text
 data_model_software_updates.py          # Core update logic and orchestration ✅
 frontend_tkinter_software_update.py     # GUI dialog interface ✅
-backend_internet.py                     # Download and installation backend ✅
+backend_internet.py                     # Download engine and platform installers ✅
+backend_release_assets.py               # Verified release asset: URL whitelist, SHA256, file validation ✅
 tests/acceptance_software_update.py     # Acceptance tests for the application requirements defined on top of this file ✅
 tests/bdd_software_update.py             # BDD tests ✅
 tests/integration_software_update_github_api.py  # Integration tests with actual GitHub API calls ✅
-tests/unit_backend_internet.py          # Backend download and retry tests ✅
-tests/test_backend_internet_checksum_parsing.py  # SHA256 checksum parsing tests ✅
+tests/unit_backend_internet.py          # Backend download, retry and installer tests ✅
+tests/unit_backend_release_assets.py    # Verified release asset tests ✅
+tests/unit_backend_release_assets_checksum_parsing.py  # SHA256 checksum parsing tests ✅
 tests/unit_backend_internet_download_resume.py   # Unit tests for download_resume logic ✅
 tests/unit_data_model_software_updates.py        # Unit tests for core logic ✅
 tests/unit_frontend_tkinter_software_update.py   # UI dialog tests ✅
@@ -259,13 +272,18 @@ tests/unit_frontend_tkinter_software_update.py   # UI dialog tests ✅
 **Backend Internet (`backend_internet.py`)**:
 
 - `httpx2` with timeout, SSL verification, and proxy support
-- `hashlib` for SHA256 computation
 - `subprocess` for Windows batch file execution, macOS `hdiutil`/`ditto`, and pip operations
 - `tempfile` for secure temporary file handling
 - `contextlib` for exception suppression
 - `random` for retry backoff jitter
-- `re` for checksum parsing from release assets
 - `os` for system operations and environment variables
+- `backend_release_assets` for the verified download of release assets
+
+**Backend Release Assets (`backend_release_assets.py`)**:
+
+- `httpx2` to download checksum assets from a release
+- `hashlib` for SHA256 computation
+- `re` for checksum parsing from release assets
 
 **Frontend (`frontend_tkinter_software_update.py`)**:
 

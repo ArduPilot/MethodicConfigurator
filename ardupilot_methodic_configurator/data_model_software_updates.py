@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from logging import error as logging_error
 from logging import info as logging_info
-from typing import Any, Protocol
+from typing import Any
 
 from httpx2 import HTTPError as httpx2_HTTPError
 from httpx2 import InvalidURL as httpx2_InvalidURL
@@ -30,14 +30,14 @@ from ardupilot_methodic_configurator.backend_internet import (
     download_and_install_on_macos,
     download_and_install_on_windows,
     download_and_install_pip_release,
-    get_expected_sha256_from_release,
     get_release_info,
     webbrowser_open_url,
 )
 
+ProgressCallback = Callable[[float, str], None]
+
 # Shows the update prompt and, when the user accepts, runs the download callback.
 # Returns True when the update succeeded. The GUI adapter lives in frontend_tkinter_software_update.
-ProgressCallback = Callable[[float, str], None]
 UpdatePresenter = Callable[[str, Callable[[ProgressCallback], bool]], bool]
 
 
@@ -69,48 +69,12 @@ def _find_asset(assets: list[dict[str, Any]], extension: str) -> dict[str, Any] 
     return None
 
 
-class AssetInstaller(Protocol):  # pylint: disable=too-few-public-methods
-    """A backend installer that downloads a release asset and installs it."""
-
-    def __call__(
-        self,
-        download_url: str,
-        file_name: str,
-        progress_callback: ProgressCallback | None,
-        expected_sha256: str | None,
-    ) -> bool: ...
-
-
-def _install_from_asset(
-    asset: dict[str, Any],
-    latest_release: dict[str, Any],
-    install_fn: AssetInstaller,
-    progress_callback: ProgressCallback | None,
-) -> bool:
-    """Fetch SHA256 for *asset* and invoke the platform-specific *install_fn*."""
-    expected_sha256 = get_expected_sha256_from_release(latest_release, asset["name"])
-    return install_fn(
-        download_url=asset["browser_download_url"],
-        file_name=asset["name"],
-        progress_callback=progress_callback,
-        expected_sha256=expected_sha256,
-    )
-
-
-# Every installer takes (asset, release, progress_callback), so callers never branch on the platform.
-# The backend functions are looked up when called so they can be replaced in tests.
-def _install_on_windows(asset: dict[str, Any], release: dict[str, Any], progress_callback: ProgressCallback | None) -> bool:
-    return _install_from_asset(asset, release, download_and_install_on_windows, progress_callback)
-
-
-def _install_on_macos(asset: dict[str, Any], release: dict[str, Any], progress_callback: ProgressCallback | None) -> bool:
-    return _install_from_asset(asset, release, download_and_install_on_macos, progress_callback)
-
-
 def _install_with_pip(_asset: dict[str, Any], _release: dict[str, Any], progress_callback: ProgressCallback | None) -> bool:
+    """Give pip the same (asset, release, progress_callback) interface as the installers that use a release asset."""
     return download_and_install_pip_release(progress_callback=progress_callback)
 
 
+# Every installer takes (asset, release, progress_callback), so callers never branch on the platform.
 Installer = Callable[[dict[str, Any], dict[str, Any], ProgressCallback | None], bool]
 
 
@@ -138,12 +102,12 @@ def select_install_plan(system: str, assets: list[dict[str, Any]]) -> InstallPla
     """
     if system == "Windows":
         asset = _find_asset(assets, ".exe")
-        return None if asset is None else InstallPlan(_install_on_windows, asset)
+        return None if asset is None else InstallPlan(download_and_install_on_windows, asset)
     if system == "Darwin":
         asset = _find_asset(assets, ".dmg")
         if asset is None:
             return InstallPlan(_install_with_pip, macos_without_dmg=True)
-        return InstallPlan(_install_on_macos, asset)
+        return InstallPlan(download_and_install_on_macos, asset)
     return InstallPlan(_install_with_pip)
 
 
