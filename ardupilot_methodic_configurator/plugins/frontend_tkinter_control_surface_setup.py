@@ -90,6 +90,11 @@ class _LiveSpinbox(ttk.Spinbox):
         self._committed = value
         self._on_change(value)
 
+    def cancel_pending(self) -> None:
+        """Drop a scheduled write without sending it."""
+        cancel_plugin_timer(self, self._pending)
+        self._pending = None
+
     def set_value(self, value: float) -> None:
         """Display ``value`` without triggering a write."""
         self._committed = float(value)
@@ -117,6 +122,11 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._telemetry_timer: str | None = None
         self._battery_timer: str | None = None
         self._active = False
+        # True while suspended or deactivated: another owner may hold the link, so nothing is written.
+        self._link_released = False
+        self._tilt_controls: list[ttk.Widget] = []
+        self._tilt_mode_buttons: list[ttk.Button] = []
+        self._tilt_reboot_label: ttk.Label | None = None
         self._pwm_labels: list[tuple[ServoChannel, ttk.Label]] = []
         self._trim_warnings: dict[int, ttk.Label] = {}
         self._q_option_vars: dict[int, tk.BooleanVar] = {}
@@ -327,6 +337,8 @@ class ControlSurfaceSetupView(ttk.Frame):
             return
         settings = ttk.LabelFrame(tab, text=_("Tilt settings (verify or change)"))
         settings.pack(fill="x", pady=4)
+        self._tilt_reboot_label = ttk.Label(tab, text="", foreground="red", wraplength=WRAP_LENGTH, justify="left")
+        self._tilt_reboot_label.pack(anchor="w")
         tooltips = {
             "Q_TILT_TYPE": _("0 Continuous, 1 Binary, 2 Vectored yaw, 3 Bicopter"),
             "Q_TILT_YAW_ANGLE": _("Vectored yaw: degrees the tilt mechanism can travel past vertical"),
@@ -382,7 +394,7 @@ class ControlSurfaceSetupView(ttk.Frame):
         channels = self.model.tilt_servo_channels()
         forward = ttk.LabelFrame(tab, text=_("Forward flight (MANUAL)"))
         forward.pack(fill="x", pady=4)
-        self._mode_button(forward, PlaneMode.MANUAL).grid(row=0, column=0, columnspan=4, sticky="w")
+        self._tilt_mode_button(forward, PlaneMode.MANUAL)
         ttk.Label(
             forward,
             text=_(
@@ -405,11 +417,12 @@ class ControlSurfaceSetupView(ttk.Frame):
             )
             check.grid(row=row, column=2, sticky="w")
             show_tooltip(check, _("Live-write %(param)s") % {"param": channel.param("REVERSED")})
+            self._tilt_controls.append(check)
             self._tilt_endpoint_cell(forward, channel, row, hover=False)
 
         hover = ttk.LabelFrame(tab, text=_("Hover (QSTABILIZE)"))
         hover.pack(fill="x", pady=4)
-        self._mode_button(hover, PlaneMode.QSTABILIZE).grid(row=0, column=0, columnspan=4, sticky="w")
+        self._tilt_mode_button(hover, PlaneMode.QSTABILIZE)
         ttk.Label(
             hover,
             text=_(
@@ -455,6 +468,22 @@ class ControlSurfaceSetupView(ttk.Frame):
             show_tooltip(check, _("Live-write Q_OPTIONS bit %(bit)d: %(text)s") % {"bit": bit, "text": description})
         return frame
 
+    def _tilt_mode_button(self, parent: tk.Misc, mode: PlaneMode) -> None:
+        button = self._mode_button(parent, mode)
+        button.grid(row=0, column=0, columnspan=4, sticky="w")
+        self._tilt_mode_buttons.append(button)
+
+    def _update_tilt_reboot_state(self) -> str:
+        """Show a pending Q_TILT_TYPE reboot and lock the tilt calibration controls until it is done."""
+        if self._tilt_reboot_label is None:
+            return ""
+        problem = self.model.tilt_reboot_problem()
+        if self._tilt_reboot_label.cget("text") != problem:
+            self._tilt_reboot_label.configure(text=problem)
+        for widget in self._tilt_controls:
+            widget.state(["disabled"] if problem else ["!disabled"])
+        return problem
+
     def _tilt_endpoint_cell(self, parent: tk.Misc, channel: ServoChannel, row: int, *, hover: bool) -> None:
         frame = ttk.Frame(parent)
         frame.grid(row=row, column=3, sticky="w")
@@ -486,6 +515,7 @@ class ControlSurfaceSetupView(ttk.Frame):
             ),
         )
         self._endpoint_spinboxes[cell_key] = spinbox
+        self._tilt_controls.append(spinbox)
         warning = ttk.Label(frame, text="", foreground="orange", wraplength=WRAP_LENGTH // 2, justify="left")
         warning.pack(side="left", padx=4)
 
@@ -514,6 +544,11 @@ class ControlSurfaceSetupView(ttk.Frame):
     # ------------------------------------------------------------------ actions
 
     def _live(self, action: Callable[[], None]) -> bool:
+        if self._link_released:
+            # Another owner holds the link (upload, recovery) or the step was left: send nothing.
+            logging_warning(_("Control surface setup is paused; the change was not sent."))
+            self._sync_controls()
+            return False
         try:
             action()
         except ControlSurfaceSetupError as error:
@@ -553,6 +588,7 @@ class ControlSurfaceSetupView(ttk.Frame):
     def _on_tilt_setting(self, name: str, value: float) -> None:
         self._live(lambda: self.model.set_tilt_setting(name, value))
         self._refresh_tilt_endpoints()
+        self._update_mode()
 
     def _on_q_option(self, bit: int, *, enabled: bool) -> None:
         self._live(lambda: self.model.set_q_option(bit, enabled=enabled))
@@ -579,6 +615,8 @@ class ControlSurfaceSetupView(ttk.Frame):
             label.configure(text="")
 
     def _save(self, names: list[str], reason: str) -> None:
+        if self._link_released:
+            return
         self._commit_pending_edits()
         result: SaveResult = self.model.read_and_stage_parameters(names, reason)
         if result.success:
@@ -620,8 +658,10 @@ class ControlSurfaceSetupView(ttk.Frame):
         problem = self.model.bench_command_problem()
         text = _("Flight mode: %(mode)s") % {"mode": self.model.current_mode_name()}
         self._mode_var.set(f"{text}  {problem}" if problem else text)
+        tilt_reboot = self._update_tilt_reboot_state()
         for button in self._mode_buttons:
-            button.state(["disabled"] if problem else ["!disabled"])
+            locked = problem or (tilt_reboot and button in self._tilt_mode_buttons)
+            button.state(["disabled"] if locked else ["!disabled"])
 
     def _on_telemetry_timer(self) -> None:
         self._telemetry_timer = None
@@ -658,28 +698,36 @@ class ControlSurfaceSetupView(ttk.Frame):
         if self._active:
             return
         self._active = True
+        self._link_released = False
         self._sync_controls()
         self._on_telemetry_timer()
         self._on_battery_timer()
 
     def on_deactivate(self) -> None:
         """Stop polling and restore the original flight mode."""
-        self._active = False
-        self._stop_timers()
+        self._release_link()
         try:
             self.model.shutdown()
         except Exception as error:  # pylint: disable=broad-exception-caught
             logging_warning(_("Control surface setup cleanup failed: %(error)s"), {"error": error})
 
     def on_suspend(self, reason: PluginPauseReason = PluginPauseReason.EXCLUSIVE_OPERATION) -> None:
-        """Yield the link by stopping telemetry polling; no commands are sent while suspended."""
-        del reason  # Both pause reasons only need polling to stop.
-        self._active = False
-        self._stop_timers()
+        """Yield the link: stop polling and drop unsent edits; no commands are sent while suspended."""
+        del reason  # Both pause reasons stop polling and drop unsent edits.
+        self._release_link()
 
     def on_resume(self) -> None:
-        """Resume telemetry polling."""
+        """Take values changed on the FC while paused, then resume telemetry polling."""
+        self.model.reconcile_after_pause()
         self.on_activate()
+
+    def _release_link(self) -> None:
+        """Stop polling and drop scheduled field writes so nothing is sent while another owner has the link."""
+        self._active = False
+        self._link_released = True
+        self._stop_timers()
+        for spinbox in self._endpoint_spinboxes.values():
+            spinbox.cancel_pending()
 
     def destroy(self) -> None:
         """Clean up timers and flight-mode changes before destruction."""

@@ -554,17 +554,142 @@ class TestQOptions:
 
     def test_setting_a_bit_keeps_the_others(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
         """GIVEN Q_OPTIONS=2229248 (your aircraft, bit 10 set) WHEN bit 0 is set and bit 10 cleared THEN only those change."""
-        flight_controller.fc_parameters["Q_OPTIONS"] = 2229248
-        assert model.is_q_option_set(10)
+        flight_controller.fetch_param.return_value = 2229248.0
         model.set_q_option(0, enabled=True)
         flight_controller.set_param.assert_called_with("Q_OPTIONS", 2229249.0)
+        flight_controller.fetch_param.return_value = 2229249.0
         model.set_q_option(10, enabled=False)
         flight_controller.set_param.assert_called_with("Q_OPTIONS", float(2229249 - 1024))
         assert not model.is_q_option_set(10)
         assert model.is_q_option_set(0)
+
+    def test_bit_change_starts_from_the_fc_value_not_an_earlier_write(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """
+        GIVEN the plugin wrote Q_OPTIONS, then an upload set bit 17 on the FC.
+
+        WHEN the user ticks bit 0 THEN bit 17 is kept, because Q_OPTIONS is read fresh first.
+        """
+        flight_controller.fetch_param.return_value = 1024.0
+        model.set_q_option(10, enabled=True)
+        flight_controller.fetch_param.return_value = float(1024 | (1 << 17))
+        model.set_q_option(0, enabled=True)
+        flight_controller.set_param.assert_called_with("Q_OPTIONS", float(1024 | (1 << 17) | 1))
+
+    def test_unreadable_q_options_is_not_changed(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN Q_OPTIONS cannot be read WHEN a bit is ticked THEN nothing is written and the user is told why."""
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        with pytest.raises(ControlSurfaceSetupError, match="Q_OPTIONS"):
+            model.set_q_option(0, enabled=True)
+        flight_controller.set_param.assert_not_called()
 
     def test_unknown_bit_is_rejected(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
         """GIVEN a bit beyond the 32-bit parameter WHEN set THEN nothing is written."""
         with pytest.raises(ControlSurfaceSetupError):
             model.set_q_option(32, enabled=True)
         flight_controller.set_param.assert_not_called()
+
+
+class TestModeRestoreSafety:
+    """Leaving the step never commands a mode change into an armed or silent vehicle."""
+
+    def test_disarmed_vehicle_gets_its_mode_back(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN the plugin switched RTL to MANUAL WHEN leaving disarmed THEN RTL is restored."""
+        model.set_flight_mode(PlaneMode.MANUAL)
+        model.restore_initial_mode()
+        assert flight_controller.set_flight_mode.call_args_list[-1].args == (11,)
+
+    def test_armed_vehicle_is_not_switched_on_close(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN the vehicle was armed after a mode switch WHEN leaving THEN no mode command is sent."""
+        model.set_flight_mode(PlaneMode.MANUAL)
+        model._handle_message(_heartbeat(custom_mode=0, base_mode=128))
+        model.restore_initial_mode()
+        assert flight_controller.set_flight_mode.call_count == 1
+
+    def test_silent_vehicle_is_not_switched_on_close(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN no heartbeat for more than 3 s WHEN leaving THEN no mode command is sent."""
+        model.set_flight_mode(PlaneMode.MANUAL)
+        clock.now += 5
+        model.restore_initial_mode()
+        assert flight_controller.set_flight_mode.call_count == 1
+
+
+class TestTiltTypeReboot:
+    """ArduPlane reads Q_TILT_TYPE only at boot, so tilt calibration waits for a reboot."""
+
+    def test_changed_tilt_type_blocks_tilt_calibration(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN Q_TILT_TYPE changed from 0 to 2 WHEN adjusting a tilt servo THEN it is refused until a reboot."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        assert "Reboot" in model.tilt_reboot_problem()
+        tilt = model.tilt_servo_channels()[0]
+        flight_controller.set_param.reset_mock()
+        with pytest.raises(ControlSurfaceSetupError, match="Q_TILT_TYPE"):
+            model.set_servo_endpoint(tilt, EndpointKind.MAX, 1900)
+        with pytest.raises(ControlSurfaceSetupError, match="Q_TILT_TYPE"):
+            model.set_servo_reversed(tilt, reversed_=True)
+        flight_controller.set_param.assert_not_called()
+        assert model.pending_reboot_parameters() == ["Q_TILT_TYPE"]
+
+    def test_control_surfaces_stay_adjustable(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """GIVEN a pending Q_TILT_TYPE reboot WHEN trimming an aileron THEN it is still written."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        model.set_servo_endpoint(model.control_surface_channels()[0], EndpointKind.TRIM, 1510)
+        flight_controller.set_param.assert_called_with("SERVO1_TRIM", 1510.0)
+
+    def test_changing_back_needs_no_reboot(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN Q_TILT_TYPE changed and then set back WHEN checking THEN no reboot is pending."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        model.set_tilt_setting("Q_TILT_TYPE", 0)
+        assert model.tilt_reboot_problem() == ""
+        assert model.pending_reboot_parameters() == []
+
+    def test_reconnect_after_reboot_unlocks_tilt_calibration(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN a pending Q_TILT_TYPE reboot WHEN the FC reconnects THEN tilt calibration is available again."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        model._telemetry = MagicMock()
+        model._telemetry.sync_connection.return_value = True
+        model._telemetry.get_servo_telemetry.return_value = []
+        model.poll_telemetry()
+        assert model.tilt_reboot_problem() == ""
+
+
+class TestReconcileAfterPause:
+    """Values changed on the FC while the plugin was paused replace the plugin's earlier writes."""
+
+    def test_new_download_replaces_an_earlier_write(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN SERVO1_TRIM written as 1520 WHEN an upload re-downloads 1500 THEN the plugin shows 1500."""
+        channel = model.control_surface_channels()[0]
+        model.set_servo_endpoint(channel, EndpointKind.TRIM, 1520)
+        flight_controller.fc_parameters = {**flight_controller.fc_parameters, "SERVO1_TRIM": 1500}
+        model.reconcile_after_pause()
+        assert model.servo_endpoint(channel, EndpointKind.TRIM) == 1500
+
+    def test_write_is_kept_when_nothing_was_downloaded(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN SERVO1_TRIM written as 1520 WHEN resuming without a new download THEN 1520 is kept."""
+        channel = model.control_surface_channels()[0]
+        model.set_servo_endpoint(channel, EndpointKind.TRIM, 1520)
+        model.reconcile_after_pause()
+        assert model.servo_endpoint(channel, EndpointKind.TRIM) == 1520
+
+    def test_cached_value_change_replaces_an_earlier_write(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN SERVO1_TRIM written as 1520 WHEN the cache entry changes to 1490 THEN the plugin shows 1490."""
+        channel = model.control_surface_channels()[0]
+        model.set_servo_endpoint(channel, EndpointKind.TRIM, 1520)
+        flight_controller.fc_parameters["SERVO1_TRIM"] = 1490
+        model.reconcile_after_pause()
+        assert model.servo_endpoint(channel, EndpointKind.TRIM) == 1490

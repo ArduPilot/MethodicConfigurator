@@ -132,6 +132,8 @@ TILT_SETTING_PARAMETERS = ("Q_TILT_TYPE", "Q_TILT_YAW_ANGLE", "Q_TILT_FIX_ANGLE"
 Q_OPTIONS = "Q_OPTIONS"
 Q_OPTIONS_DISARMED_YAW_TILT_BIT = 10
 Q_OPTIONS_BIT_COUNT = 32  # Q_OPTIONS is a 32-bit parameter
+# Tiltrotor::setup() reads Q_TILT_TYPE only at boot, but the metadata has no RebootRequired flag.
+REBOOT_REQUIRED_PARAMETERS = frozenset({"Q_TILT_TYPE"})
 Q_OPTIONS_NAME_LENGTH = 40  # longer bit names are shortened; the tooltip shows the full text
 
 # Expected surface movements, after the four-channel plane guide
@@ -253,6 +255,11 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._initial_mode: int | None = None
         self._mode_changed_by_plugin = False
         self._live_values: dict[str, float] = {}
+        # FC cache value of each live-written parameter at the time of the write, and the
+        # cache object itself, so a later download can be told apart from our own writes.
+        self._cache_at_write: dict[str, float | None] = {}
+        self._cache_basis: object = None
+        self._boot_tilt_type = self._int_value("Q_TILT_TYPE", 0)
 
     # ------------------------------------------------------------------ parameters
 
@@ -278,6 +285,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         return float(doc.get("min", default_min)), float(doc.get("max", default_max))
 
     def _requires_reboot(self, param_name: str) -> bool:
+        if param_name in REBOOT_REQUIRED_PARAMETERS:
+            return True
         doc = getattr(self.filesystem, "doc_dict", {}).get(param_name, {})
         return bool(doc.get("RebootRequired", False))
 
@@ -295,11 +304,34 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             raise ControlSurfaceSetupError(
                 _("Failed to set %(param)s: %(error)s") % {"param": param_name, "error": error},
             )
+        if param_name not in self._live_values:
+            self._cache_at_write[param_name] = self.fc_parameters.get(param_name)
+        self._cache_basis = self.flight_controller.fc_parameters
         self._live_values[param_name] = float(value)
 
     def pending_reboot_parameters(self) -> list[str]:
         """Parameters written by this plugin that only take effect after a reboot."""
-        return sorted(name for name in self._live_values if self._requires_reboot(name))
+        names = {name for name in self._live_values if self._requires_reboot(name)}
+        if not self.tilt_reboot_problem():
+            names.discard("Q_TILT_TYPE")
+        return sorted(names)
+
+    def reconcile_after_pause(self) -> None:
+        """
+        Forget live-written values that the FC parameter cache has since superseded.
+
+        While the plugin is suspended, a parameter upload or reconnect may change values on the
+        FC and download them again. A remembered write is dropped when the cache was replaced by a
+        new download or its cached value changed since the write, so later edits start from the
+        FC's current value instead of the plugin's older one.
+        """
+        replaced = self._cache_basis is not None and self.flight_controller.fc_parameters is not self._cache_basis
+        for name in list(self._live_values):
+            if replaced or self.fc_parameters.get(name) != self._cache_at_write.get(name):
+                del self._live_values[name]
+                self._cache_at_write.pop(name, None)
+        if not self._live_values:
+            self._cache_basis = None
 
     def read_and_stage_parameters(self, param_names: Iterable[str], change_reason: str) -> SaveResult:
         """
@@ -501,6 +533,12 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """Return to the flight mode active before this plugin changed it."""
         if not self._mode_changed_by_plugin or self._initial_mode is None or self.flight_controller.master is None:
             return
+        problem = self.bench_command_problem()
+        if problem:
+            # Never command a mode change unless a fresh heartbeat shows the vehicle disarmed.
+            logging_warning(_("The original flight mode was not restored: %(reason)s"), {"reason": problem})
+            self._mode_changed_by_plugin = False
+            return
         success, error = self.flight_controller.set_flight_mode(self._initial_mode)
         if not success:
             logging_warning(_("Could not restore the original flight mode: %(error)s"), {"error": error})
@@ -513,6 +551,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._current_mode = None
             self._armed = None
             self._last_heartbeat = None
+            # A reconnect follows a reboot, after which the FC runs with the saved Q_TILT_TYPE.
+            self._boot_tilt_type = self.tilt_type()
         for message in self._telemetry.get_servo_telemetry():
             self._handle_message(message)
 
@@ -545,7 +585,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         return self._int_value(channel.param("REVERSED"), 0) == 1
 
     def set_servo_reversed(self, channel: ServoChannel, *, reversed_: bool) -> None:
-        """Live-write SERVOx_REVERSED."""
+        """Live-write SERVOx_REVERSED; tilt servos wait for a pending Q_TILT_TYPE reboot."""
+        self._require_tilt_type_active(channel)
         self.write_parameter(channel.param("REVERSED"), 1 if reversed_ else 0)
 
     def rc_channel(self, axis: StickAxis) -> int:
@@ -644,9 +685,11 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         Validate and live-write SERVOx_MIN/TRIM/MAX.
 
         Raises:
-            ControlSurfaceSetupError: If the value is invalid or cannot be written
+            ControlSurfaceSetupError: If the value is invalid, a Q_TILT_TYPE reboot is pending for a tilt
+                servo, or the value cannot be written
 
         """
+        self._require_tilt_type_active(channel)
         error = self.validate_servo_endpoint(channel, kind, value)
         if error:
             raise ControlSurfaceSetupError(error)
@@ -759,9 +802,39 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """
         if not 0 <= bit < Q_OPTIONS_BIT_COUNT:
             raise ControlSurfaceSetupError(_("Q_OPTIONS has no bit %(bit)d") % {"bit": bit})
-        value = self.q_options_value()
+        self._require_disarmed()
+        value = self._fetch_q_options()
         value = value | (1 << bit) if enabled else value & ~(1 << bit)
         self.write_parameter(Q_OPTIONS, value)
+
+    def _fetch_q_options(self) -> int:
+        """Read Q_OPTIONS fresh from the FC, so changing one bit never drops bits set elsewhere."""
+        try:
+            value = self.flight_controller.fetch_param(Q_OPTIONS)
+        except (TimeoutError, OSError) as error:
+            value = None
+            logging_warning(_("Could not read %(param)s: %(error)s"), {"param": Q_OPTIONS, "error": error})
+        if value is None or isnan(value):
+            raise ControlSurfaceSetupError(
+                _("Could not read Q_OPTIONS from the flight controller, so it was not changed. Try again.")
+            )
+        self._live_values.pop(Q_OPTIONS, None)
+        self._cache_at_write.pop(Q_OPTIONS, None)
+        return int(value)
+
+    def tilt_reboot_problem(self) -> str:
+        """Describe a Q_TILT_TYPE change that needs a reboot before tilt calibration, or ``""``."""
+        if self.tilt_type() == self._boot_tilt_type:
+            return ""
+        return _(
+            "Q_TILT_TYPE changed from %(old)d to %(new)d. Reboot the flight controller for the change to take "
+            "effect before adjusting the tilt servos."
+        ) % {"old": self._boot_tilt_type, "new": self.tilt_type()}
+
+    def _require_tilt_type_active(self, channel: ServoChannel) -> None:
+        problem = self.tilt_reboot_problem() if self._is_tilt_servo(channel) else ""
+        if problem:
+            raise ControlSurfaceSetupError(problem)
 
     def tilt_setup_problem(self) -> str:
         """Describe why the tilt-rotor setup cannot start, or ``""`` when it can."""
