@@ -64,8 +64,15 @@ aileron.
   flight controller received within the last 3 s, with the
   `MAV_MODE_FLAG_SAFETY_ARMED` flag clear. The mode buttons are disabled, and
   the status line says why, until that holds. The heartbeat also provides the
-  flight mode that is restored when the plugin closes. A reconnect forgets the
-  previous heartbeat.
+  flight mode that is restored when the plugin closes. The restore uses the same
+  check: if the vehicle is armed or silent when the step is left, the mode is
+  not changed and a warning is logged. A reconnect forgets the previous
+  heartbeat.
+- `Tiltrotor::setup()` reads `Q_TILT_TYPE` only at boot, but its metadata has no
+  `RebootRequired` flag. The plugin treats it as reboot-required: after a change,
+  the tilt tab shows a reboot request and disables the tilt end points, the
+  Reversed boxes and its mode buttons until the flight controller reconnects.
+  Setting the type back to its boot value clears the request.
 - A mode switch is refused unless the battery voltage is above `BATT_ARM_VOLT`.
 - Numeric fields write only when the user changed the value, so moving through
   fields sends nothing.
@@ -122,8 +129,14 @@ which parameter it is and can adjust it directly.
 - `on_deactivate` / `destroy`: cancels the timers, restores the flight mode that
   was active before the plugin changed it, and restores the default
   `SERVO_OUTPUT_RAW` stream interval.
-- `on_suspend` (either reason): stops the timers and sends no commands.
-  `on_resume` restarts polling.
+- `on_suspend` (either reason) and `on_deactivate`: stop the timers and drop
+  scheduled field writes. Until the next activation, every write and read-back
+  is refused, so nothing is sent while an upload or connection recovery owns
+  the link.
+- `on_resume`: forgets the plugin's own writes that the FC parameter cache has
+  since superseded (a new download, or a changed cached value), then restarts
+  polling. `Q_OPTIONS` is also read fresh from the FC before each bit change,
+  so ticking one bit never drops bits set elsewhere.
 
 Parameters marked `RebootRequired` in the metadata are listed after reading back,
 with a request to reboot the flight controller.

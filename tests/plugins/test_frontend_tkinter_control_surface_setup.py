@@ -63,6 +63,7 @@ def _model(*, tilt_rotor: bool = False) -> MagicMock:
         10: ("Disarmed Yaw Tilt", "Disarmed Yaw Tilt-enable motor tilt for yaw when disarmed")
     }
     model.is_q_option_set.return_value = False
+    model.tilt_reboot_problem.return_value = ""
     model.trim_needs_mechanical_adjustment.side_effect = lambda trim: abs(trim - 1500) > 50
     model.rudder_mix_warning.return_value = ""
     model.battery_voltage_status.return_value = (True, "Battery voltage 12.40V")
@@ -242,6 +243,68 @@ class TestQOptionsDisplay:
         finally:
             view.destroy()
             parent.destroy()
+
+
+class TestPausedLink:
+    """Nothing is written while an upload or connection recovery owns the link."""
+
+    def test_suspend_drops_a_scheduled_write(self, view_env: SimpleNamespace) -> None:
+        """GIVEN an arrow click scheduled a write WHEN the plugin is suspended THEN the write is dropped."""
+        spinbox = view_env.view._endpoint_spinboxes["SERVO1_TRIM"]
+        spinbox._var.set("1520")
+        spinbox._schedule()
+        view_env.view.on_suspend()
+        assert spinbox._pending is None
+        view_env.model.set_servo_endpoint.assert_not_called()
+
+    def test_focus_out_while_suspended_sends_nothing(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the plugin is suspended WHEN a typed value is committed THEN nothing is written."""
+        view_env.view.on_suspend()
+        spinbox = view_env.view._endpoint_spinboxes["SERVO1_TRIM"]
+        spinbox._var.set("1520")
+        spinbox.commit()
+        view_env.model.set_servo_endpoint.assert_not_called()
+        view_env.dialogs.showerror.assert_not_called()
+
+    def test_read_back_while_suspended_sends_nothing(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the plugin is suspended WHEN Read from flight controller runs THEN no request is sent."""
+        view_env.view.on_suspend()
+        view_env.view._save(["SERVO1_TRIM"], "reason")
+        view_env.model.read_and_stage_parameters.assert_not_called()
+
+    def test_resume_takes_fc_changes_and_allows_writes(self, view_env: SimpleNamespace) -> None:
+        """GIVEN a suspended plugin WHEN resumed THEN FC changes are taken in and writes work again."""
+        view_env.view.on_suspend()
+        view_env.view.on_resume()
+        view_env.model.reconcile_after_pause.assert_called_once()
+        view_env.view._on_endpoint(AILERON, EndpointKind.TRIM, 1520)
+        view_env.model.set_servo_endpoint.assert_called_once_with(AILERON, EndpointKind.TRIM, 1520)
+        view_env.view.on_deactivate()
+
+
+class TestTiltRebootLock:
+    """A pending Q_TILT_TYPE reboot locks the tilt calibration controls."""
+
+    def test_pending_reboot_locks_tilt_controls(self, view_env: SimpleNamespace) -> None:
+        """GIVEN Q_TILT_TYPE needs a reboot THEN the tilt controls and tilt mode buttons are disabled and explained."""
+        view_env.model.tilt_reboot_problem.return_value = "Reboot the flight controller"
+        view_env.view._update_mode()
+        assert view_env.view._tilt_reboot_label.cget("text") == "Reboot the flight controller"
+        assert view_env.view._tilt_controls
+        assert all(widget.instate(["disabled"]) for widget in view_env.view._tilt_controls)
+        assert all(button.instate(["disabled"]) for button in view_env.view._tilt_mode_buttons)
+        other_buttons = [b for b in view_env.view._mode_buttons if b not in view_env.view._tilt_mode_buttons]
+        assert other_buttons
+        assert not any(button.instate(["disabled"]) for button in other_buttons)
+
+    def test_reboot_unlocks_tilt_controls(self, view_env: SimpleNamespace) -> None:
+        """GIVEN a pending reboot WHEN it is done THEN the tilt controls are enabled again."""
+        view_env.model.tilt_reboot_problem.return_value = "Reboot the flight controller"
+        view_env.view._update_mode()
+        view_env.model.tilt_reboot_problem.return_value = ""
+        view_env.view._update_mode()
+        assert view_env.view._tilt_reboot_label.cget("text") == ""
+        assert not any(widget.instate(["disabled"]) for widget in view_env.view._tilt_controls)
 
 
 class TestBenchSafetyDisplay:
