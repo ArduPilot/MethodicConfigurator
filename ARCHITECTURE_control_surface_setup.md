@@ -11,16 +11,21 @@ output functions are already set up in earlier steps. It needs a connected fligh
 controller and battery power for the servos.
 
 Every adjustment is written to the flight controller immediately, so the surfaces
-move while the user edits them. **Save to flight controller** reads each live
-value back from the FC to check it. It then stages the value, with a change
-reason, in the current configuration step so the project files record it.
+move while the user edits them. **Read from flight controller** reads every
+parameter of the tab back from the FC. Values the plugin wrote must read back
+unchanged; other values are taken fresh from the FC, so a stale download is
+never recorded. Only when every read succeeds and every live edit is confirmed
+are the values staged, with a change reason, in the current configuration step.
+Otherwise nothing is staged and the dialog lists the parameters that could not
+be read or were not confirmed.
 
 References:
 
 - [Four channel plane setup](https://ardupilot.org/plane/docs/guide-four-channel-plane.html)
 - [QuadPlane tips: tilt-rotor setup](https://ardupilot.org/plane/docs/quadplane-tips.html#tilt-rotor-setup)
 - [Tilt-rotor guide](https://ardupilot.org/plane/docs/guide-tilt-rotor.html)
-- Tilt output scaling: [ArduPlane tiltrotor.cpp (Plane-4.6.0)](https://github.com/ArduPilot/ardupilot/blob/Plane-4.6.0/ArduPlane/tiltrotor.cpp)
+- [Tilt-rotor setup tips](https://ardupilot.org/plane/docs/tilt-rotor-tips.html): the bench procedure this tab follows
+- Tilt output scaling: [ArduPlane tiltrotor.cpp (Plane-4.7.3)](https://github.com/ArduPilot/ardupilot/blob/Plane-4.7.3/ArduPlane/tiltrotor.cpp)
 
 ## Components
 
@@ -31,12 +36,12 @@ User
 plugins/frontend_tkinter_control_surface_setup.py   notebook view, timers, dialogs
   │
   ▼
-plugins/data_model_control_surface_setup.py         validation, live writes, save/staging
+plugins/data_model_control_surface_setup.py         validation, live writes, read-back/staging
   ├── plugins/backend_servo_telemetry.py            SERVO_OUTPUT_RAW + HEARTBEAT reader
   ├── plugins/data_model_battery_monitor.py         servo supply voltage (BATT_ARM_VOLT check)
   ├── backend_flightcontroller.py                   set_param, fetch_param, set_flight_mode,
   │                                                 request_servo_output_messages
-  └── data_model_parameter_editor.py                stage saved values in the current step
+  └── data_model_parameter_editor.py                stage read-back values in the current step
 ```
 
 ## Workflow (one notebook tab per stage)
@@ -46,7 +51,7 @@ plugins/data_model_control_surface_setup.py         validation, live writes, sav
 | 1. Servo direction | FBWA | `SERVOx_REVERSED` | Move the airframe by hand. Surfaces must oppose the motion |
 | 2. Stick direction | FBWA or MANUAL (user's choice) | `RCx_REVERSED` for the `RCMAP_ROLL/PITCH/YAW` channels | Move the transmitter sticks |
 | 3. Trim and travel | MANUAL | `SERVOx_TRIM`, `SERVOx_MIN`, `SERVOx_MAX` | Trim with sticks centred. Move the transmitter sticks to drive the surfaces to their limits |
-| 4. Tilt rotors (`Q_TILT_ENABLE=1` only) | MANUAL / QSTABILIZE | `Q_TILT_TYPE`, `Q_TILT_YAW_ANGLE`, `Q_TILT_FIX_ANGLE`, tilt `SERVOx_REVERSED/MIN/MAX` | Point the motors forward (MANUAL) and vertical (QSTABILIZE) |
+| 4. Tilt rotors (`Q_TILT_ENABLE=1` only) | MANUAL / QSTABILIZE | `Q_TILT_TYPE`, `Q_TILT_YAW_ANGLE`, `Q_TILT_FIX_ANGLE`, `Q_OPTIONS`, tilt `SERVOx_REVERSED/MIN/MAX` (and `TRIM` for bicopters) | Point the motors forward (MANUAL) and vertical (QSTABILIZE), repeating both |
 
 Primary flight-control functions: 4 Aileron, 19 Elevator, 21 Rudder,
 77/78 Elevon left/right, 79/80 V-tail left/right. Tilt functions: 41, 45, 46,
@@ -55,24 +60,60 @@ aileron.
 
 ### Safety and preconditions
 
+- Mode switches and live parameter writes need a `HEARTBEAT` from the selected
+  flight controller received within the last 3 s, with the
+  `MAV_MODE_FLAG_SAFETY_ARMED` flag clear. The mode buttons are disabled, and
+  the status line says why, until that holds. The heartbeat also provides the
+  flight mode that is restored when the plugin closes. A reconnect forgets the
+  previous heartbeat.
 - A mode switch is refused unless the battery voltage is above `BATT_ARM_VOLT`.
+- Numeric fields write only when the user changed the value, so moving through
+  fields sends nothing.
 - The tilt tab requires `Q_TILT_MASK > 0` and at least one tilt servo output.
 - A warning is shown when `KFF_RDDRMIX = 0`. With that setting the rudder does
   not respond when the plane is rolled in FBWA.
 - A warning is shown when a trim is more than 50 µs from 1500 µs. The fix is a
   mechanical adjustment.
-- Values are range-checked against the firmware metadata, defaulting to
-  500–2200 µs. For control surfaces, `MIN <= TRIM <= MAX` must hold. For tilt
+- Control-surface end points are range-checked against the firmware metadata,
+  defaulting to 500–2200 µs. Tilt servos often need end points beyond that range
+  to reach the forward and vertical angles, so for them the range only produces
+  a warning beside the value; the value is still written. For control surfaces
+  and bicopter tilt servos, `MIN <= TRIM <= MAX` must hold. For other tilt
   servos, `MIN < MAX` must hold.
 
 ### Tilt end points
 
-ArduPlane scales the tilt output from 0 (vertical) to 1 (forward) across
-`SERVOx_MIN..MAX`. A servo that is not reversed is therefore vertical at MIN
-and forward at MAX. `SERVOx_REVERSED` swaps the two ends, and so does
-`Q_TILT_TYPE = 3` (Bicopter), where MIN is horizontal. The view highlights the
-end point that is expected to set each position. The user still sees which
-parameter it is and can adjust it directly.
+The tab follows the bench procedure in the ArduPilot tilt-rotor setup tips: set
+`Q_TILT_YAW_ANGLE` and `Q_TILT_FIX_ANGLE` first, set `SERVOx_REVERSED` so the
+motors tilt forward in MANUAL and up in QSTABILIZE, then adjust the forward end
+point in MANUAL and the other end point in QSTABILIZE, repeating both.
+
+For continuous, binary and vectored-yaw tilt (`Q_TILT_TYPE` 0–2), ArduPlane
+scales the tilt output 0..1 across `SERVOx_MIN..MAX`. A servo that is not
+reversed is adjusted at MAX for forward flight and at MIN for hover;
+`SERVOx_REVERSED` swaps them. With vectored yaw the full travel spans
+90° + `Q_TILT_YAW_ANGLE` + `Q_TILT_FIX_ANGLE` (`Tiltrotor::vectoring`), so the
+vertical position QSTABILIZE commands is `YAW/(90+YAW+FIX)` of the way from MIN
+to MAX and the level position MANUAL commands is `1 - FIX/(90+YAW+FIX)`. The
+firmware drives the servo to those interior positions itself, so adjusting the
+end points until the motors are vertical and level in those modes sets the
+travel correctly. Each end point also moves the other position, which is why
+the user repeats both adjustments. For vectored yaw the view also points to
+`Q_OPTIONS` bit 10 (Disarmed Yaw Tilt) to check the yaw limits on the bench.
+
+Bicopter tilt servos (`Q_TILT_TYPE = 3`) are angle outputs
+(`Tiltrotor::bicopter_output`): hover is at `SERVOx_TRIM` and full forward at
+MIN, or MAX when reversed. The tab adjusts TRIM for hover and records TRIM with
+the end points.
+
+`Q_OPTIONS` is shown in the tilt settings as one checkbox per bit, named from
+the firmware metadata (`Bitmask`) with the full description as a tooltip. Each
+tick live-writes the whole bitmask with only that bit changed, and the tilt
+settings' **Read from flight controller** also records `Q_OPTIONS`. Without the
+metadata the view points the user to the parameter table instead.
+
+The view highlights the end point that sets each position. The user still sees
+which parameter it is and can adjust it directly.
 
 ## Lifecycle
 
@@ -84,7 +125,7 @@ parameter it is and can adjust it directly.
 - `on_suspend` (either reason): stops the timers and sends no commands.
   `on_resume` restarts polling.
 
-Parameters marked `RebootRequired` in the metadata are listed after a save,
+Parameters marked `RebootRequired` in the metadata are listed after reading back,
 with a request to reboot the flight controller.
 
 ## Source and tests

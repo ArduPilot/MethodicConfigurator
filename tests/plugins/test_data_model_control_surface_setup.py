@@ -71,11 +71,54 @@ def flight_controller() -> MagicMock:
     return fc
 
 
+def _heartbeat(custom_mode: int = 11, base_mode: int = 0) -> SimpleNamespace:
+    return SimpleNamespace(get_type=lambda: "HEARTBEAT", custom_mode=custom_mode, base_mode=base_mode)
+
+
+class FakeClock:  # pylint: disable=too-few-public-methods
+    """Monotonic clock the tests can advance."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
 @pytest.fixture
-def model(flight_controller: MagicMock) -> ControlSurfaceSetupDataModel:
-    """A data model without a parameter editor (standalone use)."""
-    filesystem = SimpleNamespace(doc_dict={"Q_TILT_ENABLE": {"RebootRequired": True}})
-    return ControlSurfaceSetupDataModel(flight_controller, filesystem)  # type: ignore[arg-type]
+def clock() -> FakeClock:
+    """A controllable clock for heartbeat freshness."""
+    return FakeClock()
+
+
+def _new_model(
+    flight_controller: MagicMock, clock: FakeClock, editor: object = None, doc_dict: dict | None = None
+) -> ControlSurfaceSetupDataModel:
+    """A model that has received a disarmed RTL heartbeat from the flight controller."""
+    filesystem = SimpleNamespace(doc_dict=doc_dict or {})
+    model = ControlSurfaceSetupDataModel(flight_controller, filesystem, editor, clock=clock)  # type: ignore[arg-type]
+    model._handle_message(_heartbeat())
+    return model
+
+
+@pytest.fixture
+def model(flight_controller: MagicMock, clock: FakeClock) -> ControlSurfaceSetupDataModel:
+    """A data model without a parameter editor (standalone use), with a fresh disarmed heartbeat."""
+    return _new_model(flight_controller, clock, doc_dict={"Q_TILT_ENABLE": {"RebootRequired": True}})
+
+
+def _editor() -> MagicMock:
+    """A parameter editor that accepts every parameter into the current step."""
+    editor = MagicMock()
+    editor.current_step_parameters = {}
+
+    def add(name: str) -> bool:
+        editor.current_step_parameters[name] = MagicMock(change_reason="")
+        return True
+
+    editor.add_parameter_to_current_file.side_effect = add
+    editor.update_parameter_value.return_value = SimpleNamespace(status=ParameterValueUpdateStatus.UPDATED)
+    return editor
 
 
 class TestChannelDiscovery:
@@ -151,7 +194,7 @@ class TestFlightModes:
 
     def test_heartbeat_and_servo_output_update_live_state(self, model: ControlSurfaceSetupDataModel) -> None:
         """GIVEN telemetry messages WHEN handled THEN mode and per-output PWM are available."""
-        model._handle_message(SimpleNamespace(get_type=lambda: "HEARTBEAT", custom_mode=5))
+        model._handle_message(_heartbeat(custom_mode=5))
         servo = SimpleNamespace(
             get_type=lambda: "SERVO_OUTPUT_RAW", port=0, **{f"servo{i}_raw": 1000 + i for i in range(1, 17)}
         )
@@ -162,6 +205,65 @@ class TestFlightModes:
         port1.servo1_raw = 1600
         model._handle_message(port1)
         assert model.servo_pwm(17) == 1600
+
+    def test_mode_is_restored_from_the_heartbeat_seen_before_the_first_switch(
+        self, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN only a heartbeat reporting LOITER WHEN switching to MANUAL and closing THEN LOITER is restored."""
+        model = ControlSurfaceSetupDataModel(flight_controller, SimpleNamespace(doc_dict={}), clock=clock)  # type: ignore[arg-type]
+        model._handle_message(_heartbeat(custom_mode=12))
+        model.set_flight_mode(PlaneMode.MANUAL)
+        model.shutdown()
+        assert [call.args[0] for call in flight_controller.set_flight_mode.call_args_list] == [0, 12]
+
+
+class TestBenchCommandSafety:
+    """Mode changes and live writes need a fresh heartbeat showing the vehicle disarmed."""
+
+    def test_no_heartbeat_blocks_mode_changes_and_writes(self, flight_controller: MagicMock, clock: FakeClock) -> None:
+        """GIVEN no heartbeat yet WHEN switching mode or writing THEN nothing is sent and the user is told to wait."""
+        model = ControlSurfaceSetupDataModel(flight_controller, SimpleNamespace(doc_dict={}), clock=clock)  # type: ignore[arg-type]
+        assert "heartbeat" in model.bench_command_problem()
+        with pytest.raises(ControlSurfaceSetupError, match="heartbeat"):
+            model.set_flight_mode(PlaneMode.MANUAL)
+        with pytest.raises(ControlSurfaceSetupError, match="heartbeat"):
+            model.write_parameter("SERVO1_TRIM", 1500)
+        flight_controller.set_flight_mode.assert_not_called()
+        flight_controller.set_param.assert_not_called()
+
+    @pytest.mark.parametrize(("age", "allowed"), [(3.0, True), (3.1, False)])
+    def test_heartbeat_older_than_three_seconds_is_stale(
+        self, model: ControlSurfaceSetupDataModel, clock: FakeClock, age: float, allowed: bool
+    ) -> None:
+        """GIVEN the last heartbeat is ``age`` seconds old THEN commands are allowed only up to 3 s."""
+        clock.now += age
+        assert (model.bench_command_problem() == "") is allowed
+
+    def test_armed_vehicle_blocks_mode_changes_and_writes(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN a heartbeat with the armed flag WHEN switching mode or writing THEN both are refused."""
+        model._handle_message(_heartbeat(base_mode=128 | 1))
+        with pytest.raises(ControlSurfaceSetupError, match="armed"):
+            model.set_flight_mode(PlaneMode.FBWA)
+        with pytest.raises(ControlSurfaceSetupError, match="armed"):
+            model.set_servo_reversed(ServoChannel(1, 4, "Aileron"), reversed_=True)
+        flight_controller.set_flight_mode.assert_not_called()
+        flight_controller.set_param.assert_not_called()
+
+    def test_disarming_allows_commands_again(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN an armed heartbeat WHEN a disarmed heartbeat follows THEN commands are allowed."""
+        model._handle_message(_heartbeat(base_mode=128))
+        model._handle_message(_heartbeat(base_mode=0))
+        assert model.bench_command_problem() == ""
+
+    def test_reconnect_forgets_the_previous_heartbeat(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN a new connection WHEN telemetry is polled THEN commands wait for the new controller's heartbeat."""
+        model._telemetry = MagicMock()
+        model._telemetry.sync_connection.return_value = True
+        model._telemetry.get_servo_telemetry.return_value = []
+        model.poll_telemetry()
+        assert "heartbeat" in model.bench_command_problem()
 
 
 class TestLiveAdjustments:
@@ -224,6 +326,88 @@ class TestTiltRotor:
         assert model.validate_servo_endpoint(channel, EndpointKind.MIN, 1200) == ""
         assert model.validate_servo_endpoint(channel, EndpointKind.MIN, 2000) != ""
 
+    def test_tilt_servo_beyond_documented_range_is_written_with_a_warning(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """
+        GIVEN a tilt servo that needs SERVO6_MAX=2290 to reach the forward angle.
+
+        WHEN the user sets it THEN the value is written and the user is warned, not stopped.
+        """
+        channel = model.tilt_servo_channels()[0]
+        assert model.validate_servo_endpoint(channel, EndpointKind.MAX, 2290) == ""
+        model.set_servo_endpoint(channel, EndpointKind.MAX, 2290)
+        flight_controller.set_param.assert_called_with("SERVO6_MAX", 2290.0)
+        warning = model.servo_endpoint_range_warning(channel, EndpointKind.MAX, 2290)
+        assert "SERVO6_MAX" in warning
+        assert "2200" in warning
+
+    def test_tilt_servo_within_documented_range_has_no_warning(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN a tilt servo end point inside the documented range THEN no warning is shown."""
+        channel = model.tilt_servo_channels()[0]
+        assert model.servo_endpoint_range_warning(channel, EndpointKind.MAX, 2000) == ""
+
+    def test_control_surface_range_is_still_enforced(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN an aileron WHEN asking for a range warning THEN none is given because the range blocks instead."""
+        channel = model.control_surface_channels()[0]
+        assert model.servo_endpoint_range_warning(channel, EndpointKind.MAX, 2290) == ""
+        assert model.validate_servo_endpoint(channel, EndpointKind.MAX, 2290) != ""
+
+    def test_tilt_servo_rejects_non_positive_pwm(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN a tilt servo WHEN a zero PWM is entered THEN it is rejected as a typing error."""
+        channel = model.tilt_servo_channels()[0]
+        assert "positive" in model.validate_servo_endpoint(channel, EndpointKind.MIN, 0)
+
+    def test_vectored_yaw_uses_the_min_max_end_points_like_your_tri_tilt(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """
+        GIVEN vectored yaw with 15° yaw and fixed angles and a reversed tilt servo.
+
+        WHEN listing end points THEN forward is MIN and hover MAX, and the bench yaw hint applies.
+        """
+        flight_controller.fc_parameters.update(
+            {"Q_TILT_TYPE": 2, "Q_TILT_YAW_ANGLE": 15, "Q_TILT_FIX_ANGLE": 15, "SERVO6_REVERSED": 1}
+        )
+        channel = model.tilt_servo_channels()[0]
+        assert model.tilt_endpoints(channel) == (EndpointKind.MIN, EndpointKind.MAX)
+        assert model.is_vectored_yaw()
+        assert "SERVO6_TRIM" not in model.tilt_parameters()
+
+    @pytest.mark.parametrize(("reversed_", "forward"), [(0, EndpointKind.MIN), (1, EndpointKind.MAX)])
+    def test_bicopter_hovers_at_trim(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, reversed_: int, forward: EndpointKind
+    ) -> None:
+        """GIVEN a bicopter tilt servo THEN hover is adjusted at TRIM and forward at MIN, or MAX when reversed."""
+        flight_controller.fc_parameters.update({"Q_TILT_TYPE": 3, "SERVO6_REVERSED": reversed_})
+        channel = model.tilt_servo_channels()[0]
+        assert model.tilt_endpoints(channel) == (forward, EndpointKind.TRIM)
+
+    def test_bicopter_trim_must_stay_between_min_and_max(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN a bicopter with SERVO6 MIN 1000 and MAX 2000 WHEN TRIM is set to 2100 THEN it is rejected."""
+        flight_controller.fc_parameters.update({"Q_TILT_TYPE": 3, "SERVO6_TRIM": 1500})
+        channel = model.tilt_servo_channels()[0]
+        assert "SERVO6_TRIM" in model.validate_servo_endpoint(channel, EndpointKind.TRIM, 2100)
+        assert model.validate_servo_endpoint(channel, EndpointKind.TRIM, 1450) == ""
+
+    def test_bicopter_records_trim_with_the_tilt_end_points(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN a bicopter WHEN listing tilt parameters to record THEN TRIM is included."""
+        flight_controller.fc_parameters["Q_TILT_TYPE"] = 3
+        assert model.tilt_parameters() == [
+            "SERVO6_REVERSED",
+            "SERVO7_REVERSED",
+            "SERVO6_MIN",
+            "SERVO6_TRIM",
+            "SERVO6_MAX",
+            "SERVO7_MIN",
+            "SERVO7_TRIM",
+            "SERVO7_MAX",
+        ]
+
     def test_only_tilt_settings_can_be_written(self, model: ControlSurfaceSetupDataModel) -> None:
         """GIVEN a non tilt parameter WHEN set as tilt setting THEN it is refused."""
         with pytest.raises(ControlSurfaceSetupError):
@@ -232,41 +416,155 @@ class TestTiltRotor:
         assert model.tilt_type() == 2
 
 
-class TestSaving:
-    """Saving verifies FC values and stages them in the current configuration step."""
+class TestReadingBack:
+    """Reading back fetches every value from the FC and stages all of them or none."""
 
-    def test_verified_values_are_staged_with_a_reason(self, flight_controller: MagicMock) -> None:
-        """GIVEN a live-written trim WHEN saving THEN it is read back and added to the current step."""
-        parameter = MagicMock(change_reason="")
-        editor = MagicMock()
-        editor.current_step_parameters = {}
-
-        def add(name: str) -> bool:
-            editor.current_step_parameters[name] = parameter
-            return True
-
-        editor.add_parameter_to_current_file.side_effect = add
-        editor.update_parameter_value.return_value = SimpleNamespace(status=ParameterValueUpdateStatus.UPDATED)
-        model = ControlSurfaceSetupDataModel(flight_controller, SimpleNamespace(doc_dict={}), editor)  # type: ignore[arg-type]
+    def test_verified_values_are_staged_with_a_reason(self, flight_controller: MagicMock, clock: FakeClock) -> None:
+        """GIVEN a live-written trim WHEN reading back THEN it is confirmed and added to the current step."""
+        editor = _editor()
+        model = _new_model(flight_controller, clock, editor)
         channel = ServoChannel(1, 4, "Aileron")
         model.set_servo_endpoint(channel, EndpointKind.TRIM, 1520)
         flight_controller.fetch_param.return_value = 1520.0
 
-        result = model.save_parameters(["SERVO1_TRIM"], "trimmed")
+        result = model.read_and_stage_parameters(["SERVO1_TRIM"], "trimmed")
 
         assert result.success
+        assert "Read 1 parameter(s) from the flight controller" in result.message()
         editor.update_parameter_value.assert_called_once_with("SERVO1_TRIM", "1520", include_range_check=False)
-        parameter.set_change_reason.assert_called_once_with("trimmed")
+        editor.current_step_parameters["SERVO1_TRIM"].set_change_reason.assert_called_once_with("trimmed")
 
-    def test_unconfirmed_value_is_reported(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
-        """GIVEN the FC reads back a different value WHEN saving THEN the parameter is listed as unconfirmed."""
+    def test_repeated_read_back_refreshes_the_current_fc_value(self, flight_controller: MagicMock, clock: FakeClock) -> None:
+        """
+        GIVEN a tilt angle already read back once into the current step.
+
+        WHEN the user changes it again and reads back
+        THEN the table's current FC value follows the new value, not the first one.
+        """
+        editor = _editor()
+        model = _new_model(flight_controller, clock, editor)
+        for angle in (20.0, 25.0):
+            model.write_parameter("Q_TILT_YAW_ANGLE", angle)
+            flight_controller.fetch_param.return_value = angle
+            assert model.read_and_stage_parameters(["Q_TILT_YAW_ANGLE"], "tilt").success
+
+        editor.add_parameter_to_current_file.assert_called_once_with("Q_TILT_YAW_ANGLE")
+        parameter = editor.current_step_parameters["Q_TILT_YAW_ANGLE"]
+        assert parameter.set_fc_value.call_args_list[-1].args == (25.0,)
+        editor.update_parameter_value.assert_called_with("Q_TILT_YAW_ANGLE", "25", include_range_check=False)
+
+    def test_untouched_value_is_read_fresh_from_the_fc(self, flight_controller: MagicMock, clock: FakeClock) -> None:
+        """GIVEN SERVO1_MIN changed on the FC since the download WHEN reading back THEN the FC's value is staged."""
+        editor = _editor()
+        model = _new_model(flight_controller, clock, editor)
+        flight_controller.fetch_param.return_value = 1050.0
+
+        result = model.read_and_stage_parameters(["SERVO1_MIN"], "checked")
+
+        assert result.success
+        flight_controller.fetch_param.assert_called_once_with("SERVO1_MIN")
+        editor.update_parameter_value.assert_called_once_with("SERVO1_MIN", "1050", include_range_check=False)
+
+    def test_unconfirmed_live_edit_stages_nothing(self, flight_controller: MagicMock, clock: FakeClock) -> None:
+        """GIVEN one live edit reads back differently WHEN reading back two values THEN neither is staged."""
+        editor = _editor()
+        model = _new_model(flight_controller, clock, editor)
         model.write_parameter("SERVO1_TRIM", 1520)
-        flight_controller.fetch_param.return_value = 1500.0
-        result = model.save_parameters(["SERVO1_TRIM"], "trimmed")
+        flight_controller.fetch_param.side_effect = {"SERVO1_MIN": 1100.0, "SERVO1_TRIM": 1500.0}.get
+
+        result = model.read_and_stage_parameters(["SERVO1_MIN", "SERVO1_TRIM"], "trimmed")
+
         assert result.mismatched == ["SERVO1_TRIM"]
+        assert not result.staged
+        assert not result.success
+        assert "Nothing was recorded" in result.message()
+        editor.update_parameter_value.assert_not_called()
+
+    def test_read_timeout_is_reported_and_stages_nothing(self, flight_controller: MagicMock, clock: FakeClock) -> None:
+        """GIVEN the FC times out on the second parameter WHEN reading back THEN the rest are still read and none staged."""
+        editor = _editor()
+        model = _new_model(flight_controller, clock, editor)
+
+        def fetch(name: str) -> float:
+            if name == "SERVO1_TRIM":
+                message = "Timeout waiting for parameter SERVO1_TRIM"
+                raise TimeoutError(message)
+            return 1500.0
+
+        flight_controller.fetch_param.side_effect = fetch
+
+        result = model.read_and_stage_parameters(["SERVO1_MIN", "SERVO1_TRIM", "SERVO1_MAX"], "checked")
+
+        assert result.unread == ["SERVO1_TRIM"]
+        assert [call.args[0] for call in flight_controller.fetch_param.call_args_list] == [
+            "SERVO1_MIN",
+            "SERVO1_TRIM",
+            "SERVO1_MAX",
+        ]
+        assert not result.staged
         assert "SERVO1_TRIM" in result.message()
+        assert "Nothing was recorded" in result.message()
+        editor.update_parameter_value.assert_not_called()
+
+    def test_no_connection_reads_nothing(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """GIVEN the connection is gone WHEN reading back THEN every parameter is reported unread."""
+        flight_controller.master = None
+        result = model.read_and_stage_parameters(["SERVO1_MIN"], "checked")
+        assert result.unread == ["SERVO1_MIN"]
+        flight_controller.fetch_param.assert_not_called()
+
+    def test_empty_tab_reports_nothing_to_read(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN no parameters WHEN reading back THEN the user is told there is nothing to read."""
+        result = model.read_and_stage_parameters([], "checked")
+        assert not result.success
+        assert result.message() == "There are no parameters to read."
 
     def test_reboot_required_parameters_are_reported(self, model: ControlSurfaceSetupDataModel) -> None:
         """GIVEN a RebootRequired parameter was written THEN it is listed for reboot."""
         model.write_parameter("Q_TILT_ENABLE", 1)
         assert model.pending_reboot_parameters() == ["Q_TILT_ENABLE"]
+
+
+Q_OPTIONS_DOC = {
+    "Q_OPTIONS": {
+        "Bitmask": {
+            0: "Level Transition-keep wings within LEVEL_ROLL_LIMIT",
+            10: "Disarmed Yaw Tilt-enable motor tilt for yaw when disarmed",
+            12: "Disable speed based Qassist when using synthetic airspeed estimates",
+        }
+    }
+}
+
+
+class TestQOptions:
+    """The tilt tab sets Q_OPTIONS bit by bit."""
+
+    def test_bits_come_from_the_firmware_metadata(self, flight_controller: MagicMock, clock: FakeClock) -> None:
+        """GIVEN Q_OPTIONS metadata WHEN listing bits THEN each has a short name and the full description."""
+        model = _new_model(flight_controller, clock, doc_dict=Q_OPTIONS_DOC)
+        bits = model.q_options_bits()
+        assert list(bits) == [0, 10, 12]
+        assert bits[10] == ("Disarmed Yaw Tilt", "Disarmed Yaw Tilt-enable motor tilt for yaw when disarmed")
+        assert len(bits[12][0]) <= 40
+        assert bits[12][1].startswith("Disable speed based Qassist")
+
+    def test_no_metadata_gives_no_bits(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN no Q_OPTIONS metadata THEN no bits are offered."""
+        assert model.q_options_bits() == {}
+
+    def test_setting_a_bit_keeps_the_others(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """GIVEN Q_OPTIONS=2229248 (your aircraft, bit 10 set) WHEN bit 0 is set and bit 10 cleared THEN only those change."""
+        flight_controller.fc_parameters["Q_OPTIONS"] = 2229248
+        assert model.is_q_option_set(10)
+        model.set_q_option(0, enabled=True)
+        flight_controller.set_param.assert_called_with("Q_OPTIONS", 2229249.0)
+        model.set_q_option(10, enabled=False)
+        flight_controller.set_param.assert_called_with("Q_OPTIONS", float(2229249 - 1024))
+        assert not model.is_q_option_set(10)
+        assert model.is_q_option_set(0)
+
+    def test_unknown_bit_is_rejected(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """GIVEN a bit beyond the 32-bit parameter WHEN set THEN nothing is written."""
+        with pytest.raises(ControlSurfaceSetupError):
+            model.set_q_option(32, enabled=True)
+        flight_controller.set_param.assert_not_called()

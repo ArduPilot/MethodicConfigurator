@@ -27,6 +27,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import Scroll
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
 from ardupilot_methodic_configurator.plugins.data_model_control_surface_setup import (
     AIRFRAME_MOVEMENT_CHECKS,
+    Q_OPTIONS,
     STICK_MOVEMENT_CHECKS,
     TILT_SETTING_PARAMETERS,
     ControlSurfaceSetupDataModel,
@@ -51,7 +52,11 @@ TELEMETRY_PERIOD_MS = 100
 BATTERY_PERIOD_MS = 1000
 LIVE_WRITE_DELAY_MS = 150
 SPINBOX_INCREMENT_PWM = 5
+# Tilt servos often need end points beyond the documented 800-2200 µs; typed values are not limited.
+TILT_SPINBOX_MIN_PWM = 400
+TILT_SPINBOX_MAX_PWM = 2600
 WRAP_LENGTH = 520
+Q_OPTIONS_COLUMNS = 2
 
 
 class _LiveSpinbox(ttk.Spinbox):
@@ -61,26 +66,33 @@ class _LiveSpinbox(ttk.Spinbox):
         self._var = tk.StringVar(value=f"{value:g}")
         super().__init__(parent, textvariable=self._var, width=7, command=self._schedule, **kwargs)  # type: ignore[arg-type]
         self._on_change = on_change
+        self._committed = float(value)
         self._pending: str | None = None
-        self.bind("<Return>", lambda _event: self._fire())
-        self.bind("<FocusOut>", lambda _event: self._fire())
+        self.bind("<Return>", lambda _event: self.commit())
+        self.bind("<FocusOut>", lambda _event: self.commit())
 
     def _schedule(self) -> None:
         cancel_plugin_timer(self, self._pending)
-        self._pending = self.after(LIVE_WRITE_DELAY_MS, self._fire)
+        self._pending = self.after(LIVE_WRITE_DELAY_MS, self.commit)
 
-    def _fire(self) -> None:
+    def commit(self) -> None:
+        """Write the displayed value, but only when it differs from the last value written or shown."""
         cancel_plugin_timer(self, self._pending)
         self._pending = None
         try:
             value = float(self._var.get())
         except ValueError:
             showerror(_("Invalid value"), _("Please enter a number."))
+            self.set_value(self._committed)
             return
+        if value == self._committed:
+            return
+        self._committed = value
         self._on_change(value)
 
     def set_value(self, value: float) -> None:
         """Display ``value`` without triggering a write."""
+        self._committed = float(value)
         self._var.set(f"{value:g}")
 
     def destroy(self) -> None:
@@ -107,11 +119,13 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._active = False
         self._pwm_labels: list[tuple[ServoChannel, ttk.Label]] = []
         self._trim_warnings: dict[int, ttk.Label] = {}
+        self._q_option_vars: dict[int, tk.BooleanVar] = {}
         self._endpoint_spinboxes: dict[str, _LiveSpinbox] = {}
         self._servo_reversed_vars: dict[int, tk.BooleanVar] = {}
         self._rc_reversed_vars: dict[StickAxis, tk.BooleanVar] = {}
         self._battery_var = tk.StringVar(value=_("Checking battery voltage..."))
         self._mode_var = tk.StringVar(value="")
+        self._mode_buttons: list[ttk.Button] = []
         self._battery_ok = False
 
         self._create_widgets()
@@ -154,9 +168,13 @@ class ControlSurfaceSetupView(ttk.Frame):
         )
         show_tooltip(
             button,
-            _("Command the flight controller into %(mode)s, even if it is not one of your FLTMODEx settings.")
+            _(
+                "Command the flight controller into %(mode)s, even if it is not one of your FLTMODEx settings. "
+                "Available only while a recent heartbeat shows the vehicle disarmed."
+            )
             % {"mode": mode.name},
         )
+        self._mode_buttons.append(button)
         return button
 
     def _instructions(self, parent: tk.Misc, text: str) -> None:
@@ -177,11 +195,14 @@ class ControlSurfaceSetupView(ttk.Frame):
         return label
 
     def _save_button(self, parent: tk.Misc, names: Callable[[], list[str]], reason: str) -> None:
-        button = ttk.Button(parent, text=_("Save to flight controller"), command=lambda: self._save(names(), reason))
+        button = ttk.Button(parent, text=_("Read from flight controller"), command=lambda: self._save(names(), reason))
         button.pack(anchor="e", pady=8)
         show_tooltip(
             button,
-            _("Verify the live values on the flight controller and record them in the current configuration step."),
+            _(
+                "Your edits are already written to the flight controller. This reads every value on this tab back "
+                "from the flight controller and records them in the current configuration step."
+            ),
         )
 
     def _no_channels(self, parent: tk.Misc, text: str) -> None:
@@ -326,16 +347,37 @@ class ControlSurfaceSetupView(ttk.Frame):
             show_tooltip(spinbox, tooltips[name])
         if self.model.tilt_type() in self.model.tilt_type_options():
             ttk.Label(settings, text=self.model.tilt_type_options()[self.model.tilt_type()]).grid(row=0, column=2, sticky="w")
-        acknowledge = ttk.Button(
+        self._q_options_frame(settings).grid(row=len(TILT_SETTING_PARAMETERS), column=0, columnspan=3, sticky="we", pady=4)
+        read_settings = ttk.Button(
             settings,
-            text=_("Acknowledge settings"),
-            command=lambda: self._save(list(TILT_SETTING_PARAMETERS), _("Tilt-rotor settings verified")),
+            text=_("Read from flight controller"),
+            command=lambda: self._save([*TILT_SETTING_PARAMETERS, Q_OPTIONS], _("Tilt-rotor settings verified")),
         )
-        acknowledge.grid(row=len(TILT_SETTING_PARAMETERS), column=0, columnspan=2, sticky="w", pady=4)
+        read_settings.grid(row=len(TILT_SETTING_PARAMETERS) + 1, column=0, columnspan=2, sticky="w", pady=4)
         show_tooltip(
-            acknowledge,
-            _("Verify the tilt settings on the flight controller and record them in the current configuration step."),
+            read_settings,
+            _(
+                "Read the tilt settings and Q_OPTIONS from the flight controller and record them in the current "
+                "configuration step."
+            ),
         )
+        self._instructions(
+            tab,
+            _(
+                "Set the tilt settings above first: Q_TILT_YAW_ANGLE and Q_TILT_FIX_ANGLE change where ArduPilot "
+                "places the motors. Then adjust the forward position in MANUAL and the vertical position in "
+                "QSTABILIZE. Switch between the two modes and repeat both adjustments until both positions are "
+                "right, because each end point can also move the other position."
+            ),
+        )
+        if self.model.is_vectored_yaw():
+            self._instructions(
+                tab,
+                _(
+                    "Vectored yaw: set Q_OPTIONS bit 10 (Disarmed Yaw Tilt) to check in QSTABILIZE that the "
+                    "rudder stick drives the motors to their yaw limits without binding."
+                ),
+            )
 
         channels = self.model.tilt_servo_channels()
         forward = ttk.LabelFrame(tab, text=_("Forward flight (MANUAL)"))
@@ -344,8 +386,8 @@ class ControlSurfaceSetupView(ttk.Frame):
         ttk.Label(
             forward,
             text=_(
-                "Tick Reversed until every motor points forward, then adjust the highlighted end point "
-                "until each motor is exactly horizontal."
+                "Tick Reversed until every motor tilts forward in MANUAL and up in QSTABILIZE, then adjust "
+                "the highlighted end point until each motor is exactly horizontal."
             ),
             wraplength=WRAP_LENGTH,
             justify="left",
@@ -370,7 +412,10 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._mode_button(hover, PlaneMode.QSTABILIZE).grid(row=0, column=0, columnspan=4, sticky="w")
         ttk.Label(
             hover,
-            text=_("Adjust the highlighted end point until each motor points exactly vertical."),
+            text=_(
+                "Adjust the highlighted end point until each motor points exactly vertical, or vertical when "
+                "the AHRS horizon is level."
+            ),
             wraplength=WRAP_LENGTH,
             justify="left",
         ).grid(row=1, column=0, columnspan=4, sticky="w")
@@ -381,12 +426,34 @@ class ControlSurfaceSetupView(ttk.Frame):
 
         self._save_button(
             tab,
-            lambda: [
-                *(channel.param("REVERSED") for channel in self.model.tilt_servo_channels()),
-                *self.model.endpoint_parameters(self.model.tilt_servo_channels(), (EndpointKind.MIN, EndpointKind.MAX)),
-            ],
+            self.model.tilt_parameters,
             _("Tilt servo end points adjusted for forward flight and hover"),
         )
+
+    def _q_options_frame(self, parent: tk.Misc) -> ttk.LabelFrame:
+        frame = ttk.LabelFrame(parent, text=Q_OPTIONS)
+        bits = self.model.q_options_bits()
+        if not bits:
+            ttk.Label(
+                frame,
+                text=_("Q_OPTIONS bit descriptions are not available; set it in the parameter table instead."),
+                wraplength=WRAP_LENGTH,
+                justify="left",
+            ).grid(row=0, column=0, sticky="w", padx=4)
+            return frame
+        rows = (len(bits) + Q_OPTIONS_COLUMNS - 1) // Q_OPTIONS_COLUMNS
+        for index, (bit, (name, description)) in enumerate(bits.items()):
+            var = tk.BooleanVar(value=self.model.is_q_option_set(bit))
+            self._q_option_vars[bit] = var
+            check = ttk.Checkbutton(
+                frame,
+                text=f"{bit} {name}",
+                variable=var,
+                command=lambda b=bit, v=var: self._on_q_option(b, enabled=v.get()),  # type: ignore[misc]
+            )
+            check.grid(row=index % rows, column=index // rows, sticky="w", padx=4)
+            show_tooltip(check, _("Live-write Q_OPTIONS bit %(bit)d: %(text)s") % {"bit": bit, "text": description})
+        return frame
 
     def _tilt_endpoint_cell(self, parent: tk.Misc, channel: ServoChannel, row: int, *, hover: bool) -> None:
         frame = ttk.Frame(parent)
@@ -402,14 +469,31 @@ class ControlSurfaceSetupView(ttk.Frame):
         def on_change(value: float) -> None:
             self._on_endpoint(channel, kind(), value)
 
-        spinbox = _LiveSpinbox(frame, self.model.servo_endpoint(channel, kind()), on_change, from_=500, to=2200, increment=5)
+        spinbox = _LiveSpinbox(
+            frame,
+            self.model.servo_endpoint(channel, kind()),
+            on_change,
+            from_=TILT_SPINBOX_MIN_PWM,
+            to=TILT_SPINBOX_MAX_PWM,
+            increment=5,
+        )
         spinbox.pack(side="left")
-        show_tooltip(spinbox, _("Live-write the SERVOx_MIN or SERVOx_MAX end point shown on the left."))
+        show_tooltip(
+            spinbox,
+            _(
+                "Live-write the SERVOx_MIN, SERVOx_TRIM or SERVOx_MAX end point shown on the left. "
+                "Tilt servos may need values outside the usual range; a warning is shown but the value is written."
+            ),
+        )
         self._endpoint_spinboxes[cell_key] = spinbox
+        warning = ttk.Label(frame, text="", foreground="orange", wraplength=WRAP_LENGTH // 2, justify="left")
+        warning.pack(side="left", padx=4)
 
         def refresh() -> None:
             label_var.set(kind().value)
-            spinbox.set_value(self.model.servo_endpoint(channel, kind()))
+            value = self.model.servo_endpoint(channel, kind())
+            spinbox.set_value(value)
+            warning.configure(text=self.model.servo_endpoint_range_warning(channel, kind(), value))
 
         refresh()
         setattr(spinbox, "refresh_endpoint", refresh)  # noqa: B010
@@ -438,7 +522,18 @@ class ControlSurfaceSetupView(ttk.Frame):
             return False
         return True
 
+    def _commit_pending_edits(self) -> None:
+        """
+        Write values typed into numeric fields but not yet confirmed with Enter or by leaving the field.
+
+        Clicking a Tk button does not take the keyboard focus, so without this a button
+        would act on the old value while the field already shows the new one.
+        """
+        for spinbox in list(self._endpoint_spinboxes.values()):
+            spinbox.commit()
+
     def _switch_mode(self, mode: PlaneMode) -> None:
+        self._commit_pending_edits()
         ok, message = self.model.battery_voltage_status()
         if not ok:
             showerror(_("Servo power"), message + "\n" + _("The servos need battery power for this check."))
@@ -453,10 +548,14 @@ class ControlSurfaceSetupView(ttk.Frame):
             return
         if self._live(lambda: self.model.set_servo_endpoint(channel, kind, int(value))):
             self._update_trim_warning(channel)
+            self._refresh_tilt_endpoints()
 
     def _on_tilt_setting(self, name: str, value: float) -> None:
         self._live(lambda: self.model.set_tilt_setting(name, value))
         self._refresh_tilt_endpoints()
+
+    def _on_q_option(self, bit: int, *, enabled: bool) -> None:
+        self._live(lambda: self.model.set_q_option(bit, enabled=enabled))
 
     def _on_tilt_reversed(self, channel: ServoChannel, *, reversed_: bool) -> None:
         self._live(lambda: self.model.set_servo_reversed(channel, reversed_=reversed_))
@@ -480,7 +579,8 @@ class ControlSurfaceSetupView(ttk.Frame):
             label.configure(text="")
 
     def _save(self, names: list[str], reason: str) -> None:
-        result: SaveResult = self.model.save_parameters(names, reason)
+        self._commit_pending_edits()
+        result: SaveResult = self.model.read_and_stage_parameters(names, reason)
         if result.success:
             showinfo(_("Control surface setup"), result.message())
         else:
@@ -507,6 +607,8 @@ class ControlSurfaceSetupView(ttk.Frame):
                     spinbox.set_value(self.model.servo_endpoint(channel, kind))
         for axis, var in self._rc_reversed_vars.items():
             var.set(self.model.is_rc_reversed(axis))
+        for bit, var in self._q_option_vars.items():
+            var.set(self.model.is_q_option_set(bit))
         for name in TILT_SETTING_PARAMETERS:
             spinbox = self._endpoint_spinboxes.get(name)
             value = self.model.tilt_setting_value(name)
@@ -515,7 +617,11 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._refresh_tilt_endpoints()
 
     def _update_mode(self) -> None:
-        self._mode_var.set(_("Flight mode: %(mode)s") % {"mode": self.model.current_mode_name()})
+        problem = self.model.bench_command_problem()
+        text = _("Flight mode: %(mode)s") % {"mode": self.model.current_mode_name()}
+        self._mode_var.set(f"{text}  {problem}" if problem else text)
+        for button in self._mode_buttons:
+            button.state(["disabled"] if problem else ["!disabled"])
 
     def _on_telemetry_timer(self) -> None:
         self._telemetry_timer = None
