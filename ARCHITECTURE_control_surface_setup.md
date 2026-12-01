@@ -71,8 +71,16 @@ aileron.
 - `Tiltrotor::setup()` reads `Q_TILT_TYPE` only at boot, but its metadata has no
   `RebootRequired` flag. The plugin treats it as reboot-required: after a change,
   the tilt tab shows a reboot request and disables the tilt end points, the
-  Reversed boxes and its mode buttons until the flight controller reconnects.
-  Setting the type back to its boot value clears the request.
+  Reversed boxes and its mode buttons until the flight controller has rebooted.
+  The tilt mode buttons check again after writing a value typed into a field.
+  Setting the type back to its boot value clears the request, and Q_TILT_TYPE
+  is listed with the other reboot-required parameters while the request stands.
+  The boot type is kept per flight controller, so leaving and reopening the
+  step, or a reconnect, does not clear it. Only a reboot does: the plugin reads
+  the FC uptime (`SERVO_OUTPUT_RAW.time_usec`, a 32-bit microsecond count) and
+  takes the FC as rebooted when that uptime goes backwards, or is shorter than
+  the time since the previous reading. Where the uptime may have wrapped
+  (about every 71.6 minutes), no reboot is assumed and the request stays.
 - A mode switch is refused unless the battery voltage is above `BATT_ARM_VOLT`.
 - Numeric fields write only when the user changed the value, so moving through
   fields sends nothing.
