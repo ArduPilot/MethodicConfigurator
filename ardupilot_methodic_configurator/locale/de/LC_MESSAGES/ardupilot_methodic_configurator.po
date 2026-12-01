@@ -13470,50 +13470,50 @@ msgstr "Keine ARM-Nachrichten gefunden"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:70
 msgid "Arming & Safety Analysis"
-msgstr ""
+msgstr "Analyse der Scharfschaltung und Sicherheit"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:71
 msgid "Arming and safety configuration analysis complete"
-msgstr ""
+msgstr "Analyse der Scharfschaltungs- und Sicherheitskonfiguration abgeschlossen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:94
 msgid ""
 "{param} is {val:.0f} (Undefined). Configure the frame class for your vehicle."
-msgstr ""
+msgstr "{param} ist {val:.0f} (undefiniert). Konfigurieren Sie die Rahmenklasse für Ihr Fahrzeug."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:107
 msgid "{param} has an unrecognized value ({val:.0f})."
-msgstr ""
+msgstr "{param} hat einen unbekannten Wert ({val:.0f})."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:125
 msgid ""
 "ARMING_CHECK is 0 (all pre-arm safety checks are disabled). Set it to "
 "{all_mask} to enable all checks."
-msgstr ""
+msgstr "ARMING_CHECK ist 0 (alle Sicherheitsprüfungen vor dem Scharfschalten sind deaktiviert). Setzen Sie den Wert auf {all_mask}, um alle Prüfungen zu aktivieren."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:130
 msgid ""
 "ARMING_CHECK is {actual} (does not include 'All' pre-arm safety checks). Set "
 "it to {all_mask} to enable all checks."
-msgstr ""
+msgstr "ARMING_CHECK ist {actual} (die Einstellung „All“ für alle Sicherheitsprüfungen vor dem Scharfschalten ist nicht enthalten). Setzen Sie den Wert auf {all_mask}, um alle Prüfungen zu aktivieren."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:149
 msgid ""
 "ARMING_SKIPCHK is {actual} (pre-arm safety checks are skipped). Set it to 0 "
 "to enable all checks."
-msgstr ""
+msgstr "ARMING_SKIPCHK ist {actual} (Sicherheitsprüfungen vor dem Scharfschalten werden übersprungen). Setzen Sie den Wert auf 0, um alle Prüfungen zu aktivieren."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:176
 msgid ""
 "FENCE_ENABLE is {val:.0f} (geofence disabled). Configure fence limits and "
 "enable the geofence to protect the vehicle from flying out of bounds."
-msgstr ""
+msgstr "FENCE_ENABLE ist {val:.0f} (Geofence deaktiviert). Konfigurieren Sie die Geofence-Grenzen und aktivieren Sie den Geofence, um das Fahrzeug vor dem Überfliegen der Grenzen zu schützen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:195
 msgid ""
 "{param} is 0 (rate-controller slew-rate limiter disabled). Set a non-zero "
 "value to protect against high-frequency control oscillations."
-msgstr ""
+msgstr "{param} ist 0 (Begrenzung der Änderungsrate des Drehratenreglers deaktiviert). Setzen Sie einen Wert ungleich null, um vor hochfrequenten Regelschwingungen zu schützen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_attitude_saturation.py:165
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_attitude_saturation.py:277
@@ -14043,13 +14043,13 @@ msgstr ""
 msgid ""
 "{param} is 0. Set a minimum takeoff RPM so the vehicle verifies motors are "
 "spinning via ESC telemetry before lifting off."
-msgstr ""
+msgstr "{param} ist 0. Legen Sie eine minimale Startdrehzahl fest, damit das Fahrzeug vor dem Abheben anhand der ESC-Telemetrie prüft, ob sich die Motoren drehen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_esc.py:542
 msgid ""
 "SERVO_BLH_BDMASK is {actual}, which selects outputs that are not configured "
 "for DShot (non-DShot output mask: {invalid})."
-msgstr ""
+msgstr "SERVO_BLH_BDMASK ist {actual}; dadurch werden Ausgänge ausgewählt, die nicht für DShot konfiguriert sind (Ausgangsmaske ohne DShot: {invalid})."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_fft.py:42
 msgid "Raw IMU batch logging is disabled (INS_LOG_BAT_MASK is 0)"
@@ -14289,35 +14289,35 @@ msgstr ""
 msgid ""
 "Harmonic notch filter is not enabled (INS_HNTCH_ENABLE is {val:.0f}, "
 "expected {exp:.0f})."
-msgstr ""
+msgstr "Der harmonische Kerbfilter ist nicht aktiviert (INS_HNTCH_ENABLE ist {val:.0f}, erwartet: {exp:.0f})."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:329
 msgid "INS_HNTCH_MODE has an unrecognized value ({val:.0f})."
-msgstr ""
+msgstr "INS_HNTCH_MODE hat einen unbekannten Wert ({val:.0f})."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:359
 msgid ""
 "{param} is {val:g}{unit}, outside the documented range of {low:g} to {high:g}"
 "{unit}."
-msgstr ""
+msgstr "{param} ist {val:g}{unit} und liegt außerhalb des dokumentierten Bereichs von {low:g} bis {high:g}{unit}."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:373
 msgid ""
 "INS_HNTCH_HMNCS is 0, which disables the harmonic notch filter on all "
 "harmonics."
-msgstr ""
+msgstr "INS_HNTCH_HMNCS ist 0, wodurch der harmonische Kerbfilter für alle Harmonischen deaktiviert wird."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:388
 msgid ""
 "INS_HNTCH_REF is {val:g} with harmonic notch mode {mode}, which disables "
 "dynamic frequency updates (expected a positive value up to {high:g})."
-msgstr ""
+msgstr "INS_HNTCH_REF ist {val:g} bei harmonischem Kerbfiltermodus {mode}, wodurch dynamische Frequenzaktualisierungen deaktiviert werden (erwartet wird ein positiver Wert bis {high:g})."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:401
 msgid ""
 "INS_HNTCH_REF is {val:g}, outside the documented range of {low:g} to {high:"
 "g}."
-msgstr ""
+msgstr "INS_HNTCH_REF ist {val:g} und liegt außerhalb des dokumentierten Bereichs von {low:g} bis {high:g}."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:428
 msgid ""

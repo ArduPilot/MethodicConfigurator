@@ -12991,50 +12991,50 @@ msgstr "ARMメッセージが見つかりません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:70
 msgid "Arming & Safety Analysis"
-msgstr ""
+msgstr "アームと安全性の分析"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:71
 msgid "Arming and safety configuration analysis complete"
-msgstr ""
+msgstr "アームと安全性の設定分析が完了しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:94
 msgid ""
 "{param} is {val:.0f} (Undefined). Configure the frame class for your vehicle."
-msgstr ""
+msgstr "{param} は {val:.0f}（未定義）です。機体のフレームクラスを設定してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:107
 msgid "{param} has an unrecognized value ({val:.0f})."
-msgstr ""
+msgstr "{param} に認識できない値（{val:.0f}）が設定されています。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:125
 msgid ""
 "ARMING_CHECK is 0 (all pre-arm safety checks are disabled). Set it to "
 "{all_mask} to enable all checks."
-msgstr ""
+msgstr "ARMING_CHECK は 0 です（すべてのアーム前安全チェックが無効です）。すべてのチェックを有効にするには {all_mask} に設定してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:130
 msgid ""
 "ARMING_CHECK is {actual} (does not include 'All' pre-arm safety checks). Set "
 "it to {all_mask} to enable all checks."
-msgstr ""
+msgstr "ARMING_CHECK は {actual} です（アーム前安全チェックの「All」が含まれていません）。すべてのチェックを有効にするには {all_mask} に設定してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:149
 msgid ""
 "ARMING_SKIPCHK is {actual} (pre-arm safety checks are skipped). Set it to 0 "
 "to enable all checks."
-msgstr ""
+msgstr "ARMING_SKIPCHK は {actual} です（アーム前安全チェックがスキップされます）。すべてのチェックを有効にするには 0 に設定してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:176
 msgid ""
 "FENCE_ENABLE is {val:.0f} (geofence disabled). Configure fence limits and "
 "enable the geofence to protect the vehicle from flying out of bounds."
-msgstr ""
+msgstr "FENCE_ENABLE は {val:.0f} です（ジオフェンスが無効です）。機体が境界外へ飛行するのを防ぐため、フェンスの境界を設定し、ジオフェンスを有効にしてください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:195
 msgid ""
 "{param} is 0 (rate-controller slew-rate limiter disabled). Set a non-zero "
 "value to protect against high-frequency control oscillations."
-msgstr ""
+msgstr "{param} は 0 です（レートコントローラーのスルーレートリミッターが無効です）。高周波の制御振動を防ぐため、0 以外の値を設定してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_attitude_saturation.py:165
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_attitude_saturation.py:277
@@ -13544,13 +13544,13 @@ msgstr ""
 msgid ""
 "{param} is 0. Set a minimum takeoff RPM so the vehicle verifies motors are "
 "spinning via ESC telemetry before lifting off."
-msgstr ""
+msgstr "{param} は 0 です。離陸前に ESC テレメトリーでモーターの回転を確認できるよう、最小離陸回転数を設定してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_esc.py:542
 msgid ""
 "SERVO_BLH_BDMASK is {actual}, which selects outputs that are not configured "
 "for DShot (non-DShot output mask: {invalid})."
-msgstr ""
+msgstr "SERVO_BLH_BDMASK は {actual} で、DShot に設定されていない出力が選択されています（DShot 以外の出力マスク: {invalid}）。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_fft.py:42
 msgid "Raw IMU batch logging is disabled (INS_LOG_BAT_MASK is 0)"
@@ -13786,35 +13786,35 @@ msgstr ""
 msgid ""
 "Harmonic notch filter is not enabled (INS_HNTCH_ENABLE is {val:.0f}, "
 "expected {exp:.0f})."
-msgstr ""
+msgstr "ハーモニックノッチフィルターが有効になっていません（INS_HNTCH_ENABLE は {val:.0f}、期待値は {exp:.0f}）。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:329
 msgid "INS_HNTCH_MODE has an unrecognized value ({val:.0f})."
-msgstr ""
+msgstr "INS_HNTCH_MODE に認識できない値（{val:.0f}）が設定されています。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:359
 msgid ""
 "{param} is {val:g}{unit}, outside the documented range of {low:g} to {high:g}"
 "{unit}."
-msgstr ""
+msgstr "{param} は {val:g}{unit} で、文書化された範囲 {low:g}～{high:g}{unit} の外です。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:373
 msgid ""
 "INS_HNTCH_HMNCS is 0, which disables the harmonic notch filter on all "
 "harmonics."
-msgstr ""
+msgstr "INS_HNTCH_HMNCS は 0 で、すべての高調波に対するハーモニックノッチフィルターが無効になっています。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:388
 msgid ""
 "INS_HNTCH_REF is {val:g} with harmonic notch mode {mode}, which disables "
 "dynamic frequency updates (expected a positive value up to {high:g})."
-msgstr ""
+msgstr "INS_HNTCH_REF は {val:g}、ハーモニックノッチモードは {mode} で、周波数の動的更新が無効になっています（{high:g} 以下の正の値が必要です）。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:401
 msgid ""
 "INS_HNTCH_REF is {val:g}, outside the documented range of {low:g} to {high:"
 "g}."
-msgstr ""
+msgstr "INS_HNTCH_REF は {val:g} で、文書化された範囲 {low:g}～{high:g} の外です。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:428
 msgid ""

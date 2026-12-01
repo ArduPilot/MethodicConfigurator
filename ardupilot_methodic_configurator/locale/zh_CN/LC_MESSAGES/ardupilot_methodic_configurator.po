@@ -12193,50 +12193,50 @@ msgstr "未找到 ARM 消息"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:70
 msgid "Arming & Safety Analysis"
-msgstr ""
+msgstr "解锁与安全分析"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:71
 msgid "Arming and safety configuration analysis complete"
-msgstr ""
+msgstr "解锁和安全配置分析完成"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:94
 msgid ""
 "{param} is {val:.0f} (Undefined). Configure the frame class for your vehicle."
-msgstr ""
+msgstr "{param} 为 {val:.0f}（未定义）。请为您的载具配置机架类别。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:107
 msgid "{param} has an unrecognized value ({val:.0f})."
-msgstr ""
+msgstr "{param} 的值无法识别（{val:.0f}）。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:125
 msgid ""
 "ARMING_CHECK is 0 (all pre-arm safety checks are disabled). Set it to "
 "{all_mask} to enable all checks."
-msgstr ""
+msgstr "ARMING_CHECK 为 0（所有解锁前安全检查均已禁用）。将其设为 {all_mask} 以启用所有检查。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:130
 msgid ""
 "ARMING_CHECK is {actual} (does not include 'All' pre-arm safety checks). Set "
 "it to {all_mask} to enable all checks."
-msgstr ""
+msgstr "ARMING_CHECK 为 {actual}（未包含“全部”解锁前安全检查）。将其设为 {all_mask} 以启用所有检查。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:149
 msgid ""
 "ARMING_SKIPCHK is {actual} (pre-arm safety checks are skipped). Set it to 0 "
 "to enable all checks."
-msgstr ""
+msgstr "ARMING_SKIPCHK 为 {actual}（跳过解锁前安全检查）。将其设为 0 以启用所有检查。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:176
 msgid ""
 "FENCE_ENABLE is {val:.0f} (geofence disabled). Configure fence limits and "
 "enable the geofence to protect the vehicle from flying out of bounds."
-msgstr ""
+msgstr "FENCE_ENABLE 为 {val:.0f}（电子围栏已禁用）。请配置围栏限制并启用电子围栏，以防止载具飞出边界。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_arm.py:195
 msgid ""
 "{param} is 0 (rate-controller slew-rate limiter disabled). Set a non-zero "
 "value to protect against high-frequency control oscillations."
-msgstr ""
+msgstr "{param} 为 0（角速度控制器变化率限制器已禁用）。请设置非零值，以防止高频控制振荡。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_attitude_saturation.py:165
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_attitude_saturation.py:277
@@ -12714,13 +12714,13 @@ msgstr ""
 msgid ""
 "{param} is 0. Set a minimum takeoff RPM so the vehicle verifies motors are "
 "spinning via ESC telemetry before lifting off."
-msgstr ""
+msgstr "{param} 为 0。请设置最小起飞转速，以便载具在起飞前通过电调遥测确认电机正在旋转。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_esc.py:542
 msgid ""
 "SERVO_BLH_BDMASK is {actual}, which selects outputs that are not configured "
 "for DShot (non-DShot output mask: {invalid})."
-msgstr ""
+msgstr "SERVO_BLH_BDMASK 为 {actual}，其中选中了未配置为 DShot 的输出（非 DShot 输出掩码：{invalid}）。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_fft.py:42
 msgid "Raw IMU batch logging is disabled (INS_LOG_BAT_MASK is 0)"
@@ -12932,35 +12932,35 @@ msgstr ""
 msgid ""
 "Harmonic notch filter is not enabled (INS_HNTCH_ENABLE is {val:.0f}, "
 "expected {exp:.0f})."
-msgstr ""
+msgstr "谐波陷波滤波器未启用（INS_HNTCH_ENABLE 为 {val:.0f}，预期为 {exp:.0f}）。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:329
 msgid "INS_HNTCH_MODE has an unrecognized value ({val:.0f})."
-msgstr ""
+msgstr "INS_HNTCH_MODE 的值无法识别（{val:.0f}）。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:359
 msgid ""
 "{param} is {val:g}{unit}, outside the documented range of {low:g} to {high:g}"
 "{unit}."
-msgstr ""
+msgstr "{param} 为 {val:g}{unit}，超出文档规定的 {low:g} 至 {high:g}{unit} 范围。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:373
 msgid ""
 "INS_HNTCH_HMNCS is 0, which disables the harmonic notch filter on all "
 "harmonics."
-msgstr ""
+msgstr "INS_HNTCH_HMNCS 为 0，导致所有谐波的谐波陷波滤波器均被禁用。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:388
 msgid ""
 "INS_HNTCH_REF is {val:g} with harmonic notch mode {mode}, which disables "
 "dynamic frequency updates (expected a positive value up to {high:g})."
-msgstr ""
+msgstr "INS_HNTCH_REF 为 {val:g}，谐波陷波模式为 {mode}，导致动态频率更新被禁用（预期为不大于 {high:g} 的正值）。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:401
 msgid ""
 "INS_HNTCH_REF is {val:g}, outside the documented range of {low:g} to {high:"
 "g}."
-msgstr ""
+msgstr "INS_HNTCH_REF 为 {val:g}，超出文档规定的 {low:g} 至 {high:g} 范围。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_imu.py:428
 msgid ""
