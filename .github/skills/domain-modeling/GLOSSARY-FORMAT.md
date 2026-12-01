@@ -1,5 +1,7 @@
 # GLOSSARY.md Format
 
+<!-- markdownlint-disable MD013 -->
+
 ## Structure
 
 ```md

@@ -6,6 +6,8 @@ disable-model-invocation: true
 
 # Improve Codebase Architecture
 
+<!-- markdownlint-disable MD013 MD049 -->
+
 Surface architectural friction and propose **deepening opportunities**: refactors that turn shallow modules into deep ones. The aim is testability and AI-navigability.
 
 This command is _informed_ by the project's domain model and built on a shared design vocabulary:
