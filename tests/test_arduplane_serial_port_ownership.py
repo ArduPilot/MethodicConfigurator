@@ -28,8 +28,6 @@ SERIAL_PORT_PARAM = re.compile(r"^SERIAL[1-8]_(PROTOCOL|BAUD)$")
 KNOWN_HARD_CODED_SERIAL_STEPS: dict[tuple[str, str], str] = {
     ("empty_4.7.x", "18_gnss.param"): "GNSS protocol is not yet derived from the GNSS Receiver connection",
     ("normal_plane", "18_gnss.param"): "GNSS protocol is not yet derived from the GNSS Receiver connection",
-    ("normal_plane", "62_range_finder.param"): "example vehicle with a serial rangefinder on SERIAL1, "
-    "which has no component to derive it from",
 }
 
 PLANE_TEMPLATES = sorted(d.name for d in PLANE_TEMPLATES_DIR.iterdir() if (d / "vehicle_components.json").is_file())
