@@ -68,6 +68,8 @@ dynamic = ["version"]
 
 [project.optional-dependencies]
 dev = [
+    # astroid 4.4.0 makes pylint 4.1.4 report false positives on NumPy code
+    "astroid==4.3.4",
     "coverage==7.17.3",
     "mock==5.2.0",
     "mypy==2.4.1",
@@ -189,7 +191,7 @@ version = {attr = "ardupilot_methodic_configurator.__version__"}
 
 [tool.codespell]
 check-filenames = true
-ignore-words-list = "datas,intoto,juli,laf,ned,parm,sade,sitl,thst,sie,mot,carisma,ine,InE"
+ignore-words-list = "astroid,datas,intoto,juli,laf,ned,parm,sade,sitl,thst,sie,mot,carisma,ine,InE"
 skip = "*.pdef.xml,*.pdf,*.po"
 
 [tool.mutmut]
