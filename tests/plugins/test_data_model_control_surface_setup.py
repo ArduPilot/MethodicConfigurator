@@ -654,14 +654,64 @@ class TestTiltTypeReboot:
         assert model.tilt_reboot_problem() == ""
         assert model.pending_reboot_parameters() == []
 
-    def test_reconnect_after_reboot_unlocks_tilt_calibration(self, model: ControlSurfaceSetupDataModel) -> None:
-        """GIVEN a pending Q_TILT_TYPE reboot WHEN the FC reconnects THEN tilt calibration is available again."""
-        model.set_tilt_setting("Q_TILT_TYPE", 2)
+    @staticmethod
+    def _feed_uptime(model: ControlSurfaceSetupDataModel, uptime_s: float, *, reconnect: bool = False) -> None:
+        message = SimpleNamespace(get_type=lambda: "SERVO_OUTPUT_RAW", port=0, time_usec=int(uptime_s * 1_000_000))
         model._telemetry = MagicMock()
-        model._telemetry.sync_connection.return_value = True
-        model._telemetry.get_servo_telemetry.return_value = []
+        model._telemetry.sync_connection.return_value = reconnect
+        model._telemetry.get_servo_telemetry.return_value = [message]
         model.poll_telemetry()
+
+    def test_reconnect_without_reboot_keeps_the_lock(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
+        """GIVEN a pending Q_TILT_TYPE reboot WHEN the link reconnects and the FC uptime continues THEN it stays locked."""
+        self._feed_uptime(model, 100)
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        clock.now += 30
+        self._feed_uptime(model, 130, reconnect=True)
+        assert "Reboot" in model.tilt_reboot_problem()
+
+    def test_reopening_the_step_keeps_the_lock(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN a pending Q_TILT_TYPE reboot WHEN the step is left and opened again THEN it stays locked."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        flight_controller.fc_parameters["Q_TILT_TYPE"] = 2
+        reopened = _new_model(flight_controller, clock)
+        assert "changed from 0 to 2" in reopened.tilt_reboot_problem()
+        assert reopened.pending_reboot_parameters() == ["Q_TILT_TYPE"]
+
+    def test_uptime_reset_unlocks_tilt_calibration(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
+        """GIVEN a pending Q_TILT_TYPE reboot WHEN the FC uptime restarts THEN tilt calibration is available again."""
+        self._feed_uptime(model, 100)
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        clock.now += 1
+        self._feed_uptime(model, 3)
         assert model.tilt_reboot_problem() == ""
+
+    def test_power_cycle_while_away_unlocks_tilt_calibration(
+        self, model: ControlSurfaceSetupDataModel, clock: FakeClock
+    ) -> None:
+        """GIVEN a pending reboot WHEN the FC has been up for less time than the link was away THEN it rebooted."""
+        self._feed_uptime(model, 10)
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        clock.now += 120
+        self._feed_uptime(model, 40, reconnect=True)
+        assert model.tilt_reboot_problem() == ""
+
+    def test_uptime_wrap_is_not_taken_as_a_reboot(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
+        """GIVEN a pending reboot WHEN the 32-bit FC uptime wraps THEN the lock stays on."""
+        self._feed_uptime(model, 4294.0)
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        clock.now += 2
+        self._feed_uptime(model, 1.0)
+        assert "Reboot" in model.tilt_reboot_problem()
+
+    def test_reboot_is_listed_after_a_pause(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """GIVEN a pending Q_TILT_TYPE reboot WHEN a new download drops the plugin's write THEN it is still listed."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        flight_controller.fc_parameters = {**flight_controller.fc_parameters, "Q_TILT_TYPE": 2}
+        model.reconcile_after_pause()
+        assert model.pending_reboot_parameters() == ["Q_TILT_TYPE"]
 
 
 class TestReconcileAfterPause:

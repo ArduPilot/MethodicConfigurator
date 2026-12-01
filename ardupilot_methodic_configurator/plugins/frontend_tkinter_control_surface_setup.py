@@ -170,11 +170,11 @@ class ControlSurfaceSetupView(ttk.Frame):
         self.notebook.add(scroll, text=title)
         return scroll.view_port
 
-    def _mode_button(self, parent: tk.Misc, mode: PlaneMode) -> ttk.Button:
+    def _mode_button(self, parent: tk.Misc, mode: PlaneMode, *, tilt: bool = False) -> ttk.Button:
         button = ttk.Button(
             parent,
             text=_("Switch to %(mode)s") % {"mode": mode.name},
-            command=lambda: self._switch_mode(mode),
+            command=lambda: self._switch_mode(mode, tilt=tilt),
         )
         show_tooltip(
             button,
@@ -469,7 +469,7 @@ class ControlSurfaceSetupView(ttk.Frame):
         return frame
 
     def _tilt_mode_button(self, parent: tk.Misc, mode: PlaneMode) -> None:
-        button = self._mode_button(parent, mode)
+        button = self._mode_button(parent, mode, tilt=True)
         button.grid(row=0, column=0, columnspan=4, sticky="w")
         self._tilt_mode_buttons.append(button)
 
@@ -567,8 +567,15 @@ class ControlSurfaceSetupView(ttk.Frame):
         for spinbox in list(self._endpoint_spinboxes.values()):
             spinbox.commit()
 
-    def _switch_mode(self, mode: PlaneMode) -> None:
+    def _switch_mode(self, mode: PlaneMode, *, tilt: bool = False) -> None:
         self._commit_pending_edits()
+        if tilt:
+            # Committing a typed Q_TILT_TYPE can lock the tilt calibration after this button was enabled.
+            problem = self._update_tilt_reboot_state()
+            if problem:
+                self._update_mode()
+                showerror(_("Reboot required"), problem)
+                return
         ok, message = self.model.battery_voltage_status()
         if not ok:
             showerror(_("Servo power"), message + "\n" + _("The servos need battery power for this check."))

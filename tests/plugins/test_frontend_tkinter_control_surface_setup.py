@@ -306,6 +306,21 @@ class TestTiltRebootLock:
         assert view_env.view._tilt_reboot_label.cget("text") == ""
         assert not any(widget.instate(["disabled"]) for widget in view_env.view._tilt_controls)
 
+    def test_typed_tilt_type_blocks_the_tilt_mode_button(self, view_env: SimpleNamespace, mocker) -> None:
+        """GIVEN a typed Q_TILT_TYPE not yet written WHEN a tilt mode button is clicked THEN no mode is sent."""
+        view_env.view._update_mode()
+        button = view_env.view._tilt_mode_buttons[0]
+        assert not button.instate(["disabled"])
+
+        def commit_tilt_type() -> None:
+            view_env.model.tilt_reboot_problem.return_value = "Reboot the flight controller"
+
+        mocker.patch.object(view_env.view, "_commit_pending_edits", side_effect=commit_tilt_type)
+        button.invoke()
+        view_env.model.set_flight_mode.assert_not_called()
+        view_env.dialogs.showerror.assert_called_once()
+        assert button.instate(["disabled"])
+
 
 class TestBenchSafetyDisplay:
     """The user sees why mode buttons are unavailable."""

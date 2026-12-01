@@ -31,6 +31,7 @@ from logging import warning as logging_warning
 from math import isnan
 from time import monotonic
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterValueUpdateStatus
@@ -54,6 +55,8 @@ MAX_SERVO_OUTPUTS = 32
 HEARTBEAT_TIMEOUT_S = 3.0  # ArduPilot sends HEARTBEAT at 1 Hz
 MAV_MODE_FLAG_SAFETY_ARMED = 128
 READBACK_TOLERANCE = 0.001
+FC_UPTIME_WRAP_US = 1 << 32  # SERVO_OUTPUT_RAW.time_usec carries a 32-bit microsecond uptime
+REBOOT_DETECT_TOLERANCE_US = 2_000_000
 
 
 class PlaneMode(IntEnum):
@@ -232,6 +235,20 @@ class SaveResult:
         return "\n".join(parts)
 
 
+@dataclass
+class _TiltBootRecord:
+    """Q_TILT_TYPE the flight controller booted with, and the last FC uptime seen."""
+
+    tilt_type: int
+    uptime_us: int | None = None
+    seen_at: float = 0.0
+
+
+# Kept per flight controller rather than per model: the model is recreated each time the step
+# opens, and only evidence of an FC reboot may move the boot Q_TILT_TYPE.
+_tilt_boot_records: "WeakKeyDictionary[FlightController, _TiltBootRecord]" = WeakKeyDictionary()
+
+
 class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attributes
     """Business logic for live control surface and tilt-rotor servo setup."""
 
@@ -259,7 +276,11 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         # cache object itself, so a later download can be told apart from our own writes.
         self._cache_at_write: dict[str, float | None] = {}
         self._cache_basis: object = None
-        self._boot_tilt_type = self._int_value("Q_TILT_TYPE", 0)
+        boot = _tilt_boot_records.get(flight_controller)
+        if boot is None:
+            boot = _TiltBootRecord(self._int_value("Q_TILT_TYPE", 0))
+            _tilt_boot_records[flight_controller] = boot
+        self._boot = boot
 
     # ------------------------------------------------------------------ parameters
 
@@ -312,7 +333,9 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
     def pending_reboot_parameters(self) -> list[str]:
         """Parameters written by this plugin that only take effect after a reboot."""
         names = {name for name in self._live_values if self._requires_reboot(name)}
-        if not self.tilt_reboot_problem():
+        if self.tilt_reboot_problem():
+            names.add("Q_TILT_TYPE")
+        else:
             names.discard("Q_TILT_TYPE")
         return sorted(names)
 
@@ -551,14 +574,13 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._current_mode = None
             self._armed = None
             self._last_heartbeat = None
-            # A reconnect follows a reboot, after which the FC runs with the saved Q_TILT_TYPE.
-            self._boot_tilt_type = self.tilt_type()
         for message in self._telemetry.get_servo_telemetry():
             self._handle_message(message)
 
     def _handle_message(self, message: Any) -> None:  # noqa: ANN401
         message_type = message.get_type()
         if message_type == "SERVO_OUTPUT_RAW":
+            self._note_fc_uptime(getattr(message, "time_usec", None))
             first_servo = 1 + 16 * int(getattr(message, "port", 0))
             for index in range(16):
                 value = getattr(message, f"servo{index + 1}_raw", None)
@@ -568,6 +590,28 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._current_mode = int(message.custom_mode)
             self._armed = bool(int(message.base_mode) & MAV_MODE_FLAG_SAFETY_ARMED)
             self._last_heartbeat = self._clock()
+
+    def _note_fc_uptime(self, time_usec: object) -> None:
+        """
+        Track the FC uptime and accept the saved Q_TILT_TYPE as active once the FC has rebooted.
+
+        A reconnect alone is no proof of a reboot. The FC rebooted when its uptime went backwards,
+        or when it has been up for less time than has passed since the last reading. Where the
+        32-bit uptime may have wrapped, a reboot is not assumed, so the lock stays on.
+        """
+        if not isinstance(time_usec, int) or isinstance(time_usec, bool) or time_usec < 0:
+            return
+        now = self._clock()
+        boot = self._boot
+        if boot.uptime_us is not None:
+            elapsed_us = max(0, int((now - boot.seen_at) * 1_000_000))
+            may_have_wrapped = boot.uptime_us + elapsed_us + REBOOT_DETECT_TOLERANCE_US >= FC_UPTIME_WRAP_US
+            went_back = time_usec + REBOOT_DETECT_TOLERANCE_US < max(boot.uptime_us, elapsed_us)
+            if went_back and not may_have_wrapped:
+                # After a reboot the FC runs with the saved Q_TILT_TYPE.
+                boot.tilt_type = self.tilt_type()
+        boot.uptime_us = time_usec
+        boot.seen_at = now
 
     def servo_pwm(self, servo_number: int) -> int | None:
         """Latest PWM output of ``servo_number`` or None if not received yet."""
@@ -824,12 +868,12 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
 
     def tilt_reboot_problem(self) -> str:
         """Describe a Q_TILT_TYPE change that needs a reboot before tilt calibration, or ``""``."""
-        if self.tilt_type() == self._boot_tilt_type:
+        if self.tilt_type() == self._boot.tilt_type:
             return ""
         return _(
             "Q_TILT_TYPE changed from %(old)d to %(new)d. Reboot the flight controller for the change to take "
             "effect before adjusting the tilt servos."
-        ) % {"old": self._boot_tilt_type, "new": self.tilt_type()}
+        ) % {"old": self._boot.tilt_type, "new": self.tilt_type()}
 
     def _require_tilt_type_active(self, channel: ServoChannel) -> None:
         problem = self.tilt_reboot_problem() if self._is_tilt_servo(channel) else ""
