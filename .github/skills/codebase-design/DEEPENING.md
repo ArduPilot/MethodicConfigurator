@@ -1,5 +1,7 @@
 # Deepening
 
+<!-- markdownlint-disable MD013 -->
+
 How to deepen a cluster of shallow modules safely, given its dependencies. Assumes the vocabulary in [SKILL.md](SKILL.md): **module**, **interface**, **seam**, **adapter**.
 
 ## Dependency categories
