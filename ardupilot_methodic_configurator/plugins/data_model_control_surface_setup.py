@@ -6,13 +6,15 @@ servo trim and travel (MANUAL) and, on tilt-rotor QuadPlanes, the forward-flight
 (MANUAL) and hover (QSTABILIZE) tilt servo end points.
 
 All adjustments are written live to the flight controller so the surfaces move
-while the user edits them. Saving verifies the written values and stages them in
-the current configuration step so they are traceable in the vehicle project.
+while the user edits them. Reading back fetches every value from the flight
+controller, confirms the live edits and stages the values in the current
+configuration step so they are traceable in the vehicle project.
 
 References:
     https://ardupilot.org/plane/docs/guide-four-channel-plane.html
     https://ardupilot.org/plane/docs/quadplane-tips.html#tilt-rotor-setup
     https://ardupilot.org/plane/docs/guide-tilt-rotor.html
+    https://ardupilot.org/plane/docs/tilt-rotor-tips.html
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
@@ -22,11 +24,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from logging import warning as logging_warning
 from math import isnan
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 from ardupilot_methodic_configurator import _
@@ -48,6 +51,9 @@ SERVO_PWM_MAX = 2200
 DEFAULT_SERVO_MIN_PWM = 1100
 DEFAULT_SERVO_MAX_PWM = 1900
 MAX_SERVO_OUTPUTS = 32
+HEARTBEAT_TIMEOUT_S = 3.0  # ArduPilot sends HEARTBEAT at 1 Hz
+MAV_MODE_FLAG_SAFETY_ARMED = 128
+READBACK_TOLERANCE = 0.001
 
 
 class PlaneMode(IntEnum):
@@ -119,9 +125,14 @@ TILT_SERVO_FUNCTIONS: dict[int, str] = {
 
 # Q_TILT_TYPE values (ArduPlane tiltrotor.cpp)
 Q_TILT_TYPES: dict[int, str] = {0: "Continuous", 1: "Binary", 2: "Vectored Yaw", 3: "Bicopter"}
+Q_TILT_TYPE_VECTORED_YAW = 2
 Q_TILT_TYPE_BICOPTER = 3
 
 TILT_SETTING_PARAMETERS = ("Q_TILT_TYPE", "Q_TILT_YAW_ANGLE", "Q_TILT_FIX_ANGLE")
+Q_OPTIONS = "Q_OPTIONS"
+Q_OPTIONS_DISARMED_YAW_TILT_BIT = 10
+Q_OPTIONS_BIT_COUNT = 32  # Q_OPTIONS is a 32-bit parameter
+Q_OPTIONS_NAME_LENGTH = 40  # longer bit names are shortened; the tooltip shows the full text
 
 # Expected surface movements, after the four-channel plane guide
 AIRFRAME_MOVEMENT_CHECKS: tuple[tuple[str, str], ...] = (
@@ -175,36 +186,47 @@ class ServoChannel:
 
 @dataclass
 class SaveResult:
-    """Outcome of verifying and staging a set of parameters."""
+    """
+    Outcome of reading a set of parameters back and staging them.
+
+    Staging is all-or-nothing: when any read fails or a live edit is not confirmed,
+    nothing is staged, so the current step never holds a partial set.
+    """
 
     staged: list[str] = field(default_factory=list)
     mismatched: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
 
     @property
     def success(self) -> bool:
-        """True when every parameter was verified and staged."""
-        return bool(self.staged) and not self.mismatched and not self.failed
+        """True when every parameter was read back and staged."""
+        return bool(self.staged) and not self.mismatched and not self.unread and not self.failed
 
     def message(self) -> str:
         """Localized summary of the outcome."""
         parts = []
         if self.staged:
             parts.append(
-                _("Saved %(count)d parameter(s) to the flight controller and the current step: %(names)s")
+                _("Read %(count)d parameter(s) from the flight controller and recorded them in the current step: %(names)s")
                 % {"count": len(self.staged), "names": ", ".join(self.staged)}
+            )
+        if self.unread:
+            parts.append(
+                _("Could not read from the flight controller: %(names)s") % {"names": ", ".join(self.unread)},
             )
         if self.mismatched:
             parts.append(
-                _("The flight controller did not confirm: %(names)s. Check the connection and save again.")
-                % {"names": ", ".join(self.mismatched)}
+                _("The flight controller did not confirm: %(names)s") % {"names": ", ".join(self.mismatched)},
             )
+        if self.unread or self.mismatched:
+            parts.append(_("Nothing was recorded in the current step. Check the connection and try again."))
         if self.failed:
             parts.append(
                 _("Could not add to the current step: %(names)s") % {"names": ", ".join(self.failed)},
             )
         if not parts:
-            return _("There are no parameters to save.")
+            return _("There are no parameters to read.")
         return "\n".join(parts)
 
 
@@ -216,14 +238,18 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         flight_controller: "FlightController",
         filesystem: "LocalFilesystem",
         parameter_editor: "ParameterEditor | None" = None,
+        clock: Callable[[], float] = monotonic,
     ) -> None:
         self.flight_controller = flight_controller
         self.filesystem = filesystem
         self.parameter_editor = parameter_editor
         self.battery_monitor = BatteryMonitorDataModel(flight_controller)
         self._telemetry = ServoTelemetryBackend(flight_controller)
+        self._clock = clock
         self._servo_pwm: dict[int, int] = {}
         self._current_mode: int | None = None
+        self._armed: bool | None = None
+        self._last_heartbeat: float | None = None
         self._initial_mode: int | None = None
         self._mode_changed_by_plugin = False
         self._live_values: dict[str, float] = {}
@@ -260,11 +286,10 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         Write a parameter to the flight controller immediately (live adjustment).
 
         Raises:
-            ControlSurfaceSetupError: If there is no connection or the FC rejects the request
+            ControlSurfaceSetupError: If the vehicle is not known to be disarmed or the FC rejects the request
 
         """
-        if self.flight_controller.master is None:
-            raise ControlSurfaceSetupError(_("No flight controller connection available"))
+        self._require_disarmed()
         success, error = self.flight_controller.set_param(param_name, float(value))
         if not success:
             raise ControlSurfaceSetupError(
@@ -276,24 +301,35 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """Parameters written by this plugin that only take effect after a reboot."""
         return sorted(name for name in self._live_values if self._requires_reboot(name))
 
-    def save_parameters(self, param_names: Iterable[str], change_reason: str) -> SaveResult:
+    def read_and_stage_parameters(self, param_names: Iterable[str], change_reason: str) -> SaveResult:
         """
-        Verify parameters on the FC and stage them in the current configuration step.
+        Read parameters from the FC and stage them in the current configuration step.
 
-        Values not yet written by this plugin are re-sent from the FC cache so the
-        flight controller and the project files end up identical.
+        Every parameter is fetched from the flight controller, so values changed on
+        the FC since the last download are not staged stale. Values written live by
+        this plugin must read back unchanged. Nothing is staged unless every read
+        succeeds and every live edit is confirmed.
         """
+        names = list(dict.fromkeys(param_names))
         result = SaveResult()
-        for name in dict.fromkeys(param_names):
-            value = self.get_value(name)
-            if value is None:
-                result.failed.append(name)
+        values: dict[str, float] = {}
+        for name in names:
+            try:
+                actual = self.flight_controller.fetch_param(name) if self.flight_controller.master is not None else None
+            except (TimeoutError, OSError) as error:
+                logging_warning(_("Could not read %(param)s: %(error)s"), {"param": name, "error": error})
+                actual = None
+            if actual is None or isnan(actual):
+                result.unread.append(name)
                 continue
-            if name in self._live_values:
-                actual = self.flight_controller.fetch_param(name)
-                if actual is None or abs(actual - value) > 0.001:
-                    result.mismatched.append(name)
-                    continue
+            written = self._live_values.get(name)
+            if written is not None and abs(actual - written) > READBACK_TOLERANCE:
+                result.mismatched.append(name)
+                continue
+            values[name] = written if written is not None else float(actual)
+        if result.unread or result.mismatched:
+            return result
+        for name, value in values.items():
             if self._stage_in_current_step(name, value, change_reason):
                 result.staged.append(name)
             else:
@@ -316,8 +352,12 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         if update.status not in (ParameterValueUpdateStatus.UPDATED, ParameterValueUpdateStatus.UNCHANGED):
             return False
         parameter = editor.current_step_parameters.get(name)
-        if parameter is not None and not parameter.change_reason:
-            parameter.set_change_reason(change_reason)
+        if parameter is not None:
+            # The value was just read back from the FC. An existing table entry keeps
+            # the FC value from the last download unless it is refreshed here.
+            parameter.set_fc_value(float(value))
+            if not parameter.change_reason:
+                parameter.set_change_reason(change_reason)
         return True
 
     # ------------------------------------------------------------------ channel discovery
@@ -417,16 +457,36 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             return _("unknown")
         return PLANE_MODE_NAMES.get(self._current_mode, str(self._current_mode))
 
+    def bench_command_problem(self) -> str:
+        """
+        Describe why bench-test commands must not be sent now, or return ``""``.
+
+        Mode changes and live parameter writes need a connection and a recent
+        heartbeat from the selected flight controller showing it disarmed. The
+        heartbeat also provides the mode to restore when the plugin closes.
+        """
+        if self.flight_controller.master is None:
+            return _("No flight controller connection available")
+        if self._last_heartbeat is None or self._clock() - self._last_heartbeat > HEARTBEAT_TIMEOUT_S:
+            return _("Waiting for a heartbeat from the flight controller...")
+        if self._armed:
+            return _("The vehicle is armed. Disarm it before using this setup.")
+        return ""
+
+    def _require_disarmed(self) -> None:
+        problem = self.bench_command_problem()
+        if problem:
+            raise ControlSurfaceSetupError(problem)
+
     def set_flight_mode(self, mode: PlaneMode) -> None:
         """
         Switch the FC to ``mode``, even if it is not one of the configured FLTMODEx.
 
         Raises:
-            ControlSurfaceSetupError: If the FC rejects the mode change
+            ControlSurfaceSetupError: If the vehicle is not known to be disarmed or the FC rejects the mode change
 
         """
-        if self.flight_controller.master is None:
-            raise ControlSurfaceSetupError(_("No flight controller connection available"))
+        self._require_disarmed()
         if not self._mode_changed_by_plugin:
             self._initial_mode = self._current_mode
         success, error = self.flight_controller.set_flight_mode(int(mode))
@@ -451,6 +511,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         if self._telemetry.sync_connection():
             self._servo_pwm.clear()
             self._current_mode = None
+            self._armed = None
+            self._last_heartbeat = None
         for message in self._telemetry.get_servo_telemetry():
             self._handle_message(message)
 
@@ -464,6 +526,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
                     self._servo_pwm[first_servo + index] = value
         elif message_type == "HEARTBEAT":
             self._current_mode = int(message.custom_mode)
+            self._armed = bool(int(message.base_mode) & MAV_MODE_FLAG_SAFETY_ARMED)
+            self._last_heartbeat = self._clock()
 
     def servo_pwm(self, servo_number: int) -> int | None:
         """Latest PWM output of ``servo_number`` or None if not received yet."""
@@ -515,18 +579,52 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         }
         return self._int_value(channel.param(kind.value), defaults[kind])
 
+    def _is_tilt_servo(self, channel: ServoChannel) -> bool:
+        return channel.function in TILT_SERVO_FUNCTIONS
+
+    def _endpoint_range(self, channel: ServoChannel, kind: EndpointKind) -> tuple[float, float]:
+        return self._doc_range(channel.param(kind.value), SERVO_PWM_MIN, SERVO_PWM_MAX)
+
+    def servo_endpoint_range_warning(self, channel: ServoChannel, kind: EndpointKind, value: int) -> str:
+        """
+        Return a translated warning when a tilt servo end point is outside the documented range, else ``""``.
+
+        Tilt servos often need end points beyond the documented range to reach the
+        forward and vertical angles, so this only warns. Control surfaces are
+        blocked by ``validate_servo_endpoint`` instead.
+        """
+        if not self._is_tilt_servo(channel):
+            return ""
+        low, high = self._endpoint_range(channel, kind)
+        if low <= value <= high:
+            return ""
+        return _("%(param)s is outside the usual %(min)d-%(max)d µs. Check the servo is not driven against a stop.") % {
+            "param": channel.param(kind.value),
+            "min": int(low),
+            "max": int(high),
+        }
+
     def validate_servo_endpoint(self, channel: ServoChannel, kind: EndpointKind, value: int) -> str:
-        """Return a translated error if ``value`` is out of range or breaks MIN <= TRIM <= MAX, else ``""``."""
-        low, high = self._doc_range(channel.param(kind.value), SERVO_PWM_MIN, SERVO_PWM_MAX)
-        if not low <= value <= high:
-            return _("%(param)s must be between %(min)d and %(max)d µs.") % {
-                "param": channel.param(kind.value),
-                "min": int(low),
-                "max": int(high),
-            }
+        """
+        Return a translated error if ``value`` is out of range or breaks the end point order, else ``""``.
+
+        Tilt servos may go outside the documented range (see ``servo_endpoint_range_warning``).
+        """
+        if self._is_tilt_servo(channel):
+            if value <= 0:
+                return _("%(param)s must be a positive number of microseconds.") % {"param": channel.param(kind.value)}
+        else:
+            low, high = self._endpoint_range(channel, kind)
+            if not low <= value <= high:
+                return _("%(param)s must be between %(min)d and %(max)d µs.") % {
+                    "param": channel.param(kind.value),
+                    "min": int(low),
+                    "max": int(high),
+                }
+        # Bicopter tilt servos use TRIM as the hover position, so they keep the MIN <= TRIM <= MAX rule.
         endpoints = {k: self.servo_endpoint(channel, k) for k in EndpointKind}
         endpoints[kind] = value
-        if channel.function in TILT_SERVO_FUNCTIONS:
+        if self._is_tilt_servo(channel) and self.tilt_type() != Q_TILT_TYPE_BICOPTER:
             if endpoints[EndpointKind.MIN] >= endpoints[EndpointKind.MAX]:
                 return _("%(min)s must stay below %(max)s.") % {
                     "min": channel.param("MIN"),
@@ -568,18 +666,37 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
 
     def tilt_endpoints(self, channel: ServoChannel) -> tuple[EndpointKind, EndpointKind]:
         """
-        Return the (forward-flight, hover) endpoints of a tilt servo.
+        Return the (forward-flight, hover) endpoints to adjust for a tilt servo.
 
-        ArduPlane scales tilt outputs from 0 (vertical) to 1 (forward) over SERVOx_MIN..MAX,
-        so a non-reversed servo is vertical at MIN and forward at MAX; reversal swaps them.
-        Bicopter tilt servos are horizontal at MIN instead. The user can still adjust either end.
+        Continuous, binary and vectored-yaw tilt outputs range over SERVOx_MIN..MAX,
+        so a non-reversed servo is adjusted at MAX for forward flight (MANUAL) and at
+        MIN for hover (QSTABILIZE); reversal swaps them. With a non-zero
+        Q_TILT_YAW_ANGLE or Q_TILT_FIX_ANGLE the vertical and level positions lie
+        inside that range, so each end point also moves the other position and the
+        user repeats both adjustments, as the ArduPilot tilt-rotor setup tips describe.
+
+        Bicopter tilt servos are angle outputs: hover is at SERVOx_TRIM and full
+        forward at MIN (MAX when reversed), see ``Tiltrotor::bicopter_output``.
         """
-        forward, hover = EndpointKind.MAX, EndpointKind.MIN
         if self.tilt_type() == Q_TILT_TYPE_BICOPTER:
-            forward, hover = hover, forward
+            forward = EndpointKind.MAX if self.is_servo_reversed(channel) else EndpointKind.MIN
+            return forward, EndpointKind.TRIM
+        forward, hover = EndpointKind.MAX, EndpointKind.MIN
         if self.is_servo_reversed(channel):
             forward, hover = hover, forward
         return forward, hover
+
+    def tilt_parameters(self) -> list[str]:
+        """Tilt servo parameters recorded by the tilt tab: REVERSED and the end points ArduPlane uses."""
+        kinds: tuple[EndpointKind, ...] = (EndpointKind.MIN, EndpointKind.MAX)
+        if self.tilt_type() == Q_TILT_TYPE_BICOPTER:
+            kinds = (EndpointKind.MIN, EndpointKind.TRIM, EndpointKind.MAX)
+        channels = self.tilt_servo_channels()
+        return [*(channel.param("REVERSED") for channel in channels), *self.endpoint_parameters(channels, kinds)]
+
+    def is_vectored_yaw(self) -> bool:
+        """True for Q_TILT_TYPE 2, where Q_OPTIONS bit 10 lets the user test yaw tilt on the bench."""
+        return self.tilt_type() == Q_TILT_TYPE_VECTORED_YAW
 
     def tilt_setting_value(self, param_name: str) -> float | None:
         """Current value of one of the Q_TILT_* settings."""
@@ -607,6 +724,44 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         if error:
             raise ControlSurfaceSetupError(error)
         self.write_parameter(param_name, value)
+
+    def q_options_bits(self) -> dict[int, tuple[str, str]]:
+        """
+        Q_OPTIONS bits from the firmware metadata as ``{bit: (name, description)}``.
+
+        The metadata text is ``"Name-description"``; the name is shown and the full text
+        is the tooltip. Empty when the metadata is not available.
+        """
+        bitmask = getattr(self.filesystem, "doc_dict", {}).get(Q_OPTIONS, {}).get("Bitmask", {})
+        bits: dict[int, tuple[str, str]] = {}
+        for bit, text in sorted(bitmask.items()):
+            name = str(text).split("-", 1)[0].strip() or str(text)
+            if len(name) > Q_OPTIONS_NAME_LENGTH:
+                name = name[: Q_OPTIONS_NAME_LENGTH - 1].rstrip() + "…"
+            bits[int(bit)] = (name, str(text))
+        return bits
+
+    def q_options_value(self) -> int:
+        """Current Q_OPTIONS bitmask."""
+        return self._int_value(Q_OPTIONS, 0)
+
+    def is_q_option_set(self, bit: int) -> bool:
+        """True when Q_OPTIONS bit ``bit`` is set."""
+        return bool(self.q_options_value() & (1 << bit))
+
+    def set_q_option(self, bit: int, *, enabled: bool) -> None:
+        """
+        Set or clear one Q_OPTIONS bit and live-write the bitmask.
+
+        Raises:
+            ControlSurfaceSetupError: If the bit is unknown or the value cannot be written
+
+        """
+        if not 0 <= bit < Q_OPTIONS_BIT_COUNT:
+            raise ControlSurfaceSetupError(_("Q_OPTIONS has no bit %(bit)d") % {"bit": bit})
+        value = self.q_options_value()
+        value = value | (1 << bit) if enabled else value & ~(1 << bit)
+        self.write_parameter(Q_OPTIONS, value)
 
     def tilt_setup_problem(self) -> str:
         """Describe why the tilt-rotor setup cannot start, or ``""`` when it can."""

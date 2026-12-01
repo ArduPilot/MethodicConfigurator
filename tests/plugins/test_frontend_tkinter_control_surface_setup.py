@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ardupilot_methodic_configurator.plugins.data_model_control_surface_setup import (
+    TILT_SETTING_PARAMETERS,
     ControlSurfaceSetupDataModel,
     ControlSurfaceSetupError,
     EndpointKind,
@@ -29,6 +30,7 @@ from ardupilot_methodic_configurator.plugins.data_model_control_surface_setup im
 )
 from ardupilot_methodic_configurator.plugins.frontend_tkinter_control_surface_setup import (
     ControlSurfaceSetupView,
+    _LiveSpinbox,
     register_control_surface_setup_plugin,
 )
 from ardupilot_methodic_configurator.plugins.plugin_constants import PLUGIN_CONTROL_SURFACE_SETUP
@@ -56,14 +58,31 @@ def _model(*, tilt_rotor: bool = False) -> MagicMock:
     model.is_rc_reversed.return_value = False
     model.rc_channel.side_effect = lambda axis: {StickAxis.ROLL: 1, StickAxis.PITCH: 2, StickAxis.YAW: 4}[axis]
     model.servo_endpoint.return_value = 1500
+    model.servo_endpoint_range_warning.return_value = ""
+    model.q_options_bits.return_value = {
+        10: ("Disarmed Yaw Tilt", "Disarmed Yaw Tilt-enable motor tilt for yaw when disarmed")
+    }
+    model.is_q_option_set.return_value = False
     model.trim_needs_mechanical_adjustment.side_effect = lambda trim: abs(trim - 1500) > 50
     model.rudder_mix_warning.return_value = ""
     model.battery_voltage_status.return_value = (True, "Battery voltage 12.40V")
     model.current_mode_name.return_value = "FBWA"
     model.servo_pwm.return_value = 1510
     model.pending_reboot_parameters.return_value = []
-    model.save_parameters.return_value = SaveResult(staged=["SERVO1_REVERSED"])
+    model.read_and_stage_parameters.return_value = SaveResult(staged=["SERVO1_REVERSED"])
+    model.bench_command_problem.return_value = ""
+    model.is_vectored_yaw.return_value = False
+    model.tilt_parameters.return_value = ["SERVO6_REVERSED", "SERVO6_MIN", "SERVO6_MAX"]
     return model
+
+
+def _widgets(widget: tk.Misc, kind: type) -> list:
+    found = []
+    for child in widget.winfo_children():
+        if isinstance(child, kind):
+            found.append(child)
+        found.extend(_widgets(child, kind))
+    return found
 
 
 @pytest.fixture
@@ -135,6 +154,185 @@ class TestLayout:
         """GIVEN telemetry WHEN the timer runs THEN the PWM labels show the output."""
         view_env.view._on_telemetry_timer()
         assert any(label.cget("text") == "1510 µs" for _channel, label in view_env.view._pwm_labels)
+
+    def test_each_tab_offers_read_from_flight_controller(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the view WHEN shown THEN the button that records values says it reads from the FC."""
+        labels = [button.cget("text") for button in _widgets(view_env.view, ttk.Button)]
+        assert labels.count("Read from flight controller") == 5
+        assert "Acknowledge settings" not in labels
+        assert "Save to flight controller" not in labels
+
+    def test_vectored_yaw_shows_the_bench_yaw_hint(self, tk_root, mocker) -> None:
+        """GIVEN a vectored-yaw tilt-rotor WHEN the tilt tab opens THEN it explains Q_OPTIONS bit 10."""
+        mocker.patch(f"{MODULE}.showerror")
+        model = _model(tilt_rotor=True)
+        model.is_vectored_yaw.return_value = True
+        parent = ttk.Frame(tk_root)
+        view = ControlSurfaceSetupView(parent, model, SimpleNamespace(root=tk_root))  # type: ignore[arg-type]
+        try:
+            texts = [label.cget("text") for label in _widgets(view, ttk.Label)]
+            assert any("Q_OPTIONS bit 10" in text for text in texts)
+            assert any("repeat both adjustments" in text for text in texts)
+        finally:
+            view.destroy()
+            parent.destroy()
+
+    def test_tilt_tab_records_the_models_tilt_parameters(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the tilt tab WHEN reading back THEN the model's tilt parameter list is used."""
+        tilt_tab = view_env.view.nametowidget(view_env.view.notebook.tabs()[3])
+        read = [b for b in _widgets(tilt_tab, ttk.Button) if b.cget("text") == "Read from flight controller"]
+        assert len(read) == 2
+        read[0].invoke()
+        assert view_env.model.read_and_stage_parameters.call_args.args[0] == [*TILT_SETTING_PARAMETERS, "Q_OPTIONS"]
+        read[1].invoke()
+        names = view_env.model.read_and_stage_parameters.call_args.args[0]
+        assert names == ["SERVO6_REVERSED", "SERVO6_MIN", "SERVO6_MAX"]
+
+
+class TestTiltRangeWarning:
+    """Tilt end points outside the usual range are written and flagged, not blocked."""
+
+    def test_out_of_range_tilt_end_point_shows_a_warning(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the model warns about SERVO6_MAX WHEN the tilt tab refreshes THEN the warning is shown beside it."""
+        view_env.model.servo_endpoint_range_warning.return_value = "SERVO6_MAX is outside the usual range"
+        view_env.view._refresh_tilt_endpoints()
+        tilt_tab = view_env.view.nametowidget(view_env.view.notebook.tabs()[3])
+        texts = [label.cget("text") for label in _widgets(tilt_tab, ttk.Label)]
+        assert "SERVO6_MAX is outside the usual range" in texts
+
+    def test_tilt_arrows_reach_beyond_2200(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the tilt end point fields THEN their arrows go past the documented 2200 µs."""
+        spinbox = next(s for key, s in view_env.view._endpoint_spinboxes.items() if key.startswith("tilt_"))
+        assert float(spinbox.cget("to")) > 2200
+
+
+class TestQOptionsDisplay:
+    """The tilt tab offers Q_OPTIONS as named checkboxes."""
+
+    @staticmethod
+    def _q_option_checks(view_env: SimpleNamespace) -> list[ttk.Checkbutton]:
+        tilt_tab = view_env.view.nametowidget(view_env.view.notebook.tabs()[3])
+        return [c for c in _widgets(tilt_tab, ttk.Checkbutton) if c.cget("text") == "10 Disarmed Yaw Tilt"]
+
+    def test_ticking_a_bit_writes_it(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the Q_OPTIONS checkboxes WHEN Disarmed Yaw Tilt is ticked THEN bit 10 is set."""
+        checks = self._q_option_checks(view_env)
+        assert len(checks) == 1
+        checks[0].invoke()
+        view_env.model.set_q_option.assert_called_once_with(10, enabled=True)
+
+    def test_rejected_write_restores_the_checkbox(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the FC refuses the write WHEN the bit is ticked THEN the user sees why and the box is cleared again."""
+        view_env.model.set_q_option.side_effect = ControlSurfaceSetupError("armed")
+        check = self._q_option_checks(view_env)[0]
+        check.invoke()
+        assert view_env.view._q_option_vars[10].get() is False
+
+    def test_missing_metadata_points_to_the_parameter_table(self, tk_root, mocker) -> None:
+        """GIVEN no Q_OPTIONS metadata WHEN the tilt tab opens THEN the user is told where to set it."""
+        mocker.patch(f"{MODULE}.showerror")
+        model = _model(tilt_rotor=True)
+        model.q_options_bits.return_value = {}
+        parent = ttk.Frame(tk_root)
+        view = ControlSurfaceSetupView(parent, model, SimpleNamespace(root=tk_root))  # type: ignore[arg-type]
+        try:
+            tilt_tab = view.nametowidget(view.notebook.tabs()[3])
+            texts = [label.cget("text") for label in _widgets(tilt_tab, ttk.Label)]
+            assert any("Q_OPTIONS bit descriptions are not available" in text for text in texts)
+        finally:
+            view.destroy()
+            parent.destroy()
+
+
+class TestBenchSafetyDisplay:
+    """The user sees why mode buttons are unavailable."""
+
+    def test_mode_buttons_disable_and_explain_while_armed(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the model reports the vehicle armed WHEN the mode updates THEN buttons disable and the reason shows."""
+        view_env.model.bench_command_problem.return_value = "The vehicle is armed. Disarm it before using this setup."
+        view_env.view._update_mode()
+        assert all(button.instate(["disabled"]) for button in view_env.view._mode_buttons)
+        assert "armed" in view_env.view._mode_var.get()
+
+    def test_mode_buttons_enable_when_disarmed(self, view_env: SimpleNamespace) -> None:
+        """GIVEN a fresh disarmed heartbeat WHEN the mode updates THEN the buttons are enabled."""
+        view_env.model.bench_command_problem.return_value = ""
+        view_env.view._update_mode()
+        assert view_env.view._mode_buttons
+        assert not any(button.instate(["disabled"]) for button in view_env.view._mode_buttons)
+        assert view_env.view._mode_var.get() == "Flight mode: FBWA"
+
+
+class TestLiveSpinbox:
+    """Numeric fields write only when the user changed the value."""
+
+    @staticmethod
+    def _spinbox(view_env: SimpleNamespace) -> _LiveSpinbox:
+        return view_env.view._endpoint_spinboxes["SERVO1_TRIM"]
+
+    def test_leaving_an_untouched_field_writes_nothing(self, view_env: SimpleNamespace) -> None:
+        """GIVEN SERVO1_TRIM shows 1500 WHEN focus leaves it unchanged THEN nothing is written."""
+        self._spinbox(view_env).commit()
+        view_env.model.set_servo_endpoint.assert_not_called()
+
+    def test_edited_value_is_written_once(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the user types 1520 WHEN focus leaves twice THEN SERVO1_TRIM is written once."""
+        spinbox = self._spinbox(view_env)
+        spinbox._var.set("1520")
+        spinbox.commit()
+        spinbox.commit()
+        view_env.model.set_servo_endpoint.assert_called_once_with(AILERON, EndpointKind.TRIM, 1520)
+
+    def test_value_shown_by_the_model_is_not_written_back(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the view displays 1480 from the model WHEN focus leaves THEN nothing is written."""
+        spinbox = self._spinbox(view_env)
+        spinbox.set_value(1480)
+        spinbox.commit()
+        view_env.model.set_servo_endpoint.assert_not_called()
+
+    def test_non_numeric_text_is_rejected_and_restored(self, view_env: SimpleNamespace) -> None:
+        """GIVEN the user types text WHEN focus leaves THEN an error shows, the old value returns and nothing is written."""
+        spinbox = self._spinbox(view_env)
+        spinbox._var.set("abc")
+        spinbox.commit()
+        view_env.dialogs.showerror.assert_called_once()
+        assert spinbox._var.get() == "1500"
+        view_env.model.set_servo_endpoint.assert_not_called()
+
+    def test_tilt_angle_can_be_changed_repeatedly(self, view_env: SimpleNamespace) -> None:
+        """GIVEN Q_TILT_YAW_ANGLE WHEN the user enters 20, then 25, then 20 again THEN each value is written."""
+        spinbox = view_env.view._endpoint_spinboxes["Q_TILT_YAW_ANGLE"]
+        for text in ("20", "25", "20"):
+            spinbox._var.set(text)
+            spinbox.commit()
+        values = [call.args for call in view_env.model.set_tilt_setting.call_args_list]
+        assert values == [("Q_TILT_YAW_ANGLE", 20.0), ("Q_TILT_YAW_ANGLE", 25.0), ("Q_TILT_YAW_ANGLE", 20.0)]
+
+    def test_typed_value_is_written_before_reading_back(self, view_env: SimpleNamespace) -> None:
+        """
+        GIVEN the user typed 22 into Q_TILT_YAW_ANGLE without pressing Enter.
+
+        WHEN the tilt settings' Read from flight controller is clicked THEN 22 is written before the values are read back.
+        """
+        order: list[str] = []
+        view_env.model.set_tilt_setting.side_effect = lambda name, value: order.append(f"write {name}={value:g}")
+        view_env.model.read_and_stage_parameters.side_effect = lambda names, _reason: (
+            order.append("read back") or SaveResult(staged=list(names))
+        )
+        view_env.view._endpoint_spinboxes["Q_TILT_YAW_ANGLE"]._var.set("22")
+        tilt_tab = view_env.view.nametowidget(view_env.view.notebook.tabs()[3])
+        read = [b for b in _widgets(tilt_tab, ttk.Button) if b.cget("text") == "Read from flight controller"]
+        read[0].invoke()
+        assert order == ["write Q_TILT_YAW_ANGLE=22", "read back"]
+
+    def test_typed_value_is_written_before_switching_mode(self, view_env: SimpleNamespace) -> None:
+        """GIVEN a typed but unconfirmed SERVO1_TRIM WHEN a mode button is clicked THEN the trim is written first."""
+        order: list[str] = []
+        view_env.model.set_servo_endpoint.side_effect = lambda _channel, _kind, value: order.append(f"write {value}")
+        view_env.model.set_flight_mode.side_effect = lambda mode: order.append(f"mode {mode.name}")
+        self._spinbox(view_env)._var.set("1510")
+        view_env.view._switch_mode(PlaneMode.MANUAL)
+        assert order == ["write 1510", "mode MANUAL"]
 
 
 class TestActions:
