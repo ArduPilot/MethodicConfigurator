@@ -428,6 +428,7 @@ class ComponentDataModelBase:
             "Motors",
             "Propellers",
             "GNSS Receiver",
+            "Rangefinder",
             "RC Controller",
             "RC Transmitter",
             "RC Receiver",
