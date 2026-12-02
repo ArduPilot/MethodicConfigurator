@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import logging
 from contextlib import AsyncExitStack
+from pathlib import Path
 from time import monotonic
 
 import anyio
@@ -80,10 +81,13 @@ def stamp_request(packet: SessionMessage) -> None:
 class ProxyConnection:  # pylint: disable=too-many-instance-attributes
     """Forward stdio packets over one HTTP session and replay its handshake after a restart."""
 
-    def __init__(self, port: int, connection: AsyncExitStack, outgoing: WriteStream[SessionMessage]) -> None:
+    def __init__(
+        self, port: int, connection: AsyncExitStack, outgoing: WriteStream[SessionMessage], token_path: Path | None = None
+    ) -> None:
         self.url = f"http://127.0.0.1:{port}/mcp"
         self.connection = connection
         self.outgoing = outgoing
+        self.token_path = token_path
         self.streams: TransportStreams | None = None
         self.initialize: SessionMessage | None = None
         self.initialized: SessionMessage | None = None
@@ -96,7 +100,8 @@ class ProxyConnection:  # pylint: disable=too-many-instance-attributes
         await self.connection.aclose()
 
     async def connect(self, packet: SessionMessage) -> None:
-        token = ProgramSettings.mcp_token_path().read_text(encoding="ascii").strip()
+        token_path = self.token_path or ProgramSettings.mcp_token_path()
+        token = token_path.read_text(encoding="ascii").strip()
         http = await self.connection.enter_async_context(
             httpx2.AsyncClient(
                 transport=LoopbackTransport(),
@@ -232,15 +237,16 @@ class ProxyConnection:  # pylint: disable=too-many-instance-attributes
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def run_proxy(port: int) -> None:
+async def run_proxy(port: int, token_path: Path | None = None) -> None:
     async with stdio_server() as (incoming, outgoing), AsyncExitStack() as connection:
-        await ProxyConnection(port, connection, outgoing).pump(incoming)
+        await ProxyConnection(port, connection, outgoing, token_path).pump(incoming)
         await outgoing.aclose()
 
 
 def create_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Bridge MCP stdio to the running AMC editor.")
     parser.add_argument("--mcp-port", type=int)
+    parser.add_argument("--_mcp-validation-token-file", dest="validation_token_file", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--loglevel", default="WARNING", choices=("DEBUG", "INFO", "WARNING", "ERROR"))
     argcomplete.autocomplete(parser)
     return parser
@@ -252,7 +258,7 @@ def main(args: list[str] | None = None) -> None:
     port = (
         options.mcp_port if options.mcp_port is not None else int(str(ProgramSettings.get_setting("mcp_server_port") or 8735))
     )
-    asyncio.run(run_proxy(port))
+    asyncio.run(run_proxy(port, options.validation_token_file))
 
 
 if __name__ == "__main__":
