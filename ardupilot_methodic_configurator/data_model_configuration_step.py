@@ -298,26 +298,10 @@ class ConfigurationStepProcessor:
             Dictionary mapping parameter names to ArduPilotParameter objects
 
         """
-        parameters: dict[str, ArduPilotParameter] = {}
-
-        for param_name, param in self.local_filesystem.file_parameters[selected_file].items():
-            # Get parameter metadata and default values
-            metadata = self.local_filesystem.doc_dict.get(param_name, {})
-            default_par = self.local_filesystem.param_default_dict.get(param_name, None)
-
-            # Check if parameter is forced or derived
-            forced_par = self.local_filesystem.forced_parameters.get(selected_file, ParDict()).get(param_name, None)
-            derived_par = self.local_filesystem.derived_parameters.get(selected_file, ParDict()).get(param_name, None)
-
-            # Get FC value if available
-            fc_value = fc_parameters.get(param_name)
-
-            # Create domain model parameter
-            parameters[param_name] = ArduPilotParameter(
-                param_name, param, metadata, default_par, fc_value, forced_par, derived_par
-            )
-
-        return parameters
+        return {
+            param_name: self.create_ardupilot_parameter(param_name, param, selected_file, fc_parameters)
+            for param_name, param in self.local_filesystem.file_parameters[selected_file].items()
+        }
 
     def filter_different_parameters(self, parameters: dict[str, ArduPilotParameter]) -> dict[str, ArduPilotParameter]:
         """

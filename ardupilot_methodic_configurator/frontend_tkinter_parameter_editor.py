@@ -2178,7 +2178,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def _rebuild_step_and_report_new_messages(self, absent_names: Iterable[str] = ()) -> None:
         """Apply the presence results and rebuild computed rows without losing edits."""
-        ui_errors, ui_infos = self.parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update(absent_names)
+        ui_errors, ui_infos = self.parameter_editor.rebuild_current_step_parameters(absent_names)
         for title, message in ui_errors:
             self.ui.show_error(title, message)
         for title, message in ui_infos:
@@ -2251,10 +2251,10 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self._updating_inline_editor = True
         try:
             # Atomically replace the in-memory components so derived-parameter expressions
-            # see the updated values when refresh_current_step_computed_parameters() runs.
+            # see the updated values when the step is rebuilt.
             if not self.parameter_editor.update_vehicle_components(editor_data["Components"]):
                 return
-            self.parameter_editor.refresh_current_step_computed_parameters()
+            self._rebuild_step_and_report_new_messages()
             # Workflow dialogs and upload waits can dispatch events from the outgoing inline editor.
             if (
                 self.parameter_editor.current_file
