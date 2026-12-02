@@ -60,6 +60,10 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_availability_ch
     validate_configuration_steps_data,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
+from ardupilot_methodic_configurator.log_analysis.data_model_rate_loop import (
+    RateLoopLogAnalysis,
+    RateLoopLogAvailabilityModel,
+)
 from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview import HardwareReport
 from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview_report import extract_hardware_report
 
@@ -80,6 +84,7 @@ LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
     LogAnalysisModelSpec("esc", EscLogAvailabilityModel, EscLogAnalysis, ("ESC", "Motors")),
     LogAnalysisModelSpec("imu", ImuLogAvailabilityModel, ImuLogAnalysis, ("Flight Controller",)),
     LogAnalysisModelSpec("vibe", VibeLogAvailabilityModel, VibeLogAnalysis, ("Flight Controller",)),
+    LogAnalysisModelSpec("rate_loop", RateLoopLogAvailabilityModel, RateLoopLogAnalysis, ("Flight Controller",)),
     LogAnalysisModelSpec(
         "attitude_saturation",
         AttitudeSaturationLogAvailabilityModel,

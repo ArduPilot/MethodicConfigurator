@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+
+"""
+Tests for the rate-loop availability and analysis models.
+
+This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
+
+SPDX-FileCopyrightText: 2026 L-X-Yao <46416489+L-X-Yao@users.noreply.github.com>
+
+SPDX-License-Identifier: GPL-3.0-or-later
+"""
+
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LOG_ANALYSIS_SUBSYSTEMS
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
+from ardupilot_methodic_configurator.log_analysis.data_model_rate_loop import (
+    RateLoopLogAnalysis,
+    RateLoopLogAvailabilityModel,
+)
+
+
+def _context(parameters: dict[str, float] | None = None) -> LogAnalysisContext:
+    return LogAnalysisContext(
+        parameters=parameters or {},
+        configuration_steps={},
+        vehicle_components={},
+        apm_doc=None,
+    )
+
+
+def _rate_records(
+    values: dict[str, np.ndarray],
+    fields: tuple[str, ...],
+    n: int = 100,
+) -> np.ndarray:
+    data = {
+        "TimeUS": np.linspace(0.0, 10.0, n),
+        "ROut": np.full(n, 0.05),
+        "POut": np.full(n, 0.05),
+        "YOut": np.full(n, 0.05),
+        "RDes": np.full(n, 1.0),
+        "PDes": np.full(n, 1.0),
+        "YDes": np.full(n, 1.0),
+    }
+    data.update(values)
+    return np.array(
+        [tuple(float(data[field][i]) for field in fields) for i in range(n)],
+        dtype=[(field, "f8") for field in fields],
+    )
+
+
+def _log_data(rate: np.ndarray | None, arm: np.ndarray | None = None) -> MagicMock:
+    log_data = MagicMock()
+
+    def get_columns(name: str) -> np.ndarray | None:
+        if name == "RATE":
+            return rate
+        if name == "ARM":
+            return arm
+        return None
+
+    def get_field(name: str, field: str, **_kwargs) -> np.ndarray:
+        if name == "RATE":
+            return rate[field]
+        if name == "ARM":
+            return arm[field]
+        raise KeyError(name)
+
+    log_data.get_message_columns.side_effect = get_columns
+    log_data.get_field.side_effect = get_field
+    return log_data
+
+
+def _arm_records(states: list[int], times: list[float]) -> np.ndarray:
+    return np.array(
+        [(state, time) for state, time in zip(states, times, strict=True)],
+        dtype=[("ArmState", "f8"), ("TimeUS", "f8")],
+    )
+
+
+class TestRateLoopAvailability:
+    """Tests for RateLoopLogAvailabilityModel."""
+
+    def test_missing_rate_is_unavailable(self) -> None:
+        model = RateLoopLogAvailabilityModel(_log_data(None), _context())
+        result = model.check()
+        assert result.available is False
+        assert "RATE" in result.reason
+
+    def test_all_fields_present_is_available(self) -> None:
+        rate = _rate_records({}, ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"))
+        model = RateLoopLogAvailabilityModel(_log_data(rate), _context())
+        result = model.check()
+        assert result.available is True
+        assert not result.issues
+
+    def test_missing_field_reports_an_issue(self) -> None:
+        rate = _rate_records({}, ("TimeUS", "ROut", "POut", "RDes", "PDes", "YDes"))
+        model = RateLoopLogAvailabilityModel(_log_data(rate), _context())
+        issues = model.check_fields_present("RATE", ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"))
+        assert any("YOut" in issue.message for issue in issues)
+
+
+class TestRateLoopAnalysis:
+    """Tests for RateLoopLogAnalysis."""
+
+    def test_missing_rate_is_unavailable(self) -> None:
+        model = RateLoopLogAnalysis(_log_data(None), _context())
+        result = model.analyse()
+        assert result.available is False
+        assert not result.outcomes
+
+    def test_below_warning_is_available_with_no_outcomes(self) -> None:
+        rate = _rate_records({"ROut": np.full(100, 0.099)}, ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"))
+        model = RateLoopLogAnalysis(_log_data(rate), _context())
+        result = model.analyse()
+        assert result.available is True
+        assert not result.outcomes
+
+    @pytest.mark.parametrize(
+        ("value", "severity"),
+        [(0.10, "warning"), (0.149, "warning"), (0.15, "critical")],
+    )
+    def test_threshold_boundaries(self, value: float, severity: str) -> None:
+        rate = _rate_records(
+            {"ROut": np.full(100, value)},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        model = RateLoopLogAnalysis(_log_data(rate), _context())
+        result = model.analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        outcome = result.outcomes[0]
+        assert outcome.severity == severity
+        assert outcome.source == "METHODIC-PID"
+        assert outcome.value == pytest.approx(value)
+        assert "Roll" in outcome.message
+
+    def test_arm_window_excludes_unarmed_samples(self) -> None:
+        values = np.concatenate([np.full(50, 1.0), np.full(50, 0.05)])
+        rate = _rate_records(
+            {"ROut": values},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([0, 1], [0.0, 5.0])
+        model = RateLoopLogAnalysis(_log_data(rate, arm), _context())
+        result = model.analyse()
+        assert result.available is True
+        assert not result.outcomes  # the high samples are all before arming
+
+    def test_no_arm_message_uses_all_samples(self) -> None:
+        rate = _rate_records(
+            {"ROut": np.full(100, 0.05)},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        model = RateLoopLogAnalysis(_log_data(rate, None), _context())
+        result = model.analyse()
+        assert result.available is True
+        assert "No ARM message" in result.reason
+
+    def test_arm_without_an_armed_window_is_unavailable(self) -> None:
+        rate = _rate_records({}, ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"))
+        arm = _arm_records([0], [0.0])
+        model = RateLoopLogAnalysis(_log_data(rate, arm), _context())
+        result = model.analyse()
+        assert result.available is False
+        assert "no armed RATE samples" in result.reason
+
+    def test_rate_loop_is_registered(self) -> None:
+        keys = {spec.key for spec in LOG_ANALYSIS_SUBSYSTEMS}
+        assert "rate_loop" in keys
+
+
+class TestRateLoopEdges:
+    """Partial axes, NaN samples, sample boundaries and arm shapes."""
+
+    def test_missing_field_check_and_analyse_do_not_claim_all_axes(self) -> None:
+        rate = _rate_records(
+            {},
+            ("TimeUS", "ROut", "POut", "RDes", "PDes", "YDes"),
+        )
+        log_data = _log_data(rate)
+        availability = RateLoopLogAvailabilityModel(log_data, _context()).check()
+        assert any("YOut" in issue.message for issue in availability.issues)
+
+        result = RateLoopLogAnalysis(log_data, _context()).analyse()
+        assert result.available is True
+        assert not result.outcomes
+        assert "not analysed: Yaw" in result.reason
+        assert "all axes are within" not in result.reason
+
+    def test_one_nan_sample_does_not_drop_the_whole_axis(self) -> None:
+        values = np.full(100, 0.12)
+        values[50] = np.nan
+        rate = _rate_records(
+            {"ROut": values},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        result = RateLoopLogAnalysis(_log_data(rate), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        assert result.outcomes[0].severity == "warning"
+
+    def test_ten_samples_is_skipped(self) -> None:
+        rate = _rate_records(
+            {"ROut": np.full(10, 0.2)},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+            n=10,
+        )
+        result = RateLoopLogAnalysis(_log_data(rate), _context()).analyse()
+        assert result.available is False
+
+    def test_eleven_samples_is_analyzed(self) -> None:
+        rate = _rate_records(
+            {"ROut": np.full(11, 0.2)},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+            n=11,
+        )
+        result = RateLoopLogAnalysis(_log_data(rate), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+
+    def test_peak_and_timestamp_ignore_a_larger_peak_outside_arm(self) -> None:
+        values = np.full(100, 0.12)
+        values[50] = 0.2
+        values[90] = 1.0
+        rate = _rate_records(
+            {"ROut": values},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [2.0, 8.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        outcome = result.outcomes[0]
+        time_seconds = rate["TimeUS"]
+        inside = (time_seconds >= 2.0) & (time_seconds <= 8.0)
+        expected_rms = float(np.sqrt(np.mean(values[inside] ** 2)))
+        assert outcome.value == pytest.approx(expected_rms)
+        assert outcome.timestamp_us == pytest.approx(float(time_seconds[50]) * 1e6)
+        assert "peak 0.200" in outcome.message
+
+    def test_log_ends_armed_uses_the_rate_tail(self) -> None:
+        values = np.full(100, 0.05)
+        values[60:] = 0.2
+        rate = _rate_records(
+            {"ROut": values},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([0, 1], [0.0, 5.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+
+    def test_log_starts_armed_when_the_first_event_is_disarm(self) -> None:
+        values = np.full(100, 0.2)
+        values[60:] = 0.05
+        rate = _rate_records(
+            {"ROut": values},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([0], [5.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+
+    def test_arm_window_outside_rate_samples_is_unavailable(self) -> None:
+        rate = _rate_records({}, ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"))
+        arm = _arm_records([1, 0], [20.0, 30.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm), _context()).analyse()
+        assert result.available is False
+        assert "no armed RATE samples" in result.reason

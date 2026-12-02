@@ -1,0 +1,239 @@
+"""
+Rate-loop control quality analysis for ArduPilot flight logs.
+
+This is a Phase 1 pilot: it grades the rate-controller output RMS of each
+axis against the METHODIC-PID acceptable and oscillation boundaries. It
+does not assess D-term noise or suggest parameter changes yet.
+
+SPDX-FileCopyrightText: 2026 L-X-Yao <46416489+L-X-Yao@users.noreply.github.com>
+
+SPDX-License-Identifier: GPL-3.0-or-later
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+import numpy as np
+
+from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator.log_analysis.data_model_availability_base import (
+    AvailabilityIssue,
+    BaseLogAnalysisModel,
+    BaseLogAvailabilityModel,
+)
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import (
+    LogAnalysis,
+    LogAnalysisResult,
+)
+from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import (
+    LogAvailabilityResult,
+    LogAvailabilityState,
+)
+
+_RATE_FIELDS = ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes")
+_AXES = (
+    ("Roll", "ROut", "RDes"),
+    ("Pitch", "POut", "PDes"),
+    ("Yaw", "YOut", "YDes"),
+)
+
+# METHODIC-PID's acceptable and oscillation boundaries for rate output RMS.
+_RATE_OUT_WARN = 0.10
+_RATE_OUT_CRIT = 0.15
+_MIN_SAMPLES = 10  # ArduScope requires more than 10 usable samples
+
+
+class RateLoopLogAvailabilityModel(BaseLogAvailabilityModel):
+    """Checks that the RATE message carries the fields the analysis needs."""
+
+    def check(self) -> LogAvailabilityResult:
+        records = self.log_data.get_message_columns("RATE")
+        if records is None or len(records) == 0:
+            return LogAvailabilityResult(
+                available=False,
+                state=LogAvailabilityState.WARNING,
+                reason=_("RATE messages not found, the rate-loop check needs them"),
+                issues=[AvailabilityIssue(_("No RATE messages found"))],
+                name=_("Rate Loop"),
+            )
+
+        issues = self.check_fields_present("RATE", _RATE_FIELDS)
+        step, name = self.resolve_message_step("RATE", _("Rate Loop"))
+        return self.build_result(issues, name, related_step=step)
+
+
+class RateLoopLogAnalysis(BaseLogAnalysisModel):
+    """Grades rate-controller output RMS per axis against METHODIC-PID limits."""
+
+    def analyse(self) -> LogAnalysisResult:
+        records = self.log_data.get_message_columns("RATE")
+        if records is None or len(records) == 0:
+            return LogAnalysisResult(
+                available=False,
+                outcomes=[],
+                name=_("Rate Loop Analysis"),
+                reason=_("No RATE data available for analysis"),
+            )
+
+        time_seconds, time_issues = self.field_values_or_issue(
+            "RATE",
+            "TimeUS",
+            missing_field_message=_("TimeUS field not present in this firmware's RATE schema"),
+            missing_values_message=_("TimeUS missing from RATE records"),
+        )
+        if time_seconds is None:
+            return LogAnalysisResult(
+                available=False,
+                outcomes=[],
+                name=_("Rate Loop Analysis"),
+                reason=time_issues[0].message if time_issues else _("RATE time data unavailable"),
+            )
+
+        mask = self._armed_mask(time_seconds)
+        if mask is None:
+            mask = np.ones(len(time_seconds), dtype=bool)
+            armed_note = _("No ARM message; all RATE samples were used")
+        else:
+            armed_note = ""
+            if not mask.any():
+                return LogAnalysisResult(
+                    available=False,
+                    outcomes=[],
+                    name=_("Rate Loop Analysis"),
+                    reason=_("ARM data present but no armed RATE samples"),
+                )
+
+        outcomes: list[LogAnalysis] = []
+        analysed_axes = 0
+        skipped_axes: list[str] = []
+        for axis, out_field, des_field in _AXES:
+            outcome = self._analyse_axis(axis, out_field, des_field, time_seconds, mask)
+            if outcome is None:
+                skipped_axes.append(axis)
+                continue
+            analysed_axes += 1
+            if outcome.severity is not None:
+                outcomes.append(outcome)
+
+        if analysed_axes == 0:
+            return LogAnalysisResult(
+                available=False,
+                outcomes=[],
+                name=_("Rate Loop Analysis"),
+                reason=_("RATE data present but too few usable samples"),
+            )
+
+        if skipped_axes:
+            if outcomes:
+                reason = _("Rate loop analysis complete for {n} of {total} axes; not analysed: {skipped}").format(
+                    n=analysed_axes, total=len(_AXES), skipped=", ".join(skipped_axes)
+                )
+            else:
+                reason = _(
+                    "Rate loop analysis complete for {n} of {total} axes; all analysed axes are "
+                    "within the acceptable boundary; not analysed: {skipped}"
+                ).format(n=analysed_axes, total=len(_AXES), skipped=", ".join(skipped_axes))
+        else:
+            reason = (
+                _("Rate loop analysis complete")
+                if outcomes
+                else _("Rate loop analysis complete; all axes are within the acceptable boundary")
+            )
+        if armed_note:
+            reason = f"{reason}; {armed_note}"
+        step, _name = self.resolve_message_step("RATE", _("Rate Loop"))
+        return LogAnalysisResult(
+            available=True,
+            outcomes=outcomes,
+            name=_("Rate Loop Analysis"),
+            reason=reason,
+            related_step=step,
+        )
+
+    def _armed_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
+        """
+        Return RATE samples inside arm/disarm windows, or None when the log has no ARM.
+
+        This is deliberately not the inherited _armed_time_windows(): an open
+        final window ends with the last RATE sample, not the last ARM event
+        (which is often the arm event itself). A log whose first ARM event is
+        a disarm starts armed, matching the inference used by the attitude
+        saturation model.
+        """
+        arm = self.log_data.get_message_columns("ARM")
+        if arm is None:
+            return None
+        names = tuple(arm.dtype.names or ())
+        mask = np.zeros(len(time_seconds), dtype=bool)
+        if "ArmState" not in names or "TimeUS" not in names:
+            return mask
+
+        states = self.log_data.get_field("ARM", "ArmState")
+        arm_times = self.log_data.get_field("ARM", "TimeUS")
+        start: float | None = None
+        if len(states) and not states[0] and len(time_seconds) and float(arm_times[0]) > float(time_seconds[0]):
+            start = float(time_seconds[0])
+        for state, timestamp in zip(states, arm_times, strict=True):
+            if state and start is None:
+                start = float(timestamp)
+            elif not state and start is not None:
+                mask |= (time_seconds >= start) & (time_seconds <= float(timestamp))
+                start = None
+        if start is not None:
+            end = float(time_seconds[-1]) if len(time_seconds) else start
+            mask |= (time_seconds >= start) & (time_seconds <= end)
+        return mask
+
+    def _analyse_axis(
+        self,
+        axis: str,
+        out_field: str,
+        des_field: str,
+        time_seconds: np.ndarray,
+        mask: np.ndarray,
+    ) -> LogAnalysis | None:
+        if not self.field_available("RATE", out_field) or not self.field_available("RATE", des_field):
+            return None
+
+        out_values = self.log_data.get_field("RATE", out_field)
+        des_values = self.log_data.get_field("RATE", des_field)
+        valid = mask & np.isfinite(out_values) & np.isfinite(des_values)
+        if np.count_nonzero(valid) <= _MIN_SAMPLES:
+            return None
+
+        out_used = np.abs(out_values[valid])
+        rms = float(np.sqrt(np.mean(out_used**2)))
+        if rms < _RATE_OUT_WARN:
+            return LogAnalysis(
+                message=_("{axis} rate output RMS is {rms:.3f}, within the {limit:.2f} acceptable boundary").format(
+                    axis=axis, rms=rms, limit=_RATE_OUT_WARN
+                ),
+                value=rms,
+            )
+
+        peak_index = int(np.argmax(out_used))
+        peak_value = float(out_used[peak_index])
+        peak_time_us = float(time_seconds[valid][peak_index] * 1e6)
+        des_max = float(np.max(np.abs(des_values[valid])))
+        severity: Literal["warning", "critical"] = "critical" if rms >= _RATE_OUT_CRIT else "warning"
+        if severity == "critical":
+            message = _(
+                "{axis} rate output RMS is {rms:.3f} (critical, METHODIC-PID oscillation boundary "
+                "{limit:.2f}); peak {peak:.3f}, desired peak {des:.3f}"
+            ).format(axis=axis, rms=rms, limit=_RATE_OUT_CRIT, peak=peak_value, des=des_max)
+        else:
+            message = _(
+                "{axis} rate output RMS is {rms:.3f} (warning, METHODIC-PID acceptable boundary "
+                "{limit:.2f}); peak {peak:.3f}, desired peak {des:.3f}"
+            ).format(axis=axis, rms=rms, limit=_RATE_OUT_WARN, peak=peak_value, des=des_max)
+        return LogAnalysis(
+            message=message,
+            timestamp_us=peak_time_us,
+            value=rms,
+            severity=severity,
+            source="METHODIC-PID",
+        )
+
+
+__all__ = ["RateLoopLogAnalysis", "RateLoopLogAvailabilityModel"]
