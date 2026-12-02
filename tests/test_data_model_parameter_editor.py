@@ -6516,6 +6516,89 @@ class TestConfigurationStepNumbering:
         assert parameter_editor.get_last_configuration_step_number() is None
 
 
+class TestStepMetadataAccessors:
+    """Test the step and parameter metadata accessors used by callers outside the data model."""
+
+    @staticmethod
+    def _use_real_phase_arithmetic(parameter_editor, tmp_path, phases: dict, file_parameters: dict) -> None:
+        """Feed the real phase-range computation of ConfigurationSteps into the editor's filesystem mock."""
+        steps = ConfigurationSteps(str(tmp_path), "ArduCopter")
+        steps.configuration_phases = phases
+        parameter_editor._local_filesystem.configuration_phases = phases
+        parameter_editor._local_filesystem.file_parameters = file_parameters
+        parameter_editor._local_filesystem.get_sorted_phases_with_end_and_weight = steps.get_sorted_phases_with_end_and_weight
+
+    def test_user_sees_the_phase_whose_step_range_contains_the_step(self, parameter_editor, tmp_path) -> None:
+        """
+        A step is reported under the phase whose step range contains its number.
+
+        GIVEN: A project with a Setup phase (steps 0-9) and a Tune phase (steps 10-24)
+        WHEN: The phases of steps 5 and 12 are requested
+        THEN: Setup and Tune are returned respectively
+        """
+        self._use_real_phase_arithmetic(
+            parameter_editor,
+            tmp_path,
+            {"Setup": {"start": 0}, "Tune": {"start": 10}},
+            {"00_default.param": {}, "24_last.param": {}},
+        )
+
+        assert parameter_editor.get_phase_for_step("05_setup.param") == "Setup"
+        assert parameter_editor.get_phase_for_step("12_tune.param") == "Tune"
+
+    def test_user_sees_the_phase_of_a_project_with_only_step_zero(self, parameter_editor, tmp_path) -> None:
+        """
+        The phase of the only step of a project is reported.
+
+        GIVEN: A project whose only parameter file is 00_default.param
+        WHEN: The phase of that file is requested
+        THEN: The phase containing step 0 is returned instead of None
+        """
+        self._use_real_phase_arithmetic(parameter_editor, tmp_path, {"Setup": {"start": 0}}, {"00_default.param": {}})
+
+        assert parameter_editor.get_phase_for_step("00_default.param") == "Setup"
+
+    def test_user_sees_no_phase_for_a_step_without_a_number(self, parameter_editor) -> None:
+        """
+        A file without a numeric prefix belongs to no phase.
+
+        GIVEN: A parameter file whose name has no leading step number
+        WHEN: Its phase is requested
+        THEN: None is returned
+        """
+        assert parameter_editor.get_phase_for_step("custom.param") is None
+
+    def test_manual_override_and_change_reason_reject_unknown_parameters(self, parameter_editor) -> None:
+        """
+        Changing an unknown parameter is refused instead of silently ignored.
+
+        GIVEN: A current step that does not contain the parameter
+        WHEN: A manual override or change reason is set for it
+        THEN: InvalidParameterNameError is raised
+        """
+        parameter_editor.current_step_parameters = {}
+
+        with pytest.raises(InvalidParameterNameError):
+            parameter_editor.set_manual_override("MISSING", enabled=True)
+        with pytest.raises(InvalidParameterNameError):
+            parameter_editor.set_change_reason("MISSING", "reason")
+
+    def test_step_definition_copy_does_not_alter_project_configuration(self, parameter_editor) -> None:
+        """
+        Edits to a returned step definition stay local to the caller.
+
+        GIVEN: A configuration step with a forced parameter
+        WHEN: The caller changes the returned definition
+        THEN: The project configuration keeps its original value
+        """
+        parameter_editor._local_filesystem.configuration_steps = {"01_first.param": {"forced_parameters": {"A": 1}}}
+
+        definition = parameter_editor.get_configuration_step_definition("01_first.param")
+        definition["forced_parameters"]["A"] = 2
+
+        assert parameter_editor._local_filesystem.configuration_steps["01_first.param"]["forced_parameters"]["A"] == 1
+
+
 class TestDocumentationPresentation:
     """Test the documentation texts and links exposed to the documentation frame."""
 

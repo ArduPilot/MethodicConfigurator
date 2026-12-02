@@ -2789,6 +2789,44 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     def parameter_documentation_available(self) -> bool:
         return bool(self._local_filesystem.doc_dict)
 
+    def get_configuration_step_definition(self, filename: str | None = None) -> dict[str, Any]:
+        return deepcopy(self._local_filesystem.configuration_steps.get(filename or self.current_file, {}))
+
+    def get_parameter_metadata(self, name: str) -> dict[str, Any]:
+        return deepcopy(self._local_filesystem.doc_dict.get(name, {}))
+
+    def get_parameter_default(self, name: str) -> float | None:
+        default = self._local_filesystem.param_default_dict.get(name)
+        return default.value if default is not None else None
+
+    def get_phase_for_step(self, filename: str) -> str | None:
+        if not filename[:2].isdigit():
+            return None
+        number = int(filename[:2])
+        last_file_nr = max(self.get_last_configuration_step_number() or 0, number + 1)
+        phases = self.get_sorted_phases_with_end_and_weight(last_file_nr)
+        return next(
+            (
+                name
+                for name, phase in phases.items()
+                if "start" in phase and "end" in phase and phase["start"] <= number < phase["end"]
+            ),
+            None,
+        )
+
+    def has_unsaved_changes(self) -> bool:
+        return self._has_unsaved_changes()
+
+    def set_manual_override(self, name: str, enabled: bool) -> None:
+        if name not in self.current_step_parameters:
+            raise InvalidParameterNameError(name)
+        self.current_step_parameters[name].set_manual_override(enabled)
+
+    def set_change_reason(self, name: str, reason: str) -> bool:
+        if name not in self.current_step_parameters:
+            raise InvalidParameterNameError(name)
+        return self.current_step_parameters[name].set_change_reason(reason)
+
     def get_parameter_choices(self, parameter_name: str) -> dict[str, str]:
         """Return loaded enum choices without exposing filesystem internals."""
         metadata = self._local_filesystem.doc_dict.get(parameter_name, {})
