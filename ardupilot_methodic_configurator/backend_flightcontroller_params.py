@@ -35,6 +35,10 @@ if TYPE_CHECKING:
     )
 
 
+class InvalidParamNameError(ValueError):
+    """Raised when a parameter name fails ArduPilot MAVLink name validation."""
+
+
 class _ProgressReporter:  # pylint: disable=too-few-public-methods
     """Safely report progress and disable a callback after its first failure."""
 
@@ -399,7 +403,7 @@ class FlightControllerParams:
         is_valid_name, name_error = validate_param_name(param_name)
         if not is_valid_name:
             logging_error(name_error)
-            raise IndexError(name_error)
+            raise InvalidParamNameError(name_error)
 
         if timeout <= 0:
             msg = _("Timeout for parameter %s is non-positive, skipping request") % param_name

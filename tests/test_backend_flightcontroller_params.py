@@ -22,7 +22,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from ardupilot_methodic_configurator.backend_flightcontroller_connection import DEVICE_FC_PARAM_FROM_FILE
-from ardupilot_methodic_configurator.backend_flightcontroller_params import FlightControllerParams
+from ardupilot_methodic_configurator.backend_flightcontroller_params import FlightControllerParams, InvalidParamNameError
 from ardupilot_methodic_configurator.backend_mavftp import FTP_OP, OP_Ack, OP_ResetSessions
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
@@ -1135,7 +1135,7 @@ class TestParameterEdgeCases:
 
         GIVEN: Parameter manager with connection
         WHEN: Fetching parameter with empty string name
-        THEN: Should raise IndexError for invalid name
+        THEN: Should raise InvalidParamNameError for invalid name
         AND: Should not corrupt internal state
         """
         # Given: Connected parameter manager
@@ -1145,7 +1145,7 @@ class TestParameterEdgeCases:
         params_mgr = FlightControllerParams(connection_manager=mock_conn_mgr)
 
         # When/Then: Fetch with empty name raises validation error
-        with pytest.raises(IndexError, match="Parameter name cannot be empty"):
+        with pytest.raises(InvalidParamNameError, match="Parameter name cannot be empty"):
             params_mgr.fetch_param("", timeout=1)
 
     def test_fetch_param_updates_cache_after_successful_response(self) -> None:
@@ -1189,7 +1189,7 @@ class TestParameterEdgeCases:
 
         GIVEN: Parameter manager with connection
         WHEN: Fetching parameter name longer than MAVLink allows
-        THEN: IndexError should be raised immediately
+        THEN: InvalidParamNameError should be raised immediately
         AND: No MAVLink request should be sent
         """
         # Given: Connected parameter manager
@@ -1199,7 +1199,7 @@ class TestParameterEdgeCases:
         params_mgr = FlightControllerParams(connection_manager=mock_conn_mgr)
 
         # When/Then: Fetch invalid parameter name raises error
-        with pytest.raises(IndexError, match="Parameter name too long"):
+        with pytest.raises(InvalidParamNameError, match="Parameter name too long"):
             params_mgr.fetch_param("NONEXISTENT_PARAM_XYZ", timeout=1)
 
     def test_fetch_param_returns_none_when_disconnected(self) -> None:
