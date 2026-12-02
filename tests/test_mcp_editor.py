@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""
+Test the opt-in MCP server and its file-transfer and log-analysis tools.
+
+This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
+
+SPDX-FileCopyrightText: 2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
+
+SPDX-License-Identifier: GPL-3.0-or-later
+"""
+
+import asyncio
+import logging
+from argparse import ArgumentParser, Namespace
+from concurrent.futures import ThreadPoolExecutor, wait
+from pathlib import Path
+from queue import Queue
+from shutil import copyfile
+from typing import TYPE_CHECKING
+from unittest.mock import Mock, create_autospec
+
+import httpx2
+import pytest
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+from ardupilot_methodic_configurator import (
+    __main__,
+    annotate_params,
+    data_model_mcp_operations,
+    frontend_tkinter_file_browser,
+    frontend_tkinter_log_analysis,
+)
+from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
+from ardupilot_methodic_configurator.data_model_local_path_policy import allowed_local_path
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError
+from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
+from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+@pytest.mark.parametrize(
+    "parser_factory",
+    [
+        __main__.create_argument_parser,
+        frontend_tkinter_file_browser.create_argument_parser,
+        frontend_tkinter_log_analysis.create_argument_parser,
+    ],
+)
+def test_entry_points_accept_mcp_flag(parser_factory: "Callable[[], ArgumentParser]") -> None:
+    assert parser_factory().parse_args(["--mcp-server", "--mcp-port", "0"]).mcp_server
+    assert not parser_factory().parse_args([]).mcp_server
+
+
+def test_server_is_opt_in(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO), mcp_session(Namespace(mcp_server=False), ToolKind.FILE_TRANSFER) as bridge:
+        assert bridge is None
+    assert "MCP server URL" not in caplog.text
+
+
+async def use_tools(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path) -> None:
+    async with httpx2.AsyncClient(trust_env=False) as unauthorized:
+        response = await unauthorized.post(url)
+        assert response.status_code == 401
+        assert token not in response.text
+
+    async with (
+        httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, trust_env=False) as client,
+        streamable_http_client(url, http_client=client) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        tools = (await session.list_tools()).tools
+        available = {tool.name for tool in tools}
+        for tool in tools:
+            assert tool.annotations is not None
+            assert tool.annotations.open_world_hint is (tool.name == "amc_analyze_bin_log"), tool.name
+        expected = set()
+        if ToolKind.FILE_TRANSFER in kinds:
+            expected.update(
+                {
+                    "amc_ftp_delete",
+                    "amc_ftp_download",
+                    "amc_ftp_download_last_log",
+                    "amc_ftp_list",
+                    "amc_ftp_mkdir",
+                    "amc_ftp_rename",
+                    "amc_ftp_upload",
+                    "amc_ftp_verify",
+                }
+            )
+            files = await session.call_tool("amc_ftp_list", {"remote_dir": "/"})
+            assert files.structured_content == {"ok": True, "entries": [], "truncated": False}
+        if ToolKind.LOG_ANALYSIS in kinds:
+            expected.update({"amc_analyze_bin_log", "amc_get_log_analysis_details"})
+            report = (await session.call_tool("amc_analyze_bin_log", {"path": log.name})).structured_content
+            assert report is not None
+            assert report["ok"], report
+            assert report["log"]["total_messages"] > 0
+            details = await session.call_tool("amc_get_log_analysis_details", {"analysis_key": report["analysis"][0]["key"]})
+            assert details.structured_content is not None
+            assert details.structured_content["ok"]
+        assert available == expected
+
+
+@pytest.mark.parametrize("kinds", [(ToolKind.FILE_TRANSFER,), (ToolKind.LOG_ANALYSIS,), tuple(ToolKind)])
+def test_authenticated_client_can_use_the_tools_offered_by_its_window(
+    kinds: tuple[ToolKind, ...], tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "flight.bin"
+    copyfile(Path(__file__).parent / "fixtures" / "backend_log_80k.bin", log)
+    editor = create_autospec(ParameterEditor, instance=True)
+    editor.get_vehicle_directory.return_value = str(tmp_path)
+    editor.is_fc_link_connected = True
+    editor.is_mavftp_supported = True
+    editor.get_remote_files.return_value = []
+    editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs("", "", {}, {}, None)
+    callbacks: Queue[Callable[[], None]] = Queue()
+    root = Mock()
+    root.after.side_effect = lambda _delay, callback: callbacks.put(callback)
+    bridge = TkMcpBridge()
+    monkeypatch.setattr(ProgramSettings, "mcp_allowed_log_dirs", list)
+    monkeypatch.setattr(bridge, "_run_worker", lambda _root, work: work())
+    server = AmcMcpServer(bridge, frozenset(kinds), 0)
+
+    with caplog.at_level(logging.INFO):
+        server.start()
+    try:
+        log_records = {record.msg: record for record in caplog.records if record.levelno == logging.INFO}
+        assert log_records["MCP server URL: %s"].args == (server.url,)
+        token_record = log_records["MCP authentication token: %s"]
+        assert isinstance(token_record.args, tuple)
+        (token,) = token_record.args
+        assert isinstance(token, str)
+        assert len(token) >= 40
+
+        with bridge.bind(root, editor), ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(
+                asyncio.run,
+                asyncio.wait_for(use_tools(server.url, token, kinds, log), timeout=12),
+                loop_factory=asyncio.SelectorEventLoop,
+            )
+            while not wait([result], timeout=0.01).done:
+                callbacks.get(timeout=2)()
+            result.result()
+    finally:
+        server.stop()
+
+
+def test_declined_file_deletion_leaves_the_controller_untouched() -> None:
+    editor = create_autospec(ParameterEditor, instance=True)
+    editor.is_fc_link_connected = True
+    editor.is_mavftp_supported = True
+    confirm = Mock(side_effect=McpRequestError(McpErrorCode.USER_DECLINED, "Declined"))
+    worker = Mock()
+    services = AmcMcpOperations(
+        editor,
+        confirm=confirm,
+        run_worker=worker,
+        check_request=Mock(),
+        progress=None,
+        allowed_dirs=[],
+        log_cache={},
+        show_report=Mock(),
+    )
+
+    with pytest.raises(McpRequestError) as failed:
+        services.amc_ftp_delete("/example")
+
+    assert failed.value.result["code"] == McpErrorCode.USER_DECLINED
+    confirm.assert_called_once()
+    worker.assert_not_called()
+    editor.delete_remote_path.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [r"\\host\share\flight.bin", "//host/share/flight.bin", r"\\?\UNC\host\share\flight.bin"])
+def test_network_paths_are_rejected_before_filesystem_access(
+    value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resolve = Mock(side_effect=AssertionError("A network path reached filesystem resolution"))
+    monkeypatch.setattr(Path, "resolve", resolve)
+    with pytest.raises(McpRequestError) as failed:
+        allowed_local_path(value, str(tmp_path), [])
+    assert failed.value.result["code"] == McpErrorCode.PATH_NOT_ALLOWED
+    resolve.assert_not_called()
+
+
+@pytest.mark.parametrize("cancel_at", ["progress", "extraction", "metadata"])
+def test_cancelled_log_analysis_stops_before_next_stage(
+    cancel_at: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "flight.bin"
+    log.touch()
+    monkeypatch.chdir(tmp_path)
+    editor = create_autospec(ParameterEditor, instance=True)
+    editor.get_vehicle_directory.return_value = str(tmp_path)
+    editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs("ArduPlane", "4.5.0", {}, {}, None)
+    check = Mock()
+    expired = McpRequestError(McpErrorCode.TIMEOUT, "Cancelled")
+
+    def extract(_path: str, progress: "Callable[[int, int], None]") -> Mock:
+        if cancel_at == "progress":
+            check.side_effect = expired
+            progress(1, 100)
+            pytest.fail("Extraction continued after cancellation")
+        if cancel_at == "extraction":
+            check.side_effect = expired
+        return Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0))
+
+    def download_metadata(_url: str, _file_path: str) -> bool:
+        assert cancel_at == "metadata", "Metadata download started after cancellation"
+        assert check.side_effect is None, "A fallback download started after cancellation"
+        check.side_effect = expired
+        return False
+
+    analyze = Mock(side_effect=AssertionError("Analysis started after cancellation"))
+    monkeypatch.setattr(data_model_mcp_operations, "extract_log", extract)
+    monkeypatch.setattr(annotate_params, "download_parameter_metadata", download_metadata)
+    monkeypatch.setattr(data_model_mcp_operations, "analyze_log_data", analyze)
+    services = AmcMcpOperations(
+        editor,
+        confirm=Mock(),
+        run_worker=lambda work: work(),
+        check_request=check,
+        progress=Mock(),
+        allowed_dirs=[],
+        log_cache={},
+        show_report=Mock(),
+    )
+    with pytest.raises(McpRequestError) as failed:
+        services.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
+    assert failed.value is expired
+    assert not services.log_cache

@@ -182,6 +182,7 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
             "plotjuggler": {
                 "shade_flight_modes": True,  # shade PlotJuggler plots by flight mode when the log has MODE messages
             },
+            "mcp_allowed_log_dirs": [],
             "gui_complexity": "simple",  # simple or normal
             # Motor test settings
             "motor_test": {
@@ -582,6 +583,11 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
                 ProgramSettings._set_settings_from_dict(settings)
             else:
                 logging_error(_("Usage popup type '%s' not found in settings dictionary"), ptype)
+
+    @staticmethod
+    def mcp_allowed_log_dirs() -> list[str]:
+        value = ProgramSettings._get_settings_as_dict().get("mcp_allowed_log_dirs", [])
+        return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
     @staticmethod
     def get_setting(setting: str) -> int | bool | str | float | None:

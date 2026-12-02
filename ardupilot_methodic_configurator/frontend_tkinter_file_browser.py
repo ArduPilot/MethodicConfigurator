@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tkinter as tk
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -36,12 +37,15 @@ from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     normalize_remote_path,
 )
 from ardupilot_methodic_configurator.backend_internet import webbrowser_open_url
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
 from ardupilot_methodic_configurator.backend_plotjuggler import generate_plotjuggler_layout, open_in_plotjuggler
 from ardupilot_methodic_configurator.backend_web_log_tools import (
     PLOT_WEB_TOOL_URL,
     WEB_LOG_TOOLS,
     open_log_in_web_tool,
 )
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 from ardupilot_methodic_configurator.data_model_transfer_progress import TransferDirection, TransferProgress
 from ardupilot_methodic_configurator.formatting import format_filesize
@@ -77,6 +81,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_file_browser_tasks import 
     Task,
     TaskRunner,
 )
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import mcp_session
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_application import (
     configure_standalone_logging,
     connect_standalone_flight_controller,
@@ -90,7 +95,9 @@ from ardupilot_methodic_configurator.frontend_tkinter_skybrush_log_analysis impo
 
 if TYPE_CHECKING:
     from argparse import ArgumentParser, Namespace
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
+
+    from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge
 
 
 TransferPlan = TypeVar("TransferPlan", RemoteDownloadPlan, LocalUploadPlan)
@@ -190,6 +197,7 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
             local_task_runner if local_task_runner is not None else BackgroundTaskRunner(self.root.after)
         )
         self._local_refresh_request: object | None = None
+        self._mcp_active = False
         self._all_controls_locked = False
         self.verify_transfers_var = tk.BooleanVar(master=self.root, value=True)
         self._panel_navigation_enabled = True
@@ -756,7 +764,7 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
     def _controls_locked(self) -> bool:
         """Return whether a task owns the browser controls."""
         runner = getattr(self, "_task_runner", None)
-        return runner is not None and runner.active
+        return getattr(self, "_mcp_active", False) or (runner is not None and runner.active)
 
     def _remember_panel_from_click(self, panel: str, event: tk.Event) -> None:
         """Remember the panel and row most recently clicked by the user."""
@@ -1520,9 +1528,30 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
         if self._closed_callback is not None:
             self._closed_callback()
 
-    def run(self) -> None:
+    @contextmanager
+    def _mcp_operation(self, _kind: ToolKind) -> Generator[None]:
+        """Prevent concurrent browser operations while an MCP request uses the controller."""
+        if self._controls_locked() or self._local_task_runner.active or self.root.tk.call("grab", "current", str(self.root)):
+            raise McpRequestError(McpErrorCode.BUSY, "The file browser is performing another operation.")
+        self._mcp_active = True
+        self._all_controls_locked = True
+        self._set_operation_controls_state("disabled")
+        self.close_button.configure(state="disabled")
+        try:
+            yield
+        finally:
+            self._mcp_active = False
+            self._all_controls_locked = False
+            self._set_operation_controls_state("normal")
+            self.close_button.configure(state="normal")
+            self._update_parent_navigation_buttons()
+            self._update_transfer_buttons()
+
+    def run(self, mcp: TkMcpBridge | None = None) -> None:
         """Start the standalone browser event loop."""
-        self.root.mainloop()
+        binding = mcp.bind(self.root, self.parameter_editor, operation=self._mcp_operation) if mcp else nullcontext()
+        with binding:
+            self.root.mainloop()
 
     def _start_progress_task(
         self,
@@ -2056,7 +2085,8 @@ def _dropfiles_payload(paths: Sequence[Path]) -> bytes:
 
 def create_argument_parser() -> ArgumentParser:  # pragma: no cover
     """Create the argument parser for the standalone MAVFTP browser."""
-    return create_standalone_argument_parser(_("Browse and transfer files on an ArduPilot flight controller."))
+    parser = create_standalone_argument_parser(_("Browse and transfer files on an ArduPilot flight controller."))
+    return AmcMcpServer.add_argparse_arguments(parser)
 
 
 def argument_parser() -> Namespace:  # pragma: no cover
@@ -2114,11 +2144,15 @@ def main() -> None:  # pragma: no cover
     )
     # pylint: enable=duplicate-code
     parameter_editor = ParameterEditor("", flight_controller, filesystem)
-    if not connect_standalone_flight_controller(args, flight_controller, error_popup=show_error_popup):
-        return
+    try:
+        with mcp_session(args, ToolKind.FILE_TRANSFER) as mcp:
+            if not connect_standalone_flight_controller(args, flight_controller, error_popup=show_error_popup):
+                return
 
-    window = FileBrowserWindow(None, parameter_editor, _standalone_ui_services())
-    window.run()
+            window = FileBrowserWindow(None, parameter_editor, _standalone_ui_services())
+            window.run(mcp)
+    finally:
+        flight_controller.disconnect()
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -41,6 +41,8 @@ from ardupilot_methodic_configurator.backend_filesystem_program_settings import 
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
 from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import FlightControllerReconnect
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import (
     ComponentEditorDeps,
     ExperimentChoice,
@@ -97,7 +99,7 @@ from ardupilot_methodic_configurator.plugins.plugin_factory import plugin_factor
 from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginPauseReason, resolve_plugin_lifecycle
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Generator, Iterable
 
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import FileUploadResult
     from ardupilot_methodic_configurator.data_model_file_upload import ProgressCallback, UploadTask
@@ -416,6 +418,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self._close_pending = False
         self._param_download_progress_window: ProgressWindow | None = None
         self._log_availability_report_window: LogAvailabilityReportWindow | None = None
+        self._mcp_active = False
         self._log_analysis_running = False
         self._file_browser_window: FileBrowserWindow | None = None
         self._log_report_return_pending: bool = False
@@ -533,6 +536,38 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             return False
         self._connection_recovery = None
         return True
+
+    @contextlib.contextmanager
+    def mcp_operation(self, kind: ToolKind) -> Generator[None]:
+        """Reserve the editor and controller while a tool uses the project."""
+        recovery = self._connection_recovery
+        if recovery is not None and recovery.operation_active:
+            raise McpRequestError(McpErrorCode.BUSY, "The flight controller is in use.")
+        if (
+            self._close_pending
+            or self._param_file_change_active
+            or self._log_analysis_running
+            or self._connection_reader_busy()
+        ):
+            raise McpRequestError(McpErrorCode.BUSY, "The editor is performing another operation.")
+
+        owner = object()
+        self._mcp_active = True
+        self.navigation_lock.acquire(owner)
+        try:
+            with contextlib.ExitStack() as cleanup:
+                if kind is ToolKind.FILE_TRANSFER:
+                    if recovery is not None:
+                        cleanup.enter_context(recovery.operation())
+                    cleanup.callback(self._lock_connection_plugin(owner))
+                    cleanup.callback(self._pause_plugin_receiver())
+                else:
+                    self._log_analysis_running = True
+                yield
+        finally:
+            self._log_analysis_running = False
+            self.navigation_lock.release(owner)
+            self._mcp_active = False
 
     def _connection_reader_busy(self) -> bool:
         """Open sub-applications and nested editor operations retain exclusive reception."""
@@ -3006,7 +3041,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def _finish_pending_close(self) -> None:
         """Wait for recovery through one retry chain, then offer to save once."""
-        if not self._stop_parameter_presence_check():
+        if getattr(self, "_mcp_active", False) or not self._stop_parameter_presence_check():
             self.root.after(25, self._finish_pending_close)
             return
         if not self._stop_connection_monitor():
