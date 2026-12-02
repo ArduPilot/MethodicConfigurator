@@ -16,7 +16,7 @@ import contextlib
 import platform
 import subprocess
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from csv import writer as csv_writer
 from dataclasses import dataclass
@@ -64,6 +64,7 @@ from ardupilot_methodic_configurator.tempcal_imu import IMUfit
 _GNSS_MAVLINK_PROTOCOL_VALUE = "5"
 # The rename_connection expression that identifies a GNSS-via-MAVLink step
 _GNSS_FC_CONNECTION_RENAME_EXPR = "vehicle_components['GNSS Receiver']['FC Connection']['Type']"
+_ENABLE_PARAMETER_SUFFIXES = ("_EN", "_ENABLE")
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,8 @@ ShowInfoCallback = Callable[[str, str], None]  # (title, message) -> None
 AskRetryCancelCallback = Callable[[str, str], bool]  # (title, message) -> bool
 ExperimentChoice = Literal["close", True, False]
 ExperimentChoiceCallback = Callable[[str, str, list[str]], ExperimentChoice]
+# "deferred" means the copy decision is postponed; the caller must finish the change later
+FcCopyOutcome = Literal["close", True, False, "deferred"]
 
 
 def _create_progress_callback_factory(progress_callback: Callable | None) -> Callable[[], Callable | None]:
@@ -192,6 +195,11 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # Track parameters deleted by user (were in original file) or renamed by the system in the current configuration step
         self._deleted_parameters: set[str] = set()
+        # Explicit additions and deletions survive a rebuild of the same step.
+        self._parameter_membership_edits: dict[str, ArduPilotParameter | None] = {}
+
+        # Parameters the firmware reported as non-existent for the current step.
+        self._parameters_absent_from_firmware: set[str] = set()
 
         # Track connection renames applied for the current step: maps original_file_param_name → current renamed name.
         # Used by refresh_current_step_connection_renames() to undo/redo renames without a full rebuild.
@@ -200,6 +208,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         self._at_least_one_changed = False
 
         self._last_time_asked_to_save: float = 0
+        self._step_ui_messages: tuple[set[tuple[str, str]], set[tuple[str, str]]] = (set(), set())
 
     @classmethod
     def for_connected_flight_controller(
@@ -267,6 +276,97 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """Refresh diagnostics while the modal diagnostics view owns the connection."""
         self._flight_controller.poll_status_text()
         return self._flight_controller.status_text_display_buffer
+
+    @property
+    def supports_fc_parameter_presence_check(self) -> bool:
+        """Probe N/A rows only on connected firmware 4.7+, which can report PARAM_ERROR."""
+        if not self.is_fc_connected:
+            return False
+        try:
+            return Version(self._flight_controller.info.flight_sw_version) >= Version("4.7.0")
+        except InvalidVersion:
+            return False
+
+    def get_nonexistent_fc_parameters(
+        self, param_names: list[str], timeout: float = 2.0, *, cancellation_requested: Callable[[], bool] | None = None
+    ) -> set[str]:
+        """
+        Return names the FC explicitly reports as not existing.
+
+        Parameters that time out are intentionally not returned: older firmware
+        cannot make the absence distinction, and hidden parameter groups must
+        remain visible when their status is inconclusive.
+        """
+        return self._flight_controller.get_nonexistent_parameters(
+            param_names, timeout, cancellation_requested=cancellation_requested
+        )
+
+    def get_fc_parameter_presence_candidates(self) -> set[str]:
+        """Include declared and file parameters before FC-dependent rules can remove them."""
+        names = set(self.current_step_parameters)
+        names.update(self._local_filesystem.file_parameters.get(self.current_file, {}))
+        step = self._local_filesystem.configuration_steps.get(self.current_file, {})
+        for section in ("forced_parameters", "derived_parameters", "add_parameters", "delete_parameters"):
+            names.update(step.get(section, {}))
+        return names.difference(self.fc_parameters)
+
+    def has_absent_parameters_with_fc_value(self) -> bool:
+        """Return True when the FC now provides a value for a parameter previously reported absent."""
+        return not self._parameters_absent_from_firmware.isdisjoint(self.fc_parameters)
+
+    def rebuild_current_step_parameters_after_fc_parameter_update(
+        self, absent_names: Iterable[str] = ()
+    ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """
+        Refresh live computations while retaining edits and showing only new messages.
+
+        Args:
+            absent_names: Parameters the firmware just reported as non-existent. A script upload or
+                pending enable change can keep them in the step until they become available.
+
+        """
+        self._parameters_absent_from_firmware.update(absent_names)
+        self._parameters_absent_from_firmware.difference_update(self.fc_parameters)
+        edited_parameters = {name: param for name, param in self.current_step_parameters.items() if param.is_dirty}
+        previous_errors, previous_infos = self._step_ui_messages
+        errors, infos = self._repopulate_configuration_step_parameters()
+        self._restore_unsaved_parameter_membership()
+        self._restore_unsaved_parameter_edits(edited_parameters)
+        self._delete_parameters_absent_from_firmware()
+        self._step_ui_messages = (previous_errors | set(errors), previous_infos | set(infos))
+        return (
+            [message for message in errors if message not in previous_errors],
+            [message for message in infos if message not in previous_infos],
+        )
+
+    def _restore_unsaved_parameter_membership(self) -> None:
+        """Reapply explicit adds and deletes after recomputing the step's automatic changes."""
+        file_parameters = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
+        fc_parameters = self.fc_parameters
+        for name, parameter in self._parameter_membership_edits.items():
+            if parameter is None:
+                self._remove_parameter_from_current_step(name)
+            else:
+                parameter.set_fc_value(fc_parameters.get(name))
+                self.current_step_parameters[name] = parameter
+                self._deleted_parameters.discard(name)
+                if name not in file_parameters:
+                    self._added_parameters.add(name)
+
+    def _restore_unsaved_parameter_edits(self, edited_parameters: dict[str, ArduPilotParameter]) -> None:
+        """Restore copied values, reasons and manual overrides through the parameter APIs."""
+        for name, previous in edited_parameters.items():
+            parameter = self.current_step_parameters.get(name)
+            if parameter is None:
+                continue
+            if parameter.is_forced or parameter.is_derived:
+                parameter.set_manual_override(previous.is_manual_override)
+            if previous.is_editable and parameter.is_editable:
+                # Bitmask values must be restored as integer text (e.g. "3", not "3.0")
+                restored_value = previous.value_as_string if previous.is_bitmask else str(previous.get_new_value())
+                with contextlib.suppress(ParameterUnchangedError):
+                    parameter.set_new_value(restored_value, ignore_out_of_range=True)
+                parameter.set_change_reason(previous.change_reason)
 
     @property
     def fc_parameters(self) -> dict[str, float]:
@@ -635,7 +735,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         gui_complexity: str,
         auto_open_documentation: bool,
         handle_imu_temp_cal: Callable[[str], None],
-        handle_copy_fc_values: Callable[[str], ExperimentChoice],
+        handle_copy_fc_values: Callable[[str], FcCopyOutcome],
         handle_upload_file: Callable[[str], bool],
         ask_confirmation: AskConfirmationCallback,
         show_error: ShowErrorCallback,
@@ -684,7 +784,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             self.open_documentation_in_browser(self.current_file)
 
         # Process configuration step and create domain model parameters
+        self._parameters_absent_from_firmware.clear()
+        self._parameter_membership_edits.clear()
         (ui_errors, ui_infos) = self._repopulate_configuration_step_parameters()
+        self._step_ui_messages = (set(ui_errors), set(ui_infos))
 
         for title, msg in ui_errors:
             show_error(title, msg)
@@ -699,13 +802,25 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 self._flight_controller.disconnect()
             return self.current_file, False
 
-        # Handle file download from URL
-        self._download_files_for_step(self.current_file, ask_confirmation, show_error)
+        if result == "deferred":
+            # The caller completes the change via complete_param_file_change() once its deferred work is done
+            return self.current_file, True
+
+        self.complete_param_file_change(self.current_file, ask_confirmation, show_error, handle_upload_file)
+        return self.current_file, True
+
+    def complete_param_file_change(
+        self,
+        selected_file: str,
+        ask_confirmation: AskConfirmationCallback,
+        show_error: ShowErrorCallback,
+        handle_upload_file: Callable[[str], bool],
+    ) -> None:
+        """Download the step's remote files and upload the local ones to the flight controller."""
+        self._download_files_for_step(selected_file, ask_confirmation, show_error)
         # Uploads validate each local file independently; incomplete downloads
         # must not prevent already available files from being uploaded.
-        handle_upload_file(self.current_file)
-
-        return self.current_file, True
+        handle_upload_file(selected_file)
 
     def _download_files_for_step(
         self,
@@ -893,6 +1008,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             # race conditions when modifying current_step_parameters during iteration.
             for param_name, param_obj in self.current_step_parameters.items():
                 param_obj.set_fc_value(fc_parameters.get(param_name))
+            if self.has_absent_parameters_with_fc_value():
+                # A parameter that was absent before a reset may now be available.
+                errors, infos = self.rebuild_current_step_parameters_after_fc_parameter_update()
+                for title, message in errors:
+                    logging_warning("%s: %s", title, message)
+                for title, message in infos:
+                    logging_info("%s: %s", title, message)
 
         # Write default values to file if available
         if persist_project_state and param_default_values:
@@ -929,9 +1051,14 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # Write each selected parameter to the flight controller
         for param_name, param in selected_params.items():
             try:
-                if param_name not in self._flight_controller.fc_parameters or not is_within_tolerance(
-                    self._flight_controller.fc_parameters[param_name], param.value
-                ):
+                fc_value = self.fc_parameters.get(param_name)
+                # Leave confirmed-absent parameters for the upload pass after reboot.
+                needs_upload = (
+                    param_name not in self._parameters_absent_from_firmware
+                    if fc_value is None
+                    else not is_within_tolerance(fc_value, param.value)
+                )
+                if needs_upload:
                     param_metadata = self._local_filesystem.doc_dict.get(param_name, None)
                     if param_metadata and param_metadata.get("RebootRequired", False):
                         success, error_msg = self._flight_controller.set_param(param_name, float(param.value))
@@ -951,7 +1078,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                         reset_required = True
                     # Check if any of the selected parameters have a _TYPE, _EN, or _ENABLE suffix
                     # SID_AXIS only requires a possible reset when changing from 0 to a non-zero value
-                    elif param_name.endswith(("_TYPE", "_EN", "_ENABLE")) or (
+                    elif param_name.endswith(("_TYPE", *_ENABLE_PARAMETER_SUFFIXES)) or (
                         param_name == "SID_AXIS"
                         and float(self._flight_controller.fc_parameters.get("SID_AXIS", 0.0)) == 0.0
                         and float(param.value) != 0.0
@@ -2231,6 +2358,31 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         return ui_errors, ui_infos
 
+    def _delete_parameters_absent_from_firmware(self) -> None:
+        """Delete parameters the firmware reported as non-existent from the step and, on save, from its file."""
+        absent = sorted(name for name in self._parameters_absent_from_firmware if name in self.current_step_parameters)
+        if not absent:
+            return
+        # A newly uploaded script can register parameters even if scripting is already enabled.
+        if any(
+            remote_filename.lower().endswith(".lua")
+            for _, remote_filename in self._local_filesystem.get_upload_files(self.current_file)
+        ):
+            return
+        # Keep dependent parameters when an enable change may expose them after the upload's reboot.
+        # The reset workflow also uses the enable suffixes when reboot metadata is unavailable.
+        fc_parameters = self.fc_parameters
+        if any(
+            name.endswith(_ENABLE_PARAMETER_SUFFIXES)
+            and name in fc_parameters
+            and not is_within_tolerance(fc_parameters[name], parameter.get_new_value())
+            for name, parameter in self.current_step_parameters.items()
+        ):
+            return
+        logging_info(_("Removing parameters %s from '%s': not available in this firmware"), absent, self.current_file)
+        for param_name in absent:
+            self._remove_parameter_from_current_step(param_name)
+
     def update_parameter_value(
         self,
         param_name: str,
@@ -2344,13 +2496,11 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         return self._config_step_processor.filter_different_parameters(self.current_step_parameters)
 
     def delete_parameter_from_current_file(self, param_name: str) -> None:
-        """
-        Delete a parameter from the current file parameters.
+        """Record an explicit parameter deletion from the current step."""
+        self._parameter_membership_edits[param_name] = None
+        self._remove_parameter_from_current_step(param_name)
 
-        Args:
-            param_name: The name of the parameter to delete
-
-        """
+    def _remove_parameter_from_current_step(self, param_name: str) -> None:
         # If parameter was in original file, mark as deleted
         if param_name in self._local_filesystem.file_parameters.get(self.current_file, ParDict()):
             self._deleted_parameters.add(param_name)
@@ -2406,6 +2556,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             self.current_step_parameters[param_name] = self._config_step_processor.create_ardupilot_parameter(
                 param_name, par, self.current_file, fc_parameters
             )
+            self._parameter_membership_edits[param_name] = self.current_step_parameters[param_name]
 
             # Track addition
             if not is_in_original:
@@ -2422,6 +2573,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 self.current_step_parameters[param_name] = self._config_step_processor.create_ardupilot_parameter(
                     param_name, par, self.current_file, fc_parameters
                 )
+                self._parameter_membership_edits[param_name] = self.current_step_parameters[param_name]
 
                 # Track addition
                 if not is_in_original:
@@ -2645,6 +2797,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         self._added_parameters.clear()
         self._deleted_parameters.clear()
+        self._parameter_membership_edits.clear()
         # copy parameters new values to their _values_on_file
         for param in self.current_step_parameters.values():
             param.copy_new_value_to_file()

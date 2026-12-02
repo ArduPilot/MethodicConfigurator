@@ -344,6 +344,18 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         else:
             self._render_table(parameters, self.parameter_editor_window.gui_complexity, scroll_to_bottom)
 
+    def show_parameter_presence_check_in_progress(self) -> None:
+        """Replace stale rows while direct parameter reads are in progress."""
+        self._table_render_generation += 1
+        self.upload_checkbutton_var.clear()
+        self._new_value_widgets.clear()
+        self._last_return_values.clear()
+        for widget in self.view_port.winfo_children():
+            widget.destroy()
+        ttk.Label(self.view_port, text=_("Checking flight-controller parameter availability...")).grid(
+            row=0, column=0, sticky="w", padx=4, pady=4
+        )
+
     def _render_table(self, params: dict[str, ArduPilotParameter], gui_complexity: str, scroll_to_bottom: bool) -> None:
         """Render immediately or in UI-friendly batches according to the table options."""
         if self.options.render_batch_size is None:
