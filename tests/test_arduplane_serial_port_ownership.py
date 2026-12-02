@@ -122,6 +122,8 @@ def test_empty_plane_compounded_steps_do_not_set_serial1_baud() -> None:
     WHEN: All of its step files are compounded in order, as AMC does when it opens the template
     THEN: SERIAL1_BAUD is not set by any step, so a baud rate the user chose is not reset later
     """
+    # Loading a template this way is shared with test_vehicle_template_param_files.py
+    # pylint: disable=duplicate-code
     filesystem = LocalFilesystem(
         str(PLANE_TEMPLATES_DIR / "empty_4.7.x"),
         "ArduPlane",
@@ -133,5 +135,6 @@ def test_empty_plane_compounded_steps_do_not_set_serial1_baud() -> None:
     filesystem.file_parameters = filesystem.read_params_from_files()
 
     compounded, _first_step = filesystem.compound_params()
+    # pylint: enable=duplicate-code
 
     assert "SERIAL1_BAUD" not in compounded
