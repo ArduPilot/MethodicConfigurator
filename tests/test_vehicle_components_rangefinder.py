@@ -191,6 +191,66 @@ def test_flight_controller_rangefinder_is_imported(fc_parameters: dict[str, floa
     assert connection(model) == expected
 
 
+def test_project_saved_before_the_component_existed_gets_a_none_rangefinder() -> None:
+    """
+    Every project has a Rangefinder entry, set to None until a sensor is configured.
+
+    GIVEN: A project saved without a Rangefinder component
+    WHEN: The user opens it
+    THEN: The component exists with connection and sensor None, and validation reports nothing about it
+    """
+    model = component_model()
+
+    model.post_init({})
+
+    assert connection(model) == ("None", "None")
+    _valid, errors = model.validate_all_data({})
+    assert not [error for error in errors if "Rangefinder" in error or "Duplicate" in error]
+
+
+def test_default_none_rangefinder_keeps_a_saved_sensor() -> None:
+    """
+    Opening a project does not replace a rangefinder the user already configured.
+
+    GIVEN: A project with a configured Rangefinder
+    WHEN: The user opens it
+    THEN: The saved connection and sensor are unchanged
+    """
+    model = component_model(("SERIAL4", "LightWareSerial"))
+
+    model.post_init({})
+
+    assert connection(model) == ("SERIAL4", "LightWareSerial")
+
+
+@pytest.mark.parametrize(
+    ("fc_parameters", "expected"),
+    [
+        ({"RNGFND1_TYPE": 8, "SERIAL4_PROTOCOL": 9}, ("SERIAL4", "LightWareSerial")),
+        ({"RNGFND1_TYPE": 24}, ("CAN1", "DroneCAN")),
+        ({"RNGFND1_TYPE": 7}, ("I2C1", "LightWareI2C")),
+        ({"RNGFND1_TYPE": 0}, ("None", "None")),
+        ({"RNGFND1_TYPE": 8}, ("None", "None")),
+        ({}, ("None", "None")),
+    ],
+)
+def test_flight_controller_rangefinder_replaces_the_default_none(
+    fc_parameters: dict[str, float], expected: tuple[str, str]
+) -> None:
+    """
+    The None entry that every project has gives way to a real sensor.
+
+    GIVEN: A project whose Rangefinder is still the default None
+    WHEN: The flight controller parameters are imported
+    THEN: A usable rangefinder replaces it, and anything else leaves None
+    """
+    model = component_model(("None", "None"))
+
+    model.process_fc_parameters(fc_parameters, {})
+
+    assert connection(model) == expected
+
+
 def test_import_keeps_the_i2c_bus_the_user_chose() -> None:
     """
     RNGFND1_TYPE does not say which I2C bus is used.
