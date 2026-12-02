@@ -820,6 +820,29 @@ def _run_validation_command() -> bool:
     return False
 
 
+def sync_project_firmware_metadata(state: ApplicationState, save: bool) -> None:
+    """
+    Keep an existing project's firmware metadata aligned with the connected FC.
+
+    A missing project manager means the project was opened directly. The previous version must be read
+    before the first call, because the parameter-file upgrade compares against it.
+    """
+    project_manager = state.vehicle_project_manager
+    fc_info = state.flight_controller.info
+    if (
+        (project_manager is None or not project_manager.is_new_project)
+        and fc_info is not None
+        and fc_info.flight_sw_version
+        and state.local_filesystem.vehicle_type
+    ):
+        state.local_filesystem.set_fc_fw_version_and_type_in_components_json(
+            fc_info.flight_sw_version,
+            state.local_filesystem.vehicle_type,
+            state.local_filesystem.vehicle_dir,
+            save=save,
+        )
+
+
 def upgrade_and_save_parameter_files(state: ApplicationState, parameter_files_version_str: str) -> None:
     """Upgrade the parameter files to the connected FC firmware and persist the changed ones to disk."""
     project_file_and_fc_firmware_info_available = (
@@ -838,7 +861,7 @@ def upgrade_and_save_parameter_files(state: ApplicationState, parameter_files_ve
     state.local_filesystem.save_vehicle_params_to_files(sorted(upgraded_files))
 
 
-def main() -> None:  # pylint: disable=too-many-branches
+def main() -> None:
     """
     Main application entry point.
 
@@ -900,22 +923,9 @@ def main() -> None:  # pylint: disable=too-many-branches
     parameter_files_version_str = state.local_filesystem.get_fc_fw_version_from_vehicle_components_json()
     logging_info(_("Parameter files firmware version from vehicle_components.json: %s"), parameter_files_version_str)
 
-    # Keep existing projects' component metadata aligned with the connected FC. A missing
-    # project manager means the project was opened directly; retain the old version above
-    # for this startup's parameter-file upgrade comparison.
-    project_manager = state.vehicle_project_manager
-    fc_info = state.flight_controller.info
-    if (
-        (project_manager is None or not project_manager.is_new_project)
-        and fc_info is not None
-        and fc_info.flight_sw_version
-        and state.local_filesystem.vehicle_type
-    ):
-        state.local_filesystem.set_fc_fw_version_and_type_in_components_json(
-            fc_info.flight_sw_version,
-            state.local_filesystem.vehicle_type,
-            state.local_filesystem.vehicle_dir,
-        )
+    # Derived parameters and the upgrade need the connected firmware version in memory. It is saved to disk only
+    # after the upgraded parameter files are, so an interrupted start retries the upgrade on the next one.
+    sync_project_firmware_metadata(state, save=False)
 
     if (
         state.flight_controller.fc_parameters
@@ -949,6 +959,7 @@ def main() -> None:  # pylint: disable=too-many-branches
     # upgrade the parameter files if the connected FC is running a newer firmware version than
     #  the one used when the parameter files were created.
     upgrade_and_save_parameter_files(state, parameter_files_version_str)
+    sync_project_firmware_metadata(state, save=True)
 
     # Start parameter editor
     parameter_editor_and_uploader(state)

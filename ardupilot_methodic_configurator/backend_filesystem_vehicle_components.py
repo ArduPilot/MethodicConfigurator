@@ -24,7 +24,7 @@ from os import walk as os_walk
 from re import match as re_match
 from typing import Any
 
-from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.backend_filesystem_json_with_schema import FilesystemJSONWithSchema
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_safe_file_io import safe_write
@@ -319,6 +319,7 @@ class VehicleComponents:
         :param vehicle_dir: The directory to save the file in
         :return: A tuple of (error_occurred, error_message)
         """
+        data["Program version"] = __version__
         return self.vehicle_components_fs.save_json_data(data, vehicle_dir)
 
     def get_fc_fw_type_from_vehicle_components_json(self) -> str:
@@ -344,9 +345,11 @@ class VehicleComponents:
             logging_error(error_msg.format(version_str=version_str, filename=self.vehicle_components_fs.json_filename))
         return ""
 
-    def set_fc_fw_version_and_type_in_components_json(self, fw_version: str, vehicle_type: str, vehicle_dir: str) -> None:
+    def set_fc_fw_version_and_type_in_components_json(
+        self, fw_version: str, vehicle_type: str, vehicle_dir: str, save: bool = True
+    ) -> None:
         """
-        Update the firmware version and type in the loaded vehicle_components.json and save it to disk.
+        Update the firmware version and type in the loaded vehicle_components.json and optionally save it to disk.
 
         This ensures the project's component metadata reflects the actual firmware that was
         running when the .bin log was recorded, rather than the template's placeholder values.
@@ -355,6 +358,7 @@ class VehicleComponents:
             fw_version: Full firmware version string in "major.minor.patch" format (e.g. "4.6.3").
             vehicle_type: Firmware type string (e.g. "ArduCopter").
             vehicle_dir: Path to the vehicle directory containing vehicle_components.json.
+            save: When False, only the in-memory data is updated.
 
         """
         data = self.vehicle_components_fs.data
@@ -362,6 +366,8 @@ class VehicleComponents:
             fc_firmware = data["Components"].setdefault("Flight Controller", {}).setdefault("Firmware", {})
             fc_firmware["Version"] = fw_version
             fc_firmware["Type"] = vehicle_type
+            if not save:
+                return
             error_occurred, msg = self.save_vehicle_components_json_data(data, vehicle_dir)
             if error_occurred:
                 logging_warning("%s", msg)

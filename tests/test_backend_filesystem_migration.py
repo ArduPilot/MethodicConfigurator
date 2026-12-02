@@ -25,6 +25,7 @@ from typing import IO, BinaryIO
 import pytest
 
 import ardupilot_methodic_configurator.backend_filesystem_migration as migration_module
+from ardupilot_methodic_configurator import __version__
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.backend_filesystem_migration import (
     VEHICLE_COMPONENTS_FORMAT_VERSION,
@@ -387,6 +388,25 @@ class TestMigrationSuccess:
 
         updated = json.loads(vehicle_components_v0.read_text(encoding="utf-8"))
         assert updated["Format version"] == VEHICLE_COMPONENTS_FORMAT_VERSION
+
+    def test_migration_refreshes_program_version_in_vehicle_components_json(
+        self, vehicle_dir: Path, vehicle_components_v0: Path
+    ) -> None:
+        """
+        Migration records the AMC version that performed it.
+
+        GIVEN: A format version 0 project last saved by an older AMC
+        WHEN: migrate_vehicle_project_if_needed is called
+        THEN: vehicle_components.json carries the running AMC version
+        """
+        data = json.loads(vehicle_components_v0.read_text(encoding="utf-8"))
+        data["Program version"] = "0.0.1"
+        vehicle_components_v0.write_text(json.dumps(data), encoding="utf-8")
+
+        migrate_vehicle_project_if_needed(str(vehicle_dir))
+
+        updated = json.loads(vehicle_components_v0.read_text(encoding="utf-8"))
+        assert updated["Program version"] == __version__
 
     def test_migration_preserves_existing_vehicle_components_data(
         self, vehicle_dir: Path, vehicle_components_v0: Path
