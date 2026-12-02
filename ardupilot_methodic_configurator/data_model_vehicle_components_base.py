@@ -271,6 +271,12 @@ class ComponentDataModelBase:
                     "Specifications": {"MCU Series": "Unknown"},
                     "Notes": "",
                 },
+                # Files saved before the Rangefinder component existed get a neutral entry. It derives nothing,
+                # and process_fc_parameters() overwrites it when the flight controller has a rangefinder.
+                "Rangefinder": {
+                    "Product": {"Manufacturer": "", "Model": ""},
+                    "FC Connection": {"Type": "None", "Protocol": "None"},
+                },
             },
         }
 

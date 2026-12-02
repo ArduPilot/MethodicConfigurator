@@ -446,6 +446,10 @@ class VehicleComponents:
                 "GNSS Receiver": {
                     "FC Connection": {"Type": "SERIAL3", "Protocol": "AUTO"},
                 },
+                "Rangefinder": {
+                    "Product": {"Manufacturer": "", "Model": ""},
+                    "FC Connection": {"Type": "None", "Protocol": "None"},
+                },
             }
 
             def merge_defaults(target: dict, defaults: dict) -> None:
