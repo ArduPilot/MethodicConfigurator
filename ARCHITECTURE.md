@@ -86,6 +86,8 @@ Run an entry point from the repository root with its Python environment activate
 ### Parameter editor sub-applications
 
 The parameter editor also opens the following tools alongside the configuration-step workflow.
+
+The [MCP server](ARCHITECTURE_mcp_server.md) exposes the running editor to a local assistant client.
 `ParameterEditorWindow` coordinates their windows and passes the current project or flight-controller
 state through the `ParameterEditor` model. FC operations share the existing `FlightController` facade;
 the navigation lock and plugin suspension coordinate tools that need exclusive access to the connection.

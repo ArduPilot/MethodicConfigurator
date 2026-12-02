@@ -223,3 +223,8 @@ To semi-automate the steps and processes on that guide the following *system des
     data-light-mode="true"
     id="guru-widget-id">
 </script>
+
+## Local MCP control
+
+MCP control requires explicit enablement, a loopback listener and a per-installation bearer token.
+AMC must check the request host and origin, confirm destructive operations in its GUI and keep parameter upload under user control.
