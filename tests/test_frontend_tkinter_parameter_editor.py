@@ -35,6 +35,7 @@ import ardupilot_methodic_configurator.frontend_tkinter_parameter_editor as para
 from ardupilot_methodic_configurator.backend_filesystem import Par
 from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import FlightControllerReconnect
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
+from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
 from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
@@ -402,7 +403,7 @@ def _create_editor(parameter_editor: MagicMock) -> ParameterEditorWindow:  # noq
     editor._parameter_area_resize_job = None
     editor._inline_component_name = None
     editor._updating_inline_editor = False
-    editor._requested_action = ParameterEditorAction.FINISHED
+    editor._initialize_editor_session_state()
     editor.inline_component_container = MagicMock()
     editor.inline_component_container.winfo_reqheight.return_value = 74
     editor.inline_component_container.cget.return_value = 0
@@ -471,6 +472,12 @@ def parameter_editor() -> MagicMock:
     manager._handle_file_jump_workflow = MagicMock()
     manager.get_non_default_params = MagicMock(return_value={})
     manager.is_fc_connected = True
+    manager.supports_fc_parameter_presence_check = True
+    manager.get_nonexistent_fc_parameters.return_value = set()
+    manager.rebuild_current_step_parameters_after_fc_parameter_update.return_value = ([], [])
+    manager.get_fc_parameter_presence_candidates.side_effect = lambda: {
+        name for name, parameter in manager.current_step_parameters.items() if not parameter.has_fc_value
+    }
     manager.is_configuration_step_optional.return_value = False
     manager.get_next_non_optional_file.return_value = None
     manager.get_previous_non_optional_file.return_value = None
@@ -534,6 +541,501 @@ def synchronous_mock_editor(monkeypatch: pytest.MonkeyPatch) -> None:
 def parameter_editor_window(parameter_editor: MagicMock, _synchronous_mock_editor: None) -> ParameterEditorWindow:
     """Create a headless parameter editor instance."""
     return _create_editor(parameter_editor)
+
+
+def _complete_presence_probe(window: ParameterEditorWindow) -> None:
+    """Wait for the worker and deliver its completion on the test's UI thread."""
+    runner = window._parameter_presence_runner  # pylint: disable=protected-access
+    assert runner.thread is not None
+    runner.thread.join(timeout=2)
+    assert not runner.thread.is_alive()
+    runner.poll()
+
+
+def _install_real_step_model(
+    window: ParameterEditorWindow, file_parameters: dict[str, float], fc_parameters: dict[str, float]
+) -> tuple[ParameterEditor, MagicMock, MagicMock]:
+    """Replace the window's mocked model by a real ParameterEditor holding one loaded step on firmware 4.7."""
+    filename = "01_initial.param"
+    filesystem = MagicMock()
+    filesystem.file_parameters = {filename: ParDict({name: Par(value) for name, value in file_parameters.items()})}
+    filesystem.configuration_steps = {}
+    filesystem.forced_parameters = {}
+    filesystem.derived_parameters = {}
+    filesystem.doc_dict = {}
+    filesystem.param_default_dict = {}
+    filesystem.get_eval_variables.return_value = {}
+    filesystem.compute_forced_and_derived_parameters.return_value = ("", "")
+    filesystem.get_plugin.return_value = None
+    filesystem.get_instructions_popup.return_value = None
+    flight_controller = MagicMock()
+    flight_controller.info.flight_sw_version = "4.7.0"
+    flight_controller.fc_parameters = dict(fc_parameters)
+    flight_controller.get_nonexistent_parameters.return_value = set()
+    model = ParameterEditor(filename, flight_controller, filesystem)
+    model.rebuild_current_step_parameters_after_fc_parameter_update()
+    window.parameter_editor = model
+    return model, flight_controller, filesystem
+
+
+class TestParameterPresenceCheck:
+    """Ensure FC presence results update the model before the table is rendered."""
+
+    @pytest.mark.parametrize("choice", [True, False, "close"])
+    @pytest.mark.parametrize("hidden_in_snapshot", [False, True])
+    def test_copy_decision_and_plugin_use_values_discovered_by_direct_reads(
+        self, parameter_editor_window: ParameterEditorWindow, choice: bool | str, hidden_in_snapshot: bool
+    ) -> None:
+        """
+        Complete direct reads before offering to copy FC values and selecting the final plugin.
+
+        GIVEN: A hidden gain is missing from the bulk snapshot on an external-tool step.
+        WHEN: A direct read discovers it and the user chooses Yes, No, or Close.
+        THEN: Yes copies its live value, No preserves the file value, and Close exits;
+              continuing transfers the file before activating the plugin enabled by the gain.
+        """
+        window = parameter_editor_window
+        filename = "01_initial.param"
+        filesystem = MagicMock()
+        filesystem.file_parameters = {filename: ParDict({"KNOWN_GAIN": Par(1.0), "HIDDEN_GAIN": Par(2.0)})}
+        filesystem.configuration_steps = {}
+        filesystem.forced_parameters = {}
+        filesystem.derived_parameters = {}
+        filesystem.doc_dict = {}
+        filesystem.param_default_dict = {}
+        filesystem.get_eval_variables.return_value = {}
+        filesystem.auto_changed_by.return_value = "Autotune"
+        filesystem.get_instructions_popup.return_value = None
+        filesystem.get_plugin.return_value = {
+            "name": "test_plugin",
+            "placement": "left",
+            "if": "'HIDDEN_GAIN' in fc_parameters",
+        }
+        flight_controller = MagicMock()
+        flight_controller.info.flight_sw_version = "4.7.0"
+        flight_controller.fc_parameters = {"KNOWN_GAIN": 9.0}
+
+        def discover_hidden_value(*_args: object, **_kwargs: object) -> set[str]:
+            flight_controller.fc_parameters["HIDDEN_GAIN"] = 7.0
+            return set()
+
+        flight_controller.get_nonexistent_parameters.side_effect = discover_hidden_value
+        if hidden_in_snapshot:
+            flight_controller.fc_parameters["HIDDEN_GAIN"] = 7.0
+        model = ParameterEditor(filename, flight_controller, filesystem)
+        window.parameter_editor = model
+        events: list[str] = []
+
+        def copy_values(selected_file: str) -> bool | str:
+            events.append("copy")
+            return model.handle_copy_fc_values_workflow(selected_file, MagicMock(return_value=choice), window.ui.show_info)
+
+        def upload_file(_filename: str) -> bool:
+            assert not window.navigation_lock.locked
+            events.append("transfer")
+            return True
+
+        with (
+            patch.object(model, "_handle_file_jump_workflow", return_value=filename),
+            patch.object(model, "_download_files_for_step"),
+            patch.object(window, "write_changes_to_intermediate_parameter_file"),
+            patch.object(window, "_do_tempcal_imu"),
+            patch.object(window, "_should_upload_file_to_fc", side_effect=upload_file),
+            patch.object(window, "_update_inline_component_editor"),
+            patch.object(window, "_update_progress_bar_from_file"),
+            patch.object(window, "_update_skip_button_state"),
+            patch.object(window, "_update_previous_button_state"),
+            patch.object(window, "_should_copy_fc_values_to_file", side_effect=copy_values),
+            patch.object(
+                window, "_update_plugin_layout", side_effect=lambda *_args, **_kwargs: events.append("plugin")
+            ) as plugin,
+            patch.object(window, "repopulate_parameter_table", side_effect=lambda: events.append("render")),
+            patch.object(window, "close_connection_and_quit") as close,
+        ):
+            window.on_param_file_combobox_change(None, forced=True)
+            if not hidden_in_snapshot:
+                assert not events
+                assert window.navigation_lock.locked
+                _complete_presence_probe(window)
+
+        if choice == "close":
+            close.assert_called_once_with()
+            assert events == ["copy"]
+        else:
+            close.assert_not_called()
+            assert model.get_parameters_as_par_dict()["HIDDEN_GAIN"].value == (7.0 if choice else 2.0)
+            plugin.assert_called_once_with({"name": "test_plugin", "placement": "left"}, force_reload=True)
+            assert events == ["copy", "transfer", "plugin", "render"]
+        assert not window.navigation_lock.locked
+
+    def test_probe_owns_navigation_and_connection_until_results_are_applied(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN an active probe, WHEN other controls are used, THEN no competing upload or navigation starts."""
+        window = parameter_editor_window
+        model, flight_controller, _filesystem = _install_real_step_model(window, {"KNOWN": 1.0, "ABSENT": 2.0}, {"KNOWN": 1.0})
+        flight_controller.get_nonexistent_parameters.return_value = {"ABSENT"}
+        recovery = MagicMock()
+        release = recovery.acquire_operation.return_value
+        window._connection_recovery = recovery
+        resume = MagicMock()
+        with (
+            patch.object(window, "_pause_plugin_receiver", return_value=resume),
+            patch.object(model, "upload_selected_params_workflow") as upload,
+            patch.object(model, "handle_write_changes_workflow") as write,
+        ):
+            assert window._queue_parameter_presence_check()
+            assert window.navigation_lock.locked
+            window.on_upload_selected_click()
+            window.on_skip_click()
+            upload.assert_not_called()
+            write.assert_not_called()
+            release.assert_not_called()
+            resume.assert_not_called()
+            _complete_presence_probe(window)
+
+        assert not window.navigation_lock.locked
+        release.assert_called_once_with()
+        resume.assert_called_once_with()
+        assert list(model.current_step_parameters) == ["KNOWN"]
+        window.parameter_editor_table.repopulate_table.assert_called_once()
+
+    def test_followup_probe_retains_all_previously_confirmed_absences(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN an absent row and a new N/A row found by the rebuild, WHEN both probes finish, THEN absence is cumulative."""
+        window = parameter_editor_window
+        model, flight_controller, filesystem = _install_real_step_model(window, {"KNOWN": 1.0, "ABSENT": 2.0}, {"KNOWN": 1.0})
+        step_file = model.current_file
+
+        calls: list[list[str]] = []
+
+        def probe(names: list[str], *_args: object, **_kwargs: object) -> set[str]:
+            calls.append(list(names))
+            if len(calls) == 1:
+                filesystem.file_parameters[step_file]["NEW"] = Par(3.0)
+                return {"ABSENT"}
+            return set()
+
+        flight_controller.get_nonexistent_parameters.side_effect = probe
+        assert window._queue_parameter_presence_check()
+        _complete_presence_probe(window)
+        assert window.navigation_lock.locked
+        window.parameter_editor_table.repopulate_table.assert_not_called()
+        _complete_presence_probe(window)
+
+        assert calls == [["ABSENT"], ["NEW"]]
+        assert sorted(model.current_step_parameters) == ["KNOWN", "NEW"]
+        assert not window.navigation_lock.locked
+        window.parameter_editor_table.repopulate_table.assert_called_once()
+
+    def test_reset_discards_an_old_result_and_rechecks_without_overlapping_receivers(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a reset during a probe, WHEN its stale result arrives, THEN it is ignored and the rows are rechecked."""
+        window = parameter_editor_window
+        model, flight_controller, _filesystem = _install_real_step_model(window, {"KNOWN": 1.0, "ROW": 2.0}, {"KNOWN": 1.0})
+        flight_controller.get_nonexistent_parameters.side_effect = [{"ROW"}, set()]
+        assert window._queue_parameter_presence_check()
+        assert window._queue_parameter_presence_check()
+        assert flight_controller.get_nonexistent_parameters.call_count <= 1
+        _complete_presence_probe(window)
+        assert window.navigation_lock.locked
+        assert "ROW" in model.current_step_parameters
+        _complete_presence_probe(window)
+
+        assert "ROW" in model.current_step_parameters
+        assert [call.args[0] for call in flight_controller.get_nonexistent_parameters.call_args_list] == [["ROW"], ["ROW"]]
+        assert not window.navigation_lock.locked
+
+    def test_reset_to_a_step_without_na_rows_releases_the_editor_and_keeps_current_values(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a refreshed step, WHEN the old probe ends, THEN nothing is removed and the editor is usable."""
+        window = parameter_editor_window
+        model, flight_controller, _filesystem = _install_real_step_model(
+            window, {"KNOWN": 1.0, "NOW_PRESENT": 2.0}, {"KNOWN": 1.0}
+        )
+        flight_controller.get_nonexistent_parameters.return_value = {"NOW_PRESENT"}
+        assert window._queue_parameter_presence_check()
+        flight_controller.fc_parameters["NOW_PRESENT"] = 5.0
+
+        assert window._queue_parameter_presence_check()
+        _complete_presence_probe(window)
+
+        assert "NOW_PRESENT" in model.current_step_parameters
+        window.parameter_editor_table.repopulate_table.assert_called_once()
+        assert not window.navigation_lock.locked
+
+    @pytest.mark.parametrize("failure_stage", ["start", "rebuild"])
+    def test_failures_release_navigation_and_the_connection_lease(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock, failure_stage: str
+    ) -> None:
+        """GIVEN a worker-start or model error, WHEN probing fails, THEN controls and reception are released."""
+        window = parameter_editor_window
+        recovery = MagicMock()
+        window._connection_recovery = recovery
+        parameter_editor.current_step_parameters = {"ABSENT": MagicMock(has_fc_value=False)}
+        parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update.side_effect = RuntimeError("rebuild failed")
+        if failure_stage == "start":
+            with (
+                patch.object(window._parameter_presence_runner, "start", side_effect=RuntimeError("start failed")),
+                pytest.raises(RuntimeError, match="start failed"),
+            ):
+                window._queue_parameter_presence_check()
+        else:
+            window._queue_parameter_presence_check()
+            with pytest.raises(RuntimeError, match="rebuild failed"):
+                _complete_presence_probe(window)
+
+        assert not window.navigation_lock.locked
+        recovery.acquire_operation.return_value.assert_called_once_with()
+
+    def test_closing_waits_for_the_probe_to_stop_before_quitting(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """GIVEN a running receiver, WHEN closing, THEN cancel it and wait without applying its late result."""
+        window = parameter_editor_window
+        started, finish = Event(), Event()
+        cancellation_seen = []
+        parameter_editor.current_step_parameters = {"ABSENT": MagicMock(has_fc_value=False)}
+
+        def probe(_names: list[str], *, cancellation_requested: Callable[[], bool]) -> set[str]:
+            started.set()
+            assert finish.wait(5)
+            cancellation_seen.append(cancellation_requested())
+            return {"ABSENT"}
+
+        parameter_editor.get_nonexistent_fc_parameters.side_effect = probe
+        with (
+            patch.object(window, "_stop_connection_monitor", return_value=True) as stop_monitor,
+            patch.object(window, "_commit_focused_edit_and_offer_save") as save,
+        ):
+            try:
+                window._queue_parameter_presence_check()
+                assert started.wait(2)
+                window.close_connection_and_quit()
+                assert window._parameter_presence_cancelled.is_set()
+                assert window.navigation_lock.locked
+                window.root.quit.assert_not_called()
+                stop_monitor.assert_not_called()
+            finally:
+                finish.set()
+                if window._parameter_presence_runner.thread is not None:
+                    window._parameter_presence_runner.thread.join(timeout=2)
+            window._parameter_presence_runner.poll()
+            window._finish_pending_close()
+
+        assert cancellation_seen == [True]
+        parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update.assert_not_called()
+        save.assert_called_once_with()
+        window.root.quit.assert_called_once_with()
+        assert not window.navigation_lock.locked
+
+    @pytest.mark.parametrize("supported_firmware", [False, True])
+    def test_step_rendering_waits_for_presence_checks_only_on_supported_firmware(
+        self,
+        parameter_editor_window: ParameterEditorWindow,
+        parameter_editor: MagicMock,
+        supported_firmware: bool,
+    ) -> None:
+        """GIVEN N/A rows, WHEN opening a step, THEN only firmware 4.7+ starts a worker and defers rendering."""
+        parameter_editor.supports_fc_parameter_presence_check = supported_firmware
+        parameter_editor.current_step_parameters = {"MISSING": MagicMock(has_fc_value=False)}
+
+        parameter_editor_window.on_param_file_combobox_change(None, forced=True)
+
+        if supported_firmware:
+            assert parameter_editor_window._parameter_presence_runner.active
+            parameter_editor_window.parameter_editor_table.show_parameter_presence_check_in_progress.assert_called_once_with()
+            parameter_editor_window.parameter_editor_table.repopulate_table.assert_not_called()
+            _complete_presence_probe(parameter_editor_window)
+        else:
+            assert not parameter_editor_window._parameter_presence_runner.active
+            parameter_editor_window.parameter_editor_table.show_parameter_presence_check_in_progress.assert_not_called()
+            parameter_editor_window.parameter_editor_table.repopulate_table.assert_called_once_with(
+                parameter_editor_window.show_only_differences.get(), "normal"
+            )
+            parameter_editor.get_nonexistent_fc_parameters.assert_not_called()
+            parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update.assert_not_called()
+
+    def test_absent_parameters_are_removed_from_the_model_before_the_table_renders(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a parameter the firmware does not have, WHEN probing completes, THEN the render sees it already removed."""
+        window = parameter_editor_window
+        model, flight_controller, _filesystem = _install_real_step_model(window, {"KNOWN": 1.0, "ABSENT": 2.0}, {"KNOWN": 1.0})
+        flight_controller.get_nonexistent_parameters.return_value = {"ABSENT"}
+        rendered_with: list[list[str]] = []
+        window.repopulate_parameter_table = MagicMock(  # type: ignore[method-assign]
+            side_effect=lambda: rendered_with.append(list(model.current_step_parameters))
+        )
+
+        assert window._queue_parameter_presence_check()
+        _complete_presence_probe(window)
+
+        assert rendered_with == [["KNOWN"]]
+
+    def test_inconclusive_probe_failure_keeps_rows_visible_and_releases_access(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a failed read, WHEN completion arrives, THEN retain the N/A row and unlock the editor."""
+        window = parameter_editor_window
+        model, flight_controller, _filesystem = _install_real_step_model(
+            window, {"KNOWN": 1.0, "UNKNOWN": 2.0}, {"KNOWN": 1.0}
+        )
+        flight_controller.get_nonexistent_parameters.side_effect = OSError("link lost")
+        assert window._queue_parameter_presence_check()
+        _complete_presence_probe(window)
+
+        assert "UNKNOWN" in model.current_step_parameters
+        assert not window.navigation_lock.locked
+        window.parameter_editor_table.repopulate_table.assert_called_once()
+
+    def test_a_new_file_rechecks_names_that_an_earlier_file_already_probed(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a finished probe, WHEN another step is opened, THEN its candidates are probed again."""
+        window = parameter_editor_window
+        _model, flight_controller, _filesystem = _install_real_step_model(
+            window, {"KNOWN": 1.0, "ABSENT": 2.0}, {"KNOWN": 1.0}
+        )
+        flight_controller.get_nonexistent_parameters.return_value = {"ABSENT"}
+        assert window._queue_parameter_presence_check()
+        _complete_presence_probe(window)
+        assert flight_controller.get_nonexistent_parameters.call_count == 1
+
+        assert window._queue_parameter_presence_check()
+        _complete_presence_probe(window)
+
+        assert flight_controller.get_nonexistent_parameters.call_count == 2
+
+    def test_a_replaced_batch_cannot_apply_its_result_or_release_the_newer_batch(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a newer batch owning the lease, WHEN an older batch completes, THEN it changes nothing."""
+        window = parameter_editor_window
+        model, flight_controller, _filesystem = _install_real_step_model(window, {"KNOWN": 1.0, "ABSENT": 2.0}, {"KNOWN": 1.0})
+        flight_controller.get_nonexistent_parameters.return_value = {"ABSENT"}
+        assert window._queue_parameter_presence_check()
+        window._parameter_presence_cancelled = Event()
+
+        _complete_presence_probe(window)
+
+        assert "ABSENT" in model.current_step_parameters
+        assert window.navigation_lock.locked
+        window.parameter_editor_table.repopulate_table.assert_not_called()
+        window._release_parameter_presence_access()
+
+    def test_a_result_for_a_file_that_is_no_longer_open_is_not_applied(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN navigation to another file during a probe, WHEN it completes, THEN its absences are not applied."""
+        window = parameter_editor_window
+        model, flight_controller, _filesystem = _install_real_step_model(window, {"KNOWN": 1.0, "ABSENT": 2.0}, {"KNOWN": 1.0})
+
+        probes: list[list[str]] = []
+
+        def probe(names: list[str], *_args: object, **_kwargs: object) -> set[str]:
+            probes.append(names)
+            if len(probes) > 1:
+                return set()
+            model.current_file = "02_other.param"
+            return {"ABSENT"}
+
+        flight_controller.get_nonexistent_parameters.side_effect = probe
+        with patch.object(
+            model, "rebuild_current_step_parameters_after_fc_parameter_update", return_value=([], [])
+        ) as rebuild:
+            assert window._queue_parameter_presence_check()
+            _complete_presence_probe(window)
+            _complete_presence_probe(window)
+
+        rebuild.assert_called_once_with(set())
+        assert not window.navigation_lock.locked
+
+    def test_closing_while_results_are_applied_skips_the_finishing_steps(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a close request during the rebuild, WHEN the probe completes, THEN the step is not finished or rendered."""
+        window = parameter_editor_window
+        _model, flight_controller, _filesystem = _install_real_step_model(
+            window, {"KNOWN": 1.0, "ABSENT": 2.0}, {"KNOWN": 1.0}
+        )
+        flight_controller.get_nonexistent_parameters.return_value = {"ABSENT"}
+        with (
+            patch.object(
+                window, "_rebuild_step_and_report_new_messages", side_effect=lambda *_: setattr(window, "_close_pending", True)
+            ),
+            patch.object(window, "_finish_parameter_presence_check") as finish,
+        ):
+            assert window._queue_parameter_presence_check()
+            _complete_presence_probe(window)
+
+        finish.assert_not_called()
+        assert not window.navigation_lock.locked
+
+    def test_destroying_the_editor_cancels_probes_but_child_widgets_do_not(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN <Destroy> events, WHEN a child widget is destroyed, THEN the probe continues; the root stops it."""
+        window = parameter_editor_window
+        window._close_pending = False
+        window._parameter_presence_cancelled = Event()
+
+        window._on_parameter_presence_destroy(SimpleNamespace(widget=MagicMock()))  # type: ignore[arg-type]
+        assert not window._close_pending
+        assert not window._parameter_presence_cancelled.is_set()
+
+        window._on_parameter_presence_destroy(SimpleNamespace(widget=window.root))  # type: ignore[arg-type]
+        assert window._close_pending
+        assert window._parameter_presence_cancelled.is_set()
+
+    def test_table_rendering_is_deferred_only_while_the_current_file_is_being_probed(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """GIVEN a probe for a file, WHEN the table is refreshed, THEN only that file's refresh is deferred."""
+        window = parameter_editor_window
+        parameter_editor.current_file = "01_initial.param"
+
+        window._parameter_presence_file = "01_initial.param"
+        window.repopulate_parameter_table()
+        window.parameter_editor_table.repopulate_table.assert_not_called()
+
+        window._parameter_presence_file = "02_other.param"
+        window.repopulate_parameter_table()
+        window.parameter_editor_table.repopulate_table.assert_called_once()
+
+    def test_a_probe_locks_the_inline_component_editor_controls(
+        self, parameter_editor_window: ParameterEditorWindow, root: tk.Tk
+    ) -> None:
+        """GIVEN inline component controls, WHEN a probe owns the connection, THEN they are disabled until it ends."""
+        window = parameter_editor_window
+        window.current_plugin_view = None
+        window.inline_component_container = ttk.Frame(root)
+        control = ttk.Button(window.inline_component_container)
+        try:
+            unlock = window._lock_connection_plugin(object())
+            assert control.instate(("disabled",))
+            unlock()
+            assert not control.instate(("disabled",))
+        finally:
+            window.inline_component_container.destroy()
+
+    def test_inline_component_controls_are_created_before_the_probe_locks_them(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """GIVEN a step change, WHEN the editor loads it, THEN inline controls exist before the probe locks widgets."""
+        window = parameter_editor_window
+        order = MagicMock()
+        parameter_editor.handle_param_file_change_workflow.return_value = ("01_initial.param", True)
+        with (
+            patch.object(window, "_update_inline_component_editor", order.inline),
+            patch.object(window, "_queue_parameter_presence_check", order.probe),
+        ):
+            window.on_param_file_combobox_change(None, forced=True)
+
+        assert [call[0] for call in order.mock_calls[:2]] == ["inline", "probe"]
 
 
 @pytest.fixture
@@ -1383,6 +1885,9 @@ class TestParameterFileSelection:
         assert window.gui_complexity == "normal"
         assert window.current_plugin is None
         assert window.current_plugin_view is None
+        assert window._requested_action is ParameterEditorAction.FINISHED
+        assert not window._parameter_presence_runner.active
+        assert window._parameter_presence_file is None
 
     def test_window_title_and_geometry_setup(self, parameter_editor: MagicMock) -> None:
         """Window title, geometry, and protocol handlers are configured during init."""
@@ -2870,6 +3375,8 @@ class TestPluginLayoutLifecycle:
         THEN: Component changes are synced but the plugin loads only after completion or failure.
         """
         editor = parameter_editor_window
+        # This test covers dialogs in the synchronous workflow used by older firmware.
+        parameter_editor.supports_fc_parameter_presence_check = False
         editor.current_plugin = {"name": "old_plugin", "placement": "left"}
         editor.current_plugin_view = MagicMock()
         new_plugin = {"name": "new_plugin", "placement": "left"}
@@ -2879,6 +3386,9 @@ class TestPluginLayoutLifecycle:
         parameter_editor._repopulate_configuration_step_parameters.return_value = ([], [("Step", "Information")])
         parameter_editor.handle_param_file_change_workflow.side_effect = partial(
             ParameterEditor.handle_param_file_change_workflow, parameter_editor
+        )
+        parameter_editor.complete_param_file_change.side_effect = partial(
+            ParameterEditor.complete_param_file_change, parameter_editor
         )
         components = {"Battery": {"Specifications": {"Volt per cell max": 4.2}}}
         editor.inline_component_editor = MagicMock()
@@ -4960,6 +5470,36 @@ class TestZipVehicleForForumHelpButton:
 class TestStepInstructionsPopupWorkflows:
     """Cover the step instructions popup behaviors when navigating files."""
 
+    def test_deferred_file_change_transfers_after_copy_decision_and_before_instructions(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        A deferred file change finishes in the order: copy decision, file transfer, then instructions.
+
+        GIVEN: A file change whose FC copy decision was deferred until the parameter presence check completed
+        WHEN: The presence check finishes and the user keeps the FC values
+        THEN: The file is transferred after the copy decision
+        AND: The step instructions are shown only after the transfer
+        """
+        editor = parameter_editor_window
+        param_editor_mock = cast("MagicMock", editor.parameter_editor)
+        param_editor_mock.current_file = "01_first.param"
+        param_editor_mock.get_instructions_popup.return_value = {"type": "info", "msg": "Test info message"}
+        events: list[str] = []
+        editor._pending_fc_value_copy_file = "01_first.param"
+        editor._pending_step_instructions_file = "01_first.param"
+
+        with (
+            patch.object(editor, "_should_copy_fc_values_to_file", side_effect=lambda _f: events.append("copy") or True),
+            patch.object(editor, "_should_upload_file_to_fc", return_value=True),
+            patch.object(editor, "repopulate_parameter_table"),
+        ):
+            param_editor_mock.complete_param_file_change.side_effect = lambda *_args: events.append("transfer")
+            cast("MagicMock", editor.ui.show_info).side_effect = lambda *_args: events.append("instructions")
+            editor._finish_parameter_presence_check()
+
+        assert events == ["copy", "transfer", "instructions"]
+
     def test_user_sees_info_popup_when_instructions_exist(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """
         User receives an informational popup for steps with info instructions.
@@ -5717,6 +6257,26 @@ def test_recovery_refreshes_fc_cells_without_advancing_or_overwriting_edits(
                 assert str(table.view_port.grid_slaves(row=1, column=2)[0].cget("text")) == expected_text
         finally:
             table.destroy()
+
+
+def test_recovery_restores_previously_absent_parameter_to_table_and_upload(
+    monitored_editor: ParameterEditorWindow, root: tk.Tk
+) -> None:
+    """A recovered FC value brings a parameter removed as absent back into the step, table and upload."""
+    editor = monitored_editor
+    model, flight_controller, _filesystem = _install_real_step_model(editor, {"KNOWN": 1.0, "TEST_GAIN": 3.0}, {"KNOWN": 1.0})
+    model.rebuild_current_step_parameters_after_fc_parameter_update({"TEST_GAIN"})
+    assert "TEST_GAIN" not in model.current_step_parameters
+    flight_controller.fc_parameters["TEST_GAIN"] = 0.0
+    table = ParameterEditorTable(root, model, editor)
+    editor.parameter_editor_table = table
+    try:
+        editor._finish_connection_recovery()
+        assert "TEST_GAIN" in model.current_step_parameters
+        assert "TEST_GAIN" in table._new_value_widgets
+        assert "TEST_GAIN" in table.get_upload_selected_params("simple")
+    finally:
+        table.destroy()
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])

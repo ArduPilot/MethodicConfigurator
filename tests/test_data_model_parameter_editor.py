@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
+from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import ConfigurationSteps
 from ardupilot_methodic_configurator.backend_flightcontroller_protocols import FileUploadCheckStatus, FileUploadResult
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import (
     ArduPilotParameter,
@@ -75,6 +76,7 @@ def mock_local_filesystem() -> MagicMock:
     mock_fs.get_download_files.side_effect = lambda selected: [
         pair for pair in [mock_fs.get_download_url_and_local_filename(selected)] if all(pair)
     ]
+    mock_fs.get_upload_local_and_remote_filenames.return_value = ("", "")
     mock_fs.get_upload_files.side_effect = lambda selected: [
         pair for pair in [mock_fs.get_upload_local_and_remote_filenames(selected)] if all(pair)
     ]
@@ -205,6 +207,524 @@ def test_level_trim_does_not_warn_about_float32_rounding(parameter_editor, mock_
     assert stale_files == []
     assert mock_local_filesystem.file_parameters["16_accelerometer_calibration.param"] is original
     mock_local_filesystem.export_to_param.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("firmware_version", "expected"),
+    [
+        ("4.6.3", False),
+        ("4.6.99", False),
+        ("4.7.0", True),
+        ("4.7.2", True),
+        ("4.10.0", True),
+        ("5.0.0", True),
+        ("", False),
+        ("unknown", False),
+    ],
+)
+def test_presence_checks_require_connected_firmware_at_least_4_7(
+    parameter_editor: ParameterEditor, mock_flight_controller: MagicMock, firmware_version: str, expected: bool
+) -> None:
+    """GIVEN connected firmware, WHEN deciding to probe N/A rows, THEN require version 4.7 or newer."""
+    mock_flight_controller.info = SimpleNamespace(flight_sw_version=firmware_version)
+
+    assert parameter_editor.supports_fc_parameter_presence_check is expected
+
+
+@pytest.mark.parametrize("link_connected", [False, True])
+def test_presence_checks_are_skipped_without_a_connected_parameter_snapshot(
+    parameter_editor: ParameterEditor, mock_flight_controller: MagicMock, link_connected: bool
+) -> None:
+    """GIVEN no link or downloaded values, WHEN deciding to probe, THEN skip even with cached version 4.7."""
+    mock_flight_controller.info = SimpleNamespace(flight_sw_version="4.7.0")
+    if link_connected:
+        mock_flight_controller.fc_parameters = {}
+    else:
+        mock_flight_controller.master = None
+
+    assert parameter_editor.supports_fc_parameter_presence_check is False
+
+
+def test_rebuild_current_step_after_fc_parameter_update_reuses_step_processing(parameter_editor: ParameterEditor) -> None:
+    """Direct FC reads must refresh conditional and derived step data before rendering."""
+    expected = ([("Configuration error", "bad expression")], [("Configuration info", "value refreshed")])
+    with patch.object(parameter_editor, "_repopulate_configuration_step_parameters", return_value=expected) as rebuild:
+        assert parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update() == expected
+
+    rebuild.assert_called_once_with()
+
+
+def test_hidden_file_parameter_is_probed_even_when_a_step_rule_deleted_its_row(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """
+    Hidden parameters survive rules based on the incomplete bulk download.
+
+    GIVEN: A step deletes a saved parameter when it is missing from the FC cache.
+    WHEN: A direct read discovers that parameter and the step is rebuilt.
+    THEN: It is a probe candidate and its row returns with its live FC value.
+    """
+    filename = "test_file.param"
+    mock_local_filesystem.configuration_steps = {
+        filename: {"delete_parameters": {"HIDDEN": {"if": "'HIDDEN' not in fc_parameters"}}}
+    }
+    mock_local_filesystem.file_parameters[filename] = ParDict({"HIDDEN": Par(2.0)})
+    mock_local_filesystem.compute_forced_and_derived_parameters.return_value = ("", "")
+    rules = ConfigurationSteps.__new__(ConfigurationSteps)
+    mock_local_filesystem.compute_deletions.side_effect = rules.compute_deletions
+    mock_flight_controller.fc_parameters = {"OTHER": 1.0}
+    parameter_editor._config_step_processor.variables = {}
+    parameter_editor.current_file = filename
+    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    assert "HIDDEN" not in parameter_editor.current_step_parameters
+
+    assert "HIDDEN" in parameter_editor.get_fc_parameter_presence_candidates()
+    mock_flight_controller.fc_parameters["HIDDEN"] = 7.0
+    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+
+    assert parameter_editor.current_step_parameters["HIDDEN"].fc_value_as_string == "7"
+    assert "HIDDEN" not in parameter_editor.get_fc_parameter_presence_candidates()
+
+
+def test_conditionally_declared_parameters_can_be_discovered_before_their_rows_exist(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+) -> None:
+    """
+    Probe declarations as well as rendered rows.
+
+    GIVEN: FC-dependent add and derived rules have not produced rows yet.
+    WHEN: The editor selects parameter names for direct reads.
+    THEN: Both declarations are checked, and cached FC values are omitted.
+    """
+    parameter_editor.current_file = "test_file.param"
+    parameter_editor.current_step_parameters = {}
+    mock_local_filesystem.configuration_steps = {
+        parameter_editor.current_file: {
+            "add_parameters": {"NEW_GAIN": {"if": "'NEW_GAIN' in fc_parameters"}},
+            "derived_parameters": {"NEW_LIMIT": {"if": "'NEW_LIMIT' in fc_parameters", "New Value": 2}},
+        }
+    }
+
+    assert parameter_editor.get_fc_parameter_presence_candidates() == {"NEW_GAIN", "NEW_LIMIT"}
+
+
+def test_copied_fc_values_remain_dirty_after_presence_results_rebuild_the_step(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN YES to copying FC values, WHEN a probe rebuilds the step, THEN retain the copied value for save and upload."""
+    filename = "test_file.param"
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"PARAM1": Par(1.0), "ABSENT": Par(2.0)})
+    mock_local_filesystem.auto_changed_by.return_value = "Autotune"
+    mock_flight_controller.fc_parameters = {"PARAM1": 9.0}
+    parameter_editor.current_file = filename
+    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+
+    assert parameter_editor.handle_copy_fc_values_workflow(filename, MagicMock(return_value=True), MagicMock()) is True
+    parameter_editor.current_step_parameters["PARAM1"].set_change_reason("Keep completed autotune")
+    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+
+    copied = parameter_editor.current_step_parameters["PARAM1"]
+    assert copied.get_new_value() == 9.0
+    assert copied.change_reason == "Keep completed autotune"
+    assert copied.is_dirty
+    assert parameter_editor.get_parameters_as_par_dict()["PARAM1"].value == 9.0
+    assert mock_local_filesystem.file_parameters[filename]["PARAM1"].value == 1.0
+
+
+def test_unsaved_bitmask_edit_and_reason_survive_a_rebuild(parameter_editor: ParameterEditor) -> None:
+    """GIVEN an unsaved bitmask edit with a reason, WHEN the step is rebuilt, THEN the edit and reason are restored."""
+    original = ArduPilotParameter("FLAGS", Par(1.0), metadata={"Bitmask": {0: "Option 1", 1: "Option 2"}})
+    original.set_new_value("3")
+    original.set_change_reason("Enable both options")
+    rebuilt = ArduPilotParameter("FLAGS", Par(1.0), metadata={"Bitmask": {0: "Option 1", 1: "Option 2"}})
+    parameter_editor.current_step_parameters = {"FLAGS": rebuilt}
+
+    parameter_editor._restore_unsaved_parameter_edits({"FLAGS": original})  # pylint: disable=protected-access
+
+    assert rebuilt.get_new_value() == 3.0
+    assert rebuilt.change_reason == "Enable both options"
+    assert rebuilt.is_dirty
+
+
+@pytest.mark.parametrize("computed_kind", ["forced_parameters", "derived_parameters"])
+def test_presence_rebuild_preserves_manual_edits_and_refreshes_the_underlying_computed_value(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    computed_kind: str,
+) -> None:
+    """GIVEN an unsaved manual override, WHEN FC-dependent values change, THEN retain edits and refresh the revert target."""
+    filename = "test_file.param"
+    parameter_editor.current_file = filename
+    mock_local_filesystem.configuration_steps = {}
+    computed = {filename: ParDict({"PARAM1": Par(3.0)})}
+    setattr(mock_local_filesystem, computed_kind, computed)
+    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    original = parameter_editor.current_step_parameters["PARAM1"]
+    original.set_manual_override(enabled=True)
+    original.set_new_value("9")
+    original.set_change_reason("Measured on this vehicle")
+    computed[filename]["PARAM1"] = Par(5.0)
+
+    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+
+    refreshed = parameter_editor.current_step_parameters["PARAM1"]
+    assert refreshed.is_manual_override
+    assert refreshed.get_new_value() == 9.0
+    assert refreshed.change_reason == "Measured on this vehicle"
+    assert refreshed.change_reason_for_file.count("@manual_override") == 1
+    assert refreshed.is_dirty
+    refreshed.set_manual_override(enabled=False)
+    assert refreshed.get_new_value() == 5.0
+
+
+@pytest.mark.parametrize("warn_initially", [False, True])
+def test_presence_rebuild_shows_only_new_step_warnings(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    mock_flight_controller: MagicMock,
+    warn_initially: bool,
+) -> None:
+    """GIVEN step messages already shown, WHEN probes rebuild repeatedly, THEN show each new warning only once."""
+    filename = "test_file.param"
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"RC_OPTIONS": Par(512.0), "ABSENT": Par(1.0)})
+    mock_flight_controller.fc_parameters = {"RC_OPTIONS": 512.0 if warn_initially else 0.0}
+    show_info = MagicMock()
+    with (
+        patch.object(parameter_editor, "_handle_file_jump_workflow", return_value=filename),
+        patch.object(parameter_editor, "_download_files_for_step"),
+    ):
+        parameter_editor.handle_param_file_change_workflow(
+            filename,
+            forced=True,
+            gui_complexity="normal",
+            auto_open_documentation=False,
+            handle_imu_temp_cal=MagicMock(),
+            handle_copy_fc_values=MagicMock(return_value=False),
+            handle_upload_file=MagicMock(return_value=True),
+            ask_confirmation=MagicMock(),
+            show_error=MagicMock(),
+            show_info=show_info,
+        )
+    assert show_info.call_count == int(warn_initially)
+    mock_flight_controller.fc_parameters["RC_OPTIONS"] = 512.0
+
+    errors, infos = parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+
+    assert errors == []
+    assert len(infos) == int(not warn_initially)
+    assert parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update() == ([], [])
+
+
+@pytest.fixture
+def step_with_absent_candidate(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> ParameterEditor:
+    """Provide a loaded step whose file holds PARAM1 (on the FC) and ABSENT (not on the FC)."""
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.file_parameters["test_file.param"] = ParDict({"PARAM1": Par(1.0), "ABSENT": Par(2.0)})
+    mock_flight_controller.fc_parameters = {"PARAM1": 1.0}
+    parameter_editor.current_file = "test_file.param"
+    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    return parameter_editor
+
+
+def test_parameters_reported_absent_are_removed_from_the_step_and_from_the_saved_file(
+    step_with_absent_candidate: ParameterEditor, mock_local_filesystem: MagicMock
+) -> None:
+    """
+    Absent parameters leave the file, not only the table.
+
+    GIVEN: The firmware reports ABSENT as non-existent.
+    WHEN: The step is rebuilt and the user agrees to save.
+    THEN: The row is gone, the save prompt is offered, and the written file lacks ABSENT.
+    """
+    editor = step_with_absent_candidate
+    assert "ABSENT" in editor.current_step_parameters
+
+    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+
+    assert list(editor.current_step_parameters) == ["PARAM1"]
+    assert (
+        editor.handle_write_changes_workflow(
+            annotate_params_into_files=False, ask_user_confirmation=MagicMock(return_value=True)
+        )
+        is True
+    )
+    written = mock_local_filesystem.export_to_param.call_args.args[0]
+    assert list(written) == ["PARAM1"]
+    assert list(mock_local_filesystem.file_parameters["test_file.param"]) == ["PARAM1"]
+
+
+def test_a_name_that_is_not_in_the_step_does_not_create_unsaved_changes(step_with_absent_candidate: ParameterEditor) -> None:
+    """GIVEN a probed name without a row, WHEN it is reported absent, THEN no save prompt is raised."""
+    editor = step_with_absent_candidate
+    ask = MagicMock(return_value=True)
+
+    editor.rebuild_current_step_parameters_after_fc_parameter_update({"NEVER_IN_THIS_STEP"})
+
+    assert editor.handle_write_changes_workflow(annotate_params_into_files=False, ask_user_confirmation=ask) is False
+    ask.assert_not_called()
+
+
+def test_quick_tune_values_survive_the_save_and_upload_after_scripting_reboots(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock, tmp_path: Path
+) -> None:
+    """
+    Preserve the Quick Tune settings through the reboot that makes them available.
+
+    GIVEN: The Quick Tune file enables scripting and the controller reports its script parameters absent.
+    WHEN: The user saves before uploading the step.
+    THEN: The saved file keeps the script parameters and the upload sends them after reboot.
+    """
+    filename = "33_quick_tune_setup.param"
+    template = (
+        Path(__file__).resolve().parents[1]
+        / "ardupilot_methodic_configurator/vehicle_templates/ArduCopter/empty_4.5.x"
+        / filename
+    )
+    expected = ParDict.from_file(str(template))
+    expected_values = {name: par.value for name, par in expected.items()}
+    script_names = {name for name in expected if name.startswith("QUIK_")}
+    parameter_editor.current_file = filename
+    mock_local_filesystem.vehicle_dir = str(tmp_path)
+    mock_local_filesystem.file_parameters = {filename: expected}
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.doc_dict = {"SCR_ENABLE": {"RebootRequired": True}}
+    mock_flight_controller.fc_parameters = {"SCR_ENABLE": 0.0}
+    writes: list[str] = []
+
+    def set_parameter(name: str, value: float) -> tuple[bool, str]:
+        writes.append(name)
+        if name in mock_flight_controller.fc_parameters:
+            mock_flight_controller.fc_parameters[name] = value
+        return True, ""
+
+    def reboot(*_args: object) -> None:
+        writes.append("reboot")
+        mock_flight_controller.fc_parameters.update(dict.fromkeys(script_names, 0.0))
+
+    mock_flight_controller.set_param.side_effect = set_parameter
+    mock_flight_controller.reset_and_reconnect.side_effect = reboot
+    mock_flight_controller.download_params.side_effect = lambda *_args, **_kwargs: (
+        mock_flight_controller.fc_parameters,
+        ParDict(),
+    )
+
+    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update(script_names)
+    assert parameter_editor.handle_write_changes_workflow(
+        annotate_params_into_files=True, ask_user_confirmation=MagicMock(return_value=True)
+    )
+    saved = mock_local_filesystem.export_to_param.call_args.args[0]
+    assert {name: par.value for name, par in saved.items()} == expected_values
+
+    show_error = MagicMock()
+    assert parameter_editor.upload_selected_params_workflow(
+        parameter_editor.get_parameters_as_par_dict(),
+        ask_confirmation=MagicMock(return_value=True),
+        ask_retry_cancel=MagicMock(return_value=False),
+        show_error=show_error,
+    )
+    assert writes[:2] == ["SCR_ENABLE", "reboot"]
+    assert set(writes[2:]) == script_names
+    assert mock_flight_controller.fc_parameters == expected_values
+    show_error.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("filename", "script", "fc_parameters"),
+    [
+        ("33_quick_tune_setup.param", "VTOL-quicktune.lua", {"SCR_ENABLE": 1.0}),
+        ("35_inflight_magnetometer_fit_setup.param", "copter-magfit-helper.lua", {"SCR_ENABLE": 1.0, "QUIK_ENABLE": 0.0}),
+    ],
+)
+def test_user_can_save_script_settings_when_scripting_is_already_enabled(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    mock_flight_controller: MagicMock,
+    filename: str,
+    script: str,
+    fc_parameters: dict[str, float],
+) -> None:
+    """
+    Preserve settings for a script whose parameters have yet to appear on the controller.
+
+    GIVEN: Scripting is already enabled and the step configures a Lua upload.
+    WHEN: The controller reports the script parameters absent and the user saves the step.
+    THEN: The file keeps all the template values.
+    """
+    template = (
+        Path(__file__).resolve().parents[1]
+        / "ardupilot_methodic_configurator/vehicle_templates/ArduCopter/empty_4.5.x"
+        / filename
+    )
+    expected = ParDict.from_file(str(template))
+    expected_values = {name: par.value for name, par in expected.items()}
+    parameter_editor.current_file = filename
+    mock_local_filesystem.file_parameters = {filename: expected}
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.get_upload_local_and_remote_filenames.return_value = (script, f"/APM/Scripts/{script}")
+    mock_flight_controller.fc_parameters = fc_parameters
+
+    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update(expected.keys() - fc_parameters.keys())
+
+    assert parameter_editor.handle_write_changes_workflow(
+        annotate_params_into_files=True, ask_user_confirmation=MagicMock(return_value=True)
+    )
+    saved = mock_local_filesystem.export_to_param.call_args.args[0]
+    assert {name: par.value for name, par in saved.items()} == expected_values
+
+
+def test_absent_parameters_stay_removed_across_later_rebuilds(step_with_absent_candidate: ParameterEditor) -> None:
+    """GIVEN a parameter reported absent, WHEN later probes rebuild the step, THEN it is not brought back from the file."""
+    editor = step_with_absent_candidate
+    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+
+    editor.rebuild_current_step_parameters_after_fc_parameter_update()
+
+    assert "ABSENT" not in editor.current_step_parameters
+
+
+def test_a_parameter_the_firmware_supplies_is_never_removed(step_with_absent_candidate: ParameterEditor) -> None:
+    """GIVEN a stale absence report, WHEN the FC holds a value for that parameter, THEN the row is kept."""
+    editor = step_with_absent_candidate
+    editor.fc_parameters["ABSENT"] = 4.0
+
+    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+
+    assert editor.current_step_parameters["ABSENT"].fc_value_as_string == "4"
+    assert not editor.has_absent_parameters_with_fc_value()
+
+
+def test_recovery_keeps_unsaved_additions_and_deletions_when_an_absent_parameter_returns(
+    step_with_absent_candidate: ParameterEditor, mock_local_filesystem: MagicMock
+) -> None:
+    """
+    Preserve the user's pending changes when recovery restores a parameter.
+
+    GIVEN: The user adds and edits one parameter and removes another after a presence check.
+    WHEN: Recovery finds the previously absent parameter and the user saves the rebuilt step.
+    THEN: The saved file contains the restored parameter and both user changes.
+    """
+    editor = step_with_absent_candidate
+    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+    editor.fc_parameters["NEW_GAIN"] = 3.0
+    assert editor.add_parameter_to_current_file("NEW_GAIN")
+    editor.current_step_parameters["NEW_GAIN"].set_new_value("4.5")
+    editor.current_step_parameters["NEW_GAIN"].set_change_reason("User tuning")
+    editor.delete_parameter_from_current_file("PARAM1")
+
+    editor.fc_parameters.update({"ABSENT": 6.0, "NEW_GAIN": 5.0})
+    editor.rebuild_current_step_parameters_after_fc_parameter_update()
+
+    assert editor.current_step_parameters["NEW_GAIN"].fc_value_as_string == "5"
+    assert editor.handle_write_changes_workflow(
+        annotate_params_into_files=False, ask_user_confirmation=MagicMock(return_value=True)
+    )
+    saved = mock_local_filesystem.export_to_param.call_args.args[0]
+    assert set(saved) == {"ABSENT", "NEW_GAIN"}
+    assert saved["ABSENT"].value == 2.0
+    assert saved["NEW_GAIN"] == Par(4.5, "User tuning")
+
+
+def test_a_later_download_restores_a_parameter_that_exists_after_a_reset(
+    step_with_absent_candidate: ParameterEditor, mock_flight_controller: MagicMock
+) -> None:
+    """
+    Absences are not permanent.
+
+    GIVEN: ABSENT was removed from the step.
+    WHEN: A download shows the firmware now provides it.
+    THEN: The row returns with its file value so a later save cannot lose it.
+    """
+    editor = step_with_absent_candidate
+    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+    assert not editor.has_absent_parameters_with_fc_value()
+    downloaded = {"PARAM1": 1.0, "ABSENT": 6.0}
+
+    def download(*_args: object, **_kwargs: object) -> tuple[dict[str, float], dict]:
+        mock_flight_controller.fc_parameters = downloaded  # the real FC updates its cache while downloading
+        return downloaded, {}
+
+    mock_flight_controller.download_params.side_effect = download
+
+    editor.download_flight_controller_parameters()
+
+    restored = editor.current_step_parameters["ABSENT"]
+    assert restored.get_new_value() == 2.0
+    assert restored.fc_value_as_string == "6"
+    assert not editor.has_absent_parameters_with_fc_value()
+
+
+def test_absences_do_not_carry_over_to_another_step(
+    step_with_absent_candidate: ParameterEditor, mock_local_filesystem: MagicMock
+) -> None:
+    """GIVEN an absence in one step, WHEN another step declares the same name, THEN it is shown there."""
+    editor = step_with_absent_candidate
+    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+    mock_local_filesystem.file_parameters["other.param"] = ParDict({"ABSENT": Par(2.0)})
+    with (
+        patch.object(editor, "_handle_file_jump_workflow", return_value="other.param"),
+        patch.object(editor, "_download_files_for_step"),
+    ):
+        editor.handle_param_file_change_workflow(
+            "other.param",
+            forced=True,
+            gui_complexity="normal",
+            auto_open_documentation=False,
+            handle_imu_temp_cal=MagicMock(),
+            handle_copy_fc_values=MagicMock(return_value=False),
+            handle_upload_file=MagicMock(return_value=True),
+            ask_confirmation=MagicMock(),
+            show_error=MagicMock(),
+            show_info=MagicMock(),
+        )
+    editor.rebuild_current_step_parameters_after_fc_parameter_update()
+
+    assert "ABSENT" in editor.current_step_parameters
+
+
+def test_presence_candidates_include_file_and_rendered_parameters_without_fc_values(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN rendered and file-only names, WHEN choosing probes, THEN both are candidates unless the FC has them."""
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.file_parameters["test_file.param"] = ParDict({"FILE_ONLY": Par(1.0), "PARAM1": Par(1.0)})
+    mock_flight_controller.fc_parameters = {"PARAM1": 1.0}
+    parameter_editor.current_file = "test_file.param"
+    parameter_editor.current_step_parameters = {"RENDERED_ONLY": ArduPilotParameter("RENDERED_ONLY", Par(1.0))}
+
+    assert parameter_editor.get_fc_parameter_presence_candidates() == {"FILE_ONLY", "RENDERED_ONLY"}
+
+
+def test_presence_rebuild_reports_each_message_only_once(parameter_editor: ParameterEditor) -> None:
+    """GIVEN messages already shown, WHEN later rebuilds produce them again, THEN they are not shown twice."""
+    shown, fresh = ("Title", "shown"), ("Title", "fresh")
+    with patch.object(parameter_editor, "_repopulate_configuration_step_parameters") as repopulate:
+        repopulate.side_effect = [([shown], [shown]), ([fresh], [fresh]), ([shown, fresh], [shown, fresh])]
+        parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+
+        assert parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update() == ([fresh], [fresh])
+        assert parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update() == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("previous_editable", "new_editable", "restored"),
+    [(True, True, True), (False, True, False), (True, False, False)],
+)
+def test_unsaved_edits_are_restored_only_between_editable_parameters(
+    parameter_editor: ParameterEditor, previous_editable: bool, new_editable: bool, restored: bool
+) -> None:
+    """GIVEN an unsaved edit, WHEN the rebuilt parameter is not editable (or was not), THEN the edit is not forced onto it."""
+    previous = ArduPilotParameter("PARAM", Par(1.0), metadata={"ReadOnly": not previous_editable})
+    previous.set_new_value("5")
+    rebuilt = ArduPilotParameter("PARAM", Par(1.0), metadata={"ReadOnly": not new_editable})
+    parameter_editor.current_step_parameters = {"PARAM": rebuilt}
+
+    parameter_editor._restore_unsaved_parameter_edits({"PARAM": previous})  # pylint: disable=protected-access
+
+    assert rebuilt.get_new_value() == (5.0 if restored else 1.0)
 
 
 class TestExternalParameterFiles:
@@ -7403,6 +7923,39 @@ class TestParameterFileChangeWorkflow:
 
         assert keep_going is False
         parameter_editor._flight_controller.disconnect.assert_called_once()
+
+    def test_a_deferred_copy_decision_postpones_download_and_upload(self, parameter_editor: ParameterEditor) -> None:
+        """
+        A deferred FC copy decision postpones the file transfer until it is completed.
+
+        GIVEN: The copy decision is deferred until the parameter presence check finishes
+        WHEN: The file change workflow runs
+        THEN: No download or upload happens yet
+        AND: Completing the change downloads the file and then uploads it
+        """
+        parameter_editor.current_file = "01_first.param"
+        cb = self._callbacks()
+        cb["handle_copy_fc_values"] = MagicMock(return_value="deferred")
+
+        with (
+            patch.object(parameter_editor, "_handle_file_jump_workflow", return_value="10_step.param"),
+            patch.object(parameter_editor, "_repopulate_configuration_step_parameters", return_value=([], [])),
+            patch.object(parameter_editor, "_download_files_for_step") as mock_download,
+            patch.object(parameter_editor, "open_documentation_in_browser"),
+        ):
+            selected, keep_going = parameter_editor.handle_param_file_change_workflow(
+                "10_step.param", forced=False, gui_complexity="normal", auto_open_documentation=False, **cb
+            )
+            mock_download.assert_not_called()
+            cb["handle_upload_file"].assert_not_called()
+            assert (selected, keep_going) == ("10_step.param", True)
+
+            parameter_editor.complete_param_file_change(
+                "10_step.param", cb["ask_confirmation"], cb["show_error"], cb["handle_upload_file"]
+            )
+
+        mock_download.assert_called_once_with("10_step.param", cb["ask_confirmation"], cb["show_error"])
+        cb["handle_upload_file"].assert_called_once_with("10_step.param")
 
     def test_a_downloaded_step_file_is_offered_for_upload_to_the_flight_controller(
         self, parameter_editor: ParameterEditor

@@ -390,6 +390,21 @@ def test_init_creates_instance_with_correct_attributes(
     assert parameter_editor_table.parameter_editor._has_unsaved_changes() is False
 
 
+def test_loading_discards_previous_upload_ticks_and_invalidates_old_render_batches(
+    parameter_editor_table: ParameterEditorTable,
+) -> None:
+    """GIVEN the previous step's rows, WHEN loading a new step, THEN stale selections and callbacks cannot remain active."""
+    table = parameter_editor_table
+    table.upload_checkbutton_var = {"OLD": tk.BooleanVar(value=True)}
+    generation = table._table_render_generation
+
+    table.show_parameter_presence_check_in_progress()
+
+    assert table.upload_checkbutton_var == {}
+    assert table._table_render_generation != generation
+    assert table._new_value_widgets == {}
+
+
 def test_init_configures_style(parameter_editor_table: ParameterEditorTable) -> None:
     """
     ParameterEditorTable properly configures ttk.Style for consistent appearance.
