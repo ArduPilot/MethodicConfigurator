@@ -31,7 +31,7 @@ from secrets import token_hex
 from shutil import copyfile, copyfileobj
 from stat import S_IMODE
 
-from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.data_model_vehicle_project_creator import (
     VehicleProjectCreationError,
     VehicleProjectCreator,
@@ -1395,6 +1395,7 @@ def migrate_vehicle_project_if_needed(vehicle_dir: str) -> bool:  # pylint: disa
         # Persist every stage before running the next one. If the process stops
         # here, the next open resumes from this version instead of replaying v0→v1.
         data["Format version"] = next_format_version
+        data["Program version"] = __version__
         json_str = json_dumps(data, indent=4)
         content = json_str.rstrip("\n") + "\n"
         _write_migration_file_lines(json_path, [content])

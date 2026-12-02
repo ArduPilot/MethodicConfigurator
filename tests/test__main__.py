@@ -2767,7 +2767,13 @@ class TestEditorBackupAndMainOrchestration:
         # Assert: disconnect
         fc_mock.disconnect.assert_called_once()
         mock_exit.assert_called_with(0)
-        local_filesystem.set_fc_fw_version_and_type_in_components_json.assert_called_once_with("4.7.1", "ArduCopter", "/fake")
+        # The new version is persisted only after the upgraded parameter files, so an interrupted start retries the upgrade.
+        fw_calls = [c for c in local_filesystem.mock_calls if c[0] == "set_fc_fw_version_and_type_in_components_json"]
+        assert [c.kwargs["save"] for c in fw_calls] == [False, True]
+        assert all(c.args == ("4.7.1", "ArduCopter", "/fake") for c in fw_calls)
+        names = [c[0] for c in local_filesystem.mock_calls]
+        fw_indexes = [i for i, name in enumerate(names) if name == "set_fc_fw_version_and_type_in_components_json"]
+        assert names.index("save_vehicle_params_to_files") < fw_indexes[1]
         # Metadata is updated after its old version was captured for this startup's comparison.
         assert mock_upgrade.call_args.args[0] == "4.6.0"
         assert mock_upgrade.call_args.args[1] == "4.7.1"

@@ -17,6 +17,7 @@ from unittest.mock import mock_open, patch
 import pytest
 from test_backend_safe_file_io_write_capture import make_capture_safe_write
 
+from ardupilot_methodic_configurator import __version__
 from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import VehicleComponents
 from ardupilot_methodic_configurator.data_model_template_overview import TemplateOverview
 
@@ -1554,6 +1555,40 @@ class TestSetFcFwVersionAndTypeInComponentsJson:
         assert vc.vehicle_components_fs.data is not None
         version = vc.vehicle_components_fs.data["Components"]["Flight Controller"]["Firmware"]["Version"]
         assert version == "4.6.3"
+
+    def test_saving_refreshes_the_program_version(self, vehicle_components_with_data: VehicleComponents) -> None:
+        """
+        Every save of vehicle_components.json records the running AMC version.
+
+        GIVEN: Components data last saved by an older AMC
+        WHEN: The firmware information is updated and saved
+        THEN: The data handed to the JSON writer carries the running AMC version
+        """
+        vc = vehicle_components_with_data
+        assert vc.vehicle_components_fs.data is not None
+        vc.vehicle_components_fs.data["Program version"] = "0.0.1"
+
+        with patch.object(vc.vehicle_components_fs, "save_json_data", return_value=(False, "")) as mock_save:
+            vc.set_fc_fw_version_and_type_in_components_json("4.7.0", "ArduCopter", "/vehicles/test")
+
+        assert mock_save.call_args.args[0]["Program version"] == __version__
+
+    def test_memory_only_update_does_not_touch_the_disk(self, vehicle_components_with_data: VehicleComponents) -> None:
+        """
+        The firmware information can be updated in memory without saving.
+
+        GIVEN: Components data with an old firmware version
+        WHEN: set_fc_fw_version_and_type_in_components_json is called with save=False
+        THEN: The in-memory version changes and nothing is written
+        """
+        vc = vehicle_components_with_data
+
+        with patch.object(vc.vehicle_components_fs, "save_json_data") as mock_save:
+            vc.set_fc_fw_version_and_type_in_components_json("4.7.0", "ArduCopter", "/vehicles/test", save=False)
+
+        mock_save.assert_not_called()
+        assert vc.vehicle_components_fs.data is not None
+        assert vc.vehicle_components_fs.data["Components"]["Flight Controller"]["Firmware"]["Version"] == "4.7.0"
 
     def test_firmware_type_is_written_into_component_data(self, vehicle_components_with_data: VehicleComponents) -> None:
         """
