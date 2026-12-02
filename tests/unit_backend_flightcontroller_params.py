@@ -90,13 +90,11 @@ class TestDownloadParamsViaMavlink:
         """
         mock_master, params_mgr = connected_params_mgr
 
-        param1_msg = MagicMock()
-        param1_msg.to_dict.return_value = {"param_id": "PARAM1", "param_value": 1.0}
-        param1_msg.param_count = 2
-
-        param2_msg = MagicMock()
-        param2_msg.to_dict.return_value = {"param_id": "PARAM2", "param_value": 2.0}
-        param2_msg.param_count = 2
+        param1_msg = Mock(param_id="PARAM1", param_value=1.0, param_count=2, param_index=0)
+        param2_msg = Mock(param_id="PARAM2", param_value=2.0, param_count=2, param_index=1)
+        for reply in (param1_msg, param2_msg):
+            reply.get_srcSystem.return_value = mock_master.target_system
+            reply.get_srcComponent.return_value = mock_master.target_component
 
         mock_master.recv_match.side_effect = [param1_msg, param2_msg, None]
 

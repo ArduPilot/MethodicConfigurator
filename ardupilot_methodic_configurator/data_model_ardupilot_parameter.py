@@ -9,6 +9,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 from math import inf, isfinite, isnan, nan
+from re import fullmatch
 from typing import Any
 
 from ardupilot_methodic_configurator import _
@@ -26,6 +27,11 @@ MULTIPLE_CHOICE_BLACKLIST = frozenset(
         "ACRO_Y_RATE_TC",
         "PILOT_Y_EXPO",
         "PILOT_Y_RATE_TC",
+        "Q_PLT_Y_EXPO",
+        "Q_PLT_Y_RATE_TC",
+        "ATC_ACC_P_MAX",
+        "ATC_ACC_R_MAX",
+        "ATC_ACC_Y_MAX",
         "ATC_ACCEL_P_MAX",
         "ATC_ACCEL_R_MAX",
         "ATC_ACCEL_Y_MAX",
@@ -150,6 +156,10 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
             self._change_reason = self._change_reason_on_file
 
     @property
+    def value_on_file(self) -> float:
+        return self._value_on_file
+
+    @property
     def name(self) -> str:
         """Return this parameter name."""
         return self._name
@@ -180,16 +190,19 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         return self._is_derived
 
     @property
-    def is_multiple_choice(self) -> bool:
-        """Return True if this parameter uses a multiple choice representation."""
-        # these parameters do have choices defined in their metadata, the handful of discrete choices
-        #  is limitative and most usecases require the use of a continuous range instead
+    def has_discrete_choices(self) -> bool:
+        """Distinguish enumerations from continuous presets and board pin examples."""
         return (
-            self.choices_dict is not None
-            and len(self.choices_dict) > 0
-            and self.is_in_values_dict
+            bool(self._metadata.get("values"))
             and self._name not in MULTIPLE_CHOICE_BLACKLIST
+            and fullmatch(r"SERIAL\d+_BAUD", self._name) is None
+            and fullmatch(r"BATT\d*_(VOLT|CURR)_PIN", self._name) is None
         )
+
+    @property
+    def is_multiple_choice(self) -> bool:
+        """Return True if the current value can be represented in the choice widget."""
+        return self.has_discrete_choices and self.is_in_values_dict
 
     @property
     def is_manual_override(self) -> bool:
@@ -395,7 +408,9 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
 
     def fc_value_has_unknown_bits_set(self) -> str:
         """Return an error message if the FC value has unknown bits set."""
-        return self.has_unknown_bits_set(int(self._fc_value)) if self._fc_value is not None else ""
+        if not self.is_bitmask or self._fc_value is None or not isfinite(self._fc_value):
+            return ""
+        return self.has_unknown_bits_set(int(self._fc_value))
 
     def set_fc_value(self, new_fc_value: float | None) -> None:
         """

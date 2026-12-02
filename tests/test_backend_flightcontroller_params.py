@@ -32,6 +32,17 @@ from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 # pylint: disable=too-many-lines
 
 
+def _parameter_reply(name: str, value: float, index: int, count: int, *, component: int = 1) -> Mock:
+    return Mock(
+        param_id=name,
+        param_value=value,
+        param_index=index,
+        param_count=count,
+        get_srcSystem=Mock(return_value=1),
+        get_srcComponent=Mock(return_value=component),
+    )
+
+
 class TestParameterDownloadCancellation:
     """Recovery can relinquish the transport without publishing partial parameters."""
 
@@ -85,10 +96,8 @@ class TestParameterDownloadCancellation:
         THEN: The download expires at the deadline without updating cached parameters
         """
         clock = [0.0]
-        message = Mock(param_count=2)
-        message.to_dict.return_value = {"param_id": "ONE", "param_value": 1.0}
-        missing = Mock(param_count=2)
-        missing.to_dict.return_value = {"param_id": "TWO", "param_value": 2.0}
+        message = _parameter_reply("ONE", 1.0, 0, 2)
+        missing = _parameter_reply("TWO", 2.0, 1, 2)
         replies = iter([(0.0, message), (0.9, message)])
 
         def receive(*, timeout: float, **_kwargs: object) -> Mock | None:
@@ -103,7 +112,7 @@ class TestParameterDownloadCancellation:
             clock[0] = deadline
             return None
 
-        master = Mock(recv_match=Mock(side_effect=receive))
+        master = Mock(recv_match=Mock(side_effect=receive), target_system=1, target_component=1)
         manager = FlightControllerParams(
             connection_manager=Mock(master=master, info=FlightControllerInfo()), fc_parameters={"OLD": 1.0}
         )
@@ -163,10 +172,9 @@ class TestParameterDownloadCancellation:
     def test_duplicate_replies_do_not_extend_the_progress_deadline(self) -> None:
         """GIVEN one missing parameter, WHEN duplicates keep arriving, THEN the download times out without caching it."""
         clock = [0.0]
-        master = MagicMock()
+        master = MagicMock(target_system=1, target_component=1)
         manager = FlightControllerParams(connection_manager=Mock(master=master, info=FlightControllerInfo()))
-        message = Mock(param_count=2)
-        message.to_dict.return_value = {"param_id": "TEST", "param_value": 2.0}
+        message = _parameter_reply("TEST", 2.0, 0, 2)
 
         def receive(**_kwargs: object) -> Mock:
             clock[0] += 1.0
@@ -211,10 +219,9 @@ class TestParameterDownloadCancellation:
 
     def test_brief_receive_gaps_do_not_abort_cancellable_downloads(self) -> None:
         """GIVEN recovery polls in short slices, WHEN one slice is empty, THEN later complete values are still cached."""
-        connection = Mock(master=MagicMock(), info=FlightControllerInfo())
+        connection = Mock(master=MagicMock(target_system=1, target_component=1), info=FlightControllerInfo())
         manager = FlightControllerParams(connection_manager=connection)
-        message = Mock(param_count=1)
-        message.to_dict.return_value = {"param_id": "TEST", "param_value": 2.0}
+        message = _parameter_reply("TEST", 2.0, 0, 1)
         connection.master.recv_match.side_effect = [None, message]
 
         values, defaults = manager.download_params(cancellation_requested=lambda: False)
@@ -448,11 +455,8 @@ class TestFlightControllerParamsFetchParameter:
         AND: Value should be cached locally
         """
         # Given: Connected FC with parameter response
-        mock_master = MagicMock()
-        mock_param_msg = MagicMock()
-        mock_param_msg.param_value = 4.0
-        mock_param_msg.param_id = "BATT_MONITOR"
-        mock_master.recv_match.return_value = mock_param_msg
+        mock_master = MagicMock(target_system=1, target_component=1)
+        mock_master.recv_match.return_value = _presence_reply("BATT_MONITOR", value=4.0)
 
         mock_conn_mgr = Mock()
         mock_conn_mgr.master = mock_master
@@ -494,10 +498,10 @@ class TestFlightControllerParamsFetchParameter:
 
 
 def _presence_reply(
-    name: str, *, value: float | None = None, error: int = 1
+    name: str, *, value: float | None = None, error: int = 1, system: int = 1, component: int = 1
 ) -> mavlink.MAVLink_param_error_message | mavlink.MAVLink_param_value_message:
     """Pass a real MAVLink 2 packet through the pinned dialect's CRC-checked parser."""
-    sender = mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
+    sender = mavlink.MAVLink(None, srcSystem=system, srcComponent=component)
     message = (
         sender.param_error_encode(255, 190, name.encode("ascii"), -1, error)
         if value is None
@@ -515,6 +519,23 @@ def selected_fc_presence_connection() -> tuple[FlightControllerParams, MagicMock
     info = FlightControllerInfo()
     info.set_system_id_and_component_id("1", "1")
     return FlightControllerParams(connection_manager=Mock(master=master, info=info)), master
+
+
+def test_direct_parameter_read_uses_the_selected_autopilot(
+    presence_connection: tuple[FlightControllerParams, MagicMock],
+) -> None:
+    """GIVEN a shared link WHEN reading a parameter THEN only the selected autopilot's value enters the cache."""
+    params, master = presence_connection
+    master.target_system, master.target_component = 9, 0
+    master.recv_match.side_effect = [
+        _presence_reply("LOG_BITMASK", value=145119, component=42),
+        _presence_reply("LOG_BITMASK", value=145119, system=9),
+        _presence_reply("LOG_BITMASK", value=145118),
+    ]
+
+    assert params.fetch_param("LOG_BITMASK") == 145118
+    assert params.fc_parameters == {"LOG_BITMASK": 145118}
+    master.mav.param_request_read_send.assert_called_once_with(1, 1, b"LOG_BITMASK", -1)
 
 
 @pytest.fixture(name="presence_clock")
@@ -1092,12 +1113,8 @@ class TestFlightControllerParamsDownload:
         mock_master.target_system = 1
         mock_master.target_component = 1
         mock_master.mav = MagicMock()
-        mavlink_message = MagicMock()
-        mavlink_message.param_count = 2
-        mavlink_message.to_dict.return_value = {"param_id": "AHRS_EKF_TYPE", "param_value": 10.0}
-        second_mavlink_message = MagicMock()
-        second_mavlink_message.param_count = 2
-        second_mavlink_message.to_dict.return_value = {"param_id": "ATC_RATE_RLL_FF", "param_value": 0.12}
+        mavlink_message = _parameter_reply("AHRS_EKF_TYPE", 10.0, 0, 2)
+        second_mavlink_message = _parameter_reply("ATC_RATE_RLL_FF", 0.12, 1, 2)
         mock_master.recv_match.side_effect = [mavlink_message, second_mavlink_message]
 
         mock_conn_mgr = Mock()
@@ -1167,15 +1184,11 @@ class TestFlightControllerParamsDownload:
         mock_master.target_component = 1
         mock_master.mav = MagicMock()
 
-        first_msg = MagicMock()
-        first_msg.param_count = 2
-        first_msg.to_dict.return_value = {"param_id": "PSC_ACCZ_P", "param_value": 0.5}
-
-        second_msg = MagicMock()
-        second_msg.param_count = 2
-        second_msg.to_dict.return_value = {"param_id": "ATC_RATE_RLL_FF", "param_value": 0.12}
-
-        mock_master.recv_match.side_effect = [first_msg, second_msg, None]
+        first_msg = _parameter_reply("PSC_ACCZ_P", 0.5, 0, 2)
+        second_msg = _parameter_reply("ATC_RATE_RLL_FF", 0.12, 1, 2)
+        foreign = _parameter_reply("FOREIGN", 5.0, 1, 2, component=42)
+        unindexed = _parameter_reply("UNINDEXED", 5.0, 65535, 2)
+        mock_master.recv_match.side_effect = [first_msg, foreign, unindexed, second_msg, None]
 
         mock_conn_mgr = Mock()
         mock_conn_mgr.master = mock_master
@@ -1394,6 +1407,8 @@ class TestParameterEdgeCases:
         mock_msg = MagicMock()
         mock_msg.param_id = "RC1_MIN\x00"
         mock_msg.param_value = 987.0
+        mock_msg.get_srcSystem.return_value = 1
+        mock_msg.get_srcComponent.return_value = 1
 
         mock_master.recv_match.side_effect = [mock_msg]
 
