@@ -25,6 +25,7 @@ from jsonschema import ValidationError, exceptions, validate, validators
 
 from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import ConfigurationSteps
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
+from ardupilot_methodic_configurator.data_model_safe_evaluator import safe_evaluate
 
 # Path to the schema file
 SCHEMA_FILE_PATH = os.path.join("ardupilot_methodic_configurator", "configuration_steps_schema.json")
@@ -36,6 +37,31 @@ with open(SCHEMA_FILE_PATH, encoding="utf-8") as schema_file:
 # The template values are six-decimal exports of these gains applied to this learned hover-thrust
 # fixture: 0.2 * 0.200263 -> 0.040053 and 0.1 * 0.200263 -> 0.020026.
 PLANE_47_TEMPLATE_HOVER_THRUST = 0.200263
+
+
+@pytest.mark.parametrize("vehicle", ["ArduCopter", "ArduPlane", "Heli", "Rover"])
+@pytest.mark.parametrize("protocol", ["uBlox", "MAVLink", "MSP", "ExternalAHRS", "DroneCAN"])
+def test_gnss_only_derives_gps_serial_protocol_on_the_selected_direct_port(vehicle: str, protocol: str) -> None:
+    """
+    Assign GPS mode only to the selected serial port of a direct receiver.
+
+    GIVEN: The built-in GNSS configuration for a vehicle type
+    WHEN: The user selects a receiver protocol and connection
+    THEN: Only a directly connected GNSS receiver writes a serial protocol, and only on its selected port.
+    """
+    path = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / f"configuration_steps_{vehicle}.json"
+    steps = json.loads(path.read_text(encoding="utf-8"))["steps"]
+    gnss_rules = next(step["derived_parameters"] for step in steps.values() if step.get("component") == "GNSS Receiver")
+
+    ports = ("CAN1",) if protocol == "DroneCAN" else tuple(f"SERIAL{port}" for port in range(1, 10))
+    for port in ports:
+        variables = {"vehicle_components": {"GNSS Receiver": {"FC Connection": {"Type": port, "Protocol": protocol}}}}
+        serial_protocols = {
+            name: safe_evaluate(rule["New Value"], variables)
+            for name, rule in gnss_rules.items()
+            if name.startswith("SERIAL") and name.endswith("_PROTOCOL") and safe_evaluate(rule["if"], variables)
+        }
+        assert serial_protocols == ({f"{port}_PROTOCOL": 5} if protocol == "uBlox" else {})
 
 
 def test_schema_validity() -> None:
