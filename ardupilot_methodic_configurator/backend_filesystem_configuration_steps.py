@@ -760,6 +760,8 @@ class ConfigurationSteps:
             ((k, v) for k, v in self.configuration_phases.items() if "start" in v),
             key=lambda x: x[1].get("start", 0),
         )
+        if not active_phases:
+            return {}
 
         # Compute 'end' for each phase: start of the next phase, or last_file_nr for the last phase
         ends = [v.get("start", last_file_nr) for _, v in active_phases[1:]] + [last_file_nr]

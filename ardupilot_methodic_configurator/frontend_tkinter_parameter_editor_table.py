@@ -9,7 +9,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from logging import critical as logging_critical
 from logging import debug as logging_debug
@@ -35,6 +35,7 @@ from ardupilot_methodic_configurator.data_model_parameter_editor import (
     ParameterValueUpdateResult,
     ParameterValueUpdateStatus,
 )
+from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import (
     BaseWindow,
     ask_yesno_popup,
@@ -142,13 +143,11 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         self.parameter_editor = parameter_editor
         self.parameter_editor_window = parameter_editor_window  # the parent window that contains this table
         self.upload_checkbutton_var: dict[str, tk.BooleanVar] = {}
-        self._bulk_upload_selected: bool | None = None
+        self.upload_selection = UploadSelection() if parameters is not None else parameter_editor.upload_selection
         self._dialogs = dialogs or ParameterEditorTableDialogs()
         self.options = options or ParameterTableOptions()
         self.parameters = parameters
         self._show_only_differences = False
-        self._upload_selection_defaults: dict[str, bool] = {}
-        self._upload_selection_defaults_file: str | None = None
         self._new_value_widgets: dict[str, PairTupleCombobox | ttk.Entry] = {}
         self._value_is_different_labels: dict[str, ttk.Label] = {}
         self._table_render_generation = 0
@@ -281,14 +280,6 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
 
     def repopulate_table(self, show_only_differences: bool, gui_complexity: str) -> None:
         self._show_only_differences = show_only_differences
-        if self.parameter_editor.current_file == self._upload_selection_defaults_file:
-            self._upload_selection_defaults.update(
-                {name: variable.get() for name, variable in self.upload_checkbutton_var.items()}
-            )
-        else:
-            self._upload_selection_defaults.clear()
-            self._bulk_upload_selected = None
-        self._upload_selection_defaults_file = self.parameter_editor.current_file
         for widget in self.view_port.winfo_children():
             widget.destroy()
         for row in range(1, self._reserved_table_rows + 1):
@@ -1087,35 +1078,31 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         """Alternate between clearing and selecting every uploadable row in the table."""
         if not self.parameter_editor.is_fc_connected:
             return
-        self._bulk_upload_selected = False if self._bulk_upload_selected is None else not self._bulk_upload_selected
-        # Save the choice for rows that have not rendered yet, including across filter changes.
         parameters = self.parameters if self.parameters is not None else self.parameter_editor.current_step_parameters
-        self._upload_selection_defaults.update(
-            {
-                name: self._bulk_upload_selected and (self.parameters is None or not param.is_readonly)
-                for name, param in parameters.items()
-            }
-        )
-        for param_name, variable in self.upload_checkbutton_var.items():
-            if self.parameters is None or not self.parameters[param_name].is_readonly:
-                variable.set(self._bulk_upload_selected)
+        selected = self.upload_selection.bulk_selected is False
+        self.upload_selection.set_all(parameters, selected=selected)
+        for name, variable in self.upload_checkbutton_var.items():
+            variable.set(self.upload_selection.get(name, parameters.get(name), True, external=self.parameters is not None))
 
     def _create_upload_checkbutton(self, param_name: str) -> ttk.Checkbutton:
-        """Create a checkbutton for upload selection."""
-        fc_connected: bool = self.parameter_editor.is_fc_connected
-        if self.parameters is not None:
-            param = self.parameters[param_name]
-            is_uploadable = not param.is_readonly
-            initially_selected = is_uploadable and fc_connected and (param.is_different_from_fc or not param.has_fc_value)
-        else:
-            is_uploadable = True
-            initially_selected = fc_connected
-        if self._bulk_upload_selected is not None:
-            initially_selected = self._bulk_upload_selected and fc_connected
-        selected = self._upload_selection_defaults.get(param_name, initially_selected) if is_uploadable else False
-        self.upload_checkbutton_var[param_name] = tk.BooleanVar(value=selected)
-        upload_checkbutton = ttk.Checkbutton(self.view_port, variable=self.upload_checkbutton_var[param_name])
-        upload_checkbutton.configure(state="normal" if fc_connected and is_uploadable else "disabled")
+        """Bind a checkbox to the shared selection for this parameter."""
+        parameters = self.parameters if self.parameters is not None else self.parameter_editor.current_step_parameters
+        param = parameters.get(param_name)
+        connected = self.parameter_editor.is_fc_connected
+        selected = self.upload_selection.get(param_name, param, connected, external=self.parameters is not None)
+        variable = tk.BooleanVar(master=self.view_port, value=selected)
+        self.upload_checkbutton_var[param_name] = variable
+        selection = self.upload_selection
+        interpreter = self.view_port.tk
+
+        # Tcl retains the callback until the variable is destroyed. Keep the variable and table out of its closure.
+        def update_selection(variable_name: str, _index: str, _operation: str) -> None:
+            selection.set(param_name, selected=interpreter.getboolean(interpreter.call("set", f"::{variable_name}")))
+
+        variable.trace_add("write", update_selection)
+        upload_checkbutton = ttk.Checkbutton(self.view_port, variable=variable)
+        selectable = self.upload_selection.is_selectable(param, connected, external=self.parameters is not None)
+        upload_checkbutton.configure(state="normal" if selectable else "disabled")
         msg = _("When selected upload {param_name} new value to the flight controller")
         self._show_tooltip(upload_checkbutton, msg.format(**locals()))
         return upload_checkbutton
@@ -1463,8 +1450,11 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
             # All parameters are selected for upload in simple mode
             return self.parameter_editor.get_parameters_as_par_dict()
 
-        # Get only selected parameters
-        selected_names = [name for name, checkbutton_state in self.upload_checkbutton_var.items() if checkbutton_state.get()]
+        # Get only selected parameters among the rows currently rendered (hidden rows are never uploaded)
+        parameters = self.parameters if self.parameters is not None else self.parameter_editor.current_step_parameters
+        selected_names = self.upload_selection.selected_names(
+            self._rendered_parameters(parameters), self.parameter_editor.is_fc_connected, external=self.parameters is not None
+        )
         if self.parameters is not None:
             return self.parameter_editor.parameters_as_par_dict(selected_external_parameters(self.parameters, selected_names))
         return self.parameter_editor.get_parameters_as_par_dict(selected_names)
@@ -1473,5 +1463,13 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         """Return temporary manual edits that differ from the FC but are not selected for upload."""
         if self.parameters is None:
             return []
-        selected_names = {name for name, state in self.upload_checkbutton_var.items() if state.get()}
+        selected_names = set(
+            self.upload_selection.selected_names(
+                self._rendered_parameters(self.parameters), self.parameter_editor.is_fc_connected, external=True
+            )
+        )
         return unselected_manual_edits(self.parameters, self.options.manually_editable_parameters, selected_names)
+
+    def _rendered_parameters(self, parameters: Mapping[str, ArduPilotParameter]) -> dict[str, ArduPilotParameter]:
+        """Return only the parameters that have an upload checkbox, i.e. rows that were actually rendered."""
+        return {name: param for name, param in parameters.items() if name in self.upload_checkbutton_var}

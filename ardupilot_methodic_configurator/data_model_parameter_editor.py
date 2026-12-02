@@ -56,6 +56,7 @@ from ardupilot_methodic_configurator.data_model_parameter_conversion import (
     parameters_as_par_dict as convert_parameters_to_par_dict,
 )
 from ardupilot_methodic_configurator.data_model_safe_evaluator import ConfigurationStepEvalError, safe_evaluate
+from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
 from ardupilot_methodic_configurator.tempcal_imu import IMUfit
@@ -173,6 +174,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         *,
         parameter_download_dir: Path | None = None,
     ) -> None:
+        self.upload_selection = UploadSelection()
         self.current_file = current_file
         self._flight_controller = flight_controller
         self._local_filesystem = filesystem
@@ -777,7 +779,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         handle_imu_temp_cal(selected_file)
 
         # Handle file jumping
-        self.current_file = self._handle_file_jump_workflow(selected_file, gui_complexity, ask_confirmation)
+        next_file = self._handle_file_jump_workflow(selected_file, gui_complexity, ask_confirmation)
+        if self.current_file != next_file:
+            self.upload_selection.reset()
+        self.current_file = next_file
 
         # Open documentation if configured
         if auto_open_documentation or gui_complexity == "simple":
@@ -2515,6 +2520,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # If it was previously added in this session, remove from added set
         self._added_parameters.discard(param_name)
+
+        self.upload_selection.forget(param_name)
 
         # Remove from runtime state
         if param_name in self.current_step_parameters:

@@ -37,6 +37,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import F
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
+from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
@@ -442,6 +443,7 @@ def parameter_editor() -> MagicMock:
 
     manager.download_flight_controller_parameters = MagicMock(side_effect=_download_fc_parameters)
     manager.upload_selected_params_workflow = MagicMock()
+    manager.upload_selection = UploadSelection()
     manager.write_summary_files_workflow = MagicMock()
     manager.last_upload_progress_callback = None
     manager.get_log_analysis_context_inputs = MagicMock(
