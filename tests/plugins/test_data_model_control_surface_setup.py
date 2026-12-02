@@ -623,6 +623,18 @@ class TestModeRestoreSafety:
         assert flight_controller.set_flight_mode.call_count == 1
 
 
+def _fc_reads(flight_controller: MagicMock, **values: float) -> None:
+    """Make fetch_param return ``values`` and update the cache, as the backend does."""
+
+    def fetch(name: str) -> float | None:
+        if name not in values:
+            return None
+        flight_controller.fc_parameters[name] = values[name]
+        return values[name]
+
+    flight_controller.fetch_param.side_effect = fetch
+
+
 class TestTiltTypeReboot:
     """ArduPlane reads Q_TILT_TYPE only at boot, so tilt calibration waits for a reboot."""
 
@@ -680,8 +692,11 @@ class TestTiltTypeReboot:
         assert "changed from 0 to 2" in reopened.tilt_reboot_problem()
         assert reopened.pending_reboot_parameters() == ["Q_TILT_TYPE"]
 
-    def test_uptime_reset_unlocks_tilt_calibration(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
+    def test_uptime_reset_unlocks_tilt_calibration(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
         """GIVEN a pending Q_TILT_TYPE reboot WHEN the FC uptime restarts THEN tilt calibration is available again."""
+        _fc_reads(flight_controller, Q_TILT_TYPE=2.0)
         self._feed_uptime(model, 100)
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         clock.now += 1
@@ -689,9 +704,10 @@ class TestTiltTypeReboot:
         assert model.tilt_reboot_problem() == ""
 
     def test_power_cycle_while_away_unlocks_tilt_calibration(
-        self, model: ControlSurfaceSetupDataModel, clock: FakeClock
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
     ) -> None:
         """GIVEN a pending reboot WHEN the FC has been up for less time than the link was away THEN it rebooted."""
+        _fc_reads(flight_controller, Q_TILT_TYPE=2.0)
         self._feed_uptime(model, 10)
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         clock.now += 120
@@ -706,12 +722,86 @@ class TestTiltTypeReboot:
         self._feed_uptime(model, 1.0)
         assert "Reboot" in model.tilt_reboot_problem()
 
+    def test_reboot_records_the_type_saved_on_the_fc(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN the step reopened with a stale cache WHEN the FC reboots THEN the saved type is read from the FC."""
+        self._feed_uptime(model, 100)
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        reopened = _new_model(flight_controller, clock)  # the cache still says 0
+        _fc_reads(flight_controller, Q_TILT_TYPE=2.0)
+        clock.now += 1
+        self._feed_uptime(reopened, 3)
+        flight_controller.fetch_param.assert_called_with("Q_TILT_TYPE")
+        assert reopened.tilt_type() == 2
+        assert reopened.tilt_reboot_problem() == ""
+
+    def test_reopening_reads_the_tilt_type_from_the_fc(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN Q_TILT_TYPE changed live WHEN the step is reopened with a stale cache THEN the lock still shows."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        reopened = _new_model(flight_controller, clock)  # set_param does not update the cache
+        assert reopened.tilt_reboot_problem() == ""
+        _fc_reads(flight_controller, Q_TILT_TYPE=2.0)
+        reopened.refresh_tilt_type()
+        assert reopened.tilt_type() == 2
+        assert "changed from 0 to 2" in reopened.tilt_reboot_problem()
+
+    def test_unreadable_tilt_type_keeps_the_cached_value(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN the FC does not answer WHEN refreshing Q_TILT_TYPE THEN the plugin keeps its value."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        model.refresh_tilt_type()
+        assert model.tilt_type() == 2
+
     def test_reboot_is_listed_after_a_pause(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
         """GIVEN a pending Q_TILT_TYPE reboot WHEN a new download drops the plugin's write THEN it is still listed."""
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         flight_controller.fc_parameters = {**flight_controller.fc_parameters, "Q_TILT_TYPE": 2}
         model.reconcile_after_pause()
         assert model.pending_reboot_parameters() == ["Q_TILT_TYPE"]
+
+
+class TestStaleTelemetry:
+    """Telemetry queued while the plugin was not reading is never taken as current."""
+
+    @staticmethod
+    def _telemetry(drained: bool) -> MagicMock:
+        telemetry = MagicMock()
+        telemetry.sync_connection.return_value = False
+        telemetry.discard_pending_telemetry.return_value = drained
+        return telemetry
+
+    def test_queued_heartbeat_does_not_enable_bench_commands(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN a disarmed heartbeat before a pause WHEN resuming THEN bench commands wait for a new heartbeat."""
+        model._handle_message(_heartbeat())
+        assert model.bench_command_problem() == ""
+        model._telemetry = self._telemetry(drained=True)
+        model.discard_stale_telemetry()
+        model._telemetry.discard_pending_telemetry.assert_called()
+        assert model.bench_command_problem() != ""
+        model._handle_message(_heartbeat())
+        assert model.bench_command_problem() == ""
+
+    def test_drained_queue_keeps_the_uptime_baseline(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN an emptied queue WHEN resuming THEN the FC uptime baseline is kept for reboot detection."""
+        model._handle_message(SimpleNamespace(get_type=lambda: "SERVO_OUTPUT_RAW", port=0, time_usec=100_000_000))
+        model._telemetry = self._telemetry(drained=True)
+        model.discard_stale_telemetry()
+        assert model._boot.uptime_us == 100_000_000
+
+    def test_undrained_queue_assumes_no_reboot(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
+        """GIVEN a queue that cannot be emptied WHEN an old packet is read after a long pause THEN the lock stays."""
+        model._handle_message(SimpleNamespace(get_type=lambda: "SERVO_OUTPUT_RAW", port=0, time_usec=10_000_000))
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        model._telemetry = self._telemetry(drained=False)
+        model.discard_stale_telemetry()
+        clock.now += 120
+        model._handle_message(SimpleNamespace(get_type=lambda: "SERVO_OUTPUT_RAW", port=0, time_usec=11_000_000))
+        assert "Reboot" in model.tilt_reboot_problem()
 
 
 class TestReconcileAfterPause:

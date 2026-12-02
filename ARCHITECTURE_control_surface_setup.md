@@ -81,6 +81,8 @@ aileron.
   takes the FC as rebooted when that uptime goes backwards, or is shorter than
   the time since the previous reading. Where the uptime may have wrapped
   (about every 71.6 minutes), no reboot is assumed and the request stays.
+  When a reboot is seen, the saved `Q_TILT_TYPE` is read from the FC as the new
+  boot type.
 - A mode switch is refused unless the battery voltage is above `BATT_ARM_VOLT`.
 - Numeric fields write only when the user changed the value, so moving through
   fields sends nothing.
@@ -132,8 +134,13 @@ which parameter it is and can adjust it directly.
 
 ## Lifecycle
 
-- `on_activate`: starts a 100 ms telemetry poll (servo PWM and flight mode) and
-  a 1 s battery check.
+- `on_activate`: discards telemetry queued while the plugin was not reading and
+  forgets the last heartbeat, so a disarmed heartbeat from before a pause never
+  enables bench commands and an old servo packet never looks like a reboot. If
+  the queue cannot be emptied, the FC uptime baseline is dropped too. On a
+  tilt-rotor it reads `Q_TILT_TYPE` from the FC, because the parameter cache does
+  not follow live writes. It then starts a 100 ms telemetry poll (servo PWM and
+  flight mode) and a 1 s battery check.
 - `on_deactivate` / `destroy`: cancels the timers, restores the flight mode that
   was active before the plugin changed it, and restores the default
   `SERVO_OUTPUT_RAW` stream interval.

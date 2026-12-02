@@ -706,6 +706,8 @@ class ControlSurfaceSetupView(ttk.Frame):
             return
         self._active = True
         self._link_released = False
+        self.model.discard_stale_telemetry()
+        self.model.refresh_tilt_type()
         self._sync_controls()
         self._on_telemetry_timer()
         self._on_battery_timer()
