@@ -670,8 +670,17 @@
             "auto_changed_by": "",
             "autoimport_nondefault_regexp": ["BRD_BOOT_DELAY", "GPS.*", "GNSS.*"],
             "derived_parameters": {
-                "GPS_TYPE": { "if": "Version(vehicle_components['Flight Controller']['Firmware']['Version'].split(' ')[0]) < Version('4.6')", "New Value": "vehicle_components['GNSS Receiver']['FC Connection']['Protocol']", "Change Reason": "Defined in component editor" },
-                "GPS1_TYPE": { "if": "Version(vehicle_components['Flight Controller']['Firmware']['Version'].split(' ')[0]) >= Version('4.6')","New Value": "vehicle_components['GNSS Receiver']['FC Connection']['Protocol']", "Change Reason": "Defined in component editor" }
+                "GPS_TYPE": { "if": "Version(vehicle_components['Flight Controller']['Firmware']['Version'].split(' ')[0]) < Version('4.6')", "New Value": "vehicle_components['GNSS Receiver']['FC Connection']['Protocol']", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "GPS1_TYPE": { "if": "Version(vehicle_components['Flight Controller']['Firmware']['Version'].split(' ')[0]) >= Version('4.6')","New Value": "vehicle_components['GNSS Receiver']['FC Connection']['Protocol']", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "SERIAL1_PROTOCOL": { "if": "vehicle_components['GNSS Receiver']['FC Connection']['Type'] == 'SERIAL1'", "New Value": "5", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "SERIAL2_PROTOCOL": { "if": "vehicle_components['GNSS Receiver']['FC Connection']['Type'] == 'SERIAL2'", "New Value": "5", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "SERIAL3_PROTOCOL": { "if": "vehicle_components['GNSS Receiver']['FC Connection']['Type'] == 'SERIAL3'", "New Value": "5", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "SERIAL4_PROTOCOL": { "if": "vehicle_components['GNSS Receiver']['FC Connection']['Type'] == 'SERIAL4'", "New Value": "5", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "SERIAL5_PROTOCOL": { "if": "vehicle_components['GNSS Receiver']['FC Connection']['Type'] == 'SERIAL5'", "New Value": "5", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "SERIAL6_PROTOCOL": { "if": "vehicle_components['GNSS Receiver']['FC Connection']['Type'] == 'SERIAL6'", "New Value": "5", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "SERIAL7_PROTOCOL": { "if": "vehicle_components['GNSS Receiver']['FC Connection']['Type'] == 'SERIAL7'", "New Value": "5", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "SERIAL8_PROTOCOL": { "if": "vehicle_components['GNSS Receiver']['FC Connection']['Type'] == 'SERIAL8'", "New Value": "5", "Change Reason": "Defined in GNSS Receiver specifications above" },
+                "SERIAL9_PROTOCOL": { "if": "vehicle_components['GNSS Receiver']['FC Connection']['Type'] == 'SERIAL9'", "New Value": "5", "Change Reason": "Defined in GNSS Receiver specifications above" }
             },
             "rename_connection": "vehicle_components['GNSS Receiver']['FC Connection']['Type']",
             "old_filenames": [],
