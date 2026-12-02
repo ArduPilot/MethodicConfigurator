@@ -717,6 +717,24 @@ class TestParameterUpgrade47:
 class TestVersionComparisonLogic:
     """Test version comparison and upgrade application logic."""
 
+    def test_upgrade_reports_only_the_files_it_changed(self) -> None:
+        """
+        The caller can persist exactly the files that were migrated.
+
+        GIVEN: One file with a 4.7 legacy parameter and one file without any
+        WHEN: Parameters are upgraded from 4.6 to 4.7
+        THEN: Only the file containing the legacy parameter is reported as changed
+        AND: No file is reported when the versions require no upgrade
+        """
+        params = {
+            "legacy.param": ParDict({"LAND_SPEED": Par(300.0, "")}),
+            "current.param": ParDict({"BATT_MONITOR": Par(4.0, "")}),
+        }
+
+        assert upgrade_parameters_for_firmware_version("4.7", "4.7.1", params) == set()
+        assert upgrade_parameters_for_firmware_version("4.6", "4.7", params) == {"legacy.param"}
+        assert upgrade_parameters_for_firmware_version("4.6", "4.7", params) == set()
+
     def test_user_upgrading_45_to_47_gets_both_46_and_47_upgrades(self) -> None:
         """
         User jumping from 4.5 to 4.7 receives both 4.6 and 4.7 parameter upgrades.

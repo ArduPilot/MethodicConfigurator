@@ -2746,6 +2746,7 @@ class TestEditorBackupAndMainOrchestration:
             patch("ardupilot_methodic_configurator.__main__.parameter_editor_and_uploader"),
             patch("ardupilot_methodic_configurator.__main__.sys_exit") as mock_exit,
         ):
+            mock_upgrade.return_value = {"02.param", "01.param"}
             mock_parser.return_value.parse_args.return_value = argparse.Namespace(
                 loglevel="INFO",
                 skip_check_for_updates=False,
@@ -2770,5 +2771,7 @@ class TestEditorBackupAndMainOrchestration:
         # Metadata is updated after its old version was captured for this startup's comparison.
         assert mock_upgrade.call_args.args[0] == "4.6.0"
         assert mock_upgrade.call_args.args[1] == "4.7.1"
+        # The version on disk now matches the FC, so every upgraded file must be saved immediately.
+        local_filesystem.save_vehicle_params_to_files.assert_called_once_with(["01.param", "02.param"])
         mock_component_editor.assert_not_called()
         mock_process_component_results.assert_called_once_with(fc_mock, local_filesystem)
