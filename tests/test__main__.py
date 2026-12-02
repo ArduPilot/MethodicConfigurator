@@ -743,7 +743,7 @@ class TestArgumentParser:
         """
         with (
             patch.object(amc_main.sys, "argv", ["amc.exe", "--validate-tkinter"]),
-            patch.object(amc_main, "Tk", side_effect=TclError("Missing Tcl/Tk library data")),
+            patch("tkinter.Tk", side_effect=TclError("Missing Tcl/Tk library data")),
             patch.object(amc_main, "create_argument_parser", side_effect=AssertionError("Must not start the application")),
             pytest.raises(TclError, match="Missing Tcl/Tk library data"),
         ):
@@ -2667,7 +2667,7 @@ class TestEditorBackupAndMainOrchestration:
             patch("ardupilot_methodic_configurator.__main__.upgrade_parameters_for_firmware_version"),
             patch(
                 "ardupilot_methodic_configurator.__main__.parameter_editor_and_uploader",
-                side_effect=lambda _state: events.append("parameter_editor"),
+                side_effect=lambda _state, _mcp_bridge: events.append("parameter_editor"),
             ),
             patch("ardupilot_methodic_configurator.__main__.sys_exit"),
         ):

@@ -1108,7 +1108,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         except Exception as e:  # pylint: disable=broad-except
             logging_error(_("Error writing last uploaded filename: %s"), e)
 
-    def __read_last_uploaded_filename(self) -> str:
+    def read_last_uploaded_filename(self) -> str:
         try:
             with open(os_path.join(self.vehicle_dir, "last_uploaded_filename.txt"), encoding="utf-8") as file:
                 return file.read().strip()
@@ -1151,7 +1151,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
             start_file = files[-1]
             info_msg = _("Fewer than three files available; starting with the last file.")
 
-        last_uploaded_filename = self.__read_last_uploaded_filename()
+        last_uploaded_filename = self.read_last_uploaded_filename()
         if last_uploaded_filename:
             logging_info(_("Last uploaded file was %s."), last_uploaded_filename)
         else:
@@ -1188,7 +1188,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         overwrite_existing_file: bool = False,
         even_if_last_uploaded_filename_exists: bool = True,
     ) -> None:
-        if (even_if_last_uploaded_filename_exists or not self.__read_last_uploaded_filename()) and (
+        if (even_if_last_uploaded_filename_exists or not self.read_last_uploaded_filename()) and (
             overwrite_existing_file or not self.vehicle_configuration_file_exists(filename)
         ):
             param_dict_as_par = ParDict({param: Par(float(value), "") for param, value in param_dict.items()})

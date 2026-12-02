@@ -20382,3 +20382,32 @@ msgstr "Ligação web para a página do produto ou documentação"
 
 #~ msgid "Open Last Used Vehicle Configuration Directory"
 #~ msgstr "Abrir o Último Diretório de Configuração de Veículo Usado"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/__main__.py:882
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:76
+msgid "MCP server"
+msgstr "Servidor MCP"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:65
+msgid "MCP: listening"
+msgstr "MCP: à escuta"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:103
+msgid "Copy token"
+msgstr "Copiar token"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:103
+msgid "Regenerate token"
+msgstr "Gerar novo token"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:103
+msgid "Stop MCP server"
+msgstr "Parar o servidor MCP"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:185
+msgid "AI assistant request"
+msgstr "Pedido do assistente de IA"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:218
+msgid "MCP: {tool}"
+msgstr "MCP: {tool}"

@@ -1898,7 +1898,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
 
         # Test read error
         with patch("builtins.open", side_effect=OSError("Read error")):
-            result = lfs._LocalFilesystem__read_last_uploaded_filename()  # pylint: disable=protected-access
+            result = lfs.read_last_uploaded_filename()
             assert result == ""
 
     def test_get_start_file_empty_files(self) -> None:
@@ -1982,7 +1982,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
 
         # Test reading
         with patch("builtins.open", mock_open(read_data=test_filename)) as mock_file:
-            result = lfs._LocalFilesystem__read_last_uploaded_filename()  # pylint: disable=protected-access
+            result = lfs.read_last_uploaded_filename()
             assert result == test_filename
             mock_file.assert_called_once_with(expected_path, encoding="utf-8")
 
@@ -2045,7 +2045,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
 
         # tcal available -> start_file = files[0] = 00_default.param, so we must
         # move off it to the first non-default file.
-        with patch.object(lfs, "_LocalFilesystem__read_last_uploaded_filename", return_value="53_everyday_use.param"):
+        with patch.object(lfs, "read_last_uploaded_filename", return_value="53_everyday_use.param"):
             result = lfs.get_start_file(-1, tcal_available=True)
         assert result != "00_default.param"
         assert result == "01_tcal.param"
@@ -2053,7 +2053,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
         # tcal NOT available -> start_file is already files[2] (first non-tcal
         # editable step), which is the correct wraparound target. The fix must
         # not clobber that by walking forward and landing on 01_tcal.param.
-        with patch.object(lfs, "_LocalFilesystem__read_last_uploaded_filename", return_value="53_everyday_use.param"):
+        with patch.object(lfs, "read_last_uploaded_filename", return_value="53_everyday_use.param"):
             result = lfs.get_start_file(-1, tcal_available=False)
         assert result == "02_first_real.param"
 
@@ -2061,7 +2061,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
         # silently hand the user a non-editable file to edit.
         lfs.file_parameters = {"00_default.param": {}}
         with (
-            patch.object(lfs, "_LocalFilesystem__read_last_uploaded_filename", return_value="00_default.param"),
+            patch.object(lfs, "read_last_uploaded_filename", return_value="00_default.param"),
             pytest.raises(ValueError, match=r"00_default\.param"),
         ):
             lfs.get_start_file(-1, tcal_available=True)
@@ -2409,7 +2409,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
         # Test when file doesn't exist and no last uploaded filename
         with (
             patch.object(lfs, "vehicle_configuration_file_exists", return_value=False),
-            patch.object(lfs, "_LocalFilesystem__read_last_uploaded_filename", return_value=""),
+            patch.object(lfs, "read_last_uploaded_filename", return_value=""),
             patch("ardupilot_methodic_configurator.backend_filesystem.ParDict.export_to_param") as mock_export,
             patch("ardupilot_methodic_configurator.backend_filesystem.ParDict._format_params") as mock_format,
         ):
@@ -2420,7 +2420,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
         # Test with existing file (should not overwrite by default)
         with (
             patch.object(lfs, "vehicle_configuration_file_exists", return_value=True),
-            patch.object(lfs, "_LocalFilesystem__read_last_uploaded_filename", return_value=""),
+            patch.object(lfs, "read_last_uploaded_filename", return_value=""),
             patch("ardupilot_methodic_configurator.backend_filesystem.ParDict.export_to_param") as mock_export,
         ):
             lfs.backup_fc_parameters_to_file(test_params, "backup.param")
@@ -2429,7 +2429,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
         # Test with force overwrite
         with (
             patch.object(lfs, "vehicle_configuration_file_exists", return_value=True),
-            patch.object(lfs, "_LocalFilesystem__read_last_uploaded_filename", return_value=""),
+            patch.object(lfs, "read_last_uploaded_filename", return_value=""),
             patch("ardupilot_methodic_configurator.backend_filesystem.ParDict.export_to_param") as mock_export,
             patch("ardupilot_methodic_configurator.backend_filesystem.ParDict._format_params") as mock_format,
         ):
@@ -2440,7 +2440,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
         # Test with last uploaded filename exists and even_if_last_uploaded_filename_exists=False
         with (
             patch.object(lfs, "vehicle_configuration_file_exists", return_value=False),
-            patch.object(lfs, "_LocalFilesystem__read_last_uploaded_filename", return_value="last_file.param"),
+            patch.object(lfs, "read_last_uploaded_filename", return_value="last_file.param"),
             patch("ardupilot_methodic_configurator.backend_filesystem.ParDict.export_to_param") as mock_export,
         ):
             lfs.backup_fc_parameters_to_file(test_params, "backup.param", even_if_last_uploaded_filename_exists=False)

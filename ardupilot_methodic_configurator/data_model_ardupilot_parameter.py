@@ -150,6 +150,10 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
             self._change_reason = self._change_reason_on_file
 
     @property
+    def value_on_file(self) -> float:
+        return self._value_on_file
+
+    @property
     def name(self) -> str:
         """Return this parameter name."""
         return self._name
@@ -395,7 +399,9 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
 
     def fc_value_has_unknown_bits_set(self) -> str:
         """Return an error message if the FC value has unknown bits set."""
-        return self.has_unknown_bits_set(int(self._fc_value)) if self._fc_value is not None else ""
+        if not self.is_bitmask or self._fc_value is None or not isfinite(self._fc_value):
+            return ""
+        return self.has_unknown_bits_set(int(self._fc_value))
 
     def set_fc_value(self, new_fc_value: float | None) -> None:
         """

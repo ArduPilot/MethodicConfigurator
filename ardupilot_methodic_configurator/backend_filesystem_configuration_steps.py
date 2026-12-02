@@ -604,9 +604,26 @@ class ConfigurationSteps:
         # Clear any stale entries from a previous call for this file so that parameters whose
         # 'if' condition has since become False are not carried forward into the working copy.
         destination.pop(filename, None)
+        values, error = self.evaluate_step_parameters(
+            filename, file_info, parameter_type, variables, ignore_fc_derived_param_warnings
+        )
+        if values:
+            destination[filename] = values
+        return error
+
+    def evaluate_step_parameters(
+        self,
+        filename: str,
+        file_info: dict,
+        parameter_type: str,
+        variables: dict,
+        ignore_fc_derived_param_warnings: bool = False,
+    ) -> tuple[ParDict, str]:
+        """Evaluate expressions into an independent result without modifying the loaded step."""
+        destination: dict[str, ParDict] = {}
         errors: list[str] = []
 
-        for parameter, parameter_info in file_info[parameter_type + "_parameters"].items():
+        for parameter, parameter_info in file_info.get(parameter_type + "_parameters", {}).items():
             # Skip parameters with conditions referencing fc_parameters if fc_parameters is unavailable
             if "if" in parameter_info and "fc_parameters" in str(parameter_info["if"]) and "fc_parameters" not in variables:
                 continue
@@ -617,7 +634,7 @@ class ConfigurationSteps:
             )
             if error_msg:
                 errors.append(error_msg)
-        return "\n".join(errors)
+        return destination.get(filename, ParDict()), "\n".join(errors)
 
     def compute_forced_and_derived_parameters(
         self,
@@ -779,6 +796,8 @@ class ConfigurationSteps:
             return {}
 
         # Compute 'end' for each phase: start of the next phase, or last_file_nr for the last phase
+        if not active_phases:
+            return {}
         ends = [v.get("start", last_file_nr) for _, v in active_phases[1:]] + [last_file_nr]
 
         # Build the enriched result as new PhaseData dicts, leaving configuration_phases untouched

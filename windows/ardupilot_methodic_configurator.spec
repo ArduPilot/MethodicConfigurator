@@ -75,6 +75,8 @@ unused_mavlink_dialects = [name for name in collect_submodules("pymavlink.dialec
 
 hiddenimports = (
     ["packaging", "packaging.version", "packaging.specifiers", "pywintypes", "win32clipboard"]
+    + collect_submodules("mcp")
+    + collect_submodules("uvicorn")
     + collect_submodules("ardupilot_methodic_configurator.plugins")
     + collect_submodules("pymavlink", filter=lambda name: not spec_helpers.is_unused_mavlink_dialect(name))
     + [entry.split(":", 1)[0] for entry in project_scripts.values()]

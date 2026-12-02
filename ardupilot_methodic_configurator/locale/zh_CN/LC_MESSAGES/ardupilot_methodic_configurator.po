@@ -18576,3 +18576,32 @@ msgstr "产品页面或文档的网页链接"
 
 #~ msgid "Open Last Used Vehicle Configuration Directory"
 #~ msgstr "打开上次使用的载具配置目录"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/__main__.py:882
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:76
+msgid "MCP server"
+msgstr "MCP 服务器"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:65
+msgid "MCP: listening"
+msgstr "MCP：正在监听"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:103
+msgid "Copy token"
+msgstr "复制令牌"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:103
+msgid "Regenerate token"
+msgstr "重新生成令牌"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:103
+msgid "Stop MCP server"
+msgstr "停止 MCP 服务器"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:185
+msgid "AI assistant request"
+msgstr "AI 助手请求"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:218
+msgid "MCP: {tool}"
+msgstr "MCP：{tool}"

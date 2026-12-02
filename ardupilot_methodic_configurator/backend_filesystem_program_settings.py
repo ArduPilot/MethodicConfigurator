@@ -182,6 +182,25 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
             "plotjuggler": {
                 "shade_flight_modes": True,  # shade PlotJuggler plots by flight mode when the log has MODE messages
             },
+            "mcp_server_enabled": False,
+            "mcp_server_port": 8735,
+            "mcp_navigation_timeout_s": 600,
+            "mcp_max_log_size_bytes": 2 * 1024**3,
+            "mcp_allowed_log_dirs": [],
+            "mcp_confirmations": dict.fromkeys(
+                (
+                    "delete_parameter",
+                    "out_of_range",
+                    "component_edit",
+                    "ftp_upload",
+                    "ftp_delete",
+                    "ftp_rename",
+                    "ftp_mkdir",
+                    "overwrite",
+                ),
+                True,
+            )
+            | dict.fromkeys(("live_read", "log_analysis", "value_edit", "reason_edit", "flag_edit", "add_parameter"), False),
             "gui_complexity": "simple",  # simple or normal
             # Motor test settings
             "motor_test": {
@@ -577,6 +596,15 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
                 ProgramSettings._set_settings_from_dict(settings)
             else:
                 logging_error(_("Usage popup type '%s' not found in settings dictionary"), ptype)
+
+    @staticmethod
+    def mcp_allowed_log_dirs() -> list[str]:
+        value = ProgramSettings._get_settings_as_dict().get("mcp_allowed_log_dirs", [])
+        return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+    @staticmethod
+    def mcp_token_path() -> Path:
+        return Path(ProgramSettings._user_config_dir()) / "mcp_token"
 
     @staticmethod
     def get_setting(setting: str) -> int | bool | str | float | None:
