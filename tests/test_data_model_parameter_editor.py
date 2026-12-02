@@ -2539,6 +2539,61 @@ class TestFileCopyWorkflows:
         assert param1.is_dirty is True  # Still dirty until saved to disk
 
 
+class TestUploadSelectionResetOnFileChange:
+    """Upload choices made for one configuration file must not carry over to another."""
+
+    @staticmethod
+    def _callbacks() -> dict[str, MagicMock]:
+        return {
+            "handle_imu_temp_cal": MagicMock(),
+            "handle_copy_fc_values": MagicMock(return_value="continue"),
+            "handle_upload_file": MagicMock(return_value=True),
+            "ask_confirmation": MagicMock(return_value=True),
+            "show_error": MagicMock(),
+            "show_info": MagicMock(),
+        }
+
+    def test_switching_to_another_file_resets_upload_choices(self, parameter_editor) -> None:
+        """
+        Switching files restores the default upload selection.
+
+        GIVEN: The user unchecked a parameter in the open file
+        WHEN: The user switches to a different configuration file
+        THEN: The parameter is selected for upload again by default
+        """
+        parameter_editor.current_file = "10_step.param"
+        parameter_editor.upload_selection.set("PARAM", selected=False)
+        parameter_editor._handle_file_jump_workflow = MagicMock(return_value="11_next.param")
+        parameter_editor._repopulate_configuration_step_parameters = MagicMock(return_value=([], []))
+
+        with patch.object(parameter_editor, "_download_files_for_step"):
+            parameter_editor.handle_param_file_change_workflow(
+                "11_next.param", forced=False, gui_complexity="advanced", auto_open_documentation=False, **self._callbacks()
+            )
+
+        assert parameter_editor.upload_selection.get("PARAM", None, True)
+
+    def test_reloading_the_same_file_keeps_upload_choices(self, parameter_editor) -> None:
+        """
+        A forced reload of the same file keeps the user's upload choices.
+
+        GIVEN: The user unchecked a parameter in the open file
+        WHEN: The same file is reloaded with the forced flag
+        THEN: The parameter stays unselected for upload
+        """
+        parameter_editor.current_file = "10_step.param"
+        parameter_editor.upload_selection.set("PARAM", selected=False)
+        parameter_editor._handle_file_jump_workflow = MagicMock(return_value="10_step.param")
+        parameter_editor._repopulate_configuration_step_parameters = MagicMock(return_value=([], []))
+
+        with patch.object(parameter_editor, "_download_files_for_step"):
+            parameter_editor.handle_param_file_change_workflow(
+                "10_step.param", forced=True, gui_complexity="advanced", auto_open_documentation=False, **self._callbacks()
+            )
+
+        assert not parameter_editor.upload_selection.get("PARAM", None, True)
+
+
 class TestFileNavigationWorkflows:  # pylint: disable=too-few-public-methods
     """Test file navigation and jump options workflows."""
 

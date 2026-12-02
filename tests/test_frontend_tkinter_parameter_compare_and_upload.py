@@ -25,6 +25,7 @@ from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
+from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_compare_and_upload import (
     ParameterFileUploadWindow,
     StandaloneUploadHost,
@@ -228,11 +229,11 @@ def test_external_table_returns_only_upload_checked_parameters() -> None:
         "ROLL_P": MagicMock(is_readonly=False),
         "PITCH_P": MagicMock(is_readonly=False),
     }
+    table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
     table.parameter_editor = MagicMock()
-    table.upload_checkbutton_var = {
-        "ROLL_P": MagicMock(get=MagicMock(return_value=True)),
-        "PITCH_P": MagicMock(get=MagicMock(return_value=False)),
-    }
+    table.upload_selection = UploadSelection()
+    table.upload_selection.set("ROLL_P", selected=True)
+    table.upload_selection.set("PITCH_P", selected=False)
     expected = ParDict({"ROLL_P": Par(0.2)})
     table.parameter_editor.parameters_as_par_dict.return_value = expected
 
@@ -258,10 +259,9 @@ def test_external_upload_defaults_select_only_parameters_changed_from_fc() -> No
     }
     table.parameter_editor = MagicMock(is_fc_connected=True)
     table.view_port = MagicMock()
-    table._upload_selection_defaults = {}
+    table.upload_selection = UploadSelection()
     table.upload_checkbutton_var = {}
     changed_variable = MagicMock()
-    table._bulk_upload_selected = None
     unchanged_variable = MagicMock()
     missing_variable = MagicMock()
 
@@ -277,9 +277,9 @@ def test_external_upload_defaults_select_only_parameters_changed_from_fc() -> No
         table._create_upload_checkbutton("UNCHANGED")
         table._create_upload_checkbutton("MISSING")
 
-    assert boolean_var.call_args_list[0].kwargs == {"value": True}
-    assert boolean_var.call_args_list[1].kwargs == {"value": False}
-    assert boolean_var.call_args_list[2].kwargs == {"value": True}
+    assert boolean_var.call_args_list[0].kwargs == {"master": table.view_port, "value": True}
+    assert boolean_var.call_args_list[1].kwargs == {"master": table.view_port, "value": False}
+    assert boolean_var.call_args_list[2].kwargs == {"master": table.view_port, "value": True}
 
 
 def test_external_readonly_parameter_cannot_be_selected_for_upload() -> None:
@@ -296,11 +296,10 @@ def test_external_readonly_parameter_cannot_be_selected_for_upload() -> None:
     }
     table.parameter_editor = MagicMock(is_fc_connected=True)
     table.view_port = MagicMock()
-    table._upload_selection_defaults = {}
+    table.upload_selection = UploadSelection()
     table.upload_checkbutton_var = {}
     variable = MagicMock()
     checkbox = MagicMock()
-    table._bulk_upload_selected = None
 
     with (
         patch(
@@ -315,7 +314,7 @@ def test_external_readonly_parameter_cannot_be_selected_for_upload() -> None:
     ):
         table._create_upload_checkbutton("READ_ONLY")
 
-    boolean_var.assert_called_once_with(value=False)
+    boolean_var.assert_called_once_with(master=table.view_port, value=False)
     checkbox.configure.assert_called_once_with(state="disabled")
 
     table.options = ParameterTableOptions(show_upload_column=True)
@@ -364,12 +363,12 @@ def test_warning_candidates_require_manual_edit_difference_and_unselected_upload
         "UNCHANGED": MagicMock(is_dirty=True, is_different_from_fc=False),
         "SELECTED": MagicMock(is_dirty=True, is_different_from_fc=True),
     }
-    table.upload_checkbutton_var = {
-        "WARN": MagicMock(get=MagicMock(return_value=False)),
-        "NOT_EDITED": MagicMock(get=MagicMock(return_value=False)),
-        "UNCHANGED": MagicMock(get=MagicMock(return_value=False)),
-        "SELECTED": MagicMock(get=MagicMock(return_value=True)),
-    }
+    table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
+    table.parameter_editor = MagicMock(is_fc_connected=True)
+    table.upload_selection = UploadSelection()
+    table.upload_selection.set_all(table.parameters, selected=False)
+    table.upload_selection.set("SELECTED", selected=True)
+    table.parameters["SELECTED"].is_readonly = False
 
     assert table.get_unselected_manually_edited_different_parameter_names() == ["WARN"]
 
