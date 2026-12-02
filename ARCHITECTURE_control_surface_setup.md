@@ -83,6 +83,15 @@ aileron.
   (about every 71.6 minutes), no reboot is assumed and the request stays.
   When a reboot is seen, the saved `Q_TILT_TYPE` is read from the FC as the new
   boot type.
+- Tilt calibration also stays locked while `Q_TILT_TYPE` could not be read from
+  the FC, on activation or after a reboot. The tilt settings' **Read from flight
+  controller** tries again; after an unread reboot, the first successful read
+  becomes the boot type.
+- Each servo row keeps the output function it was built with. Before each
+  write to a row, `SERVOx_FUNCTION` is read from the FC, because the parameter
+  cache does not follow uploads or other ground stations. If it has changed,
+  the write is refused and the user is asked to reopen the step; if it cannot
+  be read, the write is refused and the user is asked to try again.
 - A mode switch is refused unless the battery voltage is above `BATT_ARM_VOLT`.
 - Numeric fields write only when the user changed the value, so moving through
   fields sends nothing.
@@ -137,7 +146,9 @@ which parameter it is and can adjust it directly.
 - `on_activate`: discards telemetry queued while the plugin was not reading and
   forgets the last heartbeat, so a disarmed heartbeat from before a pause never
   enables bench commands and an old servo packet never looks like a reboot. If
-  the queue cannot be emptied, the FC uptime baseline is dropped too. On a
+  the queue cannot be emptied at once, the FC uptime baseline is dropped and
+  later polls keep discarding, without reading any heartbeat, until a poll finds
+  the queue empty. On a
   tilt-rotor it reads `Q_TILT_TYPE` from the FC, because the parameter cache does
   not follow live writes. It then starts a 100 ms telemetry poll (servo PWM and
   flight mode) and a 1 s battery check.

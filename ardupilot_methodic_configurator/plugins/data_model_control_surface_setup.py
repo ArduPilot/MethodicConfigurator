@@ -243,6 +243,8 @@ class _TiltBootRecord:
     tilt_type: int
     uptime_us: int | None = None
     seen_at: float = 0.0
+    # A reboot was seen but Q_TILT_TYPE could not be read; the next successful read is the boot type.
+    reboot_type_unread: bool = False
 
 
 # Kept per flight controller rather than per model: the model is recreated each time the step
@@ -282,6 +284,10 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             boot = _TiltBootRecord(self._int_value("Q_TILT_TYPE", 0))
             _tilt_boot_records[flight_controller] = boot
         self._boot = boot
+        # False while Q_TILT_TYPE could not be read from the FC; tilt calibration stays locked.
+        self._tilt_type_read = True
+        # True while telemetry queued before activation is still being discarded.
+        self._stale_backlog = False
 
     # ------------------------------------------------------------------ parameters
 
@@ -334,7 +340,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
     def pending_reboot_parameters(self) -> list[str]:
         """Parameters written by this plugin that only take effect after a reboot."""
         names = {name for name in self._live_values if self._requires_reboot(name)}
-        if self.tilt_reboot_problem():
+        if self._tilt_reboot_message():
             names.add("Q_TILT_TYPE")
         else:
             names.discard("Q_TILT_TYPE")
@@ -378,6 +384,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             if actual is None or isnan(actual):
                 result.unread.append(name)
                 continue
+            if name == "Q_TILT_TYPE":
+                self._accept_tilt_type(int(actual))
             written = self._live_values.get(name)
             if written is not None and abs(actual - written) > READBACK_TOLERANCE:
                 result.mismatched.append(name)
@@ -582,9 +590,13 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._current_mode = None
         self._armed = None
         self._last_heartbeat = None
-        drained = any(self._telemetry.discard_pending_telemetry() for _batch in range(STALE_TELEMETRY_MAX_BATCHES))
-        if not drained:
+        self._stale_backlog = not self._discard_queued_batches()
+        if self._stale_backlog:
             self._boot.uptime_us = None
+
+    def _discard_queued_batches(self) -> bool:
+        """Discard queued telemetry; True once the queue was seen empty."""
+        return any(self._telemetry.discard_pending_telemetry() for _batch in range(STALE_TELEMETRY_MAX_BATCHES))
 
     def poll_telemetry(self) -> None:
         """Read pending SERVO_OUTPUT_RAW and HEARTBEAT messages into the model."""
@@ -593,6 +605,11 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._current_mode = None
             self._armed = None
             self._last_heartbeat = None
+            self._stale_backlog = False
+        if self._stale_backlog:
+            # Old packets are still queued; no heartbeat is taken, so bench commands stay disabled.
+            self._stale_backlog = not self._discard_queued_batches()
+            return
         for message in self._telemetry.get_servo_telemetry():
             self._handle_message(message)
 
@@ -627,7 +644,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             may_have_wrapped = boot.uptime_us + elapsed_us + REBOOT_DETECT_TOLERANCE_US >= FC_UPTIME_WRAP_US
             went_back = time_usec + REBOOT_DETECT_TOLERANCE_US < max(boot.uptime_us, elapsed_us)
             if went_back and not may_have_wrapped:
-                boot.tilt_type = self._saved_tilt_type()
+                self._note_reboot()
         boot.uptime_us = time_usec
         boot.seen_at = now
 
@@ -643,22 +660,40 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._fetch_tilt_type()
 
     def _fetch_tilt_type(self) -> int | None:
-        """Read Q_TILT_TYPE from the FC, which also updates the cache, or None if it cannot be read."""
-        try:
-            value = self.flight_controller.fetch_param("Q_TILT_TYPE") if self.flight_controller.master is not None else None
-        except (TimeoutError, OSError) as error:
-            logging_warning(_("Could not read %(param)s: %(error)s"), {"param": "Q_TILT_TYPE", "error": error})
-            value = None
-        if value is None or isnan(value):
+        """
+        Read Q_TILT_TYPE from the FC, which also updates the cache, or None if it cannot be read.
+
+        Until a read succeeds, tilt calibration stays locked.
+        """
+        value = self._read_from_fc("Q_TILT_TYPE")
+        if value is None:
+            self._tilt_type_read = False
             return None
-        self._live_values.pop("Q_TILT_TYPE", None)
-        self._cache_at_write.pop("Q_TILT_TYPE", None)
+        self._accept_tilt_type(int(value))
         return int(value)
 
-    def _saved_tilt_type(self) -> int:
-        """Q_TILT_TYPE the FC runs with after a reboot: the saved value, read from the FC if possible."""
-        value = self._fetch_tilt_type()
-        return self.tilt_type() if value is None else value
+    def _read_from_fc(self, param_name: str) -> float | None:
+        """Read ``param_name`` from the FC (which also updates the cache), or None if it cannot be read."""
+        try:
+            value = self.flight_controller.fetch_param(param_name) if self.flight_controller.master is not None else None
+        except (TimeoutError, OSError) as error:
+            logging_warning(_("Could not read %(param)s: %(error)s"), {"param": param_name, "error": error})
+            return None
+        return None if value is None or isnan(value) else value
+
+    def _accept_tilt_type(self, value: int) -> None:
+        """Take a Q_TILT_TYPE read from the FC as current, and as the boot type after an unread reboot."""
+        self._live_values.pop("Q_TILT_TYPE", None)
+        self._cache_at_write.pop("Q_TILT_TYPE", None)
+        self._tilt_type_read = True
+        if self._boot.reboot_type_unread:
+            self._boot.tilt_type = value
+            self._boot.reboot_type_unread = False
+
+    def _note_reboot(self) -> None:
+        """After a reboot the FC runs with its saved Q_TILT_TYPE; read it, or wait for a later read."""
+        self._boot.reboot_type_unread = True
+        self._fetch_tilt_type()
 
     def servo_pwm(self, servo_number: int) -> int | None:
         """Latest PWM output of ``servo_number`` or None if not received yet."""
@@ -675,9 +710,22 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """Whether SERVOx_REVERSED is set for ``channel``."""
         return self._int_value(channel.param("REVERSED"), 0) == 1
 
+    def _require_function_unchanged(self, channel: ServoChannel) -> None:
+        """Refuse a write unless SERVOx_FUNCTION, read from the FC (the cache misses uploads), is unchanged."""
+        names = {"param": channel.param("FUNCTION"), "output": f"SERVO{channel.number}"}
+        function = self._read_from_fc(names["param"])
+        if function is None:
+            message = _("Could not read %(param)s from the flight controller, so %(output)s was not changed. Try again.")
+        elif int(function) != channel.function:
+            message = _("%(param)s changed since this step was opened, so %(output)s was not changed. Reopen the step.")
+        else:
+            return
+        raise ControlSurfaceSetupError(message % names)
+
     def set_servo_reversed(self, channel: ServoChannel, *, reversed_: bool) -> None:
         """Live-write SERVOx_REVERSED; tilt servos wait for a pending Q_TILT_TYPE reboot."""
         self._require_tilt_type_active(channel)
+        self._require_function_unchanged(channel)
         self.write_parameter(channel.param("REVERSED"), 1 if reversed_ else 0)
 
     def rc_channel(self, axis: StickAxis) -> int:
@@ -781,6 +829,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
 
         """
         self._require_tilt_type_active(channel)
+        self._require_function_unchanged(channel)
         error = self.validate_servo_endpoint(channel, kind, value)
         if error:
             raise ControlSurfaceSetupError(error)
@@ -900,12 +949,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
 
     def _fetch_q_options(self) -> int:
         """Read Q_OPTIONS fresh from the FC, so changing one bit never drops bits set elsewhere."""
-        try:
-            value = self.flight_controller.fetch_param(Q_OPTIONS)
-        except (TimeoutError, OSError) as error:
-            value = None
-            logging_warning(_("Could not read %(param)s: %(error)s"), {"param": Q_OPTIONS, "error": error})
-        if value is None or isnan(value):
+        value = self._read_from_fc(Q_OPTIONS)
+        if value is None:
             raise ControlSurfaceSetupError(
                 _("Could not read Q_OPTIONS from the flight controller, so it was not changed. Try again.")
             )
@@ -913,7 +958,16 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._cache_at_write.pop(Q_OPTIONS, None)
         return int(value)
 
-    def tilt_reboot_problem(self) -> str:
+    def tilt_lock_problem(self) -> str:
+        """Describe why tilt calibration is locked (Q_TILT_TYPE unread or awaiting a reboot), or ``""``."""
+        if not self._tilt_type_read or self._boot.reboot_type_unread:
+            return _(
+                "Could not read Q_TILT_TYPE from the flight controller, so the tilt servos are locked. "
+                "Click Read from flight controller in the tilt settings to try again."
+            )
+        return self._tilt_reboot_message()
+
+    def _tilt_reboot_message(self) -> str:
         """Describe a Q_TILT_TYPE change that needs a reboot before tilt calibration, or ``""``."""
         if self.tilt_type() == self._boot.tilt_type:
             return ""
@@ -923,7 +977,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         ) % {"old": self._boot.tilt_type, "new": self.tilt_type()}
 
     def _require_tilt_type_active(self, channel: ServoChannel) -> None:
-        problem = self.tilt_reboot_problem() if self._is_tilt_servo(channel) else ""
+        problem = self.tilt_lock_problem() if self._is_tilt_servo(channel) else ""
         if problem:
             raise ControlSurfaceSetupError(problem)
 

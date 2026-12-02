@@ -61,6 +61,7 @@ def flight_controller() -> MagicMock:
     fc = MagicMock()
     fc.master = MagicMock()
     fc.fc_parameters = _fc_parameters()
+    fc.fetch_param.side_effect = lambda name, *_args, **_kwargs: fc.fc_parameters.get(name)
     fc.set_param.return_value = (True, "")
     fc.set_flight_mode.return_value = (True, "")
     fc.request_servo_output_messages.return_value = (True, "")
@@ -69,6 +70,12 @@ def flight_controller() -> MagicMock:
     fc.get_battery_statuses.return_value = ({0: (12.4, 0.5)}, "")
     fc.info = SimpleNamespace(system_id="1", component_id="1")
     return fc
+
+
+def _fc_returns(flight_controller: MagicMock, value: float) -> None:
+    """Make every fetch_param return ``value``."""
+    flight_controller.fetch_param.side_effect = None
+    flight_controller.fetch_param.return_value = value
 
 
 def _heartbeat(custom_mode: int = 11, base_mode: int = 0) -> SimpleNamespace:
@@ -425,7 +432,7 @@ class TestReadingBack:
         model = _new_model(flight_controller, clock, editor)
         channel = ServoChannel(1, 4, "Aileron")
         model.set_servo_endpoint(channel, EndpointKind.TRIM, 1520)
-        flight_controller.fetch_param.return_value = 1520.0
+        _fc_returns(flight_controller, 1520.0)
 
         result = model.read_and_stage_parameters(["SERVO1_TRIM"], "trimmed")
 
@@ -445,7 +452,7 @@ class TestReadingBack:
         model = _new_model(flight_controller, clock, editor)
         for angle in (20.0, 25.0):
             model.write_parameter("Q_TILT_YAW_ANGLE", angle)
-            flight_controller.fetch_param.return_value = angle
+            _fc_returns(flight_controller, angle)
             assert model.read_and_stage_parameters(["Q_TILT_YAW_ANGLE"], "tilt").success
 
         editor.add_parameter_to_current_file.assert_called_once_with("Q_TILT_YAW_ANGLE")
@@ -457,7 +464,7 @@ class TestReadingBack:
         """GIVEN SERVO1_MIN changed on the FC since the download WHEN reading back THEN the FC's value is staged."""
         editor = _editor()
         model = _new_model(flight_controller, clock, editor)
-        flight_controller.fetch_param.return_value = 1050.0
+        _fc_returns(flight_controller, 1050.0)
 
         result = model.read_and_stage_parameters(["SERVO1_MIN"], "checked")
 
@@ -554,10 +561,10 @@ class TestQOptions:
 
     def test_setting_a_bit_keeps_the_others(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
         """GIVEN Q_OPTIONS=2229248 (your aircraft, bit 10 set) WHEN bit 0 is set and bit 10 cleared THEN only those change."""
-        flight_controller.fetch_param.return_value = 2229248.0
+        _fc_returns(flight_controller, 2229248.0)
         model.set_q_option(0, enabled=True)
         flight_controller.set_param.assert_called_with("Q_OPTIONS", 2229249.0)
-        flight_controller.fetch_param.return_value = 2229249.0
+        _fc_returns(flight_controller, 2229249.0)
         model.set_q_option(10, enabled=False)
         flight_controller.set_param.assert_called_with("Q_OPTIONS", float(2229249 - 1024))
         assert not model.is_q_option_set(10)
@@ -571,9 +578,9 @@ class TestQOptions:
 
         WHEN the user ticks bit 0 THEN bit 17 is kept, because Q_OPTIONS is read fresh first.
         """
-        flight_controller.fetch_param.return_value = 1024.0
+        _fc_returns(flight_controller, 1024.0)
         model.set_q_option(10, enabled=True)
-        flight_controller.fetch_param.return_value = float(1024 | (1 << 17))
+        _fc_returns(flight_controller, float(1024 | (1 << 17)))
         model.set_q_option(0, enabled=True)
         flight_controller.set_param.assert_called_with("Q_OPTIONS", float(1024 | (1 << 17) | 1))
 
@@ -643,7 +650,7 @@ class TestTiltTypeReboot:
     ) -> None:
         """GIVEN Q_TILT_TYPE changed from 0 to 2 WHEN adjusting a tilt servo THEN it is refused until a reboot."""
         model.set_tilt_setting("Q_TILT_TYPE", 2)
-        assert "Reboot" in model.tilt_reboot_problem()
+        assert "Reboot" in model.tilt_lock_problem()
         tilt = model.tilt_servo_channels()[0]
         flight_controller.set_param.reset_mock()
         with pytest.raises(ControlSurfaceSetupError, match="Q_TILT_TYPE"):
@@ -663,7 +670,7 @@ class TestTiltTypeReboot:
         """GIVEN Q_TILT_TYPE changed and then set back WHEN checking THEN no reboot is pending."""
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         model.set_tilt_setting("Q_TILT_TYPE", 0)
-        assert model.tilt_reboot_problem() == ""
+        assert model.tilt_lock_problem() == ""
         assert model.pending_reboot_parameters() == []
 
     @staticmethod
@@ -680,7 +687,7 @@ class TestTiltTypeReboot:
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         clock.now += 30
         self._feed_uptime(model, 130, reconnect=True)
-        assert "Reboot" in model.tilt_reboot_problem()
+        assert "Reboot" in model.tilt_lock_problem()
 
     def test_reopening_the_step_keeps_the_lock(
         self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
@@ -689,7 +696,7 @@ class TestTiltTypeReboot:
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         flight_controller.fc_parameters["Q_TILT_TYPE"] = 2
         reopened = _new_model(flight_controller, clock)
-        assert "changed from 0 to 2" in reopened.tilt_reboot_problem()
+        assert "changed from 0 to 2" in reopened.tilt_lock_problem()
         assert reopened.pending_reboot_parameters() == ["Q_TILT_TYPE"]
 
     def test_uptime_reset_unlocks_tilt_calibration(
@@ -701,7 +708,7 @@ class TestTiltTypeReboot:
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         clock.now += 1
         self._feed_uptime(model, 3)
-        assert model.tilt_reboot_problem() == ""
+        assert model.tilt_lock_problem() == ""
 
     def test_power_cycle_while_away_unlocks_tilt_calibration(
         self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
@@ -712,7 +719,7 @@ class TestTiltTypeReboot:
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         clock.now += 120
         self._feed_uptime(model, 40, reconnect=True)
-        assert model.tilt_reboot_problem() == ""
+        assert model.tilt_lock_problem() == ""
 
     def test_uptime_wrap_is_not_taken_as_a_reboot(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
         """GIVEN a pending reboot WHEN the 32-bit FC uptime wraps THEN the lock stays on."""
@@ -720,7 +727,7 @@ class TestTiltTypeReboot:
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         clock.now += 2
         self._feed_uptime(model, 1.0)
-        assert "Reboot" in model.tilt_reboot_problem()
+        assert "Reboot" in model.tilt_lock_problem()
 
     def test_reboot_records_the_type_saved_on_the_fc(
         self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
@@ -734,7 +741,7 @@ class TestTiltTypeReboot:
         self._feed_uptime(reopened, 3)
         flight_controller.fetch_param.assert_called_with("Q_TILT_TYPE")
         assert reopened.tilt_type() == 2
-        assert reopened.tilt_reboot_problem() == ""
+        assert reopened.tilt_lock_problem() == ""
 
     def test_reopening_reads_the_tilt_type_from_the_fc(
         self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
@@ -742,11 +749,11 @@ class TestTiltTypeReboot:
         """GIVEN Q_TILT_TYPE changed live WHEN the step is reopened with a stale cache THEN the lock still shows."""
         model.set_tilt_setting("Q_TILT_TYPE", 2)
         reopened = _new_model(flight_controller, clock)  # set_param does not update the cache
-        assert reopened.tilt_reboot_problem() == ""
+        assert reopened.tilt_lock_problem() == ""
         _fc_reads(flight_controller, Q_TILT_TYPE=2.0)
         reopened.refresh_tilt_type()
         assert reopened.tilt_type() == 2
-        assert "changed from 0 to 2" in reopened.tilt_reboot_problem()
+        assert "changed from 0 to 2" in reopened.tilt_lock_problem()
 
     def test_unreadable_tilt_type_keeps_the_cached_value(
         self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
@@ -756,6 +763,43 @@ class TestTiltTypeReboot:
         flight_controller.fetch_param.side_effect = TimeoutError("no reply")
         model.refresh_tilt_type()
         assert model.tilt_type() == 2
+
+    def test_unread_tilt_type_locks_tilt_calibration(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN Q_TILT_TYPE cannot be read on activation WHEN adjusting a tilt servo THEN it is refused."""
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        model.refresh_tilt_type()
+        assert "Could not read Q_TILT_TYPE" in model.tilt_lock_problem()
+        assert model.pending_reboot_parameters() == []
+        flight_controller.set_param.reset_mock()
+        with pytest.raises(ControlSurfaceSetupError, match="Q_TILT_TYPE"):
+            model.set_servo_endpoint(model.tilt_servo_channels()[0], EndpointKind.MAX, 1900)
+        flight_controller.set_param.assert_not_called()
+
+    def test_read_back_unlocks_after_an_unread_tilt_type(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN Q_TILT_TYPE could not be read WHEN Read from flight controller reads it THEN tilt is unlocked."""
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        model.refresh_tilt_type()
+        _fc_reads(flight_controller, Q_TILT_TYPE=0.0)
+        model.read_and_stage_parameters(["Q_TILT_TYPE"], "test")
+        assert model.tilt_lock_problem() == ""
+
+    def test_reboot_with_unread_type_takes_the_next_read(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN a reboot seen while Q_TILT_TYPE cannot be read WHEN it is read later THEN no second reboot is asked."""
+        self._feed_uptime(model, 100)
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        clock.now += 1
+        self._feed_uptime(model, 3)
+        assert "Could not read Q_TILT_TYPE" in model.tilt_lock_problem()
+        _fc_reads(flight_controller, Q_TILT_TYPE=2.0)
+        model.refresh_tilt_type()
+        assert model.tilt_lock_problem() == ""
 
     def test_reboot_is_listed_after_a_pause(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
         """GIVEN a pending Q_TILT_TYPE reboot WHEN a new download drops the plugin's write THEN it is still listed."""
@@ -786,6 +830,19 @@ class TestStaleTelemetry:
         model._handle_message(_heartbeat())
         assert model.bench_command_problem() == ""
 
+    def test_deep_backlog_keeps_bench_commands_off_until_drained(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN a queue too deep to empty at once WHEN polling THEN no queued heartbeat is used until it is empty."""
+        model._telemetry = self._telemetry(drained=False)
+        model.discard_stale_telemetry()
+        model._telemetry.get_servo_telemetry.return_value = [_heartbeat()]
+        model.poll_telemetry()
+        model._telemetry.get_servo_telemetry.assert_not_called()
+        assert model.bench_command_problem() != ""
+        model._telemetry.discard_pending_telemetry.return_value = True
+        model.poll_telemetry()  # this poll empties the queue
+        model.poll_telemetry()  # this one reads new packets
+        assert model.bench_command_problem() == ""
+
     def test_drained_queue_keeps_the_uptime_baseline(self, model: ControlSurfaceSetupDataModel) -> None:
         """GIVEN an emptied queue WHEN resuming THEN the FC uptime baseline is kept for reboot detection."""
         model._handle_message(SimpleNamespace(get_type=lambda: "SERVO_OUTPUT_RAW", port=0, time_usec=100_000_000))
@@ -801,7 +858,52 @@ class TestStaleTelemetry:
         model.discard_stale_telemetry()
         clock.now += 120
         model._handle_message(SimpleNamespace(get_type=lambda: "SERVO_OUTPUT_RAW", port=0, time_usec=11_000_000))
-        assert "Reboot" in model.tilt_reboot_problem()
+        assert "Reboot" in model.tilt_lock_problem()
+
+
+class TestServoFunctionChanged:
+    """Outputs whose SERVOx_FUNCTION changed since the view was built are not written."""
+
+    def test_endpoint_write_refused_after_function_change(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN SERVO1 became throttle during an upload WHEN its aileron row is adjusted THEN nothing is written."""
+        aileron = model.control_surface_channels()[0]
+        flight_controller.fc_parameters = {**flight_controller.fc_parameters, "SERVO1_FUNCTION": 70}
+        flight_controller.set_param.reset_mock()
+        with pytest.raises(ControlSurfaceSetupError, match="SERVO1_FUNCTION"):
+            model.set_servo_endpoint(aileron, EndpointKind.TRIM, 1510)
+        with pytest.raises(ControlSurfaceSetupError, match="SERVO1_FUNCTION"):
+            model.set_servo_reversed(aileron, reversed_=True)
+        flight_controller.set_param.assert_not_called()
+
+    def test_function_changed_on_the_fc_but_not_in_the_cache_is_refused(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN another ground station made SERVO1 an elevator WHEN its aileron row is adjusted THEN nothing is written."""
+        aileron = model.control_surface_channels()[0]
+        flight_controller.fetch_param.side_effect = {"SERVO1_FUNCTION": 19.0}.get
+        flight_controller.set_param.reset_mock()
+        with pytest.raises(ControlSurfaceSetupError, match="SERVO1_FUNCTION changed"):
+            model.set_servo_reversed(aileron, reversed_=True)
+        with pytest.raises(ControlSurfaceSetupError, match="SERVO1_FUNCTION changed"):
+            model.set_servo_endpoint(aileron, EndpointKind.TRIM, 1510)
+        flight_controller.set_param.assert_not_called()
+
+    def test_unreadable_function_is_not_written(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN SERVO1_FUNCTION cannot be read WHEN SERVO1 is adjusted THEN nothing is written."""
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        flight_controller.set_param.reset_mock()
+        with pytest.raises(ControlSurfaceSetupError, match="Could not read SERVO1_FUNCTION"):
+            model.set_servo_endpoint(model.control_surface_channels()[0], EndpointKind.TRIM, 1510)
+        flight_controller.set_param.assert_not_called()
+
+    def test_unchanged_function_is_written(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """GIVEN SERVO1 is still an aileron WHEN reversing it THEN SERVO1_REVERSED is written."""
+        model.set_servo_reversed(model.control_surface_channels()[0], reversed_=True)
+        flight_controller.set_param.assert_called_with("SERVO1_REVERSED", 1.0)
 
 
 class TestReconcileAfterPause:

@@ -477,7 +477,7 @@ class ControlSurfaceSetupView(ttk.Frame):
         """Show a pending Q_TILT_TYPE reboot and lock the tilt calibration controls until it is done."""
         if self._tilt_reboot_label is None:
             return ""
-        problem = self.model.tilt_reboot_problem()
+        problem = self.model.tilt_lock_problem()
         if self._tilt_reboot_label.cget("text") != problem:
             self._tilt_reboot_label.configure(text=problem)
         for widget in self._tilt_controls:
@@ -574,7 +574,7 @@ class ControlSurfaceSetupView(ttk.Frame):
             problem = self._update_tilt_reboot_state()
             if problem:
                 self._update_mode()
-                showerror(_("Reboot required"), problem)
+                showerror(_("Tilt servos locked"), problem)
                 return
         ok, message = self.model.battery_voltage_status()
         if not ok:
