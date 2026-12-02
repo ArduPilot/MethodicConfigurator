@@ -428,7 +428,7 @@ def parameter_editor() -> MagicMock:
     manager.get_plugin.return_value = None
     manager.get_current_component.return_value = None
     manager.update_vehicle_components.return_value = True
-    manager.handle_write_changes_workflow = MagicMock()
+    manager.rebuild_current_step_parameters.return_value = ([], [])
     manager.handle_copy_fc_values_workflow = MagicMock(return_value="close")
     manager.open_documentation_in_browser = MagicMock()
 
@@ -476,7 +476,7 @@ def parameter_editor() -> MagicMock:
     manager.is_fc_connected = True
     manager.supports_fc_parameter_presence_check = True
     manager.get_nonexistent_fc_parameters.return_value = set()
-    manager.rebuild_current_step_parameters_after_fc_parameter_update.return_value = ([], [])
+    manager.rebuild_current_step_parameters.return_value = ([], [])
     manager.get_fc_parameter_presence_candidates.side_effect = lambda: {
         name for name, parameter in manager.current_step_parameters.items() if not parameter.has_fc_value
     }
@@ -575,7 +575,7 @@ def _install_real_step_model(
     flight_controller.fc_parameters = dict(fc_parameters)
     flight_controller.get_nonexistent_parameters.return_value = set()
     model = ParameterEditor(filename, flight_controller, filesystem)
-    model.rebuild_current_step_parameters_after_fc_parameter_update()
+    model.rebuild_current_step_parameters()
     window.parameter_editor = model
     return model, flight_controller, filesystem
 
@@ -778,7 +778,7 @@ class TestParameterPresenceCheck:
         recovery = MagicMock()
         window._connection_recovery = recovery
         parameter_editor.current_step_parameters = {"ABSENT": MagicMock(has_fc_value=False)}
-        parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update.side_effect = RuntimeError("rebuild failed")
+        parameter_editor.rebuild_current_step_parameters.side_effect = RuntimeError("rebuild failed")
         if failure_stage == "start":
             with (
                 patch.object(window._parameter_presence_runner, "start", side_effect=RuntimeError("start failed")),
@@ -829,7 +829,7 @@ class TestParameterPresenceCheck:
             window._finish_pending_close()
 
         assert cancellation_seen == [True]
-        parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update.assert_not_called()
+        parameter_editor.rebuild_current_step_parameters.assert_not_called()
         save.assert_called_once_with()
         window.root.quit.assert_called_once_with()
         assert not window.navigation_lock.locked
@@ -859,7 +859,7 @@ class TestParameterPresenceCheck:
                 parameter_editor_window.show_only_differences.get(), "normal"
             )
             parameter_editor.get_nonexistent_fc_parameters.assert_not_called()
-            parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update.assert_not_called()
+            parameter_editor.rebuild_current_step_parameters.assert_not_called()
 
     def test_absent_parameters_are_removed_from_the_model_before_the_table_renders(
         self, parameter_editor_window: ParameterEditorWindow
@@ -946,9 +946,7 @@ class TestParameterPresenceCheck:
             return {"ABSENT"}
 
         flight_controller.get_nonexistent_parameters.side_effect = probe
-        with patch.object(
-            model, "rebuild_current_step_parameters_after_fc_parameter_update", return_value=([], [])
-        ) as rebuild:
+        with patch.object(model, "rebuild_current_step_parameters", return_value=([], [])) as rebuild:
             assert window._queue_parameter_presence_check()
             _complete_presence_probe(window)
             _complete_presence_probe(window)
@@ -3408,7 +3406,7 @@ class TestPluginLayoutLifecycle:
                 assert not editor._configured_upload_active
                 editor._on_component_data_changed()
                 parameter_editor.update_vehicle_components.assert_called_once_with(components)
-                parameter_editor.refresh_current_step_computed_parameters.assert_called_once_with()
+                parameter_editor.rebuild_current_step_parameters.assert_called_once_with(())
                 load_plugin.assert_not_called()
                 assert editor.current_plugin_view is None
                 if fail:
@@ -5705,7 +5703,7 @@ class TestInlineComponentEditorCallbacks:
         GIVEN: An inline component editor whose data_model contains updated component data
         WHEN: _on_component_data_changed() is called
         THEN: update_vehicle_components() is called with the editor's component dict
-        AND: refresh_current_step_computed_parameters() is called on the data model
+        AND: rebuild_current_step_parameters() is called on the data model
         AND: The parameter table is repopulated
         """
         editor = _create_editor(parameter_editor)
@@ -5722,7 +5720,7 @@ class TestInlineComponentEditorCallbacks:
         editor._on_component_data_changed()
 
         parameter_editor.update_vehicle_components.assert_called_once_with(updated_components)
-        parameter_editor.refresh_current_step_computed_parameters.assert_called_once()
+        parameter_editor.rebuild_current_step_parameters.assert_called_once()
         parameter_editor.get_plugin.assert_called_once_with("09_esc_telemetry.param")
         editor._update_plugin_layout.assert_called_once_with({"name": "esc_rpm_scale", "placement": "left"})
         editor.repopulate_parameter_table.assert_called_once()
@@ -5734,7 +5732,7 @@ class TestInlineComponentEditorCallbacks:
         GIVEN: inline_component_editor is None (no inline editor active for this step)
         WHEN: _on_component_data_changed() is called
         THEN: No AttributeError is raised
-        AND: refresh_current_step_computed_parameters() is NOT called (no data to sync)
+        AND: rebuild_current_step_parameters() is NOT called (no data to sync)
         AND: The parameter table is NOT repopulated
         """
         editor = _create_editor(parameter_editor)
@@ -5743,7 +5741,7 @@ class TestInlineComponentEditorCallbacks:
 
         editor._on_component_data_changed()
 
-        parameter_editor.refresh_current_step_computed_parameters.assert_not_called()
+        parameter_editor.rebuild_current_step_parameters.assert_not_called()
         editor.repopulate_parameter_table.assert_not_called()
 
     def test_component_data_change_skips_refresh_when_sync_cannot_update(self, parameter_editor: MagicMock) -> None:
@@ -5754,7 +5752,7 @@ class TestInlineComponentEditorCallbacks:
         WHEN: _on_component_data_changed() is called
         THEN: No AttributeError is raised
         AND: update_vehicle_components() is called (it handles None internally)
-        AND: refresh_current_step_computed_parameters() is not called
+        AND: rebuild_current_step_parameters() is not called
         """
         editor = _create_editor(parameter_editor)
         editor.repopulate_parameter_table = MagicMock()
@@ -5767,7 +5765,7 @@ class TestInlineComponentEditorCallbacks:
         editor._on_component_data_changed()
 
         parameter_editor.update_vehicle_components.assert_called_once()
-        parameter_editor.refresh_current_step_computed_parameters.assert_not_called()
+        parameter_editor.rebuild_current_step_parameters.assert_not_called()
         editor.repopulate_parameter_table.assert_not_called()
 
     def test_component_data_change_is_skipped_when_already_updating(self, parameter_editor: MagicMock) -> None:
@@ -5777,7 +5775,7 @@ class TestInlineComponentEditorCallbacks:
         GIVEN: _updating_inline_editor is True (callback is already executing)
         WHEN: _on_component_data_changed() is called again
         THEN: update_vehicle_components() is NOT called a second time
-        AND: refresh_current_step_computed_parameters() is NOT called a second time
+        AND: rebuild_current_step_parameters() is NOT called a second time
         """
         editor = _create_editor(parameter_editor)
         editor.repopulate_parameter_table = MagicMock()
@@ -5790,7 +5788,7 @@ class TestInlineComponentEditorCallbacks:
         editor._on_component_data_changed()
 
         parameter_editor.update_vehicle_components.assert_not_called()
-        parameter_editor.refresh_current_step_computed_parameters.assert_not_called()
+        parameter_editor.rebuild_current_step_parameters.assert_not_called()
         editor.repopulate_parameter_table.assert_not_called()
 
 
@@ -6297,7 +6295,7 @@ def test_recovery_restores_previously_absent_parameter_to_table_and_upload(
     """A recovered FC value brings a parameter removed as absent back into the step, table and upload."""
     editor = monitored_editor
     model, flight_controller, _filesystem = _install_real_step_model(editor, {"KNOWN": 1.0, "TEST_GAIN": 3.0}, {"KNOWN": 1.0})
-    model.rebuild_current_step_parameters_after_fc_parameter_update({"TEST_GAIN"})
+    model.rebuild_current_step_parameters({"TEST_GAIN"})
     assert "TEST_GAIN" not in model.current_step_parameters
     flight_controller.fc_parameters["TEST_GAIN"] = 0.0
     table = ParameterEditorTable(root, model, editor)
