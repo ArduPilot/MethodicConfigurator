@@ -70,6 +70,8 @@ from ardupilot_methodic_configurator.data_model_parameter_conversion import (
 )
 from ardupilot_methodic_configurator.data_model_safe_evaluator import ConfigurationStepEvalError, safe_evaluate
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
+from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
+from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
 from ardupilot_methodic_configurator.data_model_vehicle_components_validation import FC_CONNECTION_TYPE_PATHS
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
@@ -826,6 +828,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         ask_confirmation: AskConfirmationCallback,
         show_error: ShowErrorCallback,
         show_info: ShowInfoCallback,
+        before_switch: Callable[[], None] | None = None,
     ) -> tuple[str, bool]:
         """
         Handle the complete workflow when parameter file selection changes.
@@ -849,6 +852,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             ask_confirmation: Callback to ask user for confirmation.
             show_error: Callback to show error messages.
             show_info: Callback to show information messages.
+            before_switch: Optional guard to run immediately before changing the current step.
 
         Returns:
             tuple: (final_selected_file, should_continue) - The final file after any jumps,
@@ -864,6 +868,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # Handle file jumping
         next_file = self._handle_file_jump_workflow(selected_file, gui_complexity, ask_confirmation)
+        if before_switch is not None:
+            before_switch()
         if self.current_file != next_file:
             self.upload_selection.reset()
         self.current_file = next_file
@@ -1723,6 +1729,27 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if not self._flight_controller.fc_parameters:
             return None
 
+        params_missing_in_the_amc_param_files, first_config_step_filename = self.compute_missing_or_different(
+            fc_parameters, last_filename
+        )
+
+        # Export to file if there are any missing/different parameters
+        if params_missing_in_the_amc_param_files:
+            # Generate filename based on the range of processed files
+            first_name_without_ext = first_config_step_filename.rsplit(".", 1)[0] if first_config_step_filename else "unknown"
+            # the last filename already has the .param extension
+            filename = f"fc_params_missing_or_different_in_the_amc_param_files_{first_name_without_ext}_to_{last_filename}"
+            self._local_filesystem.export_to_param(params_missing_in_the_amc_param_files, filename, annotate_doc=False)
+            logging_info(
+                _("Exported %d FC parameters missing or different in AMC files to %s"),
+                len(params_missing_in_the_amc_param_files),
+                filename,
+            )
+            return filename
+        logging_info(_("No FC parameters are missing or different from AMC parameter files"))
+        return None
+
+    def compute_missing_or_different(self, fc_parameters: ParDict, last_filename: str) -> tuple[ParDict, str | None]:
         # Create the compounded state of all parameters stored in the AMC .param files
         compound, first_config_step_filename = self._local_filesystem.compound_params(last_filename=last_filename)
 
@@ -1759,21 +1786,71 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             if param_name in params_missing_in_the_amc_param_files:
                 del params_missing_in_the_amc_param_files[param_name]
 
-        # Export to file if there are any missing/different parameters
-        if params_missing_in_the_amc_param_files:
-            # Generate filename based on the range of processed files
-            first_name_without_ext = first_config_step_filename.rsplit(".", 1)[0] if first_config_step_filename else "unknown"
-            # the last filename already has the .param extension
-            filename = f"fc_params_missing_or_different_in_the_amc_param_files_{first_name_without_ext}_to_{last_filename}"
-            self._local_filesystem.export_to_param(params_missing_in_the_amc_param_files, filename, annotate_doc=False)
-            logging_info(
-                _("Exported %d FC parameters missing or different in AMC files to %s"),
-                len(params_missing_in_the_amc_param_files),
-                filename,
-            )
-            return filename
-        logging_info(_("No FC parameters are missing or different from AMC parameter files"))
-        return None
+        return params_missing_in_the_amc_param_files, first_config_step_filename
+
+    def missing_project_parameter_names(self) -> list[str]:
+        files = self.parameter_files()
+        if not files or not self.fc_parameters:
+            return []
+        differences, _first = self.compute_missing_or_different(self._get_non_default_non_read_only_fc_params(), files[-1])
+        return list(differences)
+
+    def component_edit_snapshot(self) -> ComponentDataModel:
+        schema = VehicleComponentsJsonSchema(self._local_filesystem.load_schema())
+        snapshot = ComponentDataModel(
+            self._local_filesystem.vehicle_components_fs.data or {}, schema.get_all_value_datatypes(), schema
+        )
+        snapshot.init_battery_chemistry()
+        snapshot.init_possible_choices(self._local_filesystem.doc_dict)
+        return snapshot
+
+    def has_unsaved_component_changes(self) -> bool:
+        return self._has_component_unsaved_changes()
+
+    def get_parameter_provenance(self, name: str) -> dict[str, Any]:
+        rows = []
+        upto = None
+        rules = []
+        files = self.parameter_files()
+        for index, step in enumerate(files):
+            definition = self._local_filesystem.configuration_steps.get(step, {})
+            forced = name in definition.get("forced_parameters", {})
+            derived = name in definition.get("derived_parameters", {})
+            if (
+                forced
+                or derived
+                or any(name in definition.get(k, {}) for k in ("add_parameters", "delete_parameters", "rename_connection"))
+            ):
+                rules.append(step)
+            par = self._local_filesystem.file_parameters[step].get(name)
+            if par is not None:
+                reason = par.comment or ""
+                rows.append(
+                    {
+                        "step": step,
+                        "value": par.value,
+                        "change_reason": reason.removeprefix(MANUAL_OVERRIDE_PREFIX).lstrip()
+                        if reason.startswith(MANUAL_OVERRIDE_PREFIX)
+                        else reason,
+                        "manual_override": reason.startswith(MANUAL_OVERRIDE_PREFIX),
+                        "is_current_step": step == self.current_file,
+                        "forced": forced,
+                        "derived": derived,
+                    }
+                )
+                if self.current_file in files and index <= files.index(self.current_file):
+                    upto = par.value
+        p = self.current_step_parameters.get(name)
+        return {
+            "name": name,
+            "set_in_steps": rows,
+            "effective_project_value": rows[-1]["value"] if rows else None,
+            "effective_value_up_to_current_step": upto,
+            "current_step_new_value": p.get_new_value() if p else None,
+            "fc_value": self.fc_parameters.get(name),
+            "default_value": self.get_parameter_default(name),
+            "steps_with_forced_or_derived_rule": rules,
+        }
 
     @property
     def has_fc_parameters(self) -> bool:
@@ -2629,11 +2706,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         possible_add_param_names.sort()
         return possible_add_param_names
 
-    def add_parameter_to_current_file(self, param_name: str) -> bool:
+    def add_parameter_to_current_file(
+        self, param_name: str, *, prepare: Callable[[ArduPilotParameter], None] | None = None
+    ) -> bool:
         """
         Add a parameter to the current file.
 
-        Returns True if the parameter was added, False if not.
+        Return True with the new row staged. An optional prepare callback can validate and edit it before staging.
 
         Raises InvalidParameterNameError or OperationNotPossibleError if not possible.
         """
@@ -2652,51 +2731,31 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         fc_parameters = self.fc_parameters
         if fc_parameters and param_name in fc_parameters:
-            # Create the parameter in domain model
             par = Par(fc_parameters[param_name], "")
-            self.current_step_parameters[param_name] = self._config_step_processor.create_ardupilot_parameter(
-                param_name, par, self.current_file, fc_parameters
-            )
-            self._parameter_membership_edits[param_name] = self.current_step_parameters[param_name]
-
-            # Track addition
-            if not is_in_original:
-                self._added_parameters.add(param_name)
-            # If was previously deleted, remove from deleted set
-            self._deleted_parameters.discard(param_name)
-
-            return True
-
-        if self._local_filesystem.doc_dict:
-            if param_name in self._local_filesystem.doc_dict:
-                # Create the parameter in domain model
-                par = Par(self._local_filesystem.param_default_dict.get(param_name, Par(0, "")).value, "")
-                self.current_step_parameters[param_name] = self._config_step_processor.create_ardupilot_parameter(
-                    param_name, par, self.current_file, fc_parameters
-                )
-                self._parameter_membership_edits[param_name] = self.current_step_parameters[param_name]
-
-                # Track addition
-                if not is_in_original:
-                    self._added_parameters.add(param_name)
-                # If was previously deleted, remove from deleted set
-                self._deleted_parameters.discard(param_name)
-
-                return True
+        elif param_name in self._local_filesystem.doc_dict:
+            par = Par(self._local_filesystem.param_default_dict.get(param_name, Par(0, "")).value, "")
+        elif self._local_filesystem.doc_dict:
             if fc_parameters:
                 raise InvalidParameterNameError(_("Parameter name not found in the flight controller or apm.pdef.xml."))
             raise InvalidParameterNameError(
                 _("'{param_name}' not found in the apm.pdef.xml file.").format(param_name=param_name)
             )
-
-        if fc_parameters:
+        elif fc_parameters:
             raise InvalidParameterNameError(_("Parameter name not found in the flight controller."))
-
-        if not fc_parameters and not self._local_filesystem.doc_dict:
+        else:
             raise OperationNotPossibleError(
                 _("Can not add parameter when no FC is connected and no apm.pdef.xml file exists.")
             )
-        return False
+
+        parameter = self._config_step_processor.create_ardupilot_parameter(param_name, par, self.current_file, fc_parameters)
+        if prepare is not None:
+            prepare(parameter)
+        self.current_step_parameters[param_name] = parameter
+        self._parameter_membership_edits[param_name] = parameter
+        if not is_in_original:
+            self._added_parameters.add(param_name)
+        self._deleted_parameters.discard(param_name)
+        return True
 
     def add_parameters_to_current_file(self, param_names: list[str]) -> tuple[list[str], list[str], list[str]]:
         """
@@ -2885,6 +2944,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     def get_parameter_metadata(self, name: str) -> dict[str, Any]:
         return deepcopy(self._local_filesystem.doc_dict.get(name, {}))
 
+    def documented_parameter_names(self) -> list[str]:
+        return list(self._local_filesystem.doc_dict)
+
     def get_parameter_default(self, name: str) -> float | None:
         default = self._local_filesystem.param_default_dict.get(name)
         return default.value if default is not None else None
@@ -2906,6 +2968,22 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
     def has_unsaved_changes(self) -> bool:
         return self._has_unsaved_changes()
+
+    def get_step_file_parameters(self, filename: str) -> ParDict:
+        return deepcopy(self._local_filesystem.file_parameters.get(filename, ParDict()))
+
+    def get_last_uploaded_step(self) -> str | None:
+        return self._local_filesystem.read_last_uploaded_filename() or None
+
+    def get_vehicle_components(self) -> dict[str, Any]:
+        return deepcopy((self._local_filesystem.vehicle_components_fs.data or {}).get("Components", {}))
+
+    def project_identity(self) -> dict[str, str]:
+        return {
+            "vehicle_type": str(self._local_filesystem.vehicle_type),
+            "project_firmware_version": str(self._local_filesystem.fw_version),
+            "vehicle_dir": self.get_vehicle_directory(),
+        }
 
     def set_manual_override(self, name: str, enabled: bool) -> None:
         if name not in self.current_step_parameters:
@@ -3099,6 +3177,20 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     def _has_component_unsaved_changes(self) -> bool:
         """Return True if the in-memory component data differs from what was last saved to disk."""
         return self._local_filesystem.vehicle_components_fs.has_unsaved_changes("Components")
+
+    def expected_derived_values(self) -> ParDict:
+        """Evaluate the current component-derived values without changing staged edits."""
+        variables = self._config_step_processor.variables.copy()
+        if self.fc_parameters:
+            variables["fc_parameters"] = self.fc_parameters
+        values, _errors = self._local_filesystem.evaluate_step_parameters(
+            self.current_file,
+            self.get_configuration_step_definition(),
+            "derived",
+            variables,
+            ignore_fc_derived_param_warnings=True,
+        )
+        return values
 
     def revert_vehicle_components(self) -> None:
         """

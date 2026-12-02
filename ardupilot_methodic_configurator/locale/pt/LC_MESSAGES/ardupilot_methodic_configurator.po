@@ -11241,7 +11241,11 @@ msgstr ""
 "Feche o explorador de ficheiros do controlador de voo antes de abrir os "
 "diagnósticos."
 
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:3013
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:3064
+msgid "Closing… Waiting for the MCP operation to finish."
+msgstr "A fechar… A aguardar que a operação MCP termine."
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:3071
 msgid "Closing… Waiting for flight-controller recovery to stop."
 msgstr "A fechar… A aguardar que a recuperação do controlador de voo termine."
 
@@ -20912,3 +20916,32 @@ msgstr "Ligação web para a página do produto ou documentação"
 
 #~ msgid "Open Last Used Vehicle Configuration Directory"
 #~ msgstr "Abrir o Último Diretório de Configuração de Veículo Usado"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/__main__.py:882
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:76
+msgid "MCP server"
+msgstr "Servidor MCP"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:65
+msgid "MCP: listening"
+msgstr "MCP: à escuta"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:103
+msgid "Copy token"
+msgstr "Copiar token"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:103
+msgid "Regenerate token"
+msgstr "Gerar novo token"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:103
+msgid "Stop MCP server"
+msgstr "Parar o servidor MCP"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:185
+msgid "AI assistant request"
+msgstr "Pedido do assistente de IA"
+
+#: /home/amilcar/ardupilot/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_mcp_bridge.py:218
+msgid "MCP: {tool}"
+msgstr "MCP: {tool}"

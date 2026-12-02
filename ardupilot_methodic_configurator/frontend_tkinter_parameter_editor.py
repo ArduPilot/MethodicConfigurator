@@ -97,7 +97,7 @@ from ardupilot_methodic_configurator.plugins.plugin_factory import plugin_factor
 from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginPauseReason, resolve_plugin_lifecycle
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Generator, Iterable
 
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import FileUploadResult
     from ardupilot_methodic_configurator.data_model_file_upload import ProgressCallback, UploadTask
@@ -395,7 +395,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self.parameter_editor = parameter_editor
         self.ui = ui_services or ParameterEditorUiServices.default()
         self._connection_recovery: ConnectionRecovery | None = None
-        self._connection_status: ttk.Label
+        # Offline log analysis can also delay closing, even without a connection monitor.
+        self._connection_status = ttk.Label(self.main_frame)
 
         self.file_selection_combobox: AutoResizeCombobox
         self.show_only_differences: tk.BooleanVar
@@ -502,7 +503,6 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         flight_controller = self.parameter_editor.flight_controller
         if not isinstance(flight_controller.info.hw_unique_id, str) or not flight_controller.info.hw_unique_id:
             return
-        self._connection_status = ttk.Label(self.main_frame)
         show_tooltip(self._connection_status, _("Waiting for the original flight controller before resuming FC operations."))
         self._connection_recovery = ConnectionRecovery(
             self.root,
@@ -1347,30 +1347,18 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                         apm_doc=resolved_inputs.apm_doc,
                         validate_project=False,
                     )
-                    report = None
                 except Exception as e:  # pylint: disable=broad-exception-caught
                     self.ui.show_error(_("Log Analysis Error"), str(e))
                     return
 
-                report_window = LogAvailabilityReportWindow(
-                    self.root,
-                    summary,
-                    self.parameter_editor.get_vehicle_directory(),
-                    is_fc_connected=self.parameter_editor.is_fc_connected,
-                    upload_callback=self.upload_selected_params,
-                    navigate_callback=self._navigate_to_config_step,
-                    report=report,
-                )
-                self._log_availability_report_window = report_window
-
-                if isinstance(self.root, tk.Tk) and UsagePopupWindow.should_display("log_availability_report"):
-                    display_log_availability_report_usage_popup(report_window.root)
+                self.show_log_availability_report(summary)
 
         thread = threading.Thread(target=run_extraction, daemon=True)
         thread.start()
         self._log_analysis_running = True
         self.root.after(100, check_done)
 
+    def show_log_availability_report(self, summary: LogSummary) -> None:
         def display_log_availability_report_usage_popup(parent: tk.Tk | tk.Toplevel) -> None:
             usage_popup_window = BaseWindow(parent)
             usage_popup_window.root.withdraw()
@@ -1396,6 +1384,20 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 "520x320",
                 instructions_text,
             )
+
+        report_window = LogAvailabilityReportWindow(
+            self.root,
+            summary,
+            self.parameter_editor.get_vehicle_directory(),
+            is_fc_connected=self.parameter_editor.is_fc_connected,
+            upload_callback=self.upload_selected_params,
+            navigate_callback=self._navigate_to_config_step,
+            report=None,
+        )
+        self._log_availability_report_window = report_window
+
+        if isinstance(self.root, tk.Tk) and UsagePopupWindow.should_display("log_availability_report"):
+            display_log_availability_report_usage_popup(report_window.root)
 
     def _deactivate_plugin_view(self) -> None:
         """Stop plugin activity and remove its controls, bindings and timers."""
@@ -1927,7 +1929,14 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         return report_bytes
 
     @_with_fc_operation
-    def on_param_file_combobox_change(self, _event: Union[tk.Event, None], forced: bool = False) -> None:  # noqa: UP007
+    def on_param_file_combobox_change(
+        self,
+        _event: Union[tk.Event, None],  # noqa: UP007
+        forced: bool = False,
+        *,
+        before_switch: Callable[[], None] | None = None,
+        allow_auto_skip: bool = True,
+    ) -> None:
         if self.navigation_lock.locked:
             self.file_selection_combobox.set(self.parameter_editor.current_file)
             return
@@ -1938,14 +1947,11 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
         # Only proceed if file changed or forced
         if self.parameter_editor.current_file != selected_file or forced:
-            # Write any pending changes before switching files
-            self.write_changes_to_intermediate_parameter_file()
-
-            # Yield the link before any workflow dialog or transfer can service Tk events.
-            # Keep the layout so the resulting step can reuse its plugin container.
-            self._deactivate_plugin_view()
             self._param_file_change_active = True
             try:
+                self.write_changes_to_intermediate_parameter_file(before_switch=before_switch)
+                # Keep the layout so the resulting step can reuse its plugin container.
+                self._deactivate_plugin_view()
                 final_file, should_continue = self.parameter_editor.handle_param_file_change_workflow(
                     selected_file,
                     forced,
@@ -1961,8 +1967,13 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                     ask_confirmation=self.ui.ask_yesno,
                     show_error=self.ui.show_error,
                     show_info=self.ui.show_info,
+                    before_switch=before_switch,
                 )
             except Exception:
+                if before_switch is not None:
+                    current_file = self.parameter_editor.current_file
+                    self.file_selection_combobox.set(current_file)
+                    self._update_progress_bar_from_file(current_file)
                 # Restore a usable plugin for the current step before propagating the failure.
                 self._update_plugin_layout(
                     self.parameter_editor.get_plugin(self.parameter_editor.current_file), force_reload=True
@@ -1993,6 +2004,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
             # Show the step instructions only after any deferred copy decision and file transfer have completed
             self._pending_step_instructions_file: str | None = final_file
+            # The table may be rendered later, after a controller presence check.
+            self._pending_auto_skip = allow_auto_skip
 
             # A direct read distinguishes a hidden parameter from one that is
             # absent from this firmware.  Wait for that inexpensive batch
@@ -2077,8 +2090,12 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self.parameter_editor_table.repopulate_table(self.show_only_differences.get(), self.gui_complexity)
 
     def _initialize_editor_session_state(self) -> None:
-        """Initialize the editor outcome and cancellable parameter presence checks."""
+        """Initialize the editor outcome and track work that can defer closing."""
         self._requested_action = ParameterEditorAction.FINISHED
+        self._mcp_operation_depth = 0
+        self._save_workflow_active = False
+        self._upload_workflow_active = False
+        self._pending_auto_skip = True
         self._pending_fc_value_copy_file: str | None = None
         self._pending_step_instructions_file = None
         self._checked_parameter_presence_names: set[str] = set()
@@ -2222,7 +2239,11 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         elif had_probe:
             self._update_plugin_layout(self.parameter_editor.get_plugin(self.parameter_editor.current_file))
         finished_instructions_file = self._pending_step_instructions_file
-        self.repopulate_parameter_table()
+        allow_auto_skip, self._pending_auto_skip = self._pending_auto_skip, True
+        if allow_auto_skip:
+            self.repopulate_parameter_table()
+        else:
+            self.repopulate_parameter_table_without_skipping()
         # Repopulating may auto-skip this step and start the next one, which leaves its own pending entry
         if self._pending_step_instructions_file == finished_instructions_file:
             self._show_pending_step_instructions()
@@ -2260,18 +2281,11 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self._updating_inline_editor = True
         try:
             components = editor_data["Components"]
-            change = self.parameter_editor.preview_connection_change(components)
-            if change is not None and not self._confirm_connection_change(change):
+            changed = self.apply_component_changes(components)
+            if changed is None:
                 self._schedule_inline_component_rebuild()
+            if not changed:
                 return
-            # The rebuild renames the old port's rows, so its protocol row must be captured first.
-            old_serial = self._confirm_old_serial_protocol(change)
-            # Atomically replace the in-memory components so derived-parameter expressions
-            # see the updated values when the step is rebuilt.
-            if not self.parameter_editor.update_vehicle_components(components):
-                return
-            self._rebuild_step_and_report_new_messages()
-            self._restore_old_serial_protocol(old_serial)
             # Workflow dialogs and upload waits can dispatch events from the outgoing inline editor.
             if (
                 self.parameter_editor.current_file
@@ -2282,6 +2296,21 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             self.repopulate_parameter_table()
         finally:
             self._updating_inline_editor = False
+
+    def apply_component_changes(self, components: dict, before_apply: Callable[[], None] | None = None) -> bool | None:
+        """Apply component changes through the editor workflow. Return None if the user declined."""
+        change = self.parameter_editor.preview_connection_change(components)
+        if change is not None and not self._confirm_connection_change(change):
+            return None
+        # The rebuild renames the old port's rows, so capture its protocol before mutating the model.
+        old_serial = self._confirm_old_serial_protocol(change)
+        if before_apply is not None:
+            before_apply()
+        if not self.parameter_editor.update_vehicle_components(components):
+            return False
+        self._rebuild_step_and_report_new_messages()
+        self._restore_old_serial_protocol(old_serial)
+        return True
 
     def _confirm_connection_change(self, change: ConnectionChange) -> bool:
         """Ask before a connection change renames parameters; False cancels the change."""
@@ -2371,6 +2400,14 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 self._update_inline_component_editor(component_name)
 
         self.root.after_idle(rebuild)
+
+    def reload_inline_component_editor(self) -> None:
+        self._updating_inline_editor = True
+        try:
+            self._update_inline_component_editor(self.parameter_editor.get_current_component())
+            self._update_plugin_layout(self.parameter_editor.get_plugin(self.parameter_editor.current_file))
+        finally:
+            self._updating_inline_editor = False
 
     def _update_inline_component_editor(self, component_name: str | None) -> None:
         """Show or hide the inline component editor based on the current step's component attribute."""
@@ -2714,40 +2751,36 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def on_upload_selected_and_stay_click(self) -> None:
         """Upload selected parameters and remain on the current parameter file."""
-        if self.navigation_lock.locked:
-            return
-        if isinstance(self.root, tk.Tk) and UsagePopupWindow.should_display("only_changed_get_uploaded"):
-            only_upload_changed_parameters_usage_popup(self.root)
-        self.write_changes_to_intermediate_parameter_file()
-        selected_params: ParDict = self.parameter_editor_table.get_upload_selected_params(self.gui_complexity)
-        precondition_payload: dict[str, object] = dict(selected_params)
-        if not self.parameter_editor.ensure_upload_preconditions(precondition_payload, self.ui.show_warning):
-            return
-
-        if self.upload_selected_params(selected_params):
-            self._continue_to_analyse()
-            self.repopulate_parameter_table()
-        else:
-            self.repopulate_parameter_table_without_skipping()
+        self._upload_current_step(advance=False)
 
     def on_upload_selected_click(self) -> None:
-        if self.navigation_lock.locked:
-            return
-        if isinstance(self.root, tk.Tk) and UsagePopupWindow.should_display("only_changed_get_uploaded"):
-            only_upload_changed_parameters_usage_popup(self.root)
-        self.write_changes_to_intermediate_parameter_file()
-        selected_params: ParDict = self.parameter_editor_table.get_upload_selected_params(self.gui_complexity)
-        precondition_payload: dict[str, object] = dict(selected_params)
-        if not self.parameter_editor.ensure_upload_preconditions(precondition_payload, self.ui.show_warning):
-            self.on_skip_click()
-            return
+        self._upload_current_step(advance=True)
 
-        if self.upload_selected_params(selected_params):
+    def _upload_current_step(self, *, advance: bool) -> None:
+        if self.navigation_lock.locked or self._upload_workflow_active:
+            return
+        # Modal dialogs process queued MCP requests before the upload itself takes the navigation lock.
+        self._upload_workflow_active = True
+        try:
+            if isinstance(self.root, tk.Tk) and UsagePopupWindow.should_display("only_changed_get_uploaded"):
+                only_upload_changed_parameters_usage_popup(self.root)
+            self.write_changes_to_intermediate_parameter_file()
+            selected_params: ParDict = self.parameter_editor_table.get_upload_selected_params(self.gui_complexity)
+            precondition_payload: dict[str, object] = dict(selected_params)
+            if not self.parameter_editor.ensure_upload_preconditions(precondition_payload, self.ui.show_warning):
+                if advance:
+                    self.on_skip_click()
+                return
+            if not self.upload_selected_params(selected_params):
+                self.repopulate_parameter_table_without_skipping()
+                return
             self._continue_to_analyse()
-            # Delete the parameter table and create a new one with the next file if available
-            self.on_skip_click()
-        else:
-            self.repopulate_parameter_table_without_skipping()
+            if advance:
+                self.on_skip_click()
+            else:
+                self.repopulate_parameter_table()
+        finally:
+            self._upload_workflow_active = False
 
     def _continue_to_analyse(self) -> None:
         if not self._log_report_return_pending:
@@ -2943,9 +2976,18 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         if previous_file is None:
             return
 
-        self.write_changes_to_intermediate_parameter_file()
-        self.file_selection_combobox.set(previous_file)
-        self.on_param_file_combobox_change(None)
+        self.navigate_to_step(previous_file)
+
+    def navigate_to_step(
+        self, filename: str, *, before_switch: Callable[[], None] | None = None, allow_auto_skip: bool = True
+    ) -> str:
+        if not self.navigation_lock.locked:
+            self.write_changes_to_intermediate_parameter_file(before_switch=before_switch)
+            if before_switch is not None:
+                before_switch()
+            self.file_selection_combobox.set(filename)
+            self.on_param_file_combobox_change(None, before_switch=before_switch, allow_auto_skip=allow_auto_skip)
+        return self.parameter_editor.current_file
 
     def on_skip_click(self, _event: Union[tk.Event, None] = None) -> None:  # noqa: UP007
         if self.navigation_lock.locked:
@@ -2970,11 +3012,23 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         # Trigger the combobox change event to update the table
         self.on_param_file_combobox_change(None)
 
-    def write_changes_to_intermediate_parameter_file(self) -> None:
-        self.parameter_editor.handle_write_changes_workflow(
-            self.annotate_params_into_files.get(),
-            self.ui.ask_yesno,
-        )
+    def write_changes_to_intermediate_parameter_file(self, *, before_switch: Callable[[], None] | None = None) -> None:
+        def confirm_save(title: str, message: str) -> bool:
+            answer = self.ui.ask_yesno(title, message)
+            if before_switch is not None:
+                before_switch()
+            return answer
+
+        # Save dialogs run a nested Tk loop even before a step change starts.
+        was_saving = self._save_workflow_active
+        self._save_workflow_active = True
+        try:
+            self.parameter_editor.handle_write_changes_workflow(
+                self.annotate_params_into_files.get(),
+                self.ui.ask_yesno if before_switch is None else confirm_save,
+            )
+        finally:
+            self._save_workflow_active = was_saving
 
     @_with_fc_operation
     def reset_all_parameters_to_default(self) -> bool:
@@ -3005,7 +3059,11 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self._finish_pending_close()
 
     def _finish_pending_close(self) -> None:
-        """Wait for recovery through one retry chain, then offer to save once."""
+        """Wait for active work through one retry chain, then offer to save once."""
+        if self._mcp_operation_depth:
+            self._show_connection_status(_("Closing… Waiting for the MCP operation to finish."))
+            self.root.after(25, self._finish_pending_close)
+            return
         if not self._stop_parameter_presence_check():
             self.root.after(25, self._finish_pending_close)
             return
@@ -3050,6 +3108,51 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         """Commit the focused widget and offer to save changes in the current step."""
         self._commit_focused_parameter_edit()
         self.write_changes_to_intermediate_parameter_file()
+
+    @property
+    def editor_workflow_active(self) -> bool:
+        return self._param_file_change_active or self._upload_workflow_active or self._save_workflow_active
+
+    @property
+    def controller_reader_busy(self) -> bool:
+        recovery = self._connection_recovery
+        return bool(recovery and recovery.operation_active) or self._connection_reader_busy()
+
+    @property
+    def file_browser_open(self) -> bool:
+        return self._file_browser_window is not None
+
+    @property
+    def log_analysis_running(self) -> bool:
+        return self._log_analysis_running
+
+    @contextlib.contextmanager
+    def mcp_operation(self, *, uses_controller: bool) -> Generator[None]:
+        """Keep workflow navigation and competing controller consumers idle during a tool call."""
+        owner = object()
+        self.navigation_lock.acquire(owner)
+        self._mcp_operation_depth += 1
+        try:
+            with contextlib.ExitStack() as cleanup:
+                if uses_controller:
+                    recovery = self._connection_recovery
+                    if recovery is not None:
+                        cleanup.enter_context(recovery.operation())
+                    cleanup.callback(self._lock_connection_plugin(owner))
+                    cleanup.callback(self._pause_plugin_receiver())
+                else:
+                    self._log_analysis_running = True
+                    cleanup.callback(self._finish_log_analysis)
+                yield
+        finally:
+            self.navigation_lock.release(owner)
+            self._mcp_operation_depth -= 1
+
+    def _finish_log_analysis(self) -> None:
+        self._log_analysis_running = False
+
+    def commit_focused_parameter_edit(self) -> None:
+        self._commit_focused_parameter_edit()
 
     def _commit_focused_parameter_edit(self) -> None:
         """Commit a pending edit even when Tk focus belongs to an unregistered or destroyed popup."""

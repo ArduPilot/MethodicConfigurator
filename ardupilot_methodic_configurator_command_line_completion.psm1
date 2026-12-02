@@ -14,6 +14,7 @@ $commands = @(
     'amc_mavftp',
     'amc_parameter_compare_and_upload',
     'amc_parameter_export',
+    'amc_mcp_proxy',
     'amc_mavlink_inspector',
     'amc_firmware_upload'
 )

@@ -230,7 +230,7 @@ class BaseWindow:
         try:
             import ctypes  # noqa: PLC0415  # pylint: disable=import-outside-toplevel
 
-            return int(ctypes.windll.user32.GetDpiForSystem())
+            return int(ctypes.windll.user32.GetDpiForSystem()) if hasattr(ctypes, "windll") else 0
         except (AttributeError, OSError):
             return 0
 

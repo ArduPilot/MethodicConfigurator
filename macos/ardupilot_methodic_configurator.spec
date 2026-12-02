@@ -63,6 +63,8 @@ hidden_imports = (
         "packaging.version",
         "packaging.specifiers",
     ]
+    + collect_submodules("mcp")
+    + collect_submodules("uvicorn")
     + collect_submodules("ardupilot_methodic_configurator.plugins")
     + collect_submodules("pymavlink", filter=lambda name: not spec_helpers.is_unused_mavlink_dialect(name))
 )

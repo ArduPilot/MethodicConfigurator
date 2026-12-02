@@ -9,7 +9,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import tkinter as tk
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from logging import critical as logging_critical
 from logging import debug as logging_debug
@@ -1450,11 +1450,12 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
             # All parameters are selected for upload in simple mode
             return self.parameter_editor.get_parameters_as_par_dict()
 
-        # Get only selected parameters among the rows currently rendered (hidden rows are never uploaded)
+        # The user reviews visible rows before uploading. Keep hidden choices for when the filter changes.
         parameters = self.parameters if self.parameters is not None else self.parameter_editor.current_step_parameters
         selected_names = self.upload_selection.selected_names(
-            self._rendered_parameters(parameters), self.parameter_editor.is_fc_connected, external=self.parameters is not None
+            parameters, self.parameter_editor.is_fc_connected, external=self.parameters is not None
         )
+        selected_names = [name for name in selected_names if name in self.upload_checkbutton_var]
         if self.parameters is not None:
             return self.parameter_editor.parameters_as_par_dict(selected_external_parameters(self.parameters, selected_names))
         return self.parameter_editor.get_parameters_as_par_dict(selected_names)
@@ -1464,12 +1465,10 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         if self.parameters is None:
             return []
         selected_names = set(
-            self.upload_selection.selected_names(
-                self._rendered_parameters(self.parameters), self.parameter_editor.is_fc_connected, external=True
-            )
+            self.upload_selection.selected_names(self.parameters, self.parameter_editor.is_fc_connected, external=True)
         )
-        return unselected_manual_edits(self.parameters, self.options.manually_editable_parameters, selected_names)
-
-    def _rendered_parameters(self, parameters: Mapping[str, ArduPilotParameter]) -> dict[str, ArduPilotParameter]:
-        """Return only the parameters that have an upload checkbox, i.e. rows that were actually rendered."""
-        return {name: param for name, param in parameters.items() if name in self.upload_checkbutton_var}
+        return unselected_manual_edits(
+            self.parameters,
+            self.options.manually_editable_parameters,
+            selected_names.intersection(self.upload_checkbutton_var),
+        )

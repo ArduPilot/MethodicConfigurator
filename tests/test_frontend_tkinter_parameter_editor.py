@@ -17,11 +17,13 @@ from __future__ import annotations
 import re
 import threading
 import tkinter as tk
+from concurrent.futures import Future
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from functools import partial
 from sys import platform as sys_platform
 from threading import Event, get_ident
+from time import monotonic
 from tkinter import font as tkfont
 from tkinter import ttk
 from types import SimpleNamespace
@@ -35,6 +37,9 @@ import ardupilot_methodic_configurator.frontend_tkinter_parameter_editor as para
 from ardupilot_methodic_configurator.backend_filesystem import Par
 from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import FlightControllerReconnect
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpRequestError
+from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations
+from ardupilot_methodic_configurator.data_model_mcp_services import ValueChange
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import (
     LogAnalysisInputs,
@@ -52,6 +57,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_connection_recovery import
     RecoveryCallbacks,
     RecoveryState,
 )
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import Request, TkMcpBridge
 from ardupilot_methodic_configurator.frontend_tkinter_navigation_lock import NavigationLock
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import (
     ParameterEditorAction,
@@ -331,8 +337,10 @@ def _create_editor(parameter_editor: MagicMock) -> ParameterEditorWindow:  # noq
     editor = ParameterEditorWindow.__new__(ParameterEditorWindow)
     editor.navigation_lock = NavigationLock()
     editor._connection_recovery = None
+    editor._file_browser_window = None
     editor.parameter_editor = parameter_editor
     editor.root = MagicMock()
+    editor.root.tk.call.return_value = ""
     _configure_root_stubs(editor.root)
     editor.dpi_scaling_factor = 1.0
     editor.gui_complexity = "normal"
@@ -392,6 +400,7 @@ def _create_editor(parameter_editor: MagicMock) -> ParameterEditorWindow:  # noq
     editor._reset_progress_window = None
     editor.file_upload_progress_window = None
     editor._configured_upload_active = False
+    editor._connection_status = MagicMock()
     editor._param_file_change_active = False
     editor._close_after_configured_upload = False
     editor._close_pending = False
@@ -448,8 +457,8 @@ def parameter_editor() -> MagicMock:
                 callback(50, 100)
 
     manager.download_flight_controller_parameters = MagicMock(side_effect=_download_fc_parameters)
-    manager.upload_selected_params_workflow = MagicMock()
     manager.upload_selection = UploadSelection()
+    manager.upload_selected_params_workflow = MagicMock()
     manager.write_summary_files_workflow = MagicMock()
     manager.last_upload_progress_callback = None
     manager.get_log_analysis_context_inputs = MagicMock(
@@ -549,6 +558,198 @@ def synchronous_mock_editor(monkeypatch: pytest.MonkeyPatch) -> None:
 def parameter_editor_window(parameter_editor: MagicMock, _synchronous_mock_editor: None) -> ParameterEditorWindow:
     """Create a headless parameter editor instance."""
     return _create_editor(parameter_editor)
+
+
+@pytest.mark.parametrize("upload_button", ["on_upload_selected_click", "on_upload_selected_and_stay_click"])
+def test_mcp_cannot_change_upload_flags_during_save_prompt(
+    parameter_editor_window: ParameterEditorWindow, upload_button: str
+) -> None:
+    """A queued edit during the upload prompt must leave the user's selection intact."""
+    window = parameter_editor_window
+    bridge = TkMcpBridge()
+    bridge._window = window
+    bridge._editor_session_id = "session"
+    model, _controller, _filesystem = _install_real_step_model(window, {"GAIN": 2.0}, {"GAIN": 1.0})
+    arguments = {"expected_step": model.current_file, "editor_session_id": "session", "flags": {"GAIN": False}}
+
+    def try_edit() -> None:
+        request = Request("amc_set_upload_flags", arguments, Future(), monotonic() + 10)
+        with pytest.raises(McpRequestError) as error:
+            bridge._dispatch(window, request)
+        assert error.value.result["code"] == "BUSY"
+
+    with (
+        patch.object(window, "write_changes_to_intermediate_parameter_file", side_effect=try_edit) as save,
+        patch.object(model, "ensure_upload_preconditions", return_value=True),
+        patch.object(window, "upload_selected_params", return_value=False),
+    ):
+        getattr(window, upload_button)()
+    save.assert_called_once()
+    assert model.upload_selection.get("GAIN", model.current_step_parameters["GAIN"], fc_connected=True)
+    assert not window.editor_workflow_active
+
+
+@pytest.mark.parametrize("dialog", ["bitmask", "native"])
+def test_mcp_rejects_value_edits_while_dialog_is_open(parameter_editor_window: ParameterEditorWindow, dialog: str) -> None:
+    """A dialog protects the displayed value until the user finishes editing."""
+    window = parameter_editor_window
+    bridge = TkMcpBridge()
+    bridge._window = window
+    bridge._editor_session_id = "session"
+    model, _controller, _filesystem = _install_real_step_model(window, {"GAIN": 2.0}, {"GAIN": 1.0})
+    arguments = {
+        "expected_step": model.current_file,
+        "editor_session_id": "session",
+        "changes": [ValueChange(name="GAIN", value=4.0)],
+    }
+    table = cast("MagicMock", window.parameter_editor_table)
+    table.canvas.yview.return_value = (0, 1)
+    table.bitmask_editor_open = dialog == "bitmask"
+    tk_call = cast("MagicMock", window.root.tk.call)
+    tk_call.return_value = ".__tk__messagebox" if dialog == "native" else ""
+    with pytest.raises(McpRequestError) as error:
+        bridge._dispatch(window, Request("amc_set_parameter_values", arguments, Future(), monotonic() + 10))
+    assert error.value.result["code"] == "BUSY"
+    assert model.current_step_parameters["GAIN"].get_new_value() == 2.0
+
+    table.bitmask_editor_open = False
+    tk_call.return_value = ""
+    bridge._dispatch(window, Request("amc_set_parameter_values", arguments, Future(), monotonic() + 10))
+    assert model.current_step_parameters["GAIN"].get_new_value() == 4.0
+
+
+@pytest.mark.parametrize("action", ["on_previous_click", "on_skip_click", "close_connection_and_quit"])
+def test_mcp_cannot_edit_values_during_save_prompt(parameter_editor_window: ParameterEditorWindow, action: str) -> None:
+    """Only the value reviewed before the save prompt may be written."""
+    window = parameter_editor_window
+    bridge = TkMcpBridge()
+    bridge._window = window
+    bridge._editor_session_id = "session"
+    model, _controller, _filesystem = _install_real_step_model(window, {"GAIN": 2.0}, {"GAIN": 1.0})
+    model.update_parameter_value("GAIN", "3")
+
+    def try_edit(_title: str, _message: str) -> bool:
+        arguments = {
+            "expected_step": model.current_file,
+            "editor_session_id": "session",
+            "changes": [ValueChange(name="GAIN", value=4.0)],
+        }
+        with pytest.raises(McpRequestError) as error:
+            bridge._dispatch(window, Request("amc_set_parameter_values", arguments, Future(), monotonic() + 10))
+        assert error.value.result["code"] == "BUSY"
+        return True
+
+    with (
+        patch.object(window.ui, "ask_yesno", side_effect=try_edit) as prompt,
+        patch.object(model, "get_previous_non_optional_file", return_value="00_previous.param"),
+        patch.object(model, "get_next_non_optional_file", return_value="02_next.param"),
+        patch.object(window, "on_param_file_combobox_change"),
+        patch.object(model, "_has_component_unsaved_changes", return_value=False),
+        patch.object(model, "_export_current_file") as save,
+    ):
+        getattr(window, action)()
+    prompt.assert_called_once()
+    save.assert_called_once()
+    assert model.current_step_parameters["GAIN"].get_new_value() == 3.0
+    assert not window.editor_workflow_active
+
+
+def test_close_reports_wait_for_mcp_log_analysis(parameter_editor_window: ParameterEditorWindow) -> None:
+    """Closing explains the delay and finishes once the log worker releases the editor."""
+    window = parameter_editor_window
+    with patch.object(window, "_commit_focused_edit_and_offer_save") as save:
+        with window.mcp_operation(uses_controller=False):
+            window.close_connection_and_quit()
+            status = cast("MagicMock", window._connection_status)
+            status.configure.assert_called_once_with(text="Closing… Waiting for the MCP operation to finish.")
+            status.pack.assert_called_once()
+            window.root.quit.assert_not_called()
+            save.assert_not_called()
+        window.root.after.call_args.args[1]()
+        save.assert_called_once()
+        window.root.quit.assert_called_once()
+
+
+@pytest.mark.parametrize("deferred", [False, True], ids=["immediate", "after-presence-check"])
+def test_mcp_navigation_keeps_the_last_step_open_when_no_differences_remain(
+    parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock, deferred: bool
+) -> None:
+    """Navigating to an all-equal final step must not trigger the summary and close workflow."""
+    window = parameter_editor_window
+    bridge = TkMcpBridge()
+    bridge._window = window
+    bridge._editor_session_id = "session"
+    destination = "01_initial.param"
+    arguments = {"expected_step": parameter_editor.current_file, "editor_session_id": "session", "target": "next"}
+    request = Request("amc_navigate", arguments, Future(), monotonic() + 10)
+    parameter_editor.get_next_non_optional_file.return_value = destination
+    parameter_editor.get_fc_parameter_presence_candidates.side_effect = None
+    parameter_editor.get_fc_parameter_presence_candidates.return_value = {"ABSENT"} if deferred else set()
+    parameter_editor.get_instructions_popup.return_value = None
+    cast("MagicMock", window.show_only_differences).get.return_value = True
+    table = cast("MagicMock", window.parameter_editor_table)
+    table.options.skip_when_no_differences = True
+
+    def switch_step(filename: str, *_args: object, **_kwargs: object) -> tuple[str, bool]:
+        parameter_editor.current_file = filename
+        return filename, True
+
+    def render(show_only_differences: bool, _complexity: str) -> None:
+        assert show_only_differences
+        assert not table.options.skip_when_no_differences
+
+    table.repopulate_table.side_effect = render
+    parameter_editor.handle_param_file_change_workflow.side_effect = switch_step
+    with (
+        patch.object(AmcMcpOperations, "amc_get_current_step", return_value={}),
+        patch.object(window, "_update_plugin_layout"),
+        patch.object(window, "_update_inline_component_editor"),
+        patch.object(window, "_update_skip_button_state"),
+        patch.object(window, "_update_previous_button_state"),
+    ):
+        assert bridge._dispatch(window, request)["current_step"] == destination
+        if deferred:
+            table.repopulate_table.assert_not_called()
+            _complete_presence_probe(window)
+
+    table.repopulate_table.assert_called()
+    assert table.options.skip_when_no_differences
+    parameter_editor.write_summary_files_workflow.assert_not_called()
+
+
+def test_closing_waits_for_mcp_to_release_the_controller(parameter_editor_window: ParameterEditorWindow) -> None:
+    """
+    Keep the plugin active while an MCP worker owns the controller.
+
+    GIVEN: An MCP operation has paused the plugin and is using the controller.
+    WHEN: The user closes the editor during the operation's Tk wait loop.
+    THEN: Saving, plugin deactivation and quitting happen once, after the operation ends.
+    """
+    window = parameter_editor_window
+    plugin = MagicMock()
+    window.current_plugin_view = plugin
+
+    with patch.object(window, "_commit_focused_edit_and_offer_save") as save:
+        with window.mcp_operation(uses_controller=True):
+            window.close_connection_and_quit()
+            window.close_connection_and_quit()
+
+            save.assert_not_called()
+            plugin.on_deactivate.assert_not_called()
+            window.root.quit.assert_not_called()
+            window.root.after.assert_called_once()
+
+            # Tk can also run a scheduled shutdown retry inside the worker's wait loop.
+            window.root.after.call_args.args[1]()
+            plugin.on_deactivate.assert_not_called()
+            window.root.quit.assert_not_called()
+
+        assert not window.navigation_lock.locked
+        window.root.after.call_args.args[1]()
+
+    save.assert_called_once_with()
+    plugin.on_deactivate.assert_called_once_with()
+    window.root.quit.assert_called_once_with()
 
 
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
@@ -5627,7 +5828,7 @@ class TestSkipButtonWorkflows:
             current_file="02_current.param", gui_complexity=parameter_editor_window.gui_complexity
         )
         combobox_mock.set.assert_called_once_with("01_first.param")
-        mock_change.assert_called_once_with(None)
+        mock_change.assert_called_once_with(None, before_switch=None, allow_auto_skip=True)
 
     def test_previous_button_disabled_for_first_file(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """
@@ -5679,7 +5880,7 @@ class TestSkipButtonWorkflows:
         )
         mock_write.assert_called_once()
         combobox_mock.set.assert_called_once_with("01_required.param")
-        mock_change.assert_called_once_with(None)
+        mock_change.assert_called_once_with(None, before_switch=None, allow_auto_skip=True)
 
 
 class TestExportFcParamsShortcut:
