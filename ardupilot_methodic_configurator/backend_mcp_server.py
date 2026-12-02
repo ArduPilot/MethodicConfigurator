@@ -17,15 +17,20 @@ import logging
 import os
 import secrets
 import socket
+import sys
 import threading
 from collections.abc import Callable
 from functools import update_wrapper
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Protocol
 
+import httpx2
 import uvicorn
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
@@ -177,8 +182,9 @@ class AmcMcpServer:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}/mcp"
 
-    def start(self) -> None:
-        token = read_token(create=True)
+    def start(self, *, token: str | None = None) -> None:
+        if token is None:
+            token = read_token(create=True)
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             if os.name == "posix":
@@ -228,3 +234,38 @@ class AmcMcpServer:
         parser.add_argument("--mcp-stdio-proxy", action="store_true", help="Forward stdio MCP to a running AMC editor.")
         parser.add_argument("--mcp-port", type=int, help="Local MCP HTTP port (default 8735).")
         return parser
+
+
+def validate_mcp_runtime(bridge: EditorBridge) -> None:
+    """Verify authenticated tool calls over HTTP and through the packaged stdio proxy."""
+    server = AmcMcpServer(bridge, port=0)
+    token = secrets.token_urlsafe(32)
+
+    async def verify_status(client: Client, transport: str) -> None:
+        reply = await client.call_tool("amc_get_status", {})
+        status = reply.structured_content or {}
+        if reply.is_error or status.get("ok") is not True or status.get("editor_active") is not False:
+            message = f"Unexpected MCP status response over {transport}: {status!r}"
+            raise RuntimeError(message)
+
+    async def verify_transports(token_file: Path) -> None:
+        async with (
+            asyncio.timeout(10),
+            httpx2.AsyncClient(headers={"Authorization": "Bearer " + token}, trust_env=False, timeout=5) as http,
+            Client(streamable_http_client(server.url, http_client=http), read_timeout_seconds=5) as client,
+        ):
+            await verify_status(client, "HTTP")
+        args = [] if getattr(sys, "frozen", False) else ["-m", "ardupilot_methodic_configurator"]
+        args.extend(["--mcp-stdio-proxy", "--mcp-port", str(server.port), "--_mcp-validation-token-file", str(token_file)])
+        command = StdioServerParameters(command=sys.executable, args=args)
+        async with asyncio.timeout(25), Client(command, read_timeout_seconds=15) as client:
+            await verify_status(client, "stdio")
+
+    server.start(token=token)
+    try:
+        with TemporaryDirectory() as directory:
+            token_file = Path(directory) / "mcp_token"
+            token_file.write_text(token, encoding="ascii")
+            asyncio.run(verify_transports(token_file))
+    finally:
+        server.stop()

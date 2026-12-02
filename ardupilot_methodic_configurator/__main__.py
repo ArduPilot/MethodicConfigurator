@@ -58,7 +58,7 @@ from ardupilot_methodic_configurator.backend_filesystem_migration import (
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller import DEVICE_FC_PARAM_FROM_FILE, FlightController
 from ardupilot_methodic_configurator.backend_internet import verify_and_open_url, webbrowser_open_url
-from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer, validate_mcp_runtime
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import vehicle_type_for_project_validation
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
@@ -848,7 +848,7 @@ def parameter_editor_and_uploader(state: ApplicationState, mcp_bridge: TkMcpBrid
 def _run_validation_command() -> bool:
     """Handle packaging validation modes before normal application startup."""
     if sys.argv[1:] == ["--validate-mcp"]:
-        AmcMcpServer(TkMcpBridge())
+        validate_mcp_runtime(TkMcpBridge())
         return True
     if sys.argv[1:] == ["--validate-tkinter"]:
         validate_tkinter_runtime()

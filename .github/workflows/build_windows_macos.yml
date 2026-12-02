@@ -208,6 +208,8 @@ jobs:
             $env:MAVLINK_DIALECT = 'common'
             & $app --version
             if ($LASTEXITCODE -ne 0) { throw "Frozen startup with an unbundled MAVLink dialect failed." }
+            python "$env:GITHUB_WORKSPACE/scripts/verify_packaged_mcp.py" $app
+            if ($LASTEXITCODE -ne 0) { throw "Frozen MCP validation failed." }
             & $app --validate-plugins
             if ($LASTEXITCODE -ne 0) {
               throw "Frozen plugin registration failed with exit code $LASTEXITCODE."
@@ -380,6 +382,7 @@ jobs:
           export MAVLINK_DIALECT=common
           "$APP" --version
           "$APP" --validate-tkinter
+          python "$GITHUB_WORKSPACE/scripts/verify_packaged_mcp.py" "$APP"
           "$APP" --validate-plugins
 
       - name: Build DMG
@@ -476,6 +479,7 @@ jobs:
           cd "$RUNNER_TEMP"
           export MAVLINK_DIALECT=common
           env -u DISPLAY "$APP" --version
+          env -u DISPLAY python "$GITHUB_WORKSPACE/scripts/verify_packaged_mcp.py" "$APP"
           env -u DISPLAY "$APP" --validate-plugins
 
       - name: Build AppImage
