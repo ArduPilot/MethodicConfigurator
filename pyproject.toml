@@ -45,6 +45,8 @@ classifiers = [
 dependencies = [
     "argcomplete==3.8.0",
     "defusedxml==0.7.1",
+    "mcp==2.3.0",
+    "uvicorn==0.55.0",
     "httpx2[socks]==2.16.2",
     "jinja2==3.1.6",
     "jsonschema==4.26.0",

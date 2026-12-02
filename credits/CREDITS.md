@@ -37,6 +37,8 @@ It directly uses:
 | [matplotlib](https://matplotlib.org/) | [Matplotlib License](https://github.com/matplotlib/matplotlib/blob/main/LICENSE/LICENSE) |
 | [numpy](https://numpy.org/) | [BSD License](https://github.com/numpy/numpy/blob/main/LICENSE.txt) |
 | [pillow](https://python-pillow.github.io/) | [MIT-CMU License](https://github.com/python-pillow/Pillow/blob/main/LICENSE) |
+| [mcp](https://github.com/modelcontextprotocol/python-sdk) | [MIT](https://github.com/modelcontextprotocol/python-sdk/blob/main/LICENSE) |
+| [uvicorn](https://github.com/Kludex/uvicorn) | [BSD-3-Clause](https://github.com/Kludex/uvicorn/blob/main/LICENSE.md) |
 | [httpx2](https://github.com/pydantic/httpx2) | [BSD 3-Clause License](https://github.com/pydantic/httpx2/blob/main/LICENSE.md) |
 | [Jinja2](https://jinja.palletsprojects.com/) | [BSD 3-Clause License](https://github.com/pallets/jinja/blob/main/LICENSE.txt) |
 | [setuptools](https://setuptools.pypa.io/) | [MIT License](https://github.com/pypa/setuptools/blob/main/LICENSE) |
@@ -51,6 +53,17 @@ It indirectly uses:
 
 | Software | License |
 | -------- | ------- |
+| [mcp-types](https://github.com/modelcontextprotocol/python-sdk) | [MIT](https://github.com/modelcontextprotocol/python-sdk/blob/main/LICENSE) |
+| [starlette](https://github.com/Kludex/starlette) | [BSD-3-Clause](https://github.com/Kludex/starlette/blob/main/LICENSE.md) |
+| [sse-starlette](https://github.com/sysid/sse-starlette) | [BSD-3-Clause](https://github.com/sysid/sse-starlette/blob/main/LICENSE) |
+| [python-multipart](https://github.com/Kludex/python-multipart) | [Apache-2.0](https://github.com/Kludex/python-multipart/blob/master/LICENSE.txt) |
+| [opentelemetry-api](https://github.com/open-telemetry/opentelemetry-python) | [Apache-2.0](https://github.com/open-telemetry/opentelemetry-python/blob/main/LICENSE) |
+| [pywin32](https://github.com/mhammond/pywin32) (Windows) | [BSD-3-Clause](https://github.com/mhammond/pywin32/blob/b312/win32/License.txt) |
+| [pyjwt](https://github.com/jpadilla/pyjwt) | [MIT](https://github.com/jpadilla/pyjwt/blob/master/LICENSE) |
+| [cryptography](https://github.com/pyca/cryptography) | [Apache-2.0 OR BSD-3-Clause](https://github.com/pyca/cryptography/blob/main/LICENSE) |
+| [cffi](https://github.com/python-cffi/cffi) | [MIT-0](https://github.com/python-cffi/cffi/blob/main/LICENSE) |
+| [pycparser](https://github.com/eliben/pycparser) | [BSD-3-Clause](https://github.com/eliben/pycparser/blob/main/LICENSE) |
+| [click](https://github.com/pallets/click) | [BSD-3-Clause](https://github.com/pallets/click/blob/main/LICENSE.txt) |
 | [anyio](https://github.com/agronholm/anyio) | [MIT License](https://github.com/agronholm/anyio/blob/master/LICENSE) |
 | [certifi](https://github.com/certifi/python-certifi) | [Mozilla Public License 2.0](https://github.com/certifi/python-certifi/blob/master/LICENSE) |
 | [h11](https://github.com/python-hyper/h11) | [MIT License](https://github.com/python-hyper/h11/blob/master/LICENSE.txt) |

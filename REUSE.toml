@@ -339,3 +339,78 @@ path = [
 ]
 SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = "credits/mcp-LICENSE"
+SPDX-FileCopyrightText = "Anthropic, PBC"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "credits/uvicorn-LICENSE.md"
+SPDX-FileCopyrightText = "Encode OSS Ltd"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "credits/mcp-types-LICENSE"
+SPDX-FileCopyrightText = "Anthropic, PBC"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "credits/starlette-LICENSE.md"
+SPDX-FileCopyrightText = "Encode OSS Ltd"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "credits/sse-starlette-LICENSE"
+SPDX-FileCopyrightText = "sysid"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "credits/python-multipart-LICENSE.txt"
+SPDX-FileCopyrightText = "python-multipart contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "credits/opentelemetry-api-LICENSE"
+SPDX-FileCopyrightText = "The OpenTelemetry Authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "credits/pyjwt-LICENSE"
+SPDX-FileCopyrightText = "José Padilla"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "credits/cryptography-LICENSE"
+SPDX-FileCopyrightText = "Individual contributors"
+SPDX-License-Identifier = "Apache-2.0 OR BSD-3-Clause"
+
+[[annotations]]
+path = "credits/cryptography-LICENSE.APACHE"
+SPDX-FileCopyrightText = "Individual contributors"
+SPDX-License-Identifier = "Apache-2.0 OR BSD-3-Clause"
+
+[[annotations]]
+path = "credits/cryptography-LICENSE.BSD"
+SPDX-FileCopyrightText = "Individual contributors"
+SPDX-License-Identifier = "Apache-2.0 OR BSD-3-Clause"
+
+[[annotations]]
+path = "credits/cffi-LICENSE"
+SPDX-FileCopyrightText = "Armin Rigo and contributors"
+SPDX-License-Identifier = "MIT-0"
+
+[[annotations]]
+path = "credits/pycparser-LICENSE"
+SPDX-FileCopyrightText = "Eli Bendersky"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "credits/click-LICENSE.txt"
+SPDX-FileCopyrightText = "Pallets"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "credits/pywin32-License.txt"
+SPDX-FileCopyrightText = "1994-2008 Mark Hammond"
+SPDX-License-Identifier = "BSD-3-Clause"

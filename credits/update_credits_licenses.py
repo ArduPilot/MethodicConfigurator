@@ -20,6 +20,8 @@ os.chdir(Path(__file__).parent)
 
 # List of direct dependencies and their license URLs
 direct_dependencies = [
+    {"name": "uvicorn", "license_url": "https://raw.githubusercontent.com/Kludex/uvicorn/main/LICENSE.md"},
+    {"name": "mcp", "license_url": "https://raw.githubusercontent.com/modelcontextprotocol/python-sdk/main/LICENSE"},
     # {"name": "tkinter", "license_url": "https://docs.python.org/3/license.html"},
     # {"name": "argparse", "license_url": "https://docs.python.org/3/license.html"},
     # {"name": "logging", "license_url": "https://docs.python.org/3/license.html"},
@@ -69,6 +71,25 @@ direct_dependencies = [
 
 # List of indirect dependencies and their license URLs
 indirect_dependencies = [
+    {"name": "click", "license_url": "https://raw.githubusercontent.com/pallets/click/main/LICENSE.txt"},
+    {"name": "pycparser", "license_url": "https://raw.githubusercontent.com/eliben/pycparser/main/LICENSE"},
+    {"name": "cffi", "license_url": "https://raw.githubusercontent.com/python-cffi/cffi/main/LICENSE"},
+    {"name": "cryptography", "license_url": "https://raw.githubusercontent.com/pyca/cryptography/main/LICENSE.BSD"},
+    {"name": "cryptography", "license_url": "https://raw.githubusercontent.com/pyca/cryptography/main/LICENSE.APACHE"},
+    {"name": "cryptography", "license_url": "https://raw.githubusercontent.com/pyca/cryptography/main/LICENSE"},
+    {"name": "pywin32", "license_url": "https://raw.githubusercontent.com/mhammond/pywin32/b312/win32/License.txt"},
+    {"name": "pyjwt", "license_url": "https://raw.githubusercontent.com/jpadilla/pyjwt/master/LICENSE"},
+    {
+        "name": "opentelemetry-api",
+        "license_url": "https://raw.githubusercontent.com/open-telemetry/opentelemetry-python/main/LICENSE",
+    },
+    {
+        "name": "python-multipart",
+        "license_url": "https://raw.githubusercontent.com/Kludex/python-multipart/master/LICENSE.txt",
+    },
+    {"name": "sse-starlette", "license_url": "https://raw.githubusercontent.com/sysid/sse-starlette/main/LICENSE"},
+    {"name": "starlette", "license_url": "https://raw.githubusercontent.com/Kludex/starlette/main/LICENSE.md"},
+    {"name": "mcp-types", "license_url": "https://raw.githubusercontent.com/modelcontextprotocol/python-sdk/main/LICENSE"},
     {"name": "anyio", "license_url": "https://raw.githubusercontent.com/agronholm/anyio/master/LICENSE"},
     {"name": "certifi", "license_url": "https://raw.githubusercontent.com/certifi/python-certifi/master/LICENSE"},
     {"name": "h11", "license_url": "https://raw.githubusercontent.com/python-hyper/h11/master/LICENSE.txt"},
