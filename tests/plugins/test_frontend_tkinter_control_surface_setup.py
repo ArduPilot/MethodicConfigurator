@@ -63,7 +63,7 @@ def _model(*, tilt_rotor: bool = False) -> MagicMock:
         10: ("Disarmed Yaw Tilt", "Disarmed Yaw Tilt-enable motor tilt for yaw when disarmed")
     }
     model.is_q_option_set.return_value = False
-    model.tilt_reboot_problem.return_value = ""
+    model.tilt_lock_problem.return_value = ""
     model.trim_needs_mechanical_adjustment.side_effect = lambda trim: abs(trim - 1500) > 50
     model.rudder_mix_warning.return_value = ""
     model.battery_voltage_status.return_value = (True, "Battery voltage 12.40V")
@@ -296,7 +296,7 @@ class TestTiltRebootLock:
 
     def test_pending_reboot_locks_tilt_controls(self, view_env: SimpleNamespace) -> None:
         """GIVEN Q_TILT_TYPE needs a reboot THEN the tilt controls and tilt mode buttons are disabled and explained."""
-        view_env.model.tilt_reboot_problem.return_value = "Reboot the flight controller"
+        view_env.model.tilt_lock_problem.return_value = "Reboot the flight controller"
         view_env.view._update_mode()
         assert view_env.view._tilt_reboot_label.cget("text") == "Reboot the flight controller"
         assert view_env.view._tilt_controls
@@ -308,9 +308,9 @@ class TestTiltRebootLock:
 
     def test_reboot_unlocks_tilt_controls(self, view_env: SimpleNamespace) -> None:
         """GIVEN a pending reboot WHEN it is done THEN the tilt controls are enabled again."""
-        view_env.model.tilt_reboot_problem.return_value = "Reboot the flight controller"
+        view_env.model.tilt_lock_problem.return_value = "Reboot the flight controller"
         view_env.view._update_mode()
-        view_env.model.tilt_reboot_problem.return_value = ""
+        view_env.model.tilt_lock_problem.return_value = ""
         view_env.view._update_mode()
         assert view_env.view._tilt_reboot_label.cget("text") == ""
         assert not any(widget.instate(["disabled"]) for widget in view_env.view._tilt_controls)
@@ -322,7 +322,7 @@ class TestTiltRebootLock:
         assert not button.instate(["disabled"])
 
         def commit_tilt_type() -> None:
-            view_env.model.tilt_reboot_problem.return_value = "Reboot the flight controller"
+            view_env.model.tilt_lock_problem.return_value = "Reboot the flight controller"
 
         mocker.patch.object(view_env.view, "_commit_pending_edits", side_effect=commit_tilt_type)
         button.invoke()
