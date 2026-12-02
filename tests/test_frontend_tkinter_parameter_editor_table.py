@@ -26,6 +26,7 @@ from conftest import PARAMETER_EDITOR_TABLE_HEADERS_ADVANCED, PARAMETER_EDITOR_T
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
+from ardupilot_methodic_configurator.data_model_mcp_services import AmcMcpServices
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import (
     InvalidParameterNameError,
@@ -492,6 +493,18 @@ def test_repopulate_empty_parameters(parameter_editor_table: ParameterEditorTabl
     parameter_editor_table.add_parameter_row.assert_not_called()
 
 
+def test_repopulate_resets_upload_selection_when_file_changes(parameter_editor_table: ParameterEditorTable) -> None:
+    """Selections from one file must not become defaults for the next file."""
+    selection = parameter_editor_table.parameter_editor.upload_selection
+    selection.set("PARAM", selected=False)
+    parameter_editor_table._render_table = MagicMock()
+    parameter_editor_table.repopulate_table(show_only_differences=False, gui_complexity="simple")
+    assert not selection.get("PARAM", None, True)
+
+    selection.reset()
+    assert selection.get("PARAM", None, True)
+
+
 @pytest.mark.parametrize("initial_selection", [(True, True), (True, False), (False, False)])
 @pytest.mark.parametrize("external_table", [False, True])
 def test_user_can_toggle_all_upload_checkboxes_by_clicking_header(
@@ -524,6 +537,29 @@ def test_user_can_toggle_all_upload_checkboxes_by_clicking_header(
     for expected_selection in (False, True, False):
         generate_event(header, "<Button-1>")
         assert [variable.get() for variable in table.upload_checkbutton_var.values()] == [expected_selection] * len(params)
+
+
+@pytest.mark.parametrize(
+    ("select", "fc_value", "selected"),
+    [("none", 0.0, False), ("all", 0.0, True), ("different_from_fc", 0.0, True), ("different_from_fc", 1.0, False)],
+)
+def test_upload_header_reverses_mcp_bulk_choice(
+    parameter_editor_table: ParameterEditorTable,
+    select: Literal["none", "all", "different_from_fc"],
+    fc_value: float,
+    selected: bool,
+) -> None:
+    """A single header click reverses the assistant's last bulk action after a redraw."""
+    table = parameter_editor_table
+    editor = table.parameter_editor
+    editor.current_step_parameters = {"GAIN": create_mock_data_model_ardupilot_parameter(name="GAIN", fc_value=fc_value)}
+    editor.upload_selection.set_all(editor.current_step_parameters, selected=not selected)
+    services = AmcMcpServices(editor, MagicMock(), "normal")
+    services.amc_set_upload_flags(editor.current_file, select=select)
+    table._create_upload_checkbutton("GAIN")
+    assert table.upload_checkbutton_var["GAIN"].get() is selected
+    table._toggle_all_upload_checkbuttons()
+    assert table.upload_checkbutton_var["GAIN"].get() is not selected
 
 
 def test_rebuilding_table_releases_old_upload_checkbox_resources(parameter_editor_table: ParameterEditorTable) -> None:
@@ -3307,8 +3343,8 @@ class TestManualUploadSelection:
         }
         table = configured_parameter_editor_table
         assert table.parameters is not None
-        table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
         table.upload_selection.set_all(table.parameters, selected=False)
+        table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
         table.upload_selection.set("SELECTED", selected=True)
 
         result = configured_parameter_editor_table.get_unselected_manually_edited_different_parameter_names()
