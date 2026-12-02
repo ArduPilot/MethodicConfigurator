@@ -582,6 +582,7 @@ def test_outgoing_motor_buttons_and_shortcuts_cannot_interrupt_configured_upload
     editor._updating_inline_editor = False  # pylint: disable=protected-access
     editor.inline_component_editor = MagicMock()
     editor.inline_component_editor.get_component_data.return_value = {"Components": {"Battery": {}}}
+    editor.parameter_editor.rebuild_current_step_parameters.return_value = ([], [])
     started, finish = Event(), Event()
     observations: dict[str, Any] = {}
     ui_thread = current_thread()

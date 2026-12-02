@@ -249,7 +249,7 @@ def test_rebuild_current_step_after_fc_parameter_update_reuses_step_processing(p
     """Direct FC reads must refresh conditional and derived step data before rendering."""
     expected = ([("Configuration error", "bad expression")], [("Configuration info", "value refreshed")])
     with patch.object(parameter_editor, "_repopulate_configuration_step_parameters", return_value=expected) as rebuild:
-        assert parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update() == expected
+        assert parameter_editor.rebuild_current_step_parameters() == expected
 
     rebuild.assert_called_once_with()
 
@@ -275,12 +275,12 @@ def test_hidden_file_parameter_is_probed_even_when_a_step_rule_deleted_its_row(
     mock_flight_controller.fc_parameters = {"OTHER": 1.0}
     parameter_editor._config_step_processor.variables = {}
     parameter_editor.current_file = filename
-    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    parameter_editor.rebuild_current_step_parameters()
     assert "HIDDEN" not in parameter_editor.current_step_parameters
 
     assert "HIDDEN" in parameter_editor.get_fc_parameter_presence_candidates()
     mock_flight_controller.fc_parameters["HIDDEN"] = 7.0
-    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    parameter_editor.rebuild_current_step_parameters()
 
     assert parameter_editor.current_step_parameters["HIDDEN"].fc_value_as_string == "7"
     assert "HIDDEN" not in parameter_editor.get_fc_parameter_presence_candidates()
@@ -318,11 +318,11 @@ def test_copied_fc_values_remain_dirty_after_presence_results_rebuild_the_step(
     mock_local_filesystem.auto_changed_by.return_value = "Autotune"
     mock_flight_controller.fc_parameters = {"PARAM1": 9.0}
     parameter_editor.current_file = filename
-    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    parameter_editor.rebuild_current_step_parameters()
 
     assert parameter_editor.handle_copy_fc_values_workflow(filename, MagicMock(return_value=True), MagicMock()) is True
     parameter_editor.current_step_parameters["PARAM1"].set_change_reason("Keep completed autotune")
-    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    parameter_editor.rebuild_current_step_parameters()
 
     copied = parameter_editor.current_step_parameters["PARAM1"]
     assert copied.get_new_value() == 9.0
@@ -330,6 +330,55 @@ def test_copied_fc_values_remain_dirty_after_presence_results_rebuild_the_step(
     assert copied.is_dirty
     assert parameter_editor.get_parameters_as_par_dict()["PARAM1"].value == 9.0
     assert mock_local_filesystem.file_parameters[filename]["PARAM1"].value == 1.0
+
+
+def test_unsaved_edit_of_a_renamed_row_follows_the_next_connection_rename(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+) -> None:
+    """
+    GIVEN an unsaved edit to a row renamed for SERIAL4.
+
+    WHEN the component's connection changes to SERIAL5 and the step is rebuilt
+    THEN the edit moves to the SERIAL5 row and nothing is left under the old names.
+    """
+    filename = "test_file.param"
+    mock_local_filesystem.configuration_steps = {filename: {"rename_connection": "vehicle_components['GNSS']['Type']"}}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"SERIAL3_BAUD": Par(57.0)})
+    mock_local_filesystem.compute_forced_and_derived_parameters.return_value = ("", "")
+    components = {"GNSS": {"Type": "SERIAL4"}}
+    parameter_editor._config_step_processor.variables = {"vehicle_components": components}
+    parameter_editor.current_file = filename
+    parameter_editor.rebuild_current_step_parameters()
+    parameter_editor.current_step_parameters["SERIAL4_BAUD"].set_new_value("115")
+
+    components["GNSS"]["Type"] = "SERIAL5"
+    parameter_editor.rebuild_current_step_parameters()
+
+    assert set(parameter_editor.current_step_parameters) == {"SERIAL5_BAUD"}
+    assert parameter_editor.current_step_parameters["SERIAL5_BAUD"].get_new_value() == 115.0
+
+
+def test_user_added_and_deleted_rows_survive_a_rebuild_until_the_file_is_saved(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """
+    GIVEN the user added one parameter and deleted another.
+
+    WHEN the step is rebuilt after a component change
+    THEN the addition and the deletion are still in effect.
+    """
+    filename = "test_file.param"
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"KEPT": Par(1.0), "DROPPED": Par(2.0)})
+    mock_flight_controller.fc_parameters = {"KEPT": 1.0, "DROPPED": 2.0, "EXTRA": 3.0}
+    parameter_editor.current_file = filename
+    parameter_editor.rebuild_current_step_parameters()
+    parameter_editor.delete_parameter_from_current_file("DROPPED")
+    parameter_editor.add_parameter_to_current_file("EXTRA")
+
+    parameter_editor.rebuild_current_step_parameters()
+
+    assert set(parameter_editor.current_step_parameters) == {"KEPT", "EXTRA"}
 
 
 def test_unsaved_bitmask_edit_and_reason_survive_a_rebuild(parameter_editor: ParameterEditor) -> None:
@@ -359,14 +408,14 @@ def test_presence_rebuild_preserves_manual_edits_and_refreshes_the_underlying_co
     mock_local_filesystem.configuration_steps = {}
     computed = {filename: ParDict({"PARAM1": Par(3.0)})}
     setattr(mock_local_filesystem, computed_kind, computed)
-    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    parameter_editor.rebuild_current_step_parameters()
     original = parameter_editor.current_step_parameters["PARAM1"]
     original.set_manual_override(enabled=True)
     original.set_new_value("9")
     original.set_change_reason("Measured on this vehicle")
     computed[filename]["PARAM1"] = Par(5.0)
 
-    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    parameter_editor.rebuild_current_step_parameters()
 
     refreshed = parameter_editor.current_step_parameters["PARAM1"]
     assert refreshed.is_manual_override
@@ -410,11 +459,11 @@ def test_presence_rebuild_shows_only_new_step_warnings(
     assert show_info.call_count == int(warn_initially)
     mock_flight_controller.fc_parameters["RC_OPTIONS"] = 512.0
 
-    errors, infos = parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    errors, infos = parameter_editor.rebuild_current_step_parameters()
 
     assert errors == []
     assert len(infos) == int(not warn_initially)
-    assert parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update() == ([], [])
+    assert parameter_editor.rebuild_current_step_parameters() == ([], [])
 
 
 @pytest.fixture
@@ -426,7 +475,7 @@ def step_with_absent_candidate(
     mock_local_filesystem.file_parameters["test_file.param"] = ParDict({"PARAM1": Par(1.0), "ABSENT": Par(2.0)})
     mock_flight_controller.fc_parameters = {"PARAM1": 1.0}
     parameter_editor.current_file = "test_file.param"
-    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    parameter_editor.rebuild_current_step_parameters()
     return parameter_editor
 
 
@@ -443,7 +492,7 @@ def test_parameters_reported_absent_are_removed_from_the_step_and_from_the_saved
     editor = step_with_absent_candidate
     assert "ABSENT" in editor.current_step_parameters
 
-    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+    editor.rebuild_current_step_parameters({"ABSENT"})
 
     assert list(editor.current_step_parameters) == ["PARAM1"]
     assert (
@@ -462,7 +511,7 @@ def test_a_name_that_is_not_in_the_step_does_not_create_unsaved_changes(step_wit
     editor = step_with_absent_candidate
     ask = MagicMock(return_value=True)
 
-    editor.rebuild_current_step_parameters_after_fc_parameter_update({"NEVER_IN_THIS_STEP"})
+    editor.rebuild_current_step_parameters({"NEVER_IN_THIS_STEP"})
 
     assert editor.handle_write_changes_workflow(annotate_params_into_files=False, ask_user_confirmation=ask) is False
     ask.assert_not_called()
@@ -512,7 +561,7 @@ def test_quick_tune_values_survive_the_save_and_upload_after_scripting_reboots(
         ParDict(),
     )
 
-    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update(script_names)
+    parameter_editor.rebuild_current_step_parameters(script_names)
     assert parameter_editor.handle_write_changes_workflow(
         annotate_params_into_files=True, ask_user_confirmation=MagicMock(return_value=True)
     )
@@ -567,7 +616,7 @@ def test_user_can_save_script_settings_when_scripting_is_already_enabled(  # pyl
     mock_local_filesystem.get_upload_local_and_remote_filenames.return_value = (script, f"/APM/Scripts/{script}")
     mock_flight_controller.fc_parameters = fc_parameters
 
-    parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update(expected.keys() - fc_parameters.keys())
+    parameter_editor.rebuild_current_step_parameters(expected.keys() - fc_parameters.keys())
 
     assert parameter_editor.handle_write_changes_workflow(
         annotate_params_into_files=True, ask_user_confirmation=MagicMock(return_value=True)
@@ -628,9 +677,9 @@ def test_upload_asks_to_reset_for_absent_script_parameters_when_scripting_is_alr
 def test_absent_parameters_stay_removed_across_later_rebuilds(step_with_absent_candidate: ParameterEditor) -> None:
     """GIVEN a parameter reported absent, WHEN later probes rebuild the step, THEN it is not brought back from the file."""
     editor = step_with_absent_candidate
-    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+    editor.rebuild_current_step_parameters({"ABSENT"})
 
-    editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    editor.rebuild_current_step_parameters()
 
     assert "ABSENT" not in editor.current_step_parameters
 
@@ -640,7 +689,7 @@ def test_a_parameter_the_firmware_supplies_is_never_removed(step_with_absent_can
     editor = step_with_absent_candidate
     editor.fc_parameters["ABSENT"] = 4.0
 
-    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+    editor.rebuild_current_step_parameters({"ABSENT"})
 
     assert editor.current_step_parameters["ABSENT"].fc_value_as_string == "4"
     assert not editor.has_absent_parameters_with_fc_value()
@@ -657,7 +706,7 @@ def test_recovery_keeps_unsaved_additions_and_deletions_when_an_absent_parameter
     THEN: The saved file contains the restored parameter and both user changes.
     """
     editor = step_with_absent_candidate
-    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+    editor.rebuild_current_step_parameters({"ABSENT"})
     editor.fc_parameters["NEW_GAIN"] = 3.0
     assert editor.add_parameter_to_current_file("NEW_GAIN")
     editor.current_step_parameters["NEW_GAIN"].set_new_value("4.5")
@@ -665,7 +714,7 @@ def test_recovery_keeps_unsaved_additions_and_deletions_when_an_absent_parameter
     editor.delete_parameter_from_current_file("PARAM1")
 
     editor.fc_parameters.update({"ABSENT": 6.0, "NEW_GAIN": 5.0})
-    editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    editor.rebuild_current_step_parameters()
 
     assert editor.current_step_parameters["NEW_GAIN"].fc_value_as_string == "5"
     assert editor.handle_write_changes_workflow(
@@ -688,7 +737,7 @@ def test_a_later_download_restores_a_parameter_that_exists_after_a_reset(
     THEN: The row returns with its file value so a later save cannot lose it.
     """
     editor = step_with_absent_candidate
-    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+    editor.rebuild_current_step_parameters({"ABSENT"})
     assert not editor.has_absent_parameters_with_fc_value()
     downloaded = {"PARAM1": 1.0, "ABSENT": 6.0}
 
@@ -711,7 +760,7 @@ def test_absences_do_not_carry_over_to_another_step(
 ) -> None:
     """GIVEN an absence in one step, WHEN another step declares the same name, THEN it is shown there."""
     editor = step_with_absent_candidate
-    editor.rebuild_current_step_parameters_after_fc_parameter_update({"ABSENT"})
+    editor.rebuild_current_step_parameters({"ABSENT"})
     mock_local_filesystem.file_parameters["other.param"] = ParDict({"ABSENT": Par(2.0)})
     with (
         patch.object(editor, "_handle_file_jump_workflow", return_value="other.param"),
@@ -729,7 +778,7 @@ def test_absences_do_not_carry_over_to_another_step(
             show_error=MagicMock(),
             show_info=MagicMock(),
         )
-    editor.rebuild_current_step_parameters_after_fc_parameter_update()
+    editor.rebuild_current_step_parameters()
 
     assert "ABSENT" in editor.current_step_parameters
 
@@ -752,10 +801,10 @@ def test_presence_rebuild_reports_each_message_only_once(parameter_editor: Param
     shown, fresh = ("Title", "shown"), ("Title", "fresh")
     with patch.object(parameter_editor, "_repopulate_configuration_step_parameters") as repopulate:
         repopulate.side_effect = [([shown], [shown]), ([fresh], [fresh]), ([shown, fresh], [shown, fresh])]
-        parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update()
+        parameter_editor.rebuild_current_step_parameters()
 
-        assert parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update() == ([fresh], [fresh])
-        assert parameter_editor.rebuild_current_step_parameters_after_fc_parameter_update() == ([], [])
+        assert parameter_editor.rebuild_current_step_parameters() == ([fresh], [fresh])
+        assert parameter_editor.rebuild_current_step_parameters() == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -6018,94 +6067,6 @@ class TestPluginSelection:
 
         assert result == plugin
 
-    def test_system_skips_derived_refresh_when_no_current_file(self, parameter_editor: ParameterEditor) -> None:
-        """
-        System does nothing when there is no current configuration file loaded.
-
-        GIVEN: current_file is empty
-        WHEN: refresh_current_step_computed_parameters() is called
-        THEN: No computation is performed
-        """
-        parameter_editor.current_file = ""
-
-        parameter_editor.refresh_current_step_computed_parameters()
-
-        parameter_editor._local_filesystem.compute_parameters.assert_not_called()
-
-    def test_system_skips_derived_refresh_when_step_has_no_derived_section(self, parameter_editor: ParameterEditor) -> None:
-        """
-        System does nothing when the current step has no "derived_parameters" key.
-
-        GIVEN: The step info dict has no "derived_parameters" entry
-        WHEN: refresh_current_step_computed_parameters() is called
-        THEN: compute_parameters is not called
-        """
-        parameter_editor.current_file = "05_no_derived.param"
-        parameter_editor._local_filesystem.configuration_steps = {"05_no_derived.param": {"component": "Frame"}}
-
-        parameter_editor.refresh_current_step_computed_parameters()
-
-        parameter_editor._local_filesystem.compute_parameters.assert_not_called()
-
-    def test_system_patches_existing_derived_parameters_in_place(self, parameter_editor: ParameterEditor) -> None:
-        """
-        System updates only the derived values in the existing parameter dict without rebuilding it.
-
-        GIVEN: A step with derived_parameters and a matching entry in current_step_parameters
-        WHEN: refresh_current_step_computed_parameters() is called after component data changes
-        THEN: set_forced_or_derived_value is called on the existing parameter object
-        AND: compute_parameters is called exactly once
-        AND: parameters not listed as derived are left untouched
-        """
-        step_file = "11_battery.param"
-        parameter_editor.current_file = step_file
-        parameter_editor._local_filesystem.configuration_steps = {
-            step_file: {"derived_parameters": {"MOT_BAT_VOLT_MAX": {"expr": "cells * 4.2", "comment": "Max volts"}}}
-        }
-
-        # Derived param returned by compute_parameters (stored in derived_parameters)
-        derived_par = MagicMock()
-        derived_par.value = "25.2"
-        derived_par.comment = "Max volts"
-        parameter_editor._local_filesystem.derived_parameters = {step_file: {"MOT_BAT_VOLT_MAX": derived_par}}
-
-        # Existing parameter objects in the domain model
-        existing_derived = MagicMock()
-        untouched_param = MagicMock()
-        parameter_editor.current_step_parameters = {
-            "MOT_BAT_VOLT_MAX": existing_derived,
-            "OTHER_PARAM": untouched_param,
-        }
-
-        parameter_editor.refresh_current_step_computed_parameters()
-
-        parameter_editor._local_filesystem.compute_parameters.assert_called_once()
-        existing_derived.set_forced_or_derived_value.assert_called_once_with(25.2)
-        existing_derived.set_forced_or_derived_change_reason.assert_called_once_with("Max volts")
-        untouched_param.set_forced_or_derived_value.assert_not_called()
-
-    def test_system_ignores_derived_param_absent_from_current_step(self, parameter_editor: ParameterEditor) -> None:
-        """
-        System silently skips derived parameters that are not present in current_step_parameters.
-
-        GIVEN: A derived parameter that was removed by the delete_parameters logic
-        WHEN: refresh_current_step_computed_parameters() is called
-        THEN: No AttributeError is raised and the absent parameter is ignored
-        """
-        step_file = "11_battery.param"
-        parameter_editor.current_file = step_file
-        parameter_editor._local_filesystem.configuration_steps = {
-            step_file: {"derived_parameters": {"DELETED_PARAM": {"expr": "1.0"}}}
-        }
-        deleted_par = MagicMock()
-        deleted_par.value = "1.0"
-        deleted_par.comment = ""
-        parameter_editor._local_filesystem.derived_parameters = {step_file: {"DELETED_PARAM": deleted_par}}
-        parameter_editor.current_step_parameters = {}  # param was deleted
-
-        # Should not raise
-        parameter_editor.refresh_current_step_computed_parameters()
-
     def test_system_saves_vehicle_components_with_current_in_memory_data(self, parameter_editor: ParameterEditor) -> None:
         """
         System passes the current in-memory vehicle-components dict to the filesystem save call.
@@ -6143,275 +6104,6 @@ class TestPluginSelection:
         parameter_editor._local_filesystem.save_vehicle_components_json_data.assert_not_called()
         assert is_error is True
         assert msg  # non-empty error message
-
-
-class TestRefreshConnectionRenames:
-    """
-    Test Refresh Connection Renames logic in the ParameterEditor.
-
-    Tests for _refresh_current_step_connection_renames() and the rename_connection branch of
-    refresh_current_step_computed_parameters().
-    """
-
-    # ------------------------------------------------------------------ helpers
-
-    def _setup_rename_step(self, parameter_editor: ParameterEditor, step_file: str, rename_expr: str) -> None:
-        """Configure the editor so the given step file has a rename_connection entry."""
-        parameter_editor.current_file = step_file
-        parameter_editor._local_filesystem.configuration_steps = {step_file: {"rename_connection": rename_expr}}
-        parameter_editor._local_filesystem.derived_parameters = {}
-
-    # ------------------------------------------------------------------ tests: no-op paths
-
-    def test_system_skips_rename_refresh_when_rename_connection_eval_fails(self, parameter_editor: ParameterEditor) -> None:
-        """
-        System leaves parameter state unchanged when rename_connection expression evaluation raises.
-
-        GIVEN: A step with rename_connection whose expression raises an exception
-        WHEN: refresh_current_step_computed_parameters() is called
-        THEN: current_step_parameters is not modified
-        """
-        step_file = "10_gnss.param"
-        self._setup_rename_step(parameter_editor, step_file, "bad_expr")
-
-        original_par = MagicMock()
-        parameter_editor.current_step_parameters = {"ORIG_PARAM": original_par}
-        parameter_editor._local_filesystem.file_parameters = {step_file: {"ORIG_PARAM": Par(1.0)}}
-
-        with patch.object(
-            parameter_editor._config_step_processor,
-            "calculate_connection_rename_operations",
-            side_effect=RuntimeError("eval failed"),
-        ):
-            parameter_editor.refresh_current_step_computed_parameters()
-
-        # State must be unchanged
-        assert "ORIG_PARAM" in parameter_editor.current_step_parameters
-        assert parameter_editor.current_step_parameters["ORIG_PARAM"] is original_par
-
-    # ------------------------------------------------------------------ tests: apply new rename
-
-    def test_system_applies_new_connection_rename_when_expression_first_matches(
-        self, parameter_editor: ParameterEditor
-    ) -> None:
-        """
-        System renames orig_name to new_target when a new rename_connection rule becomes applicable.
-
-        GIVEN: A step with rename_connection and an original parameter ORIG_PARAM in file_parameters
-        AND: calculate_connection_rename_operations returns [("ORIG_PARAM", "NEW_PARAM")]
-        AND: _connection_renames is empty (no prior rename tracked)
-        WHEN: refresh_current_step_computed_parameters() is called
-        THEN: ORIG_PARAM is removed from current_step_parameters
-        AND: NEW_PARAM is added to current_step_parameters
-        AND: "ORIG_PARAM" is in _deleted_parameters
-        AND: "NEW_PARAM" is in _added_parameters
-        AND: _connection_renames maps "ORIG_PARAM" -> "NEW_PARAM"
-        """
-        step_file = "10_gnss.param"
-        self._setup_rename_step(parameter_editor, step_file, "some_expr")
-
-        orig_par = Par(1.0, "original")
-        parameter_editor._local_filesystem.file_parameters = {step_file: {"ORIG_PARAM": orig_par}}
-        parameter_editor.current_step_parameters = {"ORIG_PARAM": MagicMock()}
-        parameter_editor._connection_renames = {}
-        parameter_editor._added_parameters = set()
-        parameter_editor._deleted_parameters = set()
-
-        mock_new_param = MagicMock()
-        with (
-            patch.object(
-                parameter_editor._config_step_processor,
-                "calculate_connection_rename_operations",
-                return_value=([], [("ORIG_PARAM", "NEW_PARAM")]),
-            ),
-            patch.object(
-                parameter_editor._config_step_processor,
-                "create_ardupilot_parameter",
-                return_value=mock_new_param,
-            ),
-        ):
-            parameter_editor.refresh_current_step_computed_parameters()
-
-        assert "ORIG_PARAM" not in parameter_editor.current_step_parameters
-        assert "NEW_PARAM" in parameter_editor.current_step_parameters
-        assert parameter_editor.current_step_parameters["NEW_PARAM"] is mock_new_param
-        assert "ORIG_PARAM" in parameter_editor._deleted_parameters
-        assert "NEW_PARAM" in parameter_editor._added_parameters
-        assert parameter_editor._connection_renames.get("ORIG_PARAM") == "NEW_PARAM"
-
-    def test_system_skips_new_rename_when_target_already_exists(self, parameter_editor: ParameterEditor) -> None:
-        """
-        System does not overwrite an existing parameter when the rename target is already present.
-
-        GIVEN: A new rename rule maps ORIG_PARAM -> EXISTING_PARAM
-        AND: EXISTING_PARAM already exists in current_step_parameters
-        WHEN: refresh_current_step_computed_parameters() is called
-        THEN: EXISTING_PARAM retains its original object (no overwrite)
-        AND: no rename is tracked in _connection_renames
-        """
-        step_file = "10_gnss.param"
-        self._setup_rename_step(parameter_editor, step_file, "some_expr")
-
-        orig_par = Par(1.0, "original")
-        parameter_editor._local_filesystem.file_parameters = {step_file: {"ORIG_PARAM": orig_par}}
-
-        existing_param = MagicMock()
-        parameter_editor.current_step_parameters = {
-            "ORIG_PARAM": MagicMock(),
-            "EXISTING_PARAM": existing_param,
-        }
-        parameter_editor._connection_renames = {}
-        parameter_editor._added_parameters = set()
-        parameter_editor._deleted_parameters = set()
-
-        with patch.object(
-            parameter_editor._config_step_processor,
-            "calculate_connection_rename_operations",
-            return_value=([], [("ORIG_PARAM", "EXISTING_PARAM")]),
-        ):
-            parameter_editor.refresh_current_step_computed_parameters()
-
-        # The existing parameter must NOT have been replaced
-        assert parameter_editor.current_step_parameters["EXISTING_PARAM"] is existing_param
-        # No rename should be tracked
-        assert "ORIG_PARAM" not in parameter_editor._connection_renames
-
-    # ------------------------------------------------------------------ tests: undo rename
-
-    def test_system_restores_original_name_when_rename_no_longer_applicable(self, parameter_editor: ParameterEditor) -> None:
-        """
-        System restores the original parameter name when a previously-applied rename becomes invalid.
-
-        GIVEN: _connection_renames tracks "ORIG_PARAM" -> "OLD_TARGET"
-        AND: calculate_connection_rename_operations no longer returns a rename for ORIG_PARAM
-        WHEN: refresh_current_step_computed_parameters() is called
-        THEN: OLD_TARGET is removed from current_step_parameters
-        AND: ORIG_PARAM is restored to current_step_parameters
-        AND: "ORIG_PARAM" is removed from _deleted_parameters
-        AND: the rename is cleared from _connection_renames
-        """
-        step_file = "10_gnss.param"
-        self._setup_rename_step(parameter_editor, step_file, "some_expr")
-
-        orig_par = Par(1.0, "original")
-        parameter_editor._local_filesystem.file_parameters = {step_file: {"ORIG_PARAM": orig_par}}
-        parameter_editor.current_step_parameters = {"OLD_TARGET": MagicMock()}
-        parameter_editor._connection_renames = {"ORIG_PARAM": "OLD_TARGET"}
-        parameter_editor._added_parameters = {"OLD_TARGET"}
-        parameter_editor._deleted_parameters = {"ORIG_PARAM"}
-
-        mock_restored_param = MagicMock()
-        with (
-            patch.object(
-                parameter_editor._config_step_processor,
-                "calculate_connection_rename_operations",
-                return_value=([], []),  # no renames applicable any more
-            ),
-            patch.object(
-                parameter_editor._config_step_processor,
-                "create_ardupilot_parameter",
-                return_value=mock_restored_param,
-            ),
-        ):
-            parameter_editor.refresh_current_step_computed_parameters()
-
-        assert "OLD_TARGET" not in parameter_editor.current_step_parameters
-        assert "ORIG_PARAM" in parameter_editor.current_step_parameters
-        assert parameter_editor.current_step_parameters["ORIG_PARAM"] is mock_restored_param
-        assert "ORIG_PARAM" not in parameter_editor._deleted_parameters
-        assert "ORIG_PARAM" not in parameter_editor._connection_renames
-
-    # ------------------------------------------------------------------ tests: retarget rename
-
-    def test_system_moves_parameter_when_rename_target_changes(self, parameter_editor: ParameterEditor) -> None:
-        """
-        System moves the parameter to the new target when the rename destination changes.
-
-        GIVEN: _connection_renames tracks "ORIG_PARAM" -> "OLD_TARGET"
-        AND: calculate_connection_rename_operations now returns ("ORIG_PARAM", "NEW_TARGET")
-        WHEN: refresh_current_step_computed_parameters() is called
-        THEN: OLD_TARGET is removed from current_step_parameters
-        AND: NEW_TARGET is added to current_step_parameters
-        AND: "NEW_TARGET" is in _added_parameters
-        AND: _connection_renames maps "ORIG_PARAM" -> "NEW_TARGET"
-        """
-        step_file = "10_gnss.param"
-        self._setup_rename_step(parameter_editor, step_file, "some_expr")
-
-        orig_par = Par(1.0, "original")
-        parameter_editor._local_filesystem.file_parameters = {step_file: {"ORIG_PARAM": orig_par}}
-        parameter_editor.current_step_parameters = {"OLD_TARGET": MagicMock()}
-        parameter_editor._connection_renames = {"ORIG_PARAM": "OLD_TARGET"}
-        parameter_editor._added_parameters = {"OLD_TARGET"}
-        parameter_editor._deleted_parameters = {"ORIG_PARAM"}
-
-        mock_new_param = MagicMock()
-        with (
-            patch.object(
-                parameter_editor._config_step_processor,
-                "calculate_connection_rename_operations",
-                return_value=([], [("ORIG_PARAM", "NEW_TARGET")]),
-            ),
-            patch.object(
-                parameter_editor._config_step_processor,
-                "create_ardupilot_parameter",
-                return_value=mock_new_param,
-            ),
-        ):
-            parameter_editor.refresh_current_step_computed_parameters()
-
-        assert "OLD_TARGET" not in parameter_editor.current_step_parameters
-        assert "NEW_TARGET" in parameter_editor.current_step_parameters
-        assert parameter_editor.current_step_parameters["NEW_TARGET"] is mock_new_param
-        assert "NEW_TARGET" in parameter_editor._added_parameters
-        assert parameter_editor._connection_renames.get("ORIG_PARAM") == "NEW_TARGET"
-
-    def test_system_skips_retarget_when_new_target_already_exists(self, parameter_editor: ParameterEditor) -> None:
-        """
-        System does not overwrite an unrelated existing parameter when the rename target changes.
-
-        GIVEN: _connection_renames tracks "ORIG_PARAM" -> "OLD_TARGET"
-        AND: calculate_connection_rename_operations returns ("ORIG_PARAM", "CONFLICT_PARAM")
-        AND: CONFLICT_PARAM already exists in current_step_parameters (not from any rename)
-        WHEN: refresh_current_step_computed_parameters() is called
-        THEN: CONFLICT_PARAM retains its original object
-        AND: OLD_TARGET is still present (not deleted)
-        AND: the rename target remains OLD_TARGET in _connection_renames
-        """
-        step_file = "10_gnss.param"
-        self._setup_rename_step(parameter_editor, step_file, "some_expr")
-
-        orig_par = Par(1.0, "original")
-        parameter_editor._local_filesystem.file_parameters = {step_file: {"ORIG_PARAM": orig_par}}
-
-        old_target_param = MagicMock()
-        conflict_param = MagicMock()
-        parameter_editor.current_step_parameters = {
-            "OLD_TARGET": old_target_param,
-            "CONFLICT_PARAM": conflict_param,
-        }
-        parameter_editor._connection_renames = {"ORIG_PARAM": "OLD_TARGET"}
-        parameter_editor._added_parameters = {"OLD_TARGET"}
-        parameter_editor._deleted_parameters = {"ORIG_PARAM"}
-
-        with patch.object(
-            parameter_editor._config_step_processor,
-            "calculate_connection_rename_operations",
-            return_value=([], [("ORIG_PARAM", "CONFLICT_PARAM")]),
-        ):
-            parameter_editor.refresh_current_step_computed_parameters()
-
-        # Conflict param must not have been replaced
-        assert parameter_editor.current_step_parameters["CONFLICT_PARAM"] is conflict_param
-        # Old target should remain (rename was skipped)
-        assert "OLD_TARGET" in parameter_editor.current_step_parameters
-        # Rename tracking should be unchanged
-        assert parameter_editor._connection_renames.get("ORIG_PARAM") == "OLD_TARGET"
-
-
-def test_old_flight_log_ui_workflow_is_retired() -> None:
-    """Dialogs and progress belong to FileBrowserWindow, not the model."""
-    assert not hasattr(ParameterEditor, "download_last_flight_log_workflow")
 
 
 class TestConfigurationStepNumbering:
@@ -7626,39 +7318,6 @@ class TestConfigurationStepParameterRepopulation:
         assert "OLD_PARAM" in parameter_editor._deleted_parameters
 
 
-class TestComputedParameterRefreshGuards:
-    """Test the guard clauses of the lightweight computed-parameter refresh."""
-
-    def test_refresh_is_skipped_when_no_configuration_file_is_open(self, parameter_editor: ParameterEditor) -> None:
-        """
-        The refresh does nothing when no configuration file is open.
-
-        GIVEN: No current file
-        WHEN: The computed parameters are refreshed
-        THEN: The filesystem is not asked to recompute anything
-        """
-        parameter_editor.current_file = ""
-
-        parameter_editor.refresh_current_step_computed_parameters()
-
-        parameter_editor._local_filesystem.compute_parameters.assert_not_called()
-
-    def test_refresh_is_skipped_for_a_file_without_a_configuration_step(self, parameter_editor: ParameterEditor) -> None:
-        """
-        The refresh does nothing for a file that declares no configuration step.
-
-        GIVEN: A current file absent from configuration_steps
-        WHEN: The computed parameters are refreshed
-        THEN: The filesystem is not asked to recompute anything
-        """
-        parameter_editor.current_file = "unlisted.param"
-        parameter_editor._local_filesystem.configuration_steps = {}
-
-        parameter_editor.refresh_current_step_computed_parameters()
-
-        parameter_editor._local_filesystem.compute_parameters.assert_not_called()
-
-
 class TestSummaryZipOverwrite:
     """Test the overwrite prompt shown before writing the summary zip file."""
 
@@ -7821,39 +7480,6 @@ class TestProjectAccessors:
 
         assert deps.local_filesystem is parameter_editor._local_filesystem
         assert deps.fc_parameters == {"PARAM1": 1.0, "PARAM2": 3.0}
-
-
-class TestConnectionRenameGuards:
-    """Test the guard clauses of the connection rename refresh."""
-
-    def test_rename_refresh_is_skipped_for_an_empty_rename_expression(self, parameter_editor: ParameterEditor) -> None:
-        """
-        An empty rename_connection expression leaves the parameters untouched.
-
-        GIVEN: A step whose rename_connection expression is empty
-        WHEN: The connection renames are refreshed
-        THEN: No rename operation is computed
-        """
-        parameter_editor.current_file = "10_gnss.param"
-
-        with patch.object(parameter_editor._config_step_processor, "calculate_connection_rename_operations") as mock_calc:
-            parameter_editor._refresh_current_step_connection_renames({"rename_connection": ""}, {})
-
-        mock_calc.assert_not_called()
-
-    def test_gnss_protocol_value_update_tolerates_an_unchanged_value(self, parameter_editor: ParameterEditor) -> None:
-        """
-        Applying the GNSS protocol value twice is not reported as an error.
-
-        GIVEN: A renamed GNSS protocol parameter already holding the target value
-        WHEN: The protocol value is applied
-        THEN: No exception escapes
-        """
-        param = MagicMock()
-        param.set_new_value.side_effect = ParameterUnchangedError("unchanged")
-        parameter_editor.current_step_parameters = {"SERIAL1_PROTOCOL": param}
-
-        parameter_editor._apply_gnss_protocol_value("SERIAL1_PROTOCOL")
 
 
 class TestFlightControllerUploadReporting:
@@ -8129,98 +7755,6 @@ class TestDuplicateParameterRemoval:
 
         assert "DUP_PARAM" not in parameter_editor.current_step_parameters
         assert "DUP_PARAM" not in parameter_editor._deleted_parameters
-
-
-class TestDerivedParameterPatching:
-    """Test how derived parameter values are patched into an already loaded step."""
-
-    def test_a_parameter_that_became_derived_is_rebuilt_from_the_file_value(self, parameter_editor: ParameterEditor) -> None:
-        """
-        A parameter that only became derived after a component edit is rebuilt with the derived flag.
-
-        GIVEN: An existing plain parameter that the step now declares as derived
-        WHEN: The computed parameters are refreshed
-        THEN: The parameter is re-created from its file value
-        """
-        step_file = "11_battery.param"
-        parameter_editor.current_file = step_file
-        parameter_editor._local_filesystem.configuration_steps = {step_file: {"derived_parameters": {"MOT_X": {}}}}
-        original_par = Par(4.2, "from file")
-        parameter_editor._local_filesystem.file_parameters = {step_file: ParDict({"MOT_X": original_par})}
-        derived_par = MagicMock()
-        derived_par.value = "4.35"
-        derived_par.comment = "derived"
-        parameter_editor._local_filesystem.derived_parameters = {step_file: {"MOT_X": derived_par}}
-
-        plain = MagicMock()
-        plain.is_forced = False
-        plain.is_derived = False
-        parameter_editor.current_step_parameters = {"MOT_X": plain}
-
-        rebuilt = MagicMock()
-        with patch.object(
-            parameter_editor._config_step_processor, "create_ardupilot_parameter", return_value=rebuilt
-        ) as mock_create:
-            parameter_editor.refresh_current_step_computed_parameters()
-
-        assert parameter_editor.current_step_parameters["MOT_X"] is rebuilt
-        assert mock_create.call_args[0][1] is original_par
-
-    def test_a_parameter_that_became_derived_but_is_absent_from_the_file_is_left_alone(
-        self, parameter_editor: ParameterEditor
-    ) -> None:
-        """
-        A newly derived parameter with no file value keeps its existing object instead of crashing.
-
-        GIVEN: A plain parameter declared derived but absent from the file on disk
-        WHEN: The computed parameters are refreshed
-        THEN: The existing object is kept and no value is forced onto it
-        """
-        step_file = "11_battery.param"
-        parameter_editor.current_file = step_file
-        parameter_editor._local_filesystem.configuration_steps = {step_file: {"derived_parameters": {"MOT_X": {}}}}
-        parameter_editor._local_filesystem.file_parameters = {step_file: ParDict()}
-        derived_par = MagicMock()
-        derived_par.value = "4.35"
-        derived_par.comment = ""
-        parameter_editor._local_filesystem.derived_parameters = {step_file: {"MOT_X": derived_par}}
-
-        plain = MagicMock()
-        plain.is_forced = False
-        plain.is_derived = False
-        parameter_editor.current_step_parameters = {"MOT_X": plain}
-
-        parameter_editor.refresh_current_step_computed_parameters()
-
-        assert parameter_editor.current_step_parameters["MOT_X"] is plain
-        plain.set_forced_or_derived_value.assert_not_called()
-
-    def test_an_uncomputable_derived_value_is_logged_instead_of_crashing_the_editor(
-        self, parameter_editor: ParameterEditor
-    ) -> None:
-        """
-        A derived value that cannot be converted to a number is reported without breaking the GUI.
-
-        GIVEN: A derived parameter whose computed value is not numeric
-        WHEN: The computed parameters are refreshed
-        THEN: No exception escapes and no value is applied
-        """
-        step_file = "11_battery.param"
-        parameter_editor.current_file = step_file
-        parameter_editor._local_filesystem.configuration_steps = {step_file: {"derived_parameters": {"MOT_X": {}}}}
-        derived_par = MagicMock()
-        derived_par.value = "not a number"
-        derived_par.comment = ""
-        parameter_editor._local_filesystem.derived_parameters = {step_file: {"MOT_X": derived_par}}
-
-        derived = MagicMock()
-        derived.is_forced = False
-        derived.is_derived = True
-        parameter_editor.current_step_parameters = {"MOT_X": derived}
-
-        parameter_editor.refresh_current_step_computed_parameters()
-
-        derived.set_forced_or_derived_value.assert_not_called()
 
 
 class TestParameterAdditionFromFlightController:
