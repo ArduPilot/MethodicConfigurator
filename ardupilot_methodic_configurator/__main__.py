@@ -820,6 +820,24 @@ def _run_validation_command() -> bool:
     return False
 
 
+def upgrade_and_save_parameter_files(state: ApplicationState, parameter_files_version_str: str) -> None:
+    """Upgrade the parameter files to the connected FC firmware and persist the changed ones to disk."""
+    project_file_and_fc_firmware_info_available = (
+        state.flight_controller.fc_parameters
+        and state.flight_controller.info
+        and state.flight_controller.info.flight_sw_version
+    )
+    if not project_file_and_fc_firmware_info_available:
+        return
+    flight_controller_version_str = state.flight_controller.info.flight_sw_version.split(" ", maxsplit=1)[0]
+    upgraded_files = upgrade_parameters_for_firmware_version(
+        parameter_files_version_str, flight_controller_version_str, state.local_filesystem.file_parameters
+    )
+    # The project's firmware version was already updated on disk, so the upgrade would not run again
+    # on the next start. Save every upgraded file now, not only those the user visits.
+    state.local_filesystem.save_vehicle_params_to_files(sorted(upgraded_files))
+
+
 def main() -> None:  # pylint: disable=too-many-branches
     """
     Main application entry point.
@@ -930,16 +948,7 @@ def main() -> None:  # pylint: disable=too-many-branches
 
     # upgrade the parameter files if the connected FC is running a newer firmware version than
     #  the one used when the parameter files were created.
-    project_file_and_fc_firmware_info_available = (
-        state.flight_controller.fc_parameters
-        and state.flight_controller.info
-        and state.flight_controller.info.flight_sw_version
-    )
-    if project_file_and_fc_firmware_info_available:
-        flight_controller_version_str = state.flight_controller.info.flight_sw_version.split(" ", maxsplit=1)[0]
-        upgrade_parameters_for_firmware_version(
-            parameter_files_version_str, flight_controller_version_str, state.local_filesystem.file_parameters
-        )
+    upgrade_and_save_parameter_files(state, parameter_files_version_str)
 
     # Start parameter editor
     parameter_editor_and_uploader(state)

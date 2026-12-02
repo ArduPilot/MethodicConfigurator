@@ -349,7 +349,7 @@ def upgrade_parameters_for_firmware_version(
     parameter_files_version_str: str,
     flight_controller_version_str: str,
     file_parameters: dict[str, ParDict],
-) -> None:
+) -> set[str]:
     """
     Upgrade parameters from parameter files version to flight controller version.
 
@@ -362,6 +362,9 @@ def upgrade_parameters_for_firmware_version(
         flight_controller_version_str: Flight controller firmware version string (may be empty)
         file_parameters: File parameters dict to upgrade in-place
 
+    Returns:
+        Names of the files whose content changed and therefore must be saved to disk
+
     """
     # Validate that both version strings are non-empty
     if not parameter_files_version_str:
@@ -371,7 +374,7 @@ def upgrade_parameters_for_firmware_version(
                 "Please ensure the parameter files match the target flight controller firmware version."
             )
         )
-        return
+        return set()
 
     if not flight_controller_version_str:
         logging_warning(
@@ -380,7 +383,7 @@ def upgrade_parameters_for_firmware_version(
                 "Please ensure the parameter files match the target flight controller firmware version."
             )
         )
-        return
+        return set()
 
     try:
         param_fw_version = Version(parameter_files_version_str)
@@ -391,7 +394,9 @@ def upgrade_parameters_for_firmware_version(
             parameter_files_version_str,
             flight_controller_version_str,
         )
-        return
+        return set()
+
+    original = {filename: ParDict(params) for filename, params in file_parameters.items()}
 
     # Only upgrade if FC is newer than parameter files
     if fc_fw_version > param_fw_version:
@@ -402,3 +407,5 @@ def upgrade_parameters_for_firmware_version(
         # Apply 4.7 upgrade if files are older than 4.7 but FC is 4.7 or newer
         if param_fw_version < Version("4.7") <= fc_fw_version:
             upgrade_file_parameters_47(file_parameters)
+
+    return {filename for filename, params in file_parameters.items() if params != original[filename]}
