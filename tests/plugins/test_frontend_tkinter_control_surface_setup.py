@@ -281,6 +281,15 @@ class TestPausedLink:
         view_env.model.set_servo_endpoint.assert_called_once_with(AILERON, EndpointKind.TRIM, 1520)
         view_env.view.on_deactivate()
 
+    def test_activation_discards_stale_telemetry_and_refreshes_tilt_type(self, view_env: SimpleNamespace) -> None:
+        """GIVEN a paused view WHEN it resumes THEN queued telemetry is dropped and Q_TILT_TYPE is read again."""
+        view_env.view.on_suspend()
+        view_env.model.discard_stale_telemetry.reset_mock()
+        view_env.model.refresh_tilt_type.reset_mock()
+        view_env.view.on_resume()
+        view_env.model.discard_stale_telemetry.assert_called_once()
+        view_env.model.refresh_tilt_type.assert_called_once()
+
 
 class TestTiltRebootLock:
     """A pending Q_TILT_TYPE reboot locks the tilt calibration controls."""

@@ -57,6 +57,7 @@ MAV_MODE_FLAG_SAFETY_ARMED = 128
 READBACK_TOLERANCE = 0.001
 FC_UPTIME_WRAP_US = 1 << 32  # SERVO_OUTPUT_RAW.time_usec carries a 32-bit microsecond uptime
 REBOOT_DETECT_TOLERANCE_US = 2_000_000
+STALE_TELEMETRY_MAX_BATCHES = 100  # discard at most this many 50-message batches when (re)starting
 
 
 class PlaneMode(IntEnum):
@@ -567,6 +568,24 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             logging_warning(_("Could not restore the original flight mode: %(error)s"), {"error": error})
         self._mode_changed_by_plugin = False
 
+    def discard_stale_telemetry(self) -> None:
+        """
+        Drop telemetry queued while the plugin was not reading, and forget the last heartbeat.
+
+        Queued packets would otherwise look current: a disarmed HEARTBEAT from before a pause
+        could enable bench commands although the vehicle has since been armed, and an old
+        SERVO_OUTPUT_RAW could look like an FC reboot. Bench commands wait for a new heartbeat.
+        If the queue cannot be emptied, the FC uptime baseline is dropped too, so no reboot is
+        assumed from what is left.
+        """
+        self._servo_pwm.clear()
+        self._current_mode = None
+        self._armed = None
+        self._last_heartbeat = None
+        drained = any(self._telemetry.discard_pending_telemetry() for _batch in range(STALE_TELEMETRY_MAX_BATCHES))
+        if not drained:
+            self._boot.uptime_us = None
+
     def poll_telemetry(self) -> None:
         """Read pending SERVO_OUTPUT_RAW and HEARTBEAT messages into the model."""
         if self._telemetry.sync_connection():
@@ -608,10 +627,38 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             may_have_wrapped = boot.uptime_us + elapsed_us + REBOOT_DETECT_TOLERANCE_US >= FC_UPTIME_WRAP_US
             went_back = time_usec + REBOOT_DETECT_TOLERANCE_US < max(boot.uptime_us, elapsed_us)
             if went_back and not may_have_wrapped:
-                # After a reboot the FC runs with the saved Q_TILT_TYPE.
-                boot.tilt_type = self.tilt_type()
+                boot.tilt_type = self._saved_tilt_type()
         boot.uptime_us = time_usec
         boot.seen_at = now
+
+    def refresh_tilt_type(self) -> None:
+        """
+        Read Q_TILT_TYPE from the FC on a tilt-rotor.
+
+        The parameter cache does not follow live writes, so after the step is reopened it can
+        still hold the type from before a change. A fresh read keeps the shown value and the
+        reboot request right.
+        """
+        if self.is_tilt_rotor():
+            self._fetch_tilt_type()
+
+    def _fetch_tilt_type(self) -> int | None:
+        """Read Q_TILT_TYPE from the FC, which also updates the cache, or None if it cannot be read."""
+        try:
+            value = self.flight_controller.fetch_param("Q_TILT_TYPE") if self.flight_controller.master is not None else None
+        except (TimeoutError, OSError) as error:
+            logging_warning(_("Could not read %(param)s: %(error)s"), {"param": "Q_TILT_TYPE", "error": error})
+            value = None
+        if value is None or isnan(value):
+            return None
+        self._live_values.pop("Q_TILT_TYPE", None)
+        self._cache_at_write.pop("Q_TILT_TYPE", None)
+        return int(value)
+
+    def _saved_tilt_type(self) -> int:
+        """Q_TILT_TYPE the FC runs with after a reboot: the saved value, read from the FC if possible."""
+        value = self._fetch_tilt_type()
+        return self.tilt_type() if value is None else value
 
     def servo_pwm(self, servo_number: int) -> int | None:
         """Latest PWM output of ``servo_number`` or None if not received yet."""
