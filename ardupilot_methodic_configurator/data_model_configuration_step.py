@@ -11,21 +11,128 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import json
 import re
+from base64 import b64decode, b64encode
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from logging import info as logging_info
 from logging import warning as logging_warning
-from typing import Any
+from math import isfinite
+from typing import TYPE_CHECKING, Any
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict, is_within_tolerance
 from ardupilot_methodic_configurator.data_model_safe_evaluator import (
     ConfigurationStepEvalError,
     safe_evaluate,
 )
+
+if TYPE_CHECKING:
+    from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
+
+_SERIAL_DETOUR_MARKER = " @serial_detour "
+_SERIAL_DISABLE_MARKER = " @serial_disabled"
+
+
+@dataclass(frozen=True)
+class ConnectionRenamePlan:
+    """Proposed moves and the moves blocked by an occupied destination."""
+
+    renames: list[tuple[str, str]]
+    conflicts: list[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class SerialDetour:
+    """The last serial assignment and the file port that owns its connection settings."""
+
+    port: str
+    file_port: str
+    protocol: Par | None
+
+    def storage_parameter(self, parameters: Mapping[str, object]) -> str | None:
+        """Find the row that can carry the saved connection information."""
+        if self.protocol is not None:
+            name = f"{self.port}_PROTOCOL"
+            return name if name in parameters else None
+        prefixes = ConfigurationStepProcessor.serial_port_prefixes(self.file_port)
+        return next((name for name in sorted(parameters) if name.startswith(prefixes)), None)
+
+    def save_to(self, parameters: ParDict) -> None:
+        """Store the detour alongside one of its rows in the parameter file."""
+        if (name := self.storage_parameter(parameters)) is not None:
+            row = parameters[name]
+            value, reason = (self.protocol.value, self.protocol.comment) if self.protocol is not None else (None, None)
+            data = json.dumps([self.file_port, value, reason]).encode()
+            payload = b64encode(data).decode("ascii")
+            parameters[name] = Par(row.value, f"{row.comment or ''}{_SERIAL_DETOUR_MARKER}{payload}".lstrip())
+
+    @classmethod
+    def load_from(cls, parameters: ParDict) -> "SerialDetour | None":
+        """Recover the last assignment from one of its own serial parameter rows."""
+        for name, row in parameters.items():
+            _comment, detour = cls._read_comment(name, row.comment)
+            if detour is not None:
+                return detour
+        return None
+
+    @classmethod
+    def parameter_without_metadata(cls, name: str, row: Par) -> Par:
+        """Return the editable parameter with any valid detour metadata removed from its reason."""
+        comment, detour = cls._read_comment(name, row.comment)
+        return Par(row.value, comment) if detour is not None else row
+
+    @classmethod
+    def _read_comment(cls, name: str, comment: str | None) -> tuple[str | None, "SerialDetour | None"]:
+        port, _, field = name.partition("_")
+        if comment is None:
+            return comment, None
+        editable_reason, marker, payload = f" {comment}".rpartition(_SERIAL_DETOUR_MARKER)
+        if marker:
+            try:
+                file_port, value, reason = json.loads(b64decode(payload, validate=True))
+                if not ConfigurationStepProcessor.is_serial_port(file_port):
+                    return comment, None
+                if (
+                    value is None
+                    and reason is None
+                    and name.startswith(ConfigurationStepProcessor.serial_port_prefixes(file_port))
+                ):
+                    return editable_reason[1:], cls(file_port, file_port, None)
+                is_serial_protocol = field == "PROTOCOL" and ConfigurationStepProcessor.is_serial_port(port)
+                if (
+                    is_serial_protocol
+                    and isinstance(value, (int, float))
+                    and isfinite(value)
+                    and (reason is None or isinstance(reason, str))
+                ):
+                    return editable_reason[1:], cls(port, file_port, Par(float(value), reason))
+            except (TypeError, ValueError, OverflowError):
+                pass
+        return comment, None
+
+
+def serial_disable_reason(name: str, row: Par) -> str | None:
+    """Return the editable reason for an editor-disabled protocol row, if marked."""
+    port, _, field = name.partition("_")
+    if row.value != -1 or field != "PROTOCOL" or not ConfigurationStepProcessor.is_serial_port(port):
+        return None
+    reason = f" {row.comment or ''}"
+    return reason[1 : -len(_SERIAL_DISABLE_MARKER)] if reason.endswith(_SERIAL_DISABLE_MARKER) else None
+
+
+def mark_serial_protocol_disabled(row: Par) -> Par:
+    """Serialize an editor disable alongside the editable comment."""
+    return Par(row.value, f"{row.comment or ''}{_SERIAL_DISABLE_MARKER}".lstrip())
+
+
+def parameter_without_serial_metadata(name: str, row: Par) -> Par:
+    """Strip saved serial editor state from a parameter's visible comment."""
+    row = SerialDetour.parameter_without_metadata(name, row)
+    reason = serial_disable_reason(name, row)
+    return row if reason is None else Par(row.value, reason)
 
 
 def get_auto_importable_parameter_names(
@@ -44,14 +151,6 @@ def get_auto_importable_parameter_names(
     }
 
 
-@dataclass(frozen=True)
-class ConnectionRenamePlan:
-    """Proposed moves and the moves blocked by an occupied destination."""
-
-    renames: list[tuple[str, str]]
-    conflicts: list[tuple[str, str]]
-
-
 class ConfigurationStepProcessor:
     """
     Handles configuration step processing operations.
@@ -65,7 +164,7 @@ class ConfigurationStepProcessor:
     # 13: Use 420kbaud for ELRS protocol
     ELRS_RC_OPTIONS_BITS = (9, 13)
 
-    def __init__(self, local_filesystem: LocalFilesystem) -> None:
+    def __init__(self, local_filesystem: "LocalFilesystem") -> None:
         """
         Initialize the configuration step processor.
 
@@ -87,6 +186,8 @@ class ConfigurationStepProcessor:
         selected_file: str,
         fc_parameters: dict[str, float],
         *,
+        serial_source: str = "",
+        keep_source_protocol: bool = False,
         reserved_destinations: Iterable[str] = (),
     ) -> tuple[
         dict[str, ArduPilotParameter],
@@ -103,6 +204,8 @@ class ConfigurationStepProcessor:
         Args:
             selected_file: The name of the selected parameter file
             fc_parameters: Dictionary of flight controller parameters
+            serial_source: Serial port that owns the connection settings in the file, if known
+            keep_source_protocol: Leave the file port's protocol row in place when moving its other settings
             reserved_destinations: Names reserved by pending additions in the editor
 
         Returns:
@@ -171,6 +274,8 @@ class ConfigurationStepProcessor:
             rename_ui_infos, duplicates_to_remove, renames_to_apply = self._handle_connection_renaming(
                 selected_file,
                 variables,
+                serial_source=serial_source,
+                keep_source_protocol=keep_source_protocol,
                 reserved_destinations=reserved_destinations,
             )
             ui_infos.extend(rename_ui_infos)
@@ -247,6 +352,8 @@ class ConfigurationStepProcessor:
         selected_file: str,
         variables: dict,
         *,
+        serial_source: str,
+        keep_source_protocol: bool,
         reserved_destinations: Iterable[str],
     ) -> tuple[list[tuple[str, str]], set[str], list[tuple[str, str]]]:
         """
@@ -259,6 +366,8 @@ class ConfigurationStepProcessor:
         Args:
             selected_file: The name of the selected parameter file
             variables: Dictionary of variables for parameter evaluation
+            serial_source: Serial port that owns the connection settings in the file, if known
+            keep_source_protocol: Leave the file port's protocol row in place when moving its other settings
             reserved_destinations: Names reserved by pending additions in the editor
 
         Returns:
@@ -278,6 +387,8 @@ class ConfigurationStepProcessor:
                 self.local_filesystem.file_parameters[selected_file],
                 new_connection_prefix,
                 variables,
+                serial_source=serial_source,
+                keep_source_protocol=keep_source_protocol,
                 reserved_destinations=reserved_destinations,
             )
         except ConfigurationStepEvalError as exc:
@@ -393,11 +504,13 @@ class ConfigurationStepProcessor:
         return renames
 
     @staticmethod
-    def calculate_connection_rename_operations(
+    def calculate_connection_rename_operations(  # pylint: disable=too-many-arguments
         parameters: ParDict,
         new_connection_prefix: str,
         variables: dict[str, Any] | None = None,
         *,
+        serial_source: str = "",
+        keep_source_protocol: bool = False,
         reserved_destinations: Iterable[str] = (),
     ) -> tuple[set[str], list[tuple[str, str]]]:
         """
@@ -411,6 +524,8 @@ class ConfigurationStepProcessor:
             parameters: Dictionary of parameter objects to analyze (NOT modified)
             new_connection_prefix: The new prefix to apply
             variables: Optional dictionary of variables for evaluation
+            serial_source: Serial port that owns the connection settings in the file, if known
+            keep_source_protocol: Leave the file port's protocol row in place when moving its other settings
             reserved_destinations: Names reserved by pending additions in the editor
 
         Returns:
@@ -426,6 +541,8 @@ class ConfigurationStepProcessor:
         plan = ConfigurationStepProcessor.plan_file_connection_renames(
             parameters,
             new_connection_prefix,
+            serial_source=serial_source,
+            keep_source_protocol=keep_source_protocol,
             reserved_destinations=reserved_destinations,
         )
         return set(), plan.renames
@@ -436,15 +553,28 @@ class ConfigurationStepProcessor:
         parameters: ParDict,
         destination: str,
         *,
+        serial_source: str = "",
+        keep_source_protocol: bool = False,
         reserved_destinations: Iterable[str] = (),
     ) -> ConnectionRenamePlan:
         """Plan renames from the saved rows and reserve any explicitly added destinations."""
-        candidates = cls._generate_connection_renames(list(parameters), destination)
+        serial_destination = cls.is_serial_port(destination)
+        owner = serial_source if serial_destination and serial_source else None
+        candidates = cls._connection_rename_candidates(list(parameters), destination, owner=owner)
+        if serial_destination:
+            protocol = f"{destination}_PROTOCOL"
+            if owner is not None and keep_source_protocol:
+                candidates = {old: new for old, new in candidates.items() if new != protocol}
+            elif owner is None and any(new == protocol and parameters[old].value != -1 for old, new in candidates.items()):
+                # When the file port is unknown, prefer an enabled protocol.
+                candidates = {old: new for old, new in candidates.items() if new != protocol or parameters[old].value != -1}
         return cls._classify_connection_renames(candidates, set(parameters).union(reserved_destinations))
 
     @classmethod
-    def _connection_rename_candidates(cls, names: list[str], destination: str, *, owner: str) -> dict[str, str]:
+    def _connection_rename_candidates(cls, names: list[str], destination: str, *, owner: str | None) -> dict[str, str]:
         candidates = cls._generate_connection_renames(names, destination)
+        if owner is None:
+            return candidates
         owned = cls._generate_connection_renames(names, owner)
         return {old: new for old, new in candidates.items() if owned.get(old) == old}
 
@@ -466,6 +596,11 @@ class ConfigurationStepProcessor:
     def is_serial_port(connection: str) -> bool:
         """Whether a connection name is a numbered flight-controller serial port, e.g. SERIAL3."""
         return re.fullmatch(r"SERIAL\d+", connection) is not None
+
+    @staticmethod
+    def serial_port_prefixes(port: str) -> tuple[str, str]:
+        """Return the prefixes for the port's settings and hardware flow control."""
+        return f"{port}_", f"BRD_SER{port.removeprefix('SERIAL')}_"
 
     @staticmethod
     def evaluate_connection_change(
@@ -553,4 +688,12 @@ class ConfigurationStepProcessor:
         fc_value = fc_parameters.get(param_name)
 
         # Create domain model parameter
-        return ArduPilotParameter(param_name, param, metadata, default_par, fc_value, forced_par, derived_par)
+        return ArduPilotParameter(
+            param_name,
+            parameter_without_serial_metadata(param_name, param),
+            metadata,
+            default_par,
+            fc_value,
+            forced_par,
+            derived_par,
+        )

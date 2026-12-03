@@ -60,6 +60,7 @@ from ardupilot_methodic_configurator.backend_filesystem_configuration_steps impo
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import VehicleComponents
 from ardupilot_methodic_configurator.backend_internet import download_file_from_url
+from ardupilot_methodic_configurator.data_model_configuration_step import parameter_without_serial_metadata
 from ardupilot_methodic_configurator.data_model_par_dict import MANUAL_OVERRIDE_PREFIX, Par, ParDict, is_within_tolerance
 
 PARAMETER_FILE_REGEXP = r"^\d{2}_.*\.param$"
@@ -690,9 +691,11 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         - Dict[str, str]: A dictionary mapping parameter names to their comments.
 
         """
-        ret = {}
+        ret: dict[str, str] = {}
         for params in self.file_parameters.values():
-            ret.update({param: info.comment for param, info in params.items() if info.comment})
+            for name, row in params.items():
+                if comment := parameter_without_serial_metadata(name, row).comment:
+                    ret[name] = comment
         return ret
 
     def annotate_intermediate_comments_to_param_dict(self, param_dict: dict[str, float]) -> ParDict:
