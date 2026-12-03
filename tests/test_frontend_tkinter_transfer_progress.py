@@ -512,6 +512,13 @@ def _outgoing_motor_upload(root, monkeypatch) -> Iterator[SimpleNamespace]:
     editor.parameter_editor.current_file = "motors.param"
     editor.parameter_editor.get_plugin.return_value = editor.current_plugin
     editor.parameter_editor.get_instructions_popup.return_value = None
+    editor.parameter_editor.configure_mock(
+        **{
+            "preview_connection_change.return_value": None,
+            "update_vehicle_components.return_value": True,
+            "rebuild_current_step_parameters.return_value": ([], []),
+        }
+    )
     editor.file_selection_combobox = ttk.Combobox(root, values=("motors.param", "next.param"))
     editor.file_selection_combobox.set("next.param")
     editor.documentation_frame = MagicMock()

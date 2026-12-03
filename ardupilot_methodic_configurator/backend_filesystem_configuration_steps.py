@@ -317,6 +317,21 @@ class ConfigurationSteps:
                 )
 
     @staticmethod
+    def has_applicable_parameter_rule(step: dict, name: str, variables: dict) -> bool:
+        """Check whether a rule can supply a parameter under the proposed variables."""
+        fc_parameters = variables.get("fc_parameters", {})
+        for section in ("forced_parameters", "derived_parameters", "add_parameters"):
+            rule = step.get(section, {}).get(name)
+            if rule is None:
+                continue
+            if section == "derived_parameters" and fc_parameters and name not in fc_parameters:
+                continue
+            can_supply_value = "New Value" in rule or (section == "add_parameters" and name in fc_parameters)
+            if can_supply_value and ConfigurationSteps._condition_passes(rule, variables):
+                return True
+        return False
+
+    @staticmethod
     def _condition_passes(parameter_info: dict, variables: dict) -> bool:
         """Return True when there is no 'if' guard or the guard evaluates to truthy."""
         if "if" not in parameter_info:

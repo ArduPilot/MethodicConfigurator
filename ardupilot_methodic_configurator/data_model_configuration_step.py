@@ -12,7 +12,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from logging import info as logging_info
 from logging import warning as logging_warning
 from typing import Any
@@ -41,6 +42,14 @@ def get_auto_importable_parameter_names(
         and any(re.match(pattern, param_name) for pattern in regex_rules)
         and not is_within_tolerance(live_value, param_default_dict[param_name].value)
     }
+
+
+@dataclass(frozen=True)
+class ConnectionRenamePlan:
+    """Proposed moves and the moves blocked by an occupied destination."""
+
+    renames: list[tuple[str, str]]
+    conflicts: list[tuple[str, str]]
 
 
 class ConfigurationStepProcessor:
@@ -77,6 +86,8 @@ class ConfigurationStepProcessor:
         self,
         selected_file: str,
         fc_parameters: dict[str, float],
+        *,
+        reserved_destinations: Iterable[str] = (),
     ) -> tuple[
         dict[str, ArduPilotParameter],
         list[tuple[str, str]],
@@ -92,6 +103,7 @@ class ConfigurationStepProcessor:
         Args:
             selected_file: The name of the selected parameter file
             fc_parameters: Dictionary of flight controller parameters
+            reserved_destinations: Names reserved by pending additions in the editor
 
         Returns:
             Tuple containing:
@@ -157,7 +169,9 @@ class ConfigurationStepProcessor:
 
             # Calculate connection rename operations (does NOT mutate filesystem.file_parameters)
             rename_ui_infos, duplicates_to_remove, renames_to_apply = self._handle_connection_renaming(
-                selected_file, variables
+                selected_file,
+                variables,
+                reserved_destinations=reserved_destinations,
             )
             ui_infos.extend(rename_ui_infos)
 
@@ -229,7 +243,11 @@ class ConfigurationStepProcessor:
         return imported_parameters
 
     def _handle_connection_renaming(
-        self, selected_file: str, variables: dict
+        self,
+        selected_file: str,
+        variables: dict,
+        *,
+        reserved_destinations: Iterable[str],
     ) -> tuple[list[tuple[str, str]], set[str], list[tuple[str, str]]]:
         """
         Calculate connection renaming operations for the selected file.
@@ -241,6 +259,7 @@ class ConfigurationStepProcessor:
         Args:
             selected_file: The name of the selected parameter file
             variables: Dictionary of variables for parameter evaluation
+            reserved_destinations: Names reserved by pending additions in the editor
 
         Returns:
             Tuple containing:
@@ -256,7 +275,10 @@ class ConfigurationStepProcessor:
         # Calculate rename operations WITHOUT mutating file_parameters
         try:
             duplicated_parameters, renamed_pairs = self.calculate_connection_rename_operations(
-                self.local_filesystem.file_parameters[selected_file], new_connection_prefix, variables
+                self.local_filesystem.file_parameters[selected_file],
+                new_connection_prefix,
+                variables,
+                reserved_destinations=reserved_destinations,
             )
         except ConfigurationStepEvalError as exc:
             logging_warning(
@@ -267,7 +289,6 @@ class ConfigurationStepProcessor:
 
         ui_infos: list[tuple[str, str]] = []
 
-        # Handle duplicated parameters
         for old_name in duplicated_parameters:
             logging_info(_("Removing duplicate parameter %s"), old_name)
             info_msg = _("The parameter '{old_name}' was removed due to duplication.")
@@ -373,7 +394,11 @@ class ConfigurationStepProcessor:
 
     @staticmethod
     def calculate_connection_rename_operations(
-        parameters: ParDict, new_connection_prefix: str, variables: dict[str, Any] | None = None
+        parameters: ParDict,
+        new_connection_prefix: str,
+        variables: dict[str, Any] | None = None,
+        *,
+        reserved_destinations: Iterable[str] = (),
     ) -> tuple[set[str], list[tuple[str, str]]]:
         """
         Calculate connection prefix rename operations without mutating the parameters dictionary.
@@ -386,6 +411,7 @@ class ConfigurationStepProcessor:
             parameters: Dictionary of parameter objects to analyze (NOT modified)
             new_connection_prefix: The new prefix to apply
             variables: Optional dictionary of variables for evaluation
+            reserved_destinations: Names reserved by pending additions in the editor
 
         Returns:
             Tuple containing:
@@ -397,24 +423,103 @@ class ConfigurationStepProcessor:
             # If variables provided, evaluate the new_connection_prefix
             new_connection_prefix = str(safe_evaluate(str(new_connection_prefix), variables))
 
-        # Generate the rename mapping
-        renames = ConfigurationStepProcessor._generate_connection_renames(list(parameters.keys()), new_connection_prefix)
+        plan = ConfigurationStepProcessor.plan_file_connection_renames(
+            parameters,
+            new_connection_prefix,
+            reserved_destinations=reserved_destinations,
+        )
+        return set(), plan.renames
 
-        # Track unique new names and actual renames to perform
-        # Initialize with all existing parameter names to prevent conflicts
-        new_names = set(parameters.keys())
-        duplicates: set[str] = set()
-        renamed_pairs = []
-        for old_name, new_name in renames.items():
-            if new_name in new_names:
-                # Do not perform rename due to conflict, let the user handle it
-                pass
+    @classmethod
+    def plan_file_connection_renames(
+        cls,
+        parameters: ParDict,
+        destination: str,
+        *,
+        reserved_destinations: Iterable[str] = (),
+    ) -> ConnectionRenamePlan:
+        """Plan renames from the saved rows and reserve any explicitly added destinations."""
+        candidates = cls._generate_connection_renames(list(parameters), destination)
+        return cls._classify_connection_renames(candidates, set(parameters).union(reserved_destinations))
+
+    @classmethod
+    def _connection_rename_candidates(cls, names: list[str], destination: str, *, owner: str) -> dict[str, str]:
+        candidates = cls._generate_connection_renames(names, destination)
+        owned = cls._generate_connection_renames(names, owner)
+        return {old: new for old, new in candidates.items() if owned.get(old) == old}
+
+    @staticmethod
+    def _classify_connection_renames(candidates: dict[str, str], occupied: set[str]) -> ConnectionRenamePlan:
+        renames: list[tuple[str, str]] = []
+        conflicts: list[tuple[str, str]] = []
+        for old, new in candidates.items():
+            if old == new:
+                continue
+            if new in occupied:
+                conflicts.append((old, new))
             else:
-                new_names.add(new_name)
-                if new_name != old_name:
-                    renamed_pairs.append((old_name, new_name))
+                renames.append((old, new))
+                occupied.add(new)
+        return ConnectionRenamePlan(renames, conflicts)
 
-        return duplicates, renamed_pairs
+    @staticmethod
+    def is_serial_port(connection: str) -> bool:
+        """Whether a connection name is a numbered flight-controller serial port, e.g. SERIAL3."""
+        return re.fullmatch(r"SERIAL\d+", connection) is not None
+
+    @staticmethod
+    def evaluate_connection_change(
+        expression: str, variables: dict[str, Any], old_components: dict, new_components: dict
+    ) -> tuple[str, str] | None:
+        """
+        Evaluate a step's rename_connection expression for the current and the proposed components.
+
+        Returns:
+            (old, new) when the proposed components select a different connection, otherwise None.
+            An old connection that cannot be evaluated is reported as an empty string.
+
+        """
+
+        def evaluate(components: dict) -> str | None:
+            try:
+                result = safe_evaluate(expression, {**variables, "vehicle_components": components})
+            except ConfigurationStepEvalError:
+                return None
+            return result if isinstance(result, str) else None
+
+        new = evaluate(new_components)
+        old = evaluate(old_components) or ""
+        if new is None or old == new:
+            return None
+        return old, new
+
+    @classmethod
+    def connection_rename_conflicts(cls, names: Iterable[str], old: str, new: str) -> list[tuple[str, str]]:
+        """List (source, target) renames from the old to the new connection whose target name is already taken."""
+        present = list(names)
+        candidates = cls._connection_rename_candidates(present, new, owner=old)
+        return cls._classify_connection_renames(candidates, set(present)).conflicts
+
+    @staticmethod
+    def can_disable_serial_protocol(
+        port: str,
+        doc_dict: Mapping[str, Any],
+        fc_parameters: Mapping[str, float],
+        *,
+        fc_link_connected: bool,
+        row_exists: bool,
+    ) -> bool:
+        """Allow disabling only a writable serial protocol that the connected firmware, or else the docs, know."""
+        if not ConfigurationStepProcessor.is_serial_port(port):
+            return False
+        name = f"{port}_PROTOCOL"
+        if doc_dict.get(name, {}).get("ReadOnly", False):
+            return False
+        if fc_parameters:
+            return name in fc_parameters
+        if fc_link_connected:
+            return False
+        return row_exists or name in doc_dict
 
     def create_ardupilot_parameter(
         self,

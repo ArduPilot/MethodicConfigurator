@@ -36,7 +36,14 @@ from ardupilot_methodic_configurator.backend_filesystem import Par
 from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import FlightControllerReconnect
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
-from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
+from ardupilot_methodic_configurator.data_model_parameter_editor import (
+    InvalidParameterNameError,
+    LogAnalysisInputs,
+    OperationNotPossibleError,
+    ParameterEditor,
+    ParameterValueUpdateResult,
+    ParameterValueUpdateStatus,
+)
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
@@ -73,7 +80,7 @@ from ardupilot_methodic_configurator.plugins.plugin_factory import PluginFactory
 from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginPauseReason
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Generator, Iterator, Sequence
     from pathlib import Path
 
     from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
@@ -428,6 +435,7 @@ def parameter_editor() -> MagicMock:
     manager.get_plugin.return_value = None
     manager.get_current_component.return_value = None
     manager.update_vehicle_components.return_value = True
+    manager.preview_connection_change.return_value = None
     manager.rebuild_current_step_parameters.return_value = ([], [])
     manager.handle_copy_fc_values_workflow = MagicMock(return_value="close")
     manager.open_documentation_in_browser = MagicMock()
@@ -3353,6 +3361,444 @@ class TestUploadSelectedParameters:
         download_window.destroy.assert_called_once()
         assert parameter_editor_window._reset_progress_window is None
         assert parameter_editor_window._param_download_progress_window_upload is None
+
+
+GNSS_RENAME_STEP = {"rename_connection": "vehicle_components['GNSS']['Type']"}
+
+
+def _install_connection_model(  # pylint: disable=too-many-arguments
+    window: ParameterEditorWindow,
+    rows: dict[str, float],
+    *,
+    fc_parameters: dict[str, float],
+    connection: str | None = "SERIAL3",
+    doc_dict: dict | None = None,
+    step: dict | None = None,
+) -> tuple[ParameterEditor, dict]:
+    """Install a real ParameterEditor whose step rows follow the GNSS connection, and return it with the live components."""
+    filename = "01_initial.param"
+    components: dict = {"GNSS": {} if connection is None else {"Type": connection}}
+    filesystem = MagicMock()
+    filesystem.file_parameters = {
+        filename: ParDict({name: Par(value, "GPS" if name.endswith("_PROTOCOL") else "") for name, value in rows.items()})
+    }
+    filesystem.configuration_steps = {filename: GNSS_RENAME_STEP if step is None else step}
+    filesystem.forced_parameters = {}
+    filesystem.derived_parameters = {}
+    filesystem.doc_dict = doc_dict or {}
+    filesystem.param_default_dict = {}
+    filesystem.get_eval_variables.return_value = {}
+    filesystem.compute_forced_and_derived_parameters.return_value = ("", "")
+    filesystem.get_plugin.return_value = None
+    filesystem.get_instructions_popup.return_value = None
+    filesystem.vehicle_components_fs.data = {"Components": components}
+    flight_controller = MagicMock()
+    flight_controller.fc_parameters = dict(fc_parameters)
+    model = ParameterEditor(filename, flight_controller, filesystem)
+    model._config_step_processor.variables = {"vehicle_components": components}  # pylint: disable=protected-access
+    model.rebuild_current_step_parameters()
+    window.parameter_editor = model
+    window.inline_component_editor = MagicMock()
+    window._inline_component_name = "GNSS Receiver"  # pylint: disable=protected-access
+    return model, components
+
+
+def _propose_connection(window: ParameterEditorWindow, components: dict[str, dict]) -> None:
+    """Make the inline editor report the proposed components and run the change handler once."""
+    cast("MagicMock", window.inline_component_editor).get_component_data.return_value = {"Components": components}
+    window._on_component_data_changed()  # pylint: disable=protected-access
+
+
+def _answers(window: ParameterEditorWindow, answers: Sequence[bool] = ()) -> MagicMock:
+    """Script the yes/no dialogs in the order they are asked."""
+    ask = cast("MagicMock", window.ui.ask_yesno)
+    ask.reset_mock()
+    ask.side_effect = list(answers)
+    return ask
+
+
+SERIAL3_ROWS = {"SERIAL3_BAUD": 57.0, "SERIAL3_PROTOCOL": 5.0}
+SERIAL_FC = {"SERIAL3_BAUD": 57.0, "SERIAL3_PROTOCOL": 5.0, "SERIAL4_BAUD": 57.0, "SERIAL4_PROTOCOL": -1.0}
+
+
+class TestInlineConnectionChange:
+    """Confirm connection changes made in the inline component editor before they rename parameters."""
+
+    @pytest.fixture(autouse=True)
+    def _isolate_window(self, parameter_editor_window: ParameterEditorWindow) -> Iterator[None]:
+        with (
+            patch.object(parameter_editor_window, "_update_plugin_layout"),
+            patch.object(parameter_editor_window, "repopulate_parameter_table"),
+            patch.object(parameter_editor_window, "_update_inline_component_editor") as restore_editor,
+        ):
+            self.restore_editor = restore_editor  # pylint: disable=attribute-defined-outside-init
+            yield
+
+    @pytest.mark.parametrize("destination", ["SERIAL4", "None"])
+    def test_leaving_a_shared_port_preserves_the_other_components_assignment(
+        self, parameter_editor_window: ParameterEditorWindow, destination: str
+    ) -> None:
+        """
+        Leave a shared serial port assigned to the RC receiver.
+
+        GIVEN: The current step has a saved serial protocol and the RC receiver uses the same port
+        WHEN: The user moves to another serial port or selects no connection
+        THEN: This step stops writing the shared port's protocol, even when no rename removes the old row.
+        """
+        window = parameter_editor_window
+        model, components = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        components["RC Receiver"] = {"FC Connection": {"Type": "SERIAL3", "Protocol": "All"}}
+        components["Video Transmitter"] = {"FC Connection": {"Type": "SERIAL3", "Protocol": "SmartAudio"}}
+        asks = ["Change connection?"] if destination == "SERIAL4" else []
+        ask = _answers(window, [True] * len(asks))
+
+        _propose_connection(window, {**components, "GNSS": {"Type": destination}})
+
+        assert [call.args[0] for call in ask.call_args_list] == asks
+        warning = cast("MagicMock", window.ui.show_warning)
+        warning.assert_called_once()
+        title, message = warning.call_args.args
+        assert title == "Serial port in use"
+        assert "SERIAL3" in message
+        assert "RC Receiver, Video Transmitter" in message
+        protocols = {
+            name: parameter.value
+            for name, parameter in model.get_parameters_as_par_dict().items()
+            if name.endswith("_PROTOCOL")
+        }
+        assert protocols == ({"SERIAL4_PROTOCOL": 5.0} if destination == "SERIAL4" else {})
+
+    def test_user_accepts_the_rename_and_disables_the_old_serial_port(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        Apply a confirmed serial change that also disables the previous port.
+
+        GIVEN: A GNSS step whose SERIAL3 rows exist and the firmware knows both ports
+        WHEN: The user changes the connection to SERIAL4 and answers yes to renaming and to disabling SERIAL3
+        THEN: The rows move to SERIAL4, SERIAL3_PROTOCOL is staged as -1 for upload, and the rename is not cancelled.
+        """
+        window = parameter_editor_window
+        model, components = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        ask = _answers(window, [True, True])
+
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        assert [call.args[0] for call in ask.call_args_list] == ["Change connection?", "Disable previous serial port?"]
+        assert "from SERIAL3 to SERIAL4" in ask.call_args_list[0].args[1]
+        assert "Set SERIAL3_PROTOCOL to -1 (disabled)?" in ask.call_args_list[1].args[1]
+        assert components == {"GNSS": {"Type": "SERIAL4"}}
+        rows = model.current_step_parameters
+        assert set(rows) == {"SERIAL4_BAUD", "SERIAL4_PROTOCOL", "SERIAL3_PROTOCOL"}
+        assert rows["SERIAL4_PROTOCOL"].get_new_value() == 5.0
+        assert rows["SERIAL3_PROTOCOL"].get_new_value() == -1.0
+        assert rows["SERIAL3_PROTOCOL"].change_reason == "Disable the previously selected serial connection"
+        assert rows["SERIAL3_PROTOCOL"].is_dirty
+        assert "SERIAL3_PROTOCOL" in model.get_different_parameters()
+        cast("MagicMock", window.ui.show_warning).assert_not_called()
+        cast("MagicMock", window.root.after_idle).assert_not_called()
+        assert window._updating_inline_editor is False
+
+    def test_staged_serial_disable_survives_later_rebuilds(self, parameter_editor_window: ParameterEditorWindow) -> None:
+        """GIVEN a staged SERIAL3 disable, WHEN the step is rebuilt or the connection changes again, THEN it is kept."""
+        window = parameter_editor_window
+        model, _ = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        _answers(window, [True, True])
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        model.rebuild_current_step_parameters()
+        assert model.current_step_parameters["SERIAL3_PROTOCOL"].get_new_value() == -1.0
+        assert model.current_step_parameters["SERIAL4_PROTOCOL"].get_new_value() == 5.0
+
+        _answers(window, [True])
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}, "Extra": {}})
+        assert model.current_step_parameters["SERIAL3_PROTOCOL"].get_new_value() == -1.0
+        assert model.current_step_parameters["SERIAL3_PROTOCOL"].is_dirty
+
+    def test_user_keeps_the_old_serial_assignment(self, parameter_editor_window: ParameterEditorWindow) -> None:
+        """
+        Keep the previous port as it was when the user declines to disable it.
+
+        GIVEN: A step with SERIAL3_PROTOCOL set to 5 with a reason
+        WHEN: The user accepts the rename to SERIAL4 and answers no to disabling SERIAL3
+        THEN: SERIAL3_PROTOCOL is retained with its value and reason, and SERIAL4 receives the renamed values.
+        """
+        window = parameter_editor_window
+        model, _ = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        _answers(window, [True, False])
+
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        old_row = model.current_step_parameters["SERIAL3_PROTOCOL"]
+        assert old_row.get_new_value() == 5.0
+        assert old_row.change_reason == "GPS"
+        assert model.current_step_parameters["SERIAL4_PROTOCOL"].get_new_value() == 5.0
+
+    def test_user_declines_the_rename_and_the_inline_editor_is_restored(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        Cancel the whole change when the rename is refused.
+
+        GIVEN: A step with SERIAL3 rows
+        WHEN: The user answers no to renaming them to SERIAL4
+        THEN: The model keeps its components and rows, no serial question is asked, and the widgets are rebuilt from the model.
+        """
+        window = parameter_editor_window
+        model, components = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        ask = _answers(window, [False])
+        rows_before = dict(model.current_step_parameters)
+
+        with patch.object(model, "update_vehicle_components", wraps=model.update_vehicle_components) as update:
+            _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        update.assert_not_called()
+        assert ask.call_count == 1
+        assert components == {"GNSS": {"Type": "SERIAL3"}}
+        assert model.current_step_parameters == rows_before
+        self.restore_editor.assert_not_called()
+        cast("MagicMock", window.root.after_idle).call_args.args[0]()
+        self.restore_editor.assert_called_once_with("GNSS Receiver")
+        assert window._updating_inline_editor is False
+
+    def test_restoring_the_inline_editor_is_skipped_after_the_user_moved_on(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a cancelled change, WHEN another editor is shown before the idle callback runs, THEN it is left alone."""
+        window = parameter_editor_window
+        _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        _answers(window, [False])
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        window.inline_component_editor = MagicMock()
+        cast("MagicMock", window.root.after_idle).call_args.args[0]()
+
+        self.restore_editor.assert_not_called()
+
+    def test_restoring_the_inline_editor_is_skipped_after_the_step_changed(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a cancelled change, WHEN another step is current before the idle callback runs, THEN nothing is restored."""
+        window = parameter_editor_window
+        model, _ = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        _answers(window, [False])
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        model.current_file = "02_other.param"
+        cast("MagicMock", window.root.after_idle).call_args.args[0]()
+
+        self.restore_editor.assert_not_called()
+
+    def test_unknown_previous_connection_blocks_a_change_that_would_rename_rows(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        Refuse to rename rows when the previous connection is unknown.
+
+        GIVEN: Saved SERIAL3 rows and a component without a configured connection
+        WHEN: The user selects SERIAL4
+        THEN: A warning asks to set the previous connection first and the change is cancelled.
+        """
+        window = parameter_editor_window
+        model, components = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC, connection=None)
+        ask = _answers(window)
+
+        with patch.object(model, "update_vehicle_components") as update:
+            _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        update.assert_not_called()
+        ask.assert_not_called()
+        cast("MagicMock", window.ui.show_warning).assert_called_once_with(
+            "Connection change unavailable",
+            "The previous connection is not configured. Set it before changing the connection.",
+        )
+        assert components == {"GNSS": {}}
+        cast("MagicMock", window.root.after_idle).assert_called_once()
+
+    def test_unknown_previous_connection_is_accepted_when_nothing_would_be_renamed(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN no saved rows follow the connection, WHEN a first connection is selected, THEN it is applied silently."""
+        window = parameter_editor_window
+        model, components = _install_connection_model(window, {"BATT_MONITOR": 4.0}, fc_parameters={}, connection=None)
+        ask = _answers(window)
+
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        ask.assert_not_called()
+        cast("MagicMock", window.ui.show_warning).assert_not_called()
+        assert components == {"GNSS": {"Type": "SERIAL4"}}
+        assert set(model.current_step_parameters) == {"BATT_MONITOR"}
+
+    def test_steps_without_a_connection_rule_apply_component_changes_without_dialogs(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a step without rename_connection, WHEN a component changes, THEN no dialog is shown."""
+        window = parameter_editor_window
+        model, components = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC, step={})
+        ask = _answers(window)
+
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        ask.assert_not_called()
+        cast("MagicMock", window.ui.show_warning).assert_not_called()
+        assert components == {"GNSS": {"Type": "SERIAL4"}}
+        assert set(model.current_step_parameters) == set(SERIAL3_ROWS)
+
+    @pytest.mark.parametrize("already_saved", [False, True], ids=["unsaved-additions", "saved-settings"])
+    def test_rename_onto_an_existing_parameter_is_blocked_and_lists_the_pairs(
+        self, parameter_editor_window: ParameterEditorWindow, already_saved: bool
+    ) -> None:
+        """
+        Block a rename whose target already exists.
+
+        GIVEN: SERIAL3 rows and independent baud and protocol rows already present for SERIAL4
+        WHEN: The user selects SERIAL4
+        THEN: The warning lists both conflicting settings on separate lines, and the change is cancelled.
+        """
+        window = parameter_editor_window
+        destination_rows = {"SERIAL4_BAUD": 57.0, "SERIAL4_PROTOCOL": -1.0}
+        saved_rows = {**SERIAL3_ROWS, **destination_rows} if already_saved else SERIAL3_ROWS
+        model, components = _install_connection_model(window, saved_rows, fc_parameters=SERIAL_FC)
+        if not already_saved:
+            for name in destination_rows:
+                model.add_parameter_to_current_file(name)
+        ask = _answers(window)
+
+        with patch.object(model, "update_vehicle_components") as update:
+            _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        update.assert_not_called()
+        ask.assert_not_called()
+        title, message = cast("MagicMock", window.ui.show_warning).call_args.args
+        assert title == "Connection parameter conflict"
+        assert message.startswith("Destination parameters already exist. Resolve them before changing the connection:")
+        assert message.splitlines()[-2:] == ["SERIAL3_BAUD → SERIAL4_BAUD", "SERIAL3_PROTOCOL → SERIAL4_PROTOCOL"]
+        assert components == {"GNSS": {"Type": "SERIAL3"}}
+        cast("MagicMock", window.root.after_idle).assert_called_once()
+
+    def test_changes_that_keep_the_connection_are_not_checked_for_conflicts(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN an occupied SERIAL4 row, WHEN another component field changes, THEN no conflict or rename dialog appears."""
+        window = parameter_editor_window
+        model, components = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        model.add_parameter_to_current_file("SERIAL4_BAUD")
+        ask = _answers(window)
+
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL3", "Brand": "u-blox"}})
+
+        ask.assert_not_called()
+        cast("MagicMock", window.ui.show_warning).assert_not_called()
+        assert components == {"GNSS": {"Type": "SERIAL3", "Brand": "u-blox"}}
+
+    @pytest.mark.parametrize(
+        ("doc_dict", "fc_parameters"),
+        [
+            ({"SERIAL3_PROTOCOL": {"ReadOnly": True}}, SERIAL_FC),
+            ({}, {"SERIAL3_BAUD": 57.0, "SERIAL4_BAUD": 57.0, "SERIAL4_PROTOCOL": -1.0}),
+        ],
+        ids=["read_only", "unknown_to_firmware"],
+    )
+    def test_serial_port_that_cannot_be_disabled_is_reported_and_left_unchanged(
+        self, parameter_editor_window: ParameterEditorWindow, doc_dict: dict, fc_parameters: dict[str, float]
+    ) -> None:
+        """
+        Warn instead of offering to disable a port that cannot be disabled.
+
+        GIVEN: A SERIAL3_PROTOCOL row that is read-only or unknown to the connected firmware
+        WHEN: The user accepts the rename to SERIAL4
+        THEN: Only the rename is asked, a warning says the port is unchanged, and no SERIAL3_PROTOCOL row is staged.
+        """
+        window = parameter_editor_window
+        model, _ = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=fc_parameters, doc_dict=doc_dict)
+        ask = _answers(window, [True])
+
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        assert ask.call_count == 1
+        cast("MagicMock", window.ui.show_warning).assert_called_once_with(
+            "Serial port unchanged",
+            "Cannot disable SERIAL3_PROTOCOL: it is unavailable, read-only, or not verified.",
+        )
+        assert "SERIAL3_PROTOCOL" not in model.current_step_parameters
+        assert model.current_step_parameters["SERIAL4_PROTOCOL"].get_new_value() == 5.0
+
+    def test_changing_away_from_a_non_serial_connection_does_not_offer_to_disable_a_port(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN CAN1 rows, WHEN the connection becomes CAN2, THEN only the rename is asked."""
+        window = parameter_editor_window
+        model, _ = _install_connection_model(
+            window, {"CAN_P1_DRIVER": 1.0}, fc_parameters={"CAN_P1_DRIVER": 1.0, "CAN_P2_DRIVER": 0.0}, connection="CAN1"
+        )
+        ask = _answers(window, [True])
+
+        _propose_connection(window, {"GNSS": {"Type": "CAN2"}})
+
+        assert [call.args[0] for call in ask.call_args_list] == ["Change connection?"]
+        cast("MagicMock", window.ui.show_warning).assert_not_called()
+        assert set(model.current_step_parameters) == {"CAN_P2_DRIVER"}
+
+    def test_old_serial_port_without_a_protocol_row_is_not_offered_for_disabling(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN no SERIAL3_PROTOCOL row, WHEN SERIAL4 is selected, THEN only the rename is asked."""
+        window = parameter_editor_window
+        model, _ = _install_connection_model(window, {"SERIAL3_BAUD": 57.0}, fc_parameters=SERIAL_FC)
+        ask = _answers(window, [True])
+
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        assert ask.call_count == 1
+        cast("MagicMock", window.ui.show_warning).assert_not_called()
+        assert set(model.current_step_parameters) == {"SERIAL4_BAUD"}
+
+    def test_disabling_the_old_serial_port_ignores_the_documented_range_of_the_protocol(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN docs that give SERIAL3_PROTOCOL a minimum of 0, WHEN the user disables it, THEN -1 is still staged."""
+        window = parameter_editor_window
+        model, _ = _install_connection_model(
+            window, SERIAL3_ROWS, fc_parameters=SERIAL_FC, doc_dict={"SERIAL3_PROTOCOL": {"min": 0, "max": 50}}
+        )
+        _answers(window, [True, True])
+
+        _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        cast("MagicMock", window.ui.show_warning).assert_not_called()
+        assert model.current_step_parameters["SERIAL3_PROTOCOL"].get_new_value() == -1.0
+
+    @pytest.mark.parametrize("error", [InvalidParameterNameError("unknown"), OperationNotPossibleError("no source")])
+    def test_failure_to_restore_the_old_serial_row_is_reported(
+        self, parameter_editor_window: ParameterEditorWindow, error: Exception
+    ) -> None:
+        """GIVEN the old row cannot be re-added, WHEN the user disables it, THEN the failure is reported, not raised."""
+        window = parameter_editor_window
+        model, _ = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        _answers(window, [True, True])
+
+        with patch.object(model, "add_parameter_to_current_file", side_effect=error):
+            _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        cast("MagicMock", window.ui.show_warning).assert_called_once_with(
+            "Serial port unchanged", "Could not change SERIAL3_PROTOCOL."
+        )
+        assert "SERIAL3_PROTOCOL" not in model.current_step_parameters
+
+    def test_rejected_value_for_the_old_serial_row_is_reported(self, parameter_editor_window: ParameterEditorWindow) -> None:
+        """GIVEN the old row rejects its new value, WHEN the user disables it, THEN a warning is shown."""
+        window = parameter_editor_window
+        model, _ = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
+        _answers(window, [True, True])
+        rejected = ParameterValueUpdateResult(ParameterValueUpdateStatus.ERROR, title="Invalid value", message="bad")
+
+        with patch.object(model, "update_parameter_value", return_value=rejected):
+            _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
+
+        cast("MagicMock", window.ui.show_warning).assert_called_once_with(
+            "Serial port unchanged", "Could not change SERIAL3_PROTOCOL."
+        )
 
 
 class TestPluginLayoutLifecycle:
