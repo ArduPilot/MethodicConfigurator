@@ -65,3 +65,21 @@ def test_json_schema(json_file) -> None:
 
 
 # pylint: enable=duplicate-code
+
+
+def test_every_top_level_component_links_to_a_component_editor_manual_section() -> None:
+    """
+    Every top-level component links to a section that exists in the component editor user manual.
+
+    GIVEN: The vehicle components schema and the component editor user manual
+    WHEN: The documentation anchor of each top-level component is read
+    THEN: The anchor must be present and match a heading of the manual
+    """
+    with open("USERMANUAL_component_editor.md", encoding="utf-8") as manual_file:
+        headings = {line.lstrip("#").strip().lower().replace(" ", "-") for line in manual_file if line.startswith("#")}
+
+    components = schema["properties"]["Components"]["properties"]
+    for name, definition in components.items():
+        anchor = definition.get("x-documentation-anchor")
+        assert anchor, f"Component {name} has no x-documentation-anchor"
+        assert anchor in headings, f"Component {name} links to missing manual section {anchor}"

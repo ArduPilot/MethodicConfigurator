@@ -195,6 +195,11 @@ class VehicleComponentsJsonSchema:
             return self._get_component_schema_property_description(current_schema["properties"][component_type])
         return ("", False)
 
+    def get_component_documentation_anchor(self, component_name: str) -> str:
+        """Get the component editor user manual anchor of a top-level component, or an empty string."""
+        components: dict[str, Any] = self.schema.get("properties", {}).get("Components", {}).get("properties", {})
+        return str(components.get(component_name, {}).get("x-documentation-anchor", ""))
+
     def _get_product_field_description(self, field_name: str) -> tuple[str, bool]:
         """Get description for product fields (Manufacturer, Model, etc.)."""
         product_def = self.schema.get("definitions", {}).get("product", {})

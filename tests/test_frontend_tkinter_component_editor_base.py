@@ -1221,6 +1221,58 @@ class TestUIInitializationWorkflows:
             "https://ardupilot.github.io/MethodicConfigurator/USERMANUAL_component_editor.html"
         )
 
+    def test_user_can_open_component_manual_section_from_component_question_button(
+        self, editor_for_ui_tests: ComponentEditorWindowBase
+    ) -> None:
+        """
+        User can open the manual section of a component from its question mark button.
+
+        GIVEN: A user is looking at a top-level component in the component editor
+        WHEN: The user presses the question mark button in the top right corner of the component
+        THEN: The matching section of the component editor user manual should open in a web browser
+        """
+        mock_frame = MagicMock()
+        with (
+            patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor_base.ttk.Button") as mock_button_class,
+            patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor_base.show_tooltip"),
+            patch(
+                "ardupilot_methodic_configurator.frontend_tkinter_component_editor_base.webbrowser_open_url"
+            ) as mock_open_url,
+        ):
+            editor_for_ui_tests._add_documentation_button(mock_frame, "battery-monitor")
+
+            button_call = mock_button_class.call_args
+            assert button_call.kwargs["text"] == "?"
+            button_call.kwargs["command"]()
+
+        mock_open_url.assert_called_once_with(
+            "https://ardupilot.github.io/MethodicConfigurator/USERMANUAL_component_editor.html#battery-monitor"
+        )
+
+    def test_user_can_see_component_question_button_in_normal_mode(
+        self, editor_for_ui_tests: ComponentEditorWindowBase
+    ) -> None:
+        """
+        User can see the question mark button of a component when the template controls are shown.
+
+        GIVEN: A top-level component with template controls, shown in normal complexity mode
+        WHEN: The component is added to the window
+        THEN: The question mark button is created after the child widgets so it stacks above them
+        """
+        events: list[str] = []
+        editor_for_ui_tests.data_model.get_all_components = MagicMock(return_value={"Battery": {}})
+        editor_for_ui_tests._prepare_non_leaf_widget_config = MagicMock(
+            return_value={"is_toplevel": True, "documentation_anchor": "battery", "key": "Battery"}
+        )
+        editor_for_ui_tests._create_non_leaf_widget_ui = MagicMock(return_value=MagicMock())
+        editor_for_ui_tests._add_template_controls = MagicMock()
+        editor_for_ui_tests._add_widget = MagicMock(side_effect=lambda *_args: events.append("child"))
+        editor_for_ui_tests._add_documentation_button = MagicMock(side_effect=lambda *_args: events.append("question"))
+
+        editor_for_ui_tests._add_non_leaf_widget(MagicMock(), "Battery", {"Chemistry": "LiIon"}, [])
+
+        assert events == ["child", "question"]
+
     @patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor_base.ComponentTemplateManager")
     def test_user_can_access_template_management_functionality(
         self, mock_template_manager_class: MagicMock, editor_for_ui_tests: ComponentEditorWindowBase

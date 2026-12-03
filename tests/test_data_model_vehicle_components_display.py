@@ -353,6 +353,20 @@ class TestWidgetConfigurationPreparation:
         assert toplevel_config["is_toplevel"] is True
         assert nested_config["is_toplevel"] is False
 
+    def test_top_level_component_config_carries_its_manual_anchor(self, display_model) -> None:
+        """
+        Top-level components carry the manual anchor used by their documentation button.
+
+        GIVEN: A top-level component whose schema defines a documentation anchor
+        WHEN: The system prepares its widget configuration
+        THEN: The configuration should contain that anchor
+        """
+        display_model.schema.get_component_documentation_anchor.return_value = "flight-controller"
+
+        config = display_model.prepare_non_leaf_widget_config("Flight Controller", {}, [])
+
+        assert config["documentation_anchor"] == "flight-controller"
+
 
 class TestEdgeCasesAndErrorHandling:
     """Test edge cases and error handling scenarios."""

@@ -78,6 +78,7 @@ EntryWidget = ttk.Entry | PairTupleCombobox
 WINDOW_WIDTH_PIX = 880
 VEHICLE_IMAGE_WIDTH_PIX = 100
 VEHICLE_IMAGE_HEIGHT_PIX = 100
+COMPONENT_EDITOR_MANUAL_URL = "https://ardupilot.github.io/MethodicConfigurator/USERMANUAL_component_editor.html"
 
 
 class _EmbeddedScrollFrameStub:  # pylint: disable=too-few-public-methods
@@ -385,9 +386,7 @@ class ComponentEditorWindowBase(BaseWindow):  # pylint: disable=too-many-instanc
         help_button = ttk.Button(
             save_frame,
             text=_("Help"),
-            command=lambda: webbrowser_open_url(
-                "https://ardupilot.github.io/MethodicConfigurator/USERMANUAL_component_editor.html"
-            ),
+            command=lambda: webbrowser_open_url(COMPONENT_EDITOR_MANUAL_URL),
         )
         help_button.pack(side=tk.LEFT, padx=(8, 4))
         show_tooltip(help_button, _("Open the component editor user manual"))
@@ -597,6 +596,21 @@ class ComponentEditorWindowBase(BaseWindow):  # pylint: disable=too-many-instanc
         for sub_key, sub_value in value.items():
             # recursively add child elements
             self._add_widget(frame, sub_key, sub_value, [*path, key])
+
+        # Created last so it stacks above the full-width template controls and child rows
+        if widget_config["is_toplevel"] and widget_config.get("documentation_anchor"):
+            self._add_documentation_button(frame, widget_config["documentation_anchor"])
+
+    def _add_documentation_button(self, frame: ttk.LabelFrame, anchor: str) -> None:
+        """Add a small button in the top right corner that opens the manual section of a component."""
+        doc_button = ttk.Button(
+            frame,
+            text="?",
+            width=2,
+            command=lambda: webbrowser_open_url(f"{COMPONENT_EDITOR_MANUAL_URL}#{anchor}"),
+        )
+        doc_button.place(relx=1.0, rely=0.0, x=-4, y=2, anchor=tk.NE)
+        show_tooltip(doc_button, _("Open the user manual section for this component"))
 
     def _add_leaf_widget(self, parent: tk.Widget, key: str, value: str | float, path: list[str]) -> None:
         """Add a leaf widget (containing input controls) to the UI."""

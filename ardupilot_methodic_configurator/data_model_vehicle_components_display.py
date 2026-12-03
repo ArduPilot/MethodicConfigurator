@@ -126,6 +126,7 @@ class ComponentDataModelDisplay(ComponentDataModelBase):
             "description": description,
             "is_optional": is_optional,
             "is_toplevel": is_toplevel,
+            "documentation_anchor": self.schema.get_component_documentation_anchor(key) if is_toplevel else "",
         }
 
     def prepare_leaf_widget_config(self, key: str, value: str | float, path: list[str]) -> dict:
