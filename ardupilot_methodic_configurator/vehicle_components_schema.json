@@ -21,50 +21,62 @@
       "properties": {
         "Flight Controller": {
           "$ref": "#/definitions/flightController",
+          "x-documentation-anchor": "flight-controller",
           "description": "Flight controller that runs ArduPilot firmware"
         },
         "Frame": {
           "$ref": "#/definitions/frame",
+          "x-documentation-anchor": "frame",
           "description": "Physical structure of the vehicle"
         },
         "RC Controller": {
           "$ref": "#/definitions/rcComponent",
+          "x-documentation-anchor": "rc-controller",
           "description": "Remote control device used by the pilot"
         },
         "RC Transmitter": {
           "$ref": "#/definitions/rcComponent",
+          "x-documentation-anchor": "rc-transmitter",
           "description": "Transmitter part of the remote control system"
         },
         "RC Receiver": {
           "$ref": "#/definitions/connectionComponent",
+          "x-documentation-anchor": "rc-receiver",
           "description": "Receiver that connects to the flight controller"
         },
         "Telemetry": {
           "$ref": "#/definitions/connectionComponent",
+          "x-documentation-anchor": "telemetry",
           "description": "Component for wireless communication with ground station"
         },
         "Battery Monitor": {
           "$ref": "#/definitions/connectionComponent",
+          "x-documentation-anchor": "battery-monitor",
           "description": "Component that monitors battery voltage and current"
         },
         "Battery": {
           "$ref": "#/definitions/battery",
+          "x-documentation-anchor": "battery",
           "description": "Main power source for the vehicle"
         },
         "ESC": {
           "$ref": "#/definitions/escComponent",
+          "x-documentation-anchor": "esc",
           "description": "Electronic Speed Controller for the motors"
         },
         "Motors": {
           "$ref": "#/definitions/motors",
+          "x-documentation-anchor": "motors",
           "description": "Propulsion motors for the vehicle"
         },
         "Propellers": {
           "$ref": "#/definitions/propellers",
+          "x-documentation-anchor": "propellers",
           "description": "Propellers that generate thrust"
         },
         "GNSS Receiver": {
           "$ref": "#/definitions/connectionComponent",
+          "x-documentation-anchor": "gnss-receiver",
           "description": "Global Navigation Satellite System receiver for positioning"
         }
       },
