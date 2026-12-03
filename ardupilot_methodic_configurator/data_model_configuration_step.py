@@ -12,7 +12,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from logging import info as logging_info
 from logging import warning as logging_warning
 from typing import Any
@@ -431,6 +431,69 @@ class ConfigurationStepProcessor:
                     renamed_pairs.append((old_name, new_name))
 
         return duplicates, renamed_pairs
+
+    @staticmethod
+    def is_serial_port(connection: str) -> bool:
+        """Whether a connection name is a numbered flight-controller serial port, e.g. SERIAL3."""
+        return re.fullmatch(r"SERIAL\d+", connection) is not None
+
+    @staticmethod
+    def evaluate_connection_change(
+        expression: str, variables: dict[str, Any], old_components: dict, new_components: dict
+    ) -> tuple[str, str] | None:
+        """
+        Evaluate a step's rename_connection expression for the current and the proposed components.
+
+        Returns:
+            (old, new) when the proposed components select a different connection, otherwise None.
+            An old connection that cannot be evaluated is reported as an empty string.
+
+        """
+
+        def evaluate(components: dict) -> str | None:
+            try:
+                result = safe_evaluate(expression, {**variables, "vehicle_components": components})
+            except ConfigurationStepEvalError:
+                return None
+            return result if isinstance(result, str) else None
+
+        new = evaluate(new_components)
+        old = evaluate(old_components) or ""
+        if new is None or old == new:
+            return None
+        return old, new
+
+    @staticmethod
+    def connection_rename_conflicts(names: Iterable[str], old: str, new: str) -> list[tuple[str, str]]:
+        """List (source, target) renames from the old to the new connection whose target name is already taken."""
+        present = list(names)
+        owned_by_old = ConfigurationStepProcessor._generate_connection_renames(present, old)
+        return [
+            (source, target)
+            for source, target in ConfigurationStepProcessor._generate_connection_renames(present, new).items()
+            if owned_by_old.get(source) == source and target != source and target in present
+        ]
+
+    @staticmethod
+    def can_disable_serial_protocol(
+        port: str,
+        doc_dict: Mapping[str, Any],
+        fc_parameters: Mapping[str, float],
+        *,
+        fc_link_connected: bool,
+        row_exists: bool,
+    ) -> bool:
+        """Allow disabling only a writable serial protocol that the connected firmware, or else the docs, know."""
+        if not ConfigurationStepProcessor.is_serial_port(port):
+            return False
+        name = f"{port}_PROTOCOL"
+        if doc_dict.get(name, {}).get("ReadOnly", False):
+            return False
+        if fc_parameters:
+            return name in fc_parameters
+        if fc_link_connected:
+            return False
+        return row_exists or name in doc_dict
 
     def create_ardupilot_parameter(
         self,
