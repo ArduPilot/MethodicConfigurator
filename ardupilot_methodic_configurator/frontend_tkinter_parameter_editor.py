@@ -45,11 +45,8 @@ from ardupilot_methodic_configurator.data_model_parameter_editor import (
     ComponentEditorDeps,
     ExperimentChoice,
     FcCopyOutcome,
-    InvalidParameterNameError,
     LogAnalysisInputs,
-    OperationNotPossibleError,
     ParameterEditor,
-    ParameterValueUpdateStatus,
 )
 from ardupilot_methodic_configurator.data_model_transfer_progress import TransferDirection, TransferProgress
 from ardupilot_methodic_configurator.frontend_tkinter_about_popup_window import AboutWindow
@@ -2335,28 +2332,13 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         return _OldSerialProtocol(port, previous, disable)
 
     def _restore_old_serial_protocol(self, old_serial: _OldSerialProtocol | None) -> None:
-        """Re-add the old port's protocol row, disabled or as it was, through the public parameter APIs."""
+        """Keep or disable the old port's protocol row, which follows the rest of its settings only in the new port."""
         if old_serial is None:
             return
-        name = f"{old_serial.port}_PROTOCOL"
-        value, reason = (
-            ("-1", _("Disable the previously selected serial connection"))
-            if old_serial.disable
-            else (str(old_serial.previous.value), old_serial.previous.comment or "")
-        )
-        editor = self.parameter_editor
-        try:
-            if name not in editor.current_step_parameters:
-                editor.add_parameter_to_current_file(name)
-            result = editor.update_parameter_value(name, value, include_range_check=False)
-        except (InvalidParameterNameError, OperationNotPossibleError):
-            result = None
-        if result is None or result.status is ParameterValueUpdateStatus.ERROR:
+        if not self.parameter_editor.retire_serial_protocol(old_serial.port, old_serial.previous, disable=old_serial.disable):
             self.ui.show_warning(
                 _("Serial port unchanged"), _("Could not change {port}_PROTOCOL.").format(port=old_serial.port)
             )
-            return
-        editor.current_step_parameters[name].set_change_reason(reason)
 
     def _schedule_inline_component_rebuild(self) -> None:
         """Restore the inline editor from the model after the widget event that was cancelled has finished."""

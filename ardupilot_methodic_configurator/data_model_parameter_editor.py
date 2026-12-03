@@ -201,6 +201,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # A rebuild uses it to carry unsaved edits of a renamed row over to its new name.
         self._connection_renames: dict[str, str] = {}
 
+        # Protocol rows of serial ports the user left in the current step: name → (value before leaving, value kept).
+        # The kept value stays on the old port's name while the rest of its settings follow the new connection.
+        self._retired_serial_protocols: dict[str, tuple[Par, Par]] = {}
+
         self._at_least_one_changed = False
 
         self._last_time_asked_to_save: float = 0
@@ -332,10 +336,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # Key edits by the name in the file, so a renamed row keeps its edit under its new name.
         # Rows the user added are not in the file, so their names must not be mapped.
         file_name_of = {new: old for old, new in self._connection_renames.items()}
+        self._reactivate_selected_serial_protocol()
         edited_parameters = {
             file_name_of.get(name, name): param
             for name, param in self.current_step_parameters.items()
-            if param.is_dirty and not isinstance(self._parameter_membership_edits.get(name), ArduPilotParameter)
+            if param.is_dirty
+            and not isinstance(self._parameter_membership_edits.get(name), ArduPilotParameter)
+            and file_name_of.get(name, name) not in self._retired_serial_protocols
         }
         previous_errors, previous_infos = self._step_ui_messages
         errors, infos = self._repopulate_configuration_step_parameters()
@@ -343,6 +350,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         self._restore_unsaved_parameter_edits(
             {self._connection_renames.get(name, name): param for name, param in edited_parameters.items()}
         )
+        self._apply_retired_serial_protocols()
         self._delete_parameters_absent_from_firmware()
         self._step_ui_messages = (previous_errors | set(errors), previous_infos | set(infos))
         return (
@@ -797,6 +805,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # Process configuration step and create domain model parameters
         self._parameters_absent_from_firmware.clear()
         self._parameter_membership_edits.clear()
+        self._retired_serial_protocols.clear()
         (ui_errors, ui_infos) = self._repopulate_configuration_step_parameters()
         self._step_ui_messages = (set(ui_errors), set(ui_infos))
 
@@ -2962,6 +2971,69 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         restored dict is the same object already referenced by expression evaluators.
         """
         self._local_filesystem.vehicle_components_fs.revert_key_in_place("Components")
+
+    def _current_connection(self) -> str:
+        expression = self._current_rename_connection_expression()
+        if expression is None:
+            return ""
+        try:
+            result = safe_evaluate(expression, self._config_step_processor.variables)
+        except ConfigurationStepEvalError:
+            return ""
+        return result if isinstance(result, str) else ""
+
+    def _set_serial_protocol_row(self, name: str, par: Par) -> bool:
+        """Show the protocol row with the given value and reason, adding it when missing."""
+        if name not in self.current_step_parameters:
+            on_file = self._local_filesystem.file_parameters.get(self.current_file, ParDict()).get(name, par)
+            self.current_step_parameters[name] = self._config_step_processor.create_ardupilot_parameter(
+                name, on_file, self.current_file, self.fc_parameters
+            )
+        result = self.update_parameter_value(name, str(par.value), include_range_check=False)
+        if result.status is ParameterValueUpdateStatus.ERROR:
+            return False
+        self.current_step_parameters[name].set_change_reason(par.comment or "")
+        return True
+
+    def _apply_retired_serial_protocols(self) -> set[str]:
+        """Keep each left port's protocol on its own name, and its previous value on the port that took over its rows."""
+        failed: set[str] = set()
+        for name, (previous, kept) in self._retired_serial_protocols.items():
+            target = self.current_step_parameters.get(self._connection_renames.get(name, ""))
+            if target is not None and target.get_new_value() == kept.value != previous.value:
+                self._set_serial_protocol_row(self._connection_renames[name], previous)
+            if not self._set_serial_protocol_row(name, kept):
+                failed.add(name)
+        return failed
+
+    def _reactivate_selected_serial_protocol(self) -> None:
+        """Selecting a port again undoes what was kept or disabled when it was left."""
+        connection = self._current_connection()
+        for name in [name for name in self._retired_serial_protocols if name == f"{connection}_PROTOCOL"]:
+            previous, _kept = self._retired_serial_protocols.pop(name)
+            if name in self.current_step_parameters:
+                self._set_serial_protocol_row(name, previous)
+
+    def retire_serial_protocol(self, port: str, previous: Par, *, disable: bool) -> bool:
+        """
+        Record that the user left a serial port, keeping or disabling its protocol on the port's own name.
+
+        Args:
+            port: The serial port that is no longer selected, e.g. SERIAL3.
+            previous: The protocol row captured by serial_protocol_snapshot() before the connection change.
+            disable: Stage -1 for the old port instead of keeping its previous assignment.
+
+        Returns:
+            False when the protocol row could not be shown.
+
+        """
+        name = f"{port}_PROTOCOL"
+        kept = Par(-1.0, _("Disable the previously selected serial connection")) if disable else previous
+        self._retired_serial_protocols[name] = (previous, kept)
+        if name in self._apply_retired_serial_protocols():
+            del self._retired_serial_protocols[name]
+            return False
+        return True
 
     def _current_rename_connection_expression(self) -> str | None:
         expression = self._local_filesystem.configuration_steps.get(self.current_file, {}).get("rename_connection")
