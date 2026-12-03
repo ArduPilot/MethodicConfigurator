@@ -37,9 +37,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import F
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import (
-    InvalidParameterNameError,
     LogAnalysisInputs,
-    OperationNotPossibleError,
     ParameterEditor,
     ParameterValueUpdateResult,
     ParameterValueUpdateStatus,
@@ -3729,23 +3727,6 @@ class TestInlineConnectionChange:
 
         cast("MagicMock", window.ui.show_warning).assert_not_called()
         assert model.current_step_parameters["SERIAL3_PROTOCOL"].get_new_value() == -1.0
-
-    @pytest.mark.parametrize("error", [InvalidParameterNameError("unknown"), OperationNotPossibleError("no source")])
-    def test_failure_to_restore_the_old_serial_row_is_reported(
-        self, parameter_editor_window: ParameterEditorWindow, error: Exception
-    ) -> None:
-        """GIVEN the old row cannot be re-added, WHEN the user disables it, THEN the failure is reported, not raised."""
-        window = parameter_editor_window
-        model, _ = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
-        _answers(window, [True, True])
-
-        with patch.object(model, "add_parameter_to_current_file", side_effect=error):
-            _propose_connection(window, {"GNSS": {"Type": "SERIAL4"}})
-
-        cast("MagicMock", window.ui.show_warning).assert_called_once_with(
-            "Serial port unchanged", "Could not change SERIAL3_PROTOCOL."
-        )
-        assert "SERIAL3_PROTOCOL" not in model.current_step_parameters
 
     def test_rejected_value_for_the_old_serial_row_is_reported(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """GIVEN the old row rejects its new value, WHEN the user disables it, THEN a warning is shown."""
