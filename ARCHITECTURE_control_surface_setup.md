@@ -37,8 +37,7 @@ plugins/frontend_tkinter_control_surface_setup.py   notebook view, timers, dialo
   │
   ▼
 plugins/data_model_control_surface_setup.py         validation, live writes, read-back/staging
-  ├── plugins/backend_servo_telemetry.py            SERVO_OUTPUT_RAW + HEARTBEAT reader
-  ├── plugins/data_model_battery_monitor.py         servo supply voltage (BATT_ARM_VOLT check)
+  ├── plugins/backend_servo_telemetry.py            SERVO_OUTPUT_RAW + HEARTBEAT + BATTERY_STATUS reader
   ├── backend_flightcontroller.py                   set_param, fetch_param, set_flight_mode,
   │                                                 request_servo_output_messages
   └── data_model_parameter_editor.py                stage read-back values in the current step
@@ -86,13 +85,18 @@ aileron.
 - Tilt calibration also stays locked while `Q_TILT_TYPE` could not be read from
   the FC, on activation or after a reboot. The tilt settings' **Read from flight
   controller** tries again; after an unread reboot, the first successful read
-  becomes the boot type.
+  becomes the boot type. Until then, `Q_TILT_TYPE` cannot be changed, and it is
+  not listed as needing a reboot.
 - Each servo row keeps the output function it was built with. Before each
   write to a row, `SERVOx_FUNCTION` is read from the FC, because the parameter
   cache does not follow uploads or other ground stations. If it has changed,
   the write is refused and the user is asked to reopen the step; if it cannot
   be read, the write is refused and the user is asked to try again.
 - A mode switch is refused unless the battery voltage is above `BATT_ARM_VOLT`.
+  The voltage of the first battery comes from `BATTERY_STATUS` read by the
+  plugin's own telemetry reader, requested with the servo stream, and must be
+  less than 3 s old. A separate typed read for it would discard the HEARTBEATs
+  queued with it.
 - Numeric fields write only when the user changed the value, so moving through
   fields sends nothing.
 - The tilt tab requires `Q_TILT_MASK > 0` and at least one tilt servo output.

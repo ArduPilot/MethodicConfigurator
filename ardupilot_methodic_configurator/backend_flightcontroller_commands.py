@@ -24,6 +24,7 @@ from pymavlink import mavutil
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import (
+    battery_status_millivolts,
     calculate_voltage_thresholds,
     convert_battery_telemetry_units,
     get_enabled_battery_ids,
@@ -1309,11 +1310,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         # Extension fields are absent from MAVLink 1 messages.
         voltages_ext = cast("Sequence[int]", getattr(battery_status, "voltages_ext", ()))
         voltage, current = convert_battery_telemetry_units(
-            sum(value for value in voltages if value != 65535)
-            + sum(value for value in voltages_ext if value not in (0, 65535))
-            if voltages[0] != 65535
-            else -1,
-            battery_status.current_battery,
+            battery_status_millivolts(voltages, voltages_ext), battery_status.current_battery
         )
         self._last_battery_statuses[battery_id] = (voltage, current, received_at)
 

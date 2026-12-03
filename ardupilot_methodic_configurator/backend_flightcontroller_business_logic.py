@@ -11,6 +11,7 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from collections.abc import Sequence
 from math import nan
 
 
@@ -208,6 +209,30 @@ def convert_battery_telemetry_units(
     voltage = voltage_millivolts / 1000.0 if voltage_millivolts != -1 else nan
     current = current_centiamps / 100.0 if current_centiamps != -1 else nan
     return (voltage, current)
+
+
+def battery_status_millivolts(voltages: Sequence[int], voltages_ext: Sequence[int] = ()) -> int:
+    """
+    Sum the cell voltages of a MAVLink BATTERY_STATUS message into a pack voltage.
+
+    Args:
+        voltages: BATTERY_STATUS.voltages in millivolts, 65535 for unused cells
+        voltages_ext: BATTERY_STATUS.voltages_ext in millivolts, 0 or 65535 for unused cells
+
+    Returns:
+        int: Pack voltage in millivolts, or -1 if the first cell is unknown
+
+    Examples:
+        >>> battery_status_millivolts([12600] + [65535] * 9)
+        12600
+
+        >>> battery_status_millivolts([65535] * 10)
+        -1
+
+    """
+    if voltages[0] == 65535:
+        return -1
+    return sum(value for value in voltages if value != 65535) + sum(value for value in voltages_ext if value not in (0, 65535))
 
 
 def validate_throttle_percentage(throttle_percent: int) -> tuple[bool, str | None]:

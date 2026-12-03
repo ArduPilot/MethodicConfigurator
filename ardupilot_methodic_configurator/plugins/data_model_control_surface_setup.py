@@ -24,6 +24,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 """
 
+# pylint: disable=too-many-lines
+
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
@@ -34,9 +36,9 @@ from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
 from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import battery_status_millivolts
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterValueUpdateStatus
 from ardupilot_methodic_configurator.plugins.backend_servo_telemetry import ServoTelemetryBackend
-from ardupilot_methodic_configurator.plugins.data_model_battery_monitor import BatteryMonitorDataModel
 
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
@@ -53,6 +55,7 @@ DEFAULT_SERVO_MIN_PWM = 1100
 DEFAULT_SERVO_MAX_PWM = 1900
 MAX_SERVO_OUTPUTS = 32
 HEARTBEAT_TIMEOUT_S = 3.0  # ArduPilot sends HEARTBEAT at 1 Hz
+BATTERY_STATUS_TIMEOUT_S = 3.0  # BATTERY_STATUS is requested every 0.5 s
 MAV_MODE_FLAG_SAFETY_ARMED = 128
 READBACK_TOLERANCE = 0.001
 FC_UPTIME_WRAP_US = 1 << 32  # SERVO_OUTPUT_RAW.time_usec carries a 32-bit microsecond uptime
@@ -265,13 +268,14 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self.flight_controller = flight_controller
         self.filesystem = filesystem
         self.parameter_editor = parameter_editor
-        self.battery_monitor = BatteryMonitorDataModel(flight_controller)
         self._telemetry = ServoTelemetryBackend(flight_controller)
         self._clock = clock
         self._servo_pwm: dict[int, int] = {}
         self._current_mode: int | None = None
         self._armed: bool | None = None
         self._last_heartbeat: float | None = None
+        # Voltage of battery 0 and when it was received, from the plugin's own telemetry reader.
+        self._battery_voltage: tuple[float, float] | None = None
         self._initial_mode: int | None = None
         self._mode_changed_by_plugin = False
         self._live_values: dict[str, float] = {}
@@ -340,7 +344,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
     def pending_reboot_parameters(self) -> list[str]:
         """Parameters written by this plugin that only take effect after a reboot."""
         names = {name for name in self._live_values if self._requires_reboot(name)}
-        if self._tilt_reboot_message():
+        if self._tilt_reboot_message() and not self._boot.reboot_type_unread:
             names.add("Q_TILT_TYPE")
         else:
             names.discard("Q_TILT_TYPE")
@@ -384,9 +388,9 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             if actual is None or isnan(actual):
                 result.unread.append(name)
                 continue
+            written = self._live_values.get(name)
             if name == "Q_TILT_TYPE":
                 self._accept_tilt_type(int(actual))
-            written = self._live_values.get(name)
             if written is not None and abs(actual - written) > READBACK_TOLERANCE:
                 result.mismatched.append(name)
                 continue
@@ -482,12 +486,11 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             (ok, message) where message describes the reading for display
 
         """
-        if not self.battery_monitor.is_battery_monitoring_enabled():
+        if self.flight_controller.master is None or not self.flight_controller.is_battery_monitoring_enabled():
             return False, _("Battery monitoring is disabled. Enable it so the servo supply voltage can be checked.")
-        statuses = self.battery_monitor.get_battery_statuses()
-        if not statuses or 0 not in statuses:
+        if self._battery_voltage is None or self._clock() - self._battery_voltage[1] > BATTERY_STATUS_TIMEOUT_S:
             return False, _("Waiting for battery voltage telemetry...")
-        voltage = statuses[0][0]
+        voltage = self._battery_voltage[0]
         arm_voltage = self.fc_parameters.get("BATT_ARM_VOLT", 0.0)
         if isnan(voltage):
             return False, _("Battery voltage is unavailable.")
@@ -590,6 +593,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._current_mode = None
         self._armed = None
         self._last_heartbeat = None
+        self._battery_voltage = None
         self._stale_backlog = not self._discard_queued_batches()
         if self._stale_backlog:
             self._boot.uptime_us = None
@@ -599,12 +603,13 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         return any(self._telemetry.discard_pending_telemetry() for _batch in range(STALE_TELEMETRY_MAX_BATCHES))
 
     def poll_telemetry(self) -> None:
-        """Read pending SERVO_OUTPUT_RAW and HEARTBEAT messages into the model."""
+        """Read pending SERVO_OUTPUT_RAW, HEARTBEAT and BATTERY_STATUS messages into the model."""
         if self._telemetry.sync_connection():
             self._servo_pwm.clear()
             self._current_mode = None
             self._armed = None
             self._last_heartbeat = None
+            self._battery_voltage = None
             self._stale_backlog = False
         if self._stale_backlog:
             # Old packets are still queued; no heartbeat is taken, so bench commands stay disabled.
@@ -626,6 +631,9 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._current_mode = int(message.custom_mode)
             self._armed = bool(int(message.base_mode) & MAV_MODE_FLAG_SAFETY_ARMED)
             self._last_heartbeat = self._clock()
+        elif message_type == "BATTERY_STATUS" and int(message.id) == 0:
+            millivolts = battery_status_millivolts(message.voltages, getattr(message, "voltages_ext", ()))
+            self._battery_voltage = None if millivolts < 0 else (millivolts / 1000.0, self._clock())
 
     def _note_fc_uptime(self, time_usec: object) -> None:
         """
@@ -702,7 +710,6 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
     def stop_telemetry(self) -> None:
         """Restore the default servo output stream interval."""
         self._telemetry.stop_monitoring()
-        self.battery_monitor.stop_monitoring()
 
     # ------------------------------------------------------------------ reversal
 
@@ -903,6 +910,9 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """
         if param_name not in TILT_SETTING_PARAMETERS:
             raise ControlSurfaceSetupError(_("%(param)s is not a tilt setting") % {"param": param_name})
+        if param_name == "Q_TILT_TYPE" and self._boot.reboot_type_unread:
+            # The next read becomes the boot type, so a write now would look like the type the FC booted with.
+            raise ControlSurfaceSetupError(self.tilt_lock_problem())
         error = self.validate_tilt_setting(param_name, value)
         if error:
             raise ControlSurfaceSetupError(error)
