@@ -331,10 +331,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """
         self._parameters_absent_from_firmware.update(absent_names)
         self._parameters_absent_from_firmware.difference_update(self.fc_parameters)
-        # Key edits by the name in the file, so a renamed row keeps its edit under its new name
+        # Key edits by the name in the file, so a renamed row keeps its edit under its new name.
+        # Rows the user added are not in the file, so their names must not be mapped.
         file_name_of = {new: old for old, new in self._connection_renames.items()}
         edited_parameters = {
-            file_name_of.get(name, name): param for name, param in self.current_step_parameters.items() if param.is_dirty
+            file_name_of.get(name, name): param
+            for name, param in self.current_step_parameters.items()
+            if param.is_dirty and not isinstance(self._parameter_membership_edits.get(name), ArduPilotParameter)
         }
         previous_errors, previous_infos = self._step_ui_messages
         errors, infos = self._repopulate_configuration_step_parameters()
@@ -3005,6 +3008,55 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         restored dict is the same object already referenced by expression evaluators.
         """
         self._local_filesystem.vehicle_components_fs.revert_key_in_place("Components")
+
+    def _current_rename_connection_expression(self) -> str | None:
+        expression = self._local_filesystem.configuration_steps.get(self.current_file, {}).get("rename_connection")
+        return str(expression) if expression else None
+
+    def get_connection_change(self, components: dict) -> tuple[str, str] | None:
+        """Return (old, new) when the proposed components select another connection for this step, else None."""
+        expression = self._current_rename_connection_expression()
+        fs_data = self._local_filesystem.vehicle_components_fs.data
+        if expression is None or not fs_data:
+            return None
+        return ConfigurationStepProcessor.evaluate_connection_change(
+            expression, self._config_step_processor.variables, fs_data.get("Components", {}), components
+        )
+
+    def connection_change_will_rename(self, components: dict) -> bool:
+        """Whether applying the proposed components would rename the saved rows or undo a rename shown now."""
+        expression = self._current_rename_connection_expression()
+        if expression is None:
+            return False
+        variables = {**self._config_step_processor.variables, "vehicle_components": components}
+        try:
+            _duplicates, pairs = self._config_step_processor.calculate_connection_rename_operations(
+                self._local_filesystem.file_parameters.get(self.current_file, ParDict()), expression, variables
+            )
+        except ConfigurationStepEvalError:
+            return False
+        return bool(pairs or self._connection_renames)
+
+    def connection_change_conflicts(self, old: str, new: str) -> list[tuple[str, str]]:
+        """List the (source, target) renames that would land on a parameter already in the current step."""
+        return ConfigurationStepProcessor.connection_rename_conflicts(self.current_step_parameters, old, new)
+
+    def serial_protocol_snapshot(self, port: str) -> Par | None:
+        """Copy the value and reason of a serial port's protocol row, which a connection change may remove."""
+        if not ConfigurationStepProcessor.is_serial_port(port):
+            return None
+        param = self.current_step_parameters.get(f"{port}_PROTOCOL")
+        return None if param is None else Par(param.get_new_value(), param.change_reason)
+
+    def can_disable_serial_protocol(self, port: str) -> bool:
+        """Whether the port's protocol parameter is writable and known to the firmware, the docs or the step."""
+        return ConfigurationStepProcessor.can_disable_serial_protocol(
+            port,
+            self._local_filesystem.doc_dict,
+            self.fc_parameters,
+            fc_link_connected=self.is_fc_link_connected,
+            row_exists=f"{port}_PROTOCOL" in self.current_step_parameters,
+        )
 
     def update_vehicle_components(self, components: dict) -> bool:
         """
