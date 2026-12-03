@@ -12,6 +12,7 @@ There are also [quick start instructions](README.md), [specific use case instruc
 ## Table of Contents
 
 1. [Step-by-Step Workflow](#step-by-step-workflow)
+1. [Vehicle Component Editor](USERMANUAL_component_editor.md)
 1. [Configuring multiple similar vehicles](#configuring-multiple-similar-vehicles)
 1. [Flight-Controller Parameter Export](USERMANUAL_fc_parameter_export.md)
 1. [MAVFTP File Browser](USERMANUAL_MAVFTP.md)
@@ -365,17 +366,9 @@ build a complete project from it — no physical flight controller connection re
 ### Step 3: Vehicle Component Editor Interface
 
 Here you specify the components of your vehicle, their properties and how they are connected to the flight controller.
+Change every field to match your vehicle's, then press the `Save data and start configuration` button.
 
-![Vehicle Component Editor Window - simple](images/App_screenshot_Component_Editor.png) ![Vehicle Component Editor Window - normal](images/App_screenshot_Component_Editor_normal.png)
-
-On the left with simple GUI complexity for beginners, on the right with normal GUI complexity.
-
-Change every field to match your vehicle's.
-When finished press the `Save data and start configuration` button.
-
-The software will validate your input.
-If issues are found the problematic fields' background will be marked in red color.
-Correct those entries and press the `Save data and start configuration` button again.
+The complete instructions are in the [Vehicle Component Editor user manual](USERMANUAL_component_editor.md).
 
 ### Step 4: Parameter File Editor and uploader interface
 

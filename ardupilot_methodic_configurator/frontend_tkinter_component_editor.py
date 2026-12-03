@@ -518,8 +518,10 @@ if __name__ == "__main__":  # pragma: no cover
     )
     component_editor_window = ComponentEditorWindow(__version__, filesystem, {})
 
-    component_editor_window.populate_frames()
-    component_editor_window.validate_data_and_highlight_errors_in_red()
+    # The window schedules its own destruction when the vehicle directory has no valid component data
+    if hasattr(component_editor_window, "scroll_frame"):
+        component_editor_window.populate_frames()
+        component_editor_window.validate_data_and_highlight_errors_in_red()
 
-    component_editor_window.root.mainloop()
+        component_editor_window.root.mainloop()
 # pylint: enable=duplicate-code
