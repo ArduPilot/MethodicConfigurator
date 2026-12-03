@@ -10,9 +10,11 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import logging
 import tkinter as tk
 import types
 from collections.abc import Generator
+from pathlib import Path
 from tkinter import ttk
 from typing import cast, get_args, get_origin
 from unittest.mock import MagicMock, patch
@@ -1172,24 +1174,52 @@ class TestUIInitializationWorkflows:
 
         GIVEN: A user wants to save their component configuration
         WHEN: The save frame is created
-        THEN: A save button with tooltip should be available
+        THEN: A save button with tooltip should be available on the right side of the save frame
         """
         # Arrange: Mock UI element creation
         mock_save_frame = MagicMock()
         mock_save_button = MagicMock()
+        mock_help_button = MagicMock()
         mock_frame_class.return_value = mock_save_frame
-        mock_button_class.return_value = mock_save_button
+        mock_button_class.side_effect = [mock_help_button, mock_save_button]
 
         # Act: Create save frame
         editor_for_ui_tests._create_save_frame()
 
         # Assert: Save frame and button should be created with tooltip
         mock_frame_class.assert_called_once_with(editor_for_ui_tests.main_frame)
-        mock_button_class.assert_called_once()
         mock_save_frame.pack.assert_called_once()
-        mock_save_button.pack.assert_called_once_with(pady=7)
-        mock_tooltip.assert_called_once()
+        mock_save_button.pack.assert_called_once_with(side="right", padx=(4, 8))
+        assert mock_tooltip.call_count == 2
         assert editor_for_ui_tests.save_button == mock_save_button
+
+    def test_user_can_open_component_editor_manual_from_help_button(
+        self, editor_for_ui_tests: ComponentEditorWindowBase
+    ) -> None:
+        """
+        User can open the component editor user manual from the Help button.
+
+        GIVEN: A user is on the component editor window
+        WHEN: The user presses the Help button in the bottom left of the window
+        THEN: The component editor user manual should open in a web browser
+        """
+        with (
+            patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor_base.ttk.Frame"),
+            patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor_base.ttk.Button") as mock_button_class,
+            patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor_base.show_tooltip"),
+            patch(
+                "ardupilot_methodic_configurator.frontend_tkinter_component_editor_base.webbrowser_open_url"
+            ) as mock_open_url,
+        ):
+            editor_for_ui_tests._create_save_frame()
+
+            help_call = mock_button_class.call_args_list[0]
+            assert help_call.kwargs["text"] == "Help"
+            help_call.kwargs["command"]()
+
+        mock_open_url.assert_called_once_with(
+            "https://ardupilot.github.io/MethodicConfigurator/USERMANUAL_component_editor.html"
+        )
 
     @patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor_base.ComponentTemplateManager")
     def test_user_can_access_template_management_functionality(
@@ -1213,7 +1243,7 @@ class TestUIInitializationWorkflows:
         mock_template_manager_class.assert_called_once()
         assert editor_for_ui_tests.template_manager == mock_template_manager
 
-    def test_user_sees_data_validation_before_ui_setup(self, mock_filesystem: MagicMock) -> None:
+    def test_user_sees_data_validation_before_ui_setup(self, mock_filesystem: MagicMock, tmp_path: Path) -> None:
         """
         User receives feedback when data validation fails before UI setup.
 
@@ -1225,6 +1255,8 @@ class TestUIInitializationWorkflows:
         invalid_data_model = MagicMock(spec=ComponentDataModel)
         invalid_data_model.is_valid_component_data.return_value = False
         invalid_data_model.has_components.return_value = True
+        mock_filesystem.vehicle_components_fs = MagicMock(json_filename="vehicle_components.json")
+        mock_filesystem.vehicle_dir = str(tmp_path)
 
         editor = ComponentEditorWindowBase.create_for_testing(
             version="1.0.0", local_filesystem=mock_filesystem, data_model=invalid_data_model
@@ -1236,6 +1268,30 @@ class TestUIInitializationWorkflows:
         # Assert: Should return False and schedule window destruction
         assert result is False
         editor.root.after.assert_called_once_with(100, editor.root.destroy)
+
+    def test_user_is_told_when_vehicle_components_json_is_missing(
+        self, mock_filesystem: MagicMock, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """
+        User is told which directory lacks the component file.
+
+        GIVEN: A user starts the component editor on a directory without vehicle_components.json
+        WHEN: The editor checks the component data
+        THEN: An error naming the missing file and the directory should be logged
+        """
+        empty_data_model = MagicMock(spec=ComponentDataModel)
+        empty_data_model.is_valid_component_data.return_value = False
+        mock_filesystem.vehicle_components_fs = MagicMock(json_filename="vehicle_components.json")
+        mock_filesystem.vehicle_dir = str(tmp_path)
+
+        editor = ComponentEditorWindowBase.create_for_testing(
+            version="1.0.0", local_filesystem=mock_filesystem, data_model=empty_data_model
+        )
+
+        with caplog.at_level(logging.ERROR):
+            assert editor._check_data() is False
+
+        assert f"No vehicle_components.json found in directory {tmp_path}" in caplog.text
 
     def test_user_benefits_from_proper_data_model_initialization(self, mock_filesystem: MagicMock) -> None:
         """

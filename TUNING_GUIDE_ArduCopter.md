@@ -158,242 +158,8 @@ So, [start the ArduPilot Methodic Configurator and select a vehicle that resembl
 1. On the component editor window, **add all the details of the components of your system** as we did in [Section 1.2](#12-our-example-vehicle):<br>
    ![Component editor window](images/App_screenshot_Component_Editor.png)
 
-Most optional information fields are only visible in `normal` GUI complexity mode.
-
-All components have **optional** information about the product itself:
-
-![product](images/blog/component_editor_product.png)
-
-The URL can be used to store a link to a datasheet or a link to a shop product page.
-
-Some components have **optional** information about their firmware:
-
-![firmware](images/blog/component_editor_firmware.png)
-
-All components have an **optional** notes field.
-
-## Flight Controller
-
-![flight controller](images/blog/component_editor_flight_controller.png)
-
-Some information, if available, is automatically filed in by the software as seen in the example above.
-
-## Frame
-
-![frame](images/blog/component_editor_frame.png)
-
-The minimum take off weight and the maximum take off weight in Kilo are entered here.
-If you have variable payload configure the vehicle at the minimum take off weight.
-Only after completely tuned can you add the additional payload.
-
-## Battery Monitor
-
-All supported connection types and their corresponding protocols are:
-
-| Connection Type | Protocol |
-| --------------- | -------- |
-| `None` | `Disabled` |
-| `Analog` | `Analog Voltage Only` |
-| `Analog` | `Analog Voltage and Current` |
-| `Analog` | `FuelLevelAnalog` |
-| `Analog` | `Synthetic Current and Analog Voltage` |
-| `I2C1`–`I2C4` | `Solo` |
-| `I2C1`–`I2C4` | `Bebop` |
-| `I2C1`–`I2C4` | `SMBus-Generic` |
-| `I2C1`–`I2C4` | `FuelFlow` |
-| `I2C1`–`I2C4` | `SMBUS-SUI3` |
-| `I2C1`–`I2C4` | `SMBUS-SUI6` |
-| `I2C1`–`I2C4` | `NeoDesign` |
-| `I2C1`–`I2C4` | `SMBus-Maxell` |
-| `I2C1`–`I2C4` | `Generator-Elec` |
-| `I2C1`–`I2C4` | `Generator-Fuel` |
-| `I2C1`–`I2C4` | `Rotoye` |
-| `I2C1`–`I2C4` | `MPPT` |
-| `I2C1`–`I2C4` | `INA2XX` |
-| `I2C1`–`I2C4` | `LTC2946` |
-| `I2C1`–`I2C4` | `EFI` |
-| `I2C1`–`I2C4` | `AD7091R5` |
-| `CAN1`–`CAN2` | `DroneCAN-BatteryInfo` |
-| `PWM` | `FuelLevelPWM` |
-| `SPI` | `INA239_SPI` |
-| `other` | `ESC` |
-| `other` | `Sum Of Selected Monitors` |
-| `other` | `Torqeedo` |
-| `other` | `Scripting` |
-
-It is strongly recommended to use a battery monitor.
-But if you do not have one select `none` in the flight controller connection:
-
-![battery monitor none](images/blog/component_editor_battery_monitor_none.png)
-
-If your battery monitor has an analog connection to the FC, select `analog` and one of the possible protocols:
-
-![battery monitor analog](images/blog/component_editor_battery_monitor_analog.png)
-
-If your battery monitor has an I2C connection to the FC, select the I2C bus and one of the possible protocols:
-
-![battery monitor i2c](images/blog/component_editor_battery_monitor_i2c.png)
-
-If your battery monitor has a CAN connection to the FC, select the CAN bus:
-
-![battery monitor can](images/blog/component_editor_battery_monitor_can.png)
-
-If your battery monitor has a SPI connection to the FC, select the SPI bus:
-
-![battery monitor spi](images/blog/component_editor_battery_monitor_spi.png)
-
-If your battery monitor has a PWM connection to the FC, select the PWM:
-
-![battery monitor pwm](images/blog/component_editor_battery_monitor_pwm.png)
-
-Otherwise select `other` and one of the possible protocols:
-
-![battery monitor other](images/blog/component_editor_battery_monitor_other.png)
-
-## Battery
-
-![battery](images/blog/component_editor_battery.png)
-
-Select the correct battery chemistry, doing so will automatically set typical voltage thresholds for that battery chemistry.
-
-Afterwards you should tweak the voltage thresholds to meet your requirements.
-
-- `Volt per cell max` - PID values will only scale when below this voltage
-- `Volt per cell arm` - vehicle will only arm if battery voltage is above this threshold
-- `Volt per cell low` - first failsafe level gets triggered when below this value
-- `Volt per cell crit` - second failsafe level gets triggered when below this value
-- `Volt per cell min` - PID values will only scale when above this voltage
-
-They must obey `Volt per cell crit` < `Volt per cell low` < `Volt per cell arm` < `Volt per cell max`
-
-`Number of cells` is the number of cells connected in series.
-For a 6S battery this is 6.
-
-### Battery Discharge Characteristics
-
-The voltage thresholds depend on multiple factors:
-
-- **Battery Chemistry**: LiPo, LiFe, Li-ion, etc. have different discharge curves
-- **Temperature**: Battery voltage varies significantly across temperature ranges
-- **Load Current (C-rating)**: Higher discharge currents reduce available voltage
-- **Specific Battery**: Each manufacturer's battery has unique characteristics
-
-The following graphs show typical LiPo discharge curves.
-
-![state-of-charge vs. Load Current](images/blog/typical_lipo_discharge_vs_load.png)
-
-![state-of-charge vs. Temperature](images/blog/typical_lipo_discharge_vs_temperature.png)
-
-**Always request these discharge curves from your battery manufacturer** to properly configure the voltage thresholds for your specific battery and operating conditions.
-This ensures your vehicle operates safely and reliably across all expected temperatures and load conditions.
-
-## ESC
-
-Electronic speed controllers have a `FC->ESC Connection` for control of the motor speed and
-an optional `ESC->FC Telemetry` for telemetry feedback from the ESC to the flight controller.
-
-![esc main out](images/blog/component_editor_esc_main_out.png)
-
-The `FC->ESC Connection` type can be `Main Out`, an `AIO` integrated output, a serial port, or a CAN bus.
-The protocol is determined by the `MOT_PWM_TYPE` parameter (e.g. `Normal`, `DShot600`) for PWM outputs,
-or the serial/CAN protocol (e.g. `FETtecOneWire`, `DroneCAN`) for digital connections.
-
-The `ESC->FC Telemetry` type and protocol describe the return path:
-
-| Connection Type | Protocol | Notes |
-| --------------- | -------- | ----- |
-| `None` | `None` | No ESC telemetry |
-| same as FC->ESC | `BDShotOnly` | BDShot only on Main Out and/or AIO, without serial port backup channel |
-| serial port | `ESC Telemetry` | DShot or BDShot serial telemetry backup channel |
-| serial port | `FETtecOneWire` | Bidirectional FETtec protocol on the same wire |
-| serial port | `Scripting` | For T-Motor/Hobbywing Datalink v2 serial telemetry |
-| serial port | `Torqeedo` | For Torqeedo telemetry |
-| serial port | `CoDevESC` | For CoDevESC serial telemetry |
-| CAN port | `DroneCAN` | Telemetry over CAN bus |
-
-When using BDShot only on `Main Out` (1-8) and/or `Aux I/O` (9-14) connection, without serial port backup channel:
-
-![ESC telemetry BDShotOnly](images/blog/component_editor_esc_telem_main_out_aio.png)
-
-When using DShot or BDShot with a serial port backup channel:
-
-![ESC telemetry serial](images/blog/component_editor_esc_telem_serial.png)
-
-## Motors
-
-![Motor configuration interface showing pole count input](images/blog/component_editor_motors.png)
-
-Enter the number of magnetic **poles** of the motor rotor.
-This is the **P** number in the common `nNmP` motor winding notation (e.g. `12N14P` → 14 poles).
-The value must be an even integer.
-It is used by ArduPilot to calculate the actual motor RPM from the ESC telemetry electrical frequency.
-
-## Propellers
-
-![Propeller configuration interface showing diameter input](images/blog/component_editor_propellers.png)
-
-Enter the propeller **diameter in inches**.
-This value affects many initial PID values.
-
-## GNSS Receiver
-
-![GNSS receiver configuration interface](images/blog/component_editor_gnss.png)
-
-Select the FC connection **type** (serial port or CAN bus) and the matching **protocol**:
-
-| Connection Type | Protocol |
-| --------------- | -------- |
-| None | `None` |
-| CAN bus | `DroneCAN` |
-| serial port — auto-detect | `AUTO` |
-| serial port — vendor-specific | other |
-
-If you do not have a GNSS receiver, select `None` as the connection type.
-
-## RC Controller
-
-The hand-held controller used by the pilot.
-Enter the manufacturer and model for documentation purposes.
-This component has no FC connection — it communicates wirelessly via the RC Transmitter and RC Receiver pair.
-
-## RC Transmitter
-
-The RF transmitter module (may be integrated in the RC Controller or a separate module).
-Enter the manufacturer and model for documentation purposes.
-This component has no FC connection.
-
-## RC Receiver
-
-Select the FC connection **type** and **protocol** that match how the receiver is wired to the flight controller:
-
-| Connection Type | Protocol |
-| --------------- | -------- |
-| RCin/SBUS — auto-detect all protocols | `All` |
-| RCin/SBUS | `PPM` |
-| RCin/SBUS or serial | `SBUS` / `SBUS_NI` |
-| serial port | `DSM` |
-| serial port | `CRSF` |
-| serial port | `FPORT` |
-| serial port | `MAVRadio` |
-| serial port — vendor-specific | other |
-
-If your receiver is connected to a dedicated RC input pin, choose `RCin/SBUS` as the type.
-If it is connected to a UART (e.g. CRSF, FPORT, DSM), choose the corresponding serial port.
-
-## Telemetry
-
-Select the FC connection **type** (serial port or CAN bus) and the matching **protocol**:
-
-| Connection Type | Protocol | Notes |
-| --------------- | -------- | ----- |
-| None | `None` | when not present |
-| serial | `MAVLink2` | recommended for most ground stations |
-| serial | `MAVLink1` | legacy ground stations |
-| serial | `MAVLink High Latency` | satellite / low-bandwidth links |
-| serial | `DDS XRCE` | ROS 2 micro-XRCE-DDS bridge |
-| serial | other | vendor-specific |
-
-If you do not have a telemetry radio, select `None` as the connection type.
+The [component editor user manual](USERMANUAL_component_editor.md) describes every field of this window.
+The pictures of each component are shown in the configuration step that uses that component, from [Section 5](#5-assemble-all-components-except-the-propellers) onwards.
 
 Make sure to **scroll all the way down and enter all the information requested**, even if it does not seem important to you.
 Click the `Save data and start configuration` button on the bottom
@@ -472,7 +238,7 @@ Now that the optional IMU temperature calibration is done we must [assemble and 
 
 Read the [Multicopter hardware best-practices](#11-multicopter-hardware-best-practices) section again before assembling the vehicle.
 
-If you changed the way the components are connected to the flight controller (FC), re-enter the updated information into ArduPilot Methodic Configurator [component editor window](USERMANUAL.md#step-3-vehicle-component-editor-interface).
+If you changed the way the components are connected to the flight controller (FC), re-enter the updated information into ArduPilot Methodic Configurator [component editor window](USERMANUAL_component_editor.md).
 
 Always connect the vehicle battery before connecting the USB cable (if you are using one) between the PC and the flight controller.
 Always disconnect the USB cable (if you are using one) between the PC and the flight controller before disconnecting the vehicle battery.
@@ -490,6 +256,25 @@ The figure excludes the LiPo battery and the PM02 BEC with a voltage/current mon
 | TBS Crossfire Nano RX se | `G`, `5V`, `Rx6`, `Tx6` |
 
 ![Matek H743, Holobro F9p, T-Motor F45 4in1 ESC and TBS Crossfire Nano rx se connections](images/blog/matek_h743_schaltplan.png)
+
+The component editor entries that describe this hardware are shown below.
+See the [component editor user manual](USERMANUAL_component_editor.md) for every field.
+
+![product](images/blog/component_editor_product.png)
+
+The URL can be used to store a link to a datasheet or a link to a shop product page.
+
+![firmware](images/blog/component_editor_firmware.png)
+
+![flight controller](images/blog/component_editor_flight_controller.png)
+
+Some information, if available, is automatically filed in by the software as seen in the example above.
+
+![frame](images/blog/component_editor_frame.png)
+
+The minimum take off weight and the maximum take off weight in Kilo are entered in the component editor.
+If you have variable payload configure the vehicle at the minimum take off weight.
+Only after completely tuned can you add the additional payload.
 
 # 6. Basic mandatory configuration
 
@@ -552,6 +337,7 @@ After that test the [RC failsafe](https://ardupilot.org/copter/docs/radio-failsa
 ## 6.3 Configure telemetry
 
 The RC transmitter we used has a big color display where telemetry data is displayed, nevertheless, we use telemetry data for real-time flight monitoring with Mission Planner or QGroundControl.
+The telemetry connection type and protocol are set in the component editor, see the [Telemetry section of the component editor user manual](USERMANUAL_component_editor.md#telemetry).
 
 Repeat the steps from [Section 6.1](#61-edit-and-upload-each-intermediate-parameter-file) to edit and upload the `07_telemetry.param` file
 
@@ -568,6 +354,17 @@ when DMA-capable servo-outputs conflict with serial ports.
 
 Repeat the steps from [Section 6.1](#61-edit-and-upload-each-intermediate-parameter-file) to edit and upload the `08_esc_telemetry.param` file
 
+The component editor entries for the ESC telemetry are shown below.
+For every ESC telemetry option, see the [ESC section of the component editor user manual](USERMANUAL_component_editor.md#esc).
+
+When using BDShot only on `Main Out` (1-8) and/or `Aux I/O` (9-14) connection, without serial port backup channel:
+
+![ESC telemetry BDShotOnly](images/blog/component_editor_esc_telem_main_out_aio.png)
+
+When using DShot or BDShot with a serial port backup channel:
+
+![ESC telemetry serial](images/blog/component_editor_esc_telem_serial.png)
+
 The step above configured ESC communication passthrough.
 In our vehicle, we use *BLHeli_32 ARM* ESC firmware.
 So we use BLHeliSuite32 Version 32.9.0.6 to configure the ESCs.
@@ -583,6 +380,24 @@ Configure the parameters to match the figures below.
 ## 6.5 Configure the primary battery monitor
 
 In our setup, the battery voltage is measured directly at the flight controller `Vbat` pin and the current is measured at the 4-in1 ESC `Curr` pin.
+
+The component editor entries for the battery monitor are shown below.
+Select the connection type and protocol that match your battery monitor.
+For every option, see the [Battery Monitor section of the component editor user manual](USERMANUAL_component_editor.md#battery-monitor).
+
+![battery monitor none](images/blog/component_editor_battery_monitor_none.png)
+
+![battery monitor analog](images/blog/component_editor_battery_monitor_analog.png)
+
+![battery monitor i2c](images/blog/component_editor_battery_monitor_i2c.png)
+
+![battery monitor can](images/blog/component_editor_battery_monitor_can.png)
+
+![battery monitor spi](images/blog/component_editor_battery_monitor_spi.png)
+
+![battery monitor pwm](images/blog/component_editor_battery_monitor_pwm.png)
+
+![battery monitor other](images/blog/component_editor_battery_monitor_other.png)
 
 ### 6.5.1 When using an analog voltage and current monitor
 
@@ -601,7 +416,24 @@ Your vehicle is not ready to fly yet, so you will need to come back to this step
 
 ## 6.6 Configure the batteries
 
+The component editor entries for the battery are shown below.
+Select the battery chemistry, then tune the voltage thresholds as described in the [Battery section of the component editor user manual](USERMANUAL_component_editor.md#battery).
+
+![battery](images/blog/component_editor_battery.png)
+
 Repeat the steps from [Section 6.1](#61-edit-and-upload-each-intermediate-parameter-file) to edit and upload the `10_battery.param` file
+
+### 6.6.1 Battery discharge characteristics
+
+The voltage thresholds depend on the battery chemistry, temperature, load current (C-rating) and the specific battery.
+The following graphs show typical LiPo discharge curves.
+
+![state-of-charge vs. Load Current](images/blog/typical_lipo_discharge_vs_load.png)
+
+![state-of-charge vs. Temperature](images/blog/typical_lipo_discharge_vs_temperature.png)
+
+**Always request these discharge curves from your battery manufacturer** to properly configure the voltage thresholds for your specific battery and operating conditions.
+This ensures your vehicle operates safely and reliably across all expected temperatures and load conditions.
 
 ## 6.7 Configure servo outputs
 
@@ -639,11 +471,19 @@ their respective steps. For background and special output-function cases, see th
 
 This is required if use ESC RPM telemetry.
 
+![Motor configuration interface showing pole count input](images/blog/component_editor_motors.png)
+
+Enter the motor pole count in the component editor, see the [Motors section of the component editor user manual](USERMANUAL_component_editor.md#motors).
+
 Repeat the steps from [Section 6.1](#61-edit-and-upload-each-intermediate-parameter-file) to edit and upload the `12_motor.param` file to configure motor specifications including the number of electrical poles, which is needed to determine motor RPM from ESC telemetry.
 
 ## 6.9 Initial attitude PID gains (vehicle size dependent)
 
 Propeller size has a big influence on the vehicle dynamics, this adapts controller response to it.
+
+![Propeller configuration interface showing diameter input](images/blog/component_editor_propellers.png)
+
+Enter the propeller diameter in the component editor, see the [Propellers section of the component editor user manual](USERMANUAL_component_editor.md#propellers).
 
 Repeat the steps from [Section 6.1](#61-edit-and-upload-each-intermediate-parameter-file) to edit and upload the `13_initial_atc.param` file.
 
@@ -658,6 +498,11 @@ measurement and use the *manual override* checkbox to override the estimated val
 The frame class and output functions were assigned in `11_servo_outputs.param`.
 Use `14_esc.param` to configure the ESC output settings and motor thrust scaling,
 then verify motor order and direction as described below. Keep the propellers removed.
+
+The ESC connection entries of the component editor are shown below.
+See the [ESC section of the component editor user manual](USERMANUAL_component_editor.md#esc) for the connection types.
+
+![esc main out](images/blog/component_editor_esc_main_out.png)
 
 ### 6.10.1 DShot and bidirectional DShot
 
@@ -796,6 +641,10 @@ unexpected, correct the physical mounting or surface level before trying again.
 ## 6.14 Configure the GNSS receivers
 
 GNSS receivers very often contain a magnetometer (compass) sensor. Configure them before the compass calibration in the next step.
+
+![GNSS receiver configuration interface](images/blog/component_editor_gnss.png)
+
+Select the GNSS receiver connection type and protocol in the component editor, see the [GNSS Receiver section of the component editor user manual](USERMANUAL_component_editor.md#gnss-receiver).
 
 Repeat the steps from [Section 6.1](#61-edit-and-upload-each-intermediate-parameter-file) to edit and upload the `18_gnss.param` file
 

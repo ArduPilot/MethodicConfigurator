@@ -7,6 +7,8 @@ connections to the flight controller. This critical component ensures that the p
 is tailored to the specific hardware setup of each vehicle, providing a foundation for accurate and
 safe vehicle configuration.
 
+For how to use the window, see the [component editor user manual](USERMANUAL_component_editor.md).
+
 ## Requirements
 
 ### Functional Requirements
@@ -207,24 +209,11 @@ safe vehicle configuration.
 - **Template System**: Integrates with vehicle template selection
 - **File System Backend**: Handles configuration file operations
 
-### Component Types Supported
+### Component Definitions
 
-#### Required Components
-
-- **Flight Controller**: Board type, processor, capabilities
-- **Frame**: Type, size, material, motor mount configuration
-- **Battery Monitor**: Voltage/current sensing configuration
-- **Battery**: Cell count, capacity, chemistry, discharge rating
-- **ESC**: Type, protocol, telemetry capabilities
-- **Motors**: KV rating, size, mounting configuration
-
-#### Optional Components
-
-- **RC Controller**: Transmitter type and configuration
-- **RC Receiver**: Protocol, channel count, failsafe settings
-- **Telemetry**: Radio type, frequency, range requirements
-- **Propellers**: Size, pitch, material, balance requirements
-- **GNSS Receiver**: Type, antenna configuration, precision level
+The component definitions (required and optional components and their properties) are defined in
+`vehicle_components_schema.json`. The user-facing list of components is in the
+[component editor user manual](USERMANUAL_component_editor.md#components).
 
 ### Validation System
 
@@ -322,25 +311,3 @@ Templates are organized hierarchically:
 - Compatibility verification with current ArduPilot versions
 - Safety constraint validation
 - Performance optimization recommendations
-
-## User Experience Features
-
-### Guided Configuration
-
-- Step-by-step component configuration wizard
-- Context-sensitive help and documentation
-- Visual connection diagrams and pin mapping
-- Real-time validation feedback
-
-### Complexity Management
-
-- **Simple Mode**: Shows only essential components and properties
-- **Normal Mode**: Exposes all configuration options
-- **Expert Mode**: Provides advanced validation and optimization tools
-
-### Error Prevention
-
-- Proactive validation to prevent configuration errors
-- Safety warnings for potentially dangerous setups
-- Compatibility checking between components
-- Automatic correction suggestions where possible

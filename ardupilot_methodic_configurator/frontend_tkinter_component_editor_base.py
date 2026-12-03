@@ -19,7 +19,9 @@ from enum import Enum, auto
 
 # from logging import debug as logging_debug
 from logging import basicConfig as logging_basicConfig
+from logging import error as logging_error
 from logging import info as logging_info
+from pathlib import Path
 from platform import system as platform_system
 from tkinter import messagebox, ttk
 from typing import Any, cast
@@ -28,6 +30,7 @@ from unittest.mock import patch
 from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
+from ardupilot_methodic_configurator.backend_internet import webbrowser_open_url
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
 from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
 from ardupilot_methodic_configurator.data_model_vehicle_components_base import ComponentData, ComponentPath, ComponentValue
@@ -229,7 +232,19 @@ class ComponentEditorWindowBase(BaseWindow):  # pylint: disable=too-many-instanc
         """Check if we have data to work with and prepare for UI setup."""
         if not self.data_model.is_valid_component_data() or not self.data_model.has_components():
             if getattr(self, "_embedded_parent_frame", None) is None:
-                # Standalone mode — schedule the window to be destroyed after the mainloop has started
+                # Standalone mode — log why nothing can be shown, then destroy the window after the mainloop starts
+                filename = self.local_filesystem.vehicle_components_fs.json_filename
+                vehicle_dir = self.local_filesystem.vehicle_dir
+                if (Path(vehicle_dir) / filename).is_file():
+                    logging_error(
+                        _("{filename} in {vehicle_dir} does not contain valid component data").format(
+                            filename=filename, vehicle_dir=vehicle_dir
+                        )
+                    )
+                else:
+                    logging_error(
+                        _("No {filename} found in directory {vehicle_dir}").format(filename=filename, vehicle_dir=vehicle_dir)
+                    )
                 self.root.after(100, self.root.destroy)
             return False
         return True
@@ -365,14 +380,24 @@ class ComponentEditorWindowBase(BaseWindow):  # pylint: disable=too-many-instanc
     def _create_save_frame(self) -> None:
         """Create the frame with save button."""
         save_frame = ttk.Frame(self.main_frame)
-        save_frame.pack(side=tk.TOP, fill="x", expand=False)
+        save_frame.pack(side=tk.TOP, fill="x", expand=False, pady=7)
+
+        help_button = ttk.Button(
+            save_frame,
+            text=_("Help"),
+            command=lambda: webbrowser_open_url(
+                "https://ardupilot.github.io/MethodicConfigurator/USERMANUAL_component_editor.html"
+            ),
+        )
+        help_button.pack(side=tk.LEFT, padx=(8, 4))
+        show_tooltip(help_button, _("Open the component editor user manual"))
 
         self.save_button = ttk.Button(save_frame, text=_("Save data and start configuration"), command=self.on_save_pressed)
         show_tooltip(
             self.save_button,
             _("Save component data to the vehicle_components.json file\nand start parameter value configuration and tuning."),
         )
-        self.save_button.pack(pady=7)
+        self.save_button.pack(side=tk.RIGHT, padx=(4, 8))
 
     def _setup_template_manager(self) -> None:
         """Set up the component template manager."""
