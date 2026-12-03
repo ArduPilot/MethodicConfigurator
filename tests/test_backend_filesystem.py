@@ -27,6 +27,7 @@ from ardupilot_methodic_configurator.backend_filesystem import (
     LocalFilesystem,
     _rename_file_preserving_git_history,
 )
+from ardupilot_methodic_configurator.data_model_configuration_step import SerialDetour, mark_serial_protocol_disabled
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 
@@ -1469,6 +1470,32 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
         assert result["PARAM2"].comment == "Comment 2"
         assert result["PARAM3"].value == 3.0
         assert result["PARAM3"].comment == ""
+
+    def test_summary_comments_omit_serial_editor_metadata(self) -> None:
+        """
+        Keep the human-readable reasons in the exported summary.
+
+        GIVEN: A saved serial detour on an editor-disabled row and a comment mentioning the marker as plain text
+        WHEN: Intermediate comments are collected for a summary
+        THEN: Both reasons appear without either marker, and the detour remains in the source step.
+        """
+        lfs = LocalFilesystem(
+            "vehicle_dir", "vehicle_type", None, allow_editing_template_files=False, save_component_to_system_templates=False
+        )
+        reason = "Free the port while testing"
+        plain_text = "Document @serial_detour for maintainers"
+        step = ParDict(
+            {"SERIAL1_PROTOCOL": mark_serial_protocol_disabled(Par(-1.0, reason)), "SERIAL1_BAUD": Par(57.0, plain_text)}
+        )
+        detour = SerialDetour("SERIAL1", "SERIAL1", Par(2.0, "Use MAVLink 2"))
+        detour.save_to(step)
+        lfs.file_parameters = {"telemetry.param": step}
+
+        result = lfs.annotate_intermediate_comments_to_param_dict({"SERIAL1_PROTOCOL": -1.0, "SERIAL1_BAUD": 57.0})
+
+        assert result["SERIAL1_PROTOCOL"].comment == reason
+        assert result["SERIAL1_BAUD"].comment == plain_text
+        assert SerialDetour.load_from(step) == detour
 
     def test_find_lowest_available_backup_number(self) -> None:
         """Test finding the lowest available backup number."""

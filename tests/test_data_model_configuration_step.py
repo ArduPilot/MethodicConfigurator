@@ -345,6 +345,39 @@ def test_connection_rename_conflicts_never_schedule_two_sources_for_one_destinat
     assert dict(parameters) == original
 
 
+@pytest.mark.parametrize("protocol", [0, 1], ids=["console", "mavlink-1"])
+def test_serial_rename_moves_the_active_protocol_past_an_earlier_disabled_port(protocol: int) -> None:
+    """
+    Use the active protocol when two saved serial ports could supply the new port.
+
+    GIVEN: A disabled serial port is listed before the active console or MAVLink 1 port
+    WHEN: The active connection moves to another serial port
+    THEN: The active protocol and baud rate move together, and no rename touches the disabled protocol.
+    """
+    parameters = ParDict({"SERIAL1_PROTOCOL": Par(-1), "SERIAL2_PROTOCOL": Par(protocol), "SERIAL2_BAUD": Par(57)})
+
+    duplicates, renames = ConfigurationStepProcessor.calculate_connection_rename_operations(parameters, "SERIAL3")
+
+    assert not duplicates
+    assert renames == [("SERIAL2_PROTOCOL", "SERIAL3_PROTOCOL"), ("SERIAL2_BAUD", "SERIAL3_BAUD")]
+
+
+def test_serial_rename_keeps_the_only_protocol_row_with_its_baud_rate() -> None:
+    """
+    Keep the only protocol row available to the editor after a detour.
+
+    GIVEN: A step has just one saved serial protocol and it was disabled when the connection was deselected
+    WHEN: The user selects a new serial port
+    THEN: The protocol and baud names move together so the editor can restore the protocol on the new port.
+    """
+    parameters = ParDict({"SERIAL1_PROTOCOL": Par(-1), "SERIAL1_BAUD": Par(57)})
+
+    duplicates, renames = ConfigurationStepProcessor.calculate_connection_rename_operations(parameters, "SERIAL3")
+
+    assert not duplicates
+    assert renames == [("SERIAL1_PROTOCOL", "SERIAL3_PROTOCOL"), ("SERIAL1_BAUD", "SERIAL3_BAUD")]
+
+
 def test_connection_rename_feedback_identifies_each_changed_parameter_without_changing_saved_tuning(
     processor: ConfigurationStepProcessor, fc_parameters: dict[str, float], caplog: pytest.LogCaptureFixture
 ) -> None:
