@@ -63,6 +63,7 @@ def flight_controller() -> MagicMock:
     """A connected FC that accepts every request and echoes written parameters."""
     fc = MagicMock()
     fc.master = MagicMock()
+    fc.master.message_hooks = []
     fc.fc_parameters = _fc_parameters()
     fc.fetch_param.side_effect = lambda name, *_args, **_kwargs: fc.fc_parameters.get(name)
     fc.set_param.return_value = (True, "")
@@ -207,6 +208,27 @@ class TestBatteryCheck:
         assert model.battery_voltage_status()[0]
         flight_controller.master.recv_match.assert_not_called()
         flight_controller.get_battery_statuses.assert_not_called()
+
+    def test_silent_battery_stream_is_requested_again(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """
+        GIVEN the FC rebooted and stopped sending BATTERY_STATUS.
+
+        WHEN the voltage stays missing for 5 s THEN the stream is requested again, at most every 5 s.
+        """
+        clock.now += 4
+        flight_controller.request_periodic_battery_status.reset_mock()
+        model._handle_message(_heartbeat())
+        assert not model.battery_voltage_status()[0]
+        clock.now += 5
+        model._handle_message(_heartbeat())
+        assert not model.battery_voltage_status()[0]
+        flight_controller.request_periodic_battery_status.assert_called_once()
+        clock.now += 1
+        model._handle_message(_heartbeat())
+        model.battery_voltage_status()
+        flight_controller.request_periodic_battery_status.assert_called_once()
 
     def test_reconnect_forgets_the_voltage(self, model: ControlSurfaceSetupDataModel) -> None:
         """GIVEN a battery reading WHEN the link reconnects THEN the check waits for a new reading."""
@@ -892,6 +914,98 @@ class TestTiltTypeReboot:
         flight_controller.fc_parameters = {**flight_controller.fc_parameters, "Q_TILT_TYPE": 2}
         model.reconcile_after_pause()
         assert model.pending_reboot_parameters() == ["Q_TILT_TYPE"]
+
+
+def _fc_heartbeat(base_mode: int = 0, system: int = 1, component: int = 1) -> SimpleNamespace:
+    """A HEARTBEAT as pymavlink passes it to message hooks, with its source ids."""
+    return SimpleNamespace(
+        get_type=lambda: "HEARTBEAT",
+        custom_mode=0,
+        base_mode=base_mode,
+        get_srcSystem=lambda: system,
+        get_srcComponent=lambda: component,
+    )
+
+
+def _run_hooks(flight_controller: MagicMock, message: SimpleNamespace) -> None:
+    for hook in list(flight_controller.master.message_hooks):
+        hook(flight_controller.master, message)
+
+
+class TestHeartbeatsSeenByOtherReaders:
+    """HEARTBEATs that another typed read discards still reach the model through a message hook."""
+
+    @staticmethod
+    def _start(model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        flight_controller.master.recv_match.return_value = None
+        model.poll_telemetry()
+        _run_hooks(flight_controller, _fc_heartbeat())
+        assert model.bench_command_problem() == ""
+
+    def test_armed_heartbeat_during_a_parameter_read_blocks_the_write(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """
+        GIVEN the vehicle arms while SERVO1_FUNCTION is read before a write.
+
+        WHEN the read discards that HEARTBEAT THEN the hook still sees it and nothing is written.
+        """
+        self._start(model, flight_controller)
+
+        def fetch(name: str) -> float | None:
+            _run_hooks(flight_controller, _fc_heartbeat(base_mode=128))
+            return float(flight_controller.fc_parameters[name])
+
+        flight_controller.fetch_param.side_effect = fetch
+        flight_controller.set_param.reset_mock()
+        with pytest.raises(ControlSurfaceSetupError, match="armed"):
+            model.set_servo_endpoint(model.control_surface_channels()[0], EndpointKind.TRIM, 1510)
+        flight_controller.set_param.assert_not_called()
+
+    def test_heartbeats_from_other_systems_are_ignored(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN an armed HEARTBEAT from another system WHEN the hook sees it THEN the FC is still taken as disarmed."""
+        self._start(model, flight_controller)
+        _run_hooks(flight_controller, _fc_heartbeat(base_mode=128, system=2))
+        assert model.bench_command_problem() == ""
+
+    def test_discarded_queued_heartbeat_is_not_taken(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN a queued disarmed HEARTBEAT WHEN it is discarded on activation THEN bench commands still wait."""
+        self._start(model, flight_controller)
+        queue = [_fc_heartbeat()]
+
+        def recv_match(**_kwargs: object) -> SimpleNamespace | None:
+            if not queue:
+                return None
+            message = queue.pop()
+            _run_hooks(flight_controller, message)
+            return message
+
+        flight_controller.master.recv_match.side_effect = recv_match
+        model.discard_stale_telemetry()
+        assert "Waiting for a heartbeat" in model.bench_command_problem()
+
+    def test_release_and_stop_detach_the_hook(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """GIVEN the hook is attached WHEN the link is released or telemetry stops THEN the hook is removed."""
+        self._start(model, flight_controller)
+        assert len(flight_controller.master.message_hooks) == 1
+        model.release_link()
+        assert flight_controller.master.message_hooks == []
+        self._start(model, flight_controller)
+        model.stop_telemetry()
+        assert flight_controller.master.message_hooks == []
+
+    def test_reconnect_moves_the_hook(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """GIVEN the hook is attached WHEN the link is replaced THEN it moves to the new connection."""
+        self._start(model, flight_controller)
+        old = flight_controller.master
+        flight_controller.master = MagicMock(message_hooks=[])
+        self._start(model, flight_controller)
+        assert old.message_hooks == []
+        assert len(flight_controller.master.message_hooks) == 1
 
 
 class TestStaleTelemetry:
