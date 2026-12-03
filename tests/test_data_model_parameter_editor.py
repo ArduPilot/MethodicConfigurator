@@ -358,6 +358,214 @@ def test_unsaved_edit_of_a_renamed_row_follows_the_next_connection_rename(
     assert parameter_editor.current_step_parameters["SERIAL5_BAUD"].get_new_value() == 115.0
 
 
+def _connection_step(  # pylint: disable=too-many-arguments
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    mock_flight_controller: MagicMock,
+    rows: dict[str, Par],
+    *,
+    fc_parameters: dict[str, float],
+    connection: str = "SERIAL3",
+) -> dict:
+    """Load a step whose rows follow the GNSS connection; return the live component dict."""
+    filename = "test_file.param"
+    components = {"GNSS": {"Type": connection}}
+    mock_local_filesystem.configuration_steps = {filename: {"rename_connection": "vehicle_components['GNSS']['Type']"}}
+    mock_local_filesystem.file_parameters[filename] = ParDict(rows)
+    mock_local_filesystem.compute_forced_and_derived_parameters.return_value = ("", "")
+    mock_local_filesystem.vehicle_components_fs.data = {"Components": components}
+    mock_flight_controller.fc_parameters = dict(fc_parameters)
+    parameter_editor._config_step_processor.variables = {"vehicle_components": components}
+    parameter_editor.current_file = filename
+    parameter_editor.rebuild_current_step_parameters()
+    return components
+
+
+def test_user_added_row_named_like_a_renamed_file_row_keeps_its_own_edit_across_rebuilds(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """
+    GIVEN the file's SERIAL3_PROTOCOL row was renamed to SERIAL4_PROTOCOL and the user re-added SERIAL3_PROTOCOL as disabled.
+
+    WHEN the step is rebuilt again
+    THEN the disabled value stays on the added SERIAL3_PROTOCOL row and the renamed row keeps its own value.
+    """
+    fc = {"SERIAL3_PROTOCOL": 2.0, "SERIAL4_PROTOCOL": 2.0}
+    components = _connection_step(
+        parameter_editor, mock_local_filesystem, mock_flight_controller, {"SERIAL3_PROTOCOL": Par(5.0)}, fc_parameters=fc
+    )
+    components["GNSS"]["Type"] = "SERIAL4"
+    parameter_editor.rebuild_current_step_parameters()
+    parameter_editor.add_parameter_to_current_file("SERIAL3_PROTOCOL")
+    parameter_editor.update_parameter_value("SERIAL3_PROTOCOL", "-1")
+
+    parameter_editor.rebuild_current_step_parameters()
+
+    rows = parameter_editor.current_step_parameters
+    assert rows["SERIAL3_PROTOCOL"].get_new_value() == -1.0
+    assert rows["SERIAL4_PROTOCOL"].get_new_value() == 5.0
+
+
+def test_connection_change_is_reported_only_when_the_step_follows_a_connection_that_changes(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN a step bound to a component connection, WHEN other components are proposed, THEN only a new connection counts."""
+    _connection_step(parameter_editor, mock_local_filesystem, mock_flight_controller, {}, fc_parameters={})
+
+    assert parameter_editor.get_connection_change({"GNSS": {"Type": "SERIAL4"}}) == ("SERIAL3", "SERIAL4")
+    assert parameter_editor.get_connection_change({"GNSS": {"Type": "SERIAL3"}}) is None
+    mock_local_filesystem.vehicle_components_fs.data = None
+    assert parameter_editor.get_connection_change({"GNSS": {"Type": "SERIAL4"}}) is None
+    mock_local_filesystem.vehicle_components_fs.data = {"Components": {"GNSS": {"Type": "SERIAL3"}}}
+    mock_local_filesystem.configuration_steps = {parameter_editor.current_file: {}}
+    assert parameter_editor.get_connection_change({"GNSS": {"Type": "SERIAL4"}}) is None
+    assert parameter_editor.connection_change_will_rename({"GNSS": {"Type": "SERIAL4"}}) is False
+
+
+@pytest.mark.parametrize(
+    ("rows", "proposed", "expected"),
+    [
+        ({"SERIAL3_BAUD": Par(57.0)}, "SERIAL4", True),
+        ({"BATT_MONITOR": Par(4.0)}, "SERIAL4", False),
+        ({}, "SERIAL4", False),
+    ],
+)
+def test_connection_change_renames_only_when_saved_rows_follow_the_connection(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    mock_flight_controller: MagicMock,
+    rows: dict[str, Par],
+    proposed: str,
+    expected: bool,
+) -> None:
+    """GIVEN saved rows, WHEN another connection is proposed, THEN renaming is reported only if a row would be renamed."""
+    _connection_step(parameter_editor, mock_local_filesystem, mock_flight_controller, rows, fc_parameters={})
+
+    assert parameter_editor.connection_change_will_rename({"GNSS": {"Type": proposed}}) is expected
+
+
+def test_returning_to_the_saved_connection_renames_the_rows_that_were_moved(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN rows moved to SERIAL4, WHEN SERIAL3 is proposed again, THEN the move back counts as a rename."""
+    components = _connection_step(
+        parameter_editor, mock_local_filesystem, mock_flight_controller, {"SERIAL3_BAUD": Par(57.0)}, fc_parameters={}
+    )
+    components["GNSS"]["Type"] = "SERIAL4"
+    parameter_editor.rebuild_current_step_parameters()
+
+    assert parameter_editor.connection_change_will_rename({"GNSS": {"Type": "SERIAL3"}}) is True
+
+
+def test_connection_change_with_an_unevaluable_expression_does_not_rename(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN components lacking the connection, WHEN renaming is predicted, THEN no rename is reported."""
+    _connection_step(
+        parameter_editor, mock_local_filesystem, mock_flight_controller, {"SERIAL3_BAUD": Par(57.0)}, fc_parameters={}
+    )
+
+    assert parameter_editor.connection_change_will_rename({"GNSS": {}}) is False
+
+
+def test_connection_conflicts_name_the_rows_that_would_land_on_existing_parameters(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN rows for SERIAL3, WHEN the user adds a SERIAL4 row, THEN moving to SERIAL4 reports the blocked rename."""
+    rows = {"SERIAL3_BAUD": Par(57.0), "SERIAL3_OPTIONS": Par(0.0)}
+    _connection_step(
+        parameter_editor, mock_local_filesystem, mock_flight_controller, rows, fc_parameters={"SERIAL4_BAUD": 115.0}
+    )
+    assert parameter_editor.connection_change_conflicts("SERIAL3", "SERIAL4") == []
+
+    parameter_editor.add_parameter_to_current_file("SERIAL4_BAUD")
+
+    assert parameter_editor.connection_change_conflicts("SERIAL3", "SERIAL4") == [("SERIAL3_BAUD", "SERIAL4_BAUD")]
+
+
+def test_serial_protocol_snapshot_copies_value_and_reason_of_a_serial_port_row_only(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN an edited SERIAL3_PROTOCOL row, WHEN snapshotted, THEN its pending value and reason are copied."""
+    rows = {"SERIAL3_PROTOCOL": Par(5.0, "GPS"), "CAN1_PROTOCOL": Par(1.0)}
+    _connection_step(parameter_editor, mock_local_filesystem, mock_flight_controller, rows, fc_parameters={})
+    parameter_editor.update_parameter_value("SERIAL3_PROTOCOL", "2")
+    parameter_editor.current_step_parameters["SERIAL3_PROTOCOL"].set_change_reason("Telemetry")
+
+    snapshot = parameter_editor.serial_protocol_snapshot("SERIAL3")
+
+    assert snapshot == Par(2.0, "Telemetry")
+    assert parameter_editor.serial_protocol_snapshot("SERIAL4") is None
+    assert parameter_editor.serial_protocol_snapshot("CAN1") is None
+
+
+@pytest.mark.parametrize(
+    ("doc_dict", "fc_parameters", "expected"),
+    [
+        ({}, {"SERIAL3_PROTOCOL": 5.0}, True),
+        ({"SERIAL3_PROTOCOL": {"ReadOnly": True}}, {"SERIAL3_PROTOCOL": 5.0}, False),
+        ({}, {"SERIAL4_PROTOCOL": 5.0}, False),
+        ({}, {}, True),
+    ],
+)
+def test_serial_protocol_disable_uses_the_documentation_and_the_connected_firmware(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    mock_flight_controller: MagicMock,
+    doc_dict: dict,
+    fc_parameters: dict[str, float],
+    expected: bool,
+) -> None:
+    """GIVEN an existing SERIAL3_PROTOCOL row, WHEN disabling is considered, THEN docs and firmware values decide."""
+    _connection_step(
+        parameter_editor, mock_local_filesystem, mock_flight_controller, {"SERIAL3_PROTOCOL": Par(5.0)}, fc_parameters={}
+    )
+    mock_local_filesystem.doc_dict = doc_dict
+    mock_flight_controller.fc_parameters = fc_parameters
+    mock_flight_controller.master = None if not fc_parameters else MagicMock()
+
+    assert parameter_editor.can_disable_serial_protocol("SERIAL3") is expected
+
+
+def test_serial_protocol_disable_is_refused_when_the_link_is_up_but_values_were_not_downloaded(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN a connected link without parameters, WHEN disabling is considered, THEN refuse even if the docs know it."""
+    _connection_step(
+        parameter_editor, mock_local_filesystem, mock_flight_controller, {"SERIAL3_PROTOCOL": Par(5.0)}, fc_parameters={}
+    )
+    mock_local_filesystem.doc_dict = {"SERIAL3_PROTOCOL": {}}
+    mock_flight_controller.master = MagicMock()
+
+    assert parameter_editor.can_disable_serial_protocol("SERIAL3") is False
+
+
+def test_serial_protocol_disable_requires_an_existing_row_when_nothing_else_knows_the_parameter(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN an offline step without SERIAL3_PROTOCOL and no docs for it, WHEN disabling is considered, THEN refuse."""
+    _connection_step(
+        parameter_editor, mock_local_filesystem, mock_flight_controller, {"SERIAL3_BAUD": Par(57.0)}, fc_parameters={}
+    )
+    mock_local_filesystem.doc_dict = {}
+    mock_flight_controller.master = None
+
+    assert parameter_editor.can_disable_serial_protocol("SERIAL3") is False
+
+
+def test_steps_without_a_connection_rule_never_rename_even_while_rows_are_renamed(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+) -> None:
+    """GIVEN a step with no rename_connection but a leftover rename mapping, WHEN components change, THEN nothing renames."""
+    _connection_step(
+        parameter_editor, mock_local_filesystem, mock_flight_controller, {"SERIAL3_BAUD": Par(57.0)}, fc_parameters={}
+    )
+    mock_local_filesystem.configuration_steps = {parameter_editor.current_file: {}}
+    parameter_editor._connection_renames = {"SERIAL3_BAUD": "SERIAL4_BAUD"}
+
+    assert parameter_editor.connection_change_will_rename({"GNSS": {"Type": "SERIAL4"}}) is False
+
+
 def test_user_added_and_deleted_rows_survive_a_rebuild_until_the_file_is_saved(
     parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
 ) -> None:

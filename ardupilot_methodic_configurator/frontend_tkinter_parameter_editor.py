@@ -30,7 +30,7 @@ from pathlib import Path
 from sys import exit as sys_exit
 from sys import platform as sys_platform
 from tkinter import filedialog, simpledialog, ttk
-from typing import TYPE_CHECKING, Concatenate, Optional, ParamSpec, Protocol, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Concatenate, NamedTuple, Optional, ParamSpec, Protocol, TypeVar, Union, cast
 
 # from logging import critical as logging_critical
 from ardupilot_methodic_configurator import _, __version__
@@ -45,8 +45,11 @@ from ardupilot_methodic_configurator.data_model_parameter_editor import (
     ComponentEditorDeps,
     ExperimentChoice,
     FcCopyOutcome,
+    InvalidParameterNameError,
     LogAnalysisInputs,
+    OperationNotPossibleError,
     ParameterEditor,
+    ParameterValueUpdateStatus,
 )
 from ardupilot_methodic_configurator.data_model_transfer_progress import TransferDirection, TransferProgress
 from ardupilot_methodic_configurator.frontend_tkinter_about_popup_window import AboutWindow
@@ -101,12 +104,20 @@ if TYPE_CHECKING:
 
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import FileUploadResult
     from ardupilot_methodic_configurator.data_model_file_upload import ProgressCallback, UploadTask
-    from ardupilot_methodic_configurator.data_model_par_dict import ParDict
+    from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
     from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
     from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
     from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginView
 
 # pylint: disable=too-many-lines
+
+
+class _OldSerialProtocol(NamedTuple):
+    """The previous serial port's protocol row, captured before a connection change removes it."""
+
+    port: str
+    previous: Par
+    disable: bool
 
 
 class _PaneConfigurable(Protocol):  # pylint: disable=too-few-public-methods
@@ -2250,11 +2261,19 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             return  # no component data to sync
         self._updating_inline_editor = True
         try:
+            components = editor_data["Components"]
+            change = self.parameter_editor.get_connection_change(components)
+            if change is not None and not self._confirm_connection_change(components, *change):
+                self._schedule_inline_component_rebuild()
+                return
+            # The rebuild renames the old port's rows, so its protocol row must be captured first.
+            old_serial = self._snapshot_old_serial_protocol(change)
             # Atomically replace the in-memory components so derived-parameter expressions
             # see the updated values when the step is rebuilt.
-            if not self.parameter_editor.update_vehicle_components(editor_data["Components"]):
+            if not self.parameter_editor.update_vehicle_components(components):
                 return
             self._rebuild_step_and_report_new_messages()
+            self._restore_old_serial_protocol(old_serial)
             # Workflow dialogs and upload waits can dispatch events from the outgoing inline editor.
             if (
                 self.parameter_editor.current_file
@@ -2265,6 +2284,91 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             self.repopulate_parameter_table()
         finally:
             self._updating_inline_editor = False
+
+    def _confirm_connection_change(self, components: dict, old: str, new: str) -> bool:
+        """Ask before a connection change renames parameters; False cancels the change."""
+        editor = self.parameter_editor
+        will_rename = editor.connection_change_will_rename(components)
+        if not old and will_rename:
+            self.ui.show_warning(
+                _("Connection change unavailable"),
+                _("The previous connection is not configured. Set it before changing the connection."),
+            )
+            return False
+        conflicts = editor.connection_change_conflicts(old, new)
+        if conflicts:
+            details = "\n".join(f"{source} → {target}" for source, target in conflicts)
+            self.ui.show_warning(
+                _("Connection parameter conflict"),
+                _("Destination parameters already exist. Resolve them before changing the connection:\n\n{details}").format(
+                    details=details
+                ),
+            )
+            return False
+        return not will_rename or self.ui.ask_yesno(
+            _("Change connection?"),
+            _("Change connection from {old} to {new} and rename its parameters?\n\nNo cancels the connection change.").format(
+                old=old, new=new
+            ),
+        )
+
+    def _snapshot_old_serial_protocol(self, change: tuple[str, str] | None) -> _OldSerialProtocol | None:
+        """Capture the old serial port's protocol row and ask whether to disable that port."""
+        if change is None:
+            return None
+        port = change[0]
+        previous = self.parameter_editor.serial_protocol_snapshot(port)
+        if previous is None:
+            return None
+        if not self.parameter_editor.can_disable_serial_protocol(port):
+            self.ui.show_warning(
+                _("Serial port unchanged"),
+                _("Cannot disable {port}_PROTOCOL: it is unavailable, read-only, or not verified.").format(port=port),
+            )
+            return None
+        disable = self.ui.ask_yesno(
+            _("Disable previous serial port?"),
+            _(
+                "Set {port}_PROTOCOL to -1 (disabled)?\n\nYes stages the change for upload. No keeps the existing assignment."
+            ).format(port=port),
+        )
+        return _OldSerialProtocol(port, previous, disable)
+
+    def _restore_old_serial_protocol(self, old_serial: _OldSerialProtocol | None) -> None:
+        """Re-add the old port's protocol row, disabled or as it was, through the public parameter APIs."""
+        if old_serial is None:
+            return
+        name = f"{old_serial.port}_PROTOCOL"
+        value, reason = (
+            ("-1", _("Disable the previously selected serial connection"))
+            if old_serial.disable
+            else (str(old_serial.previous.value), old_serial.previous.comment or "")
+        )
+        editor = self.parameter_editor
+        try:
+            if name not in editor.current_step_parameters:
+                editor.add_parameter_to_current_file(name)
+            result = editor.update_parameter_value(name, value, include_range_check=False)
+        except (InvalidParameterNameError, OperationNotPossibleError):
+            result = None
+        if result is None or result.status is ParameterValueUpdateStatus.ERROR:
+            self.ui.show_warning(
+                _("Serial port unchanged"), _("Could not change {port}_PROTOCOL.").format(port=old_serial.port)
+            )
+            return
+        editor.current_step_parameters[name].set_change_reason(reason)
+
+    def _schedule_inline_component_rebuild(self) -> None:
+        """Restore the inline editor from the model after the widget event that was cancelled has finished."""
+        previous_editor = self.inline_component_editor
+        previous_file = self.parameter_editor.current_file
+        component_name = self._inline_component_name
+
+        def rebuild() -> None:
+            if self.inline_component_editor is previous_editor and self.parameter_editor.current_file == previous_file:
+                self._update_inline_component_editor(component_name)
+
+        self.root.after_idle(rebuild)
 
     def _update_inline_component_editor(self, component_name: str | None) -> None:
         """Show or hide the inline component editor based on the current step's component attribute."""
