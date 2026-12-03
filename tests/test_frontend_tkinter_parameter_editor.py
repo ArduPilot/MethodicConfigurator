@@ -5500,6 +5500,36 @@ class TestStepInstructionsPopupWorkflows:
 
         assert events == ["copy", "transfer", "instructions"]
 
+    def test_skipped_step_does_not_show_next_step_instructions_before_its_presence_check(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        Auto-skipping an all-equal step must not reveal the next step's instructions early.
+
+        GIVEN: The current step's presence check finished and its table has no differences to show
+        WHEN: Skipping the step starts the next step's file change and presence check
+        THEN: The next step's instructions are not shown until its own presence check completes
+        """
+        editor = parameter_editor_window
+        param_editor_mock = cast("MagicMock", editor.parameter_editor)
+        param_editor_mock.current_file = "01_current.param"
+        param_editor_mock.get_instructions_popup.side_effect = lambda f: {"type": "info", "msg": f"instructions for {f}"}
+        editor._pending_step_instructions_file = "01_current.param"
+
+        def skip_to_next_step() -> None:
+            editor._pending_step_instructions_file = "02_next.param"
+            editor._parameter_presence_file = "02_next.param"
+
+        with (
+            patch.object(editor, "_release_parameter_presence_access"),
+            patch.object(editor, "_update_plugin_layout"),
+            patch.object(editor, "repopulate_parameter_table", side_effect=skip_to_next_step),
+        ):
+            editor._finish_parameter_presence_check()
+
+        shown = [call.args[1] for call in cast("MagicMock", editor.ui.show_info).call_args_list]
+        assert "instructions for 02_next.param" not in shown
+
     def test_user_sees_info_popup_when_instructions_exist(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """
         User receives an informational popup for steps with info instructions.

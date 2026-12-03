@@ -1044,20 +1044,25 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         """
         reset_required = False
-        reset_unsure_params = []
         uploaded_params = set()
         error_messages = []
 
+        # Leave confirmed-absent parameters for the upload pass after reboot.
+        # An uploaded script registers its parameters only after that reboot, so ask for a possible reset for them.
+        absent_names = {
+            name
+            for name in selected_params
+            if self.fc_parameters.get(name) is None and name in self._parameters_absent_from_firmware
+        }
+        reset_unsure_params = (
+            [name for name in selected_params if name in absent_names] if self._step_uploads_lua_script() else []
+        )
+        writable_params = {name: param for name, param in selected_params.items() if name not in absent_names}
         # Write each selected parameter to the flight controller
-        for param_name, param in selected_params.items():
+        for param_name, param in writable_params.items():
             try:
                 fc_value = self.fc_parameters.get(param_name)
-                # Leave confirmed-absent parameters for the upload pass after reboot.
-                needs_upload = (
-                    param_name not in self._parameters_absent_from_firmware
-                    if fc_value is None
-                    else not is_within_tolerance(fc_value, param.value)
-                )
+                needs_upload = fc_value is None or not is_within_tolerance(fc_value, param.value)
                 if needs_upload:
                     param_metadata = self._local_filesystem.doc_dict.get(param_name, None)
                     if param_metadata and param_metadata.get("RebootRequired", False):
@@ -2358,16 +2363,19 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         return ui_errors, ui_infos
 
+    def _step_uploads_lua_script(self) -> bool:
+        return any(
+            remote_filename.lower().endswith(".lua")
+            for _, remote_filename in self._local_filesystem.get_upload_files(self.current_file)
+        )
+
     def _delete_parameters_absent_from_firmware(self) -> None:
         """Delete parameters the firmware reported as non-existent from the step and, on save, from its file."""
         absent = sorted(name for name in self._parameters_absent_from_firmware if name in self.current_step_parameters)
         if not absent:
             return
         # A newly uploaded script can register parameters even if scripting is already enabled.
-        if any(
-            remote_filename.lower().endswith(".lua")
-            for _, remote_filename in self._local_filesystem.get_upload_files(self.current_file)
-        ):
+        if self._step_uploads_lua_script():
             return
         # Keep dependent parameters when an enable change may expose them after the upload's reboot.
         # The reset workflow also uses the enable suffixes when reboot metadata is unavailable.

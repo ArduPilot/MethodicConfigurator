@@ -2212,8 +2212,11 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             self._update_plugin_layout(self.parameter_editor.get_plugin(deferred_file), force_reload=True)
         elif had_probe:
             self._update_plugin_layout(self.parameter_editor.get_plugin(self.parameter_editor.current_file))
+        finished_instructions_file = self._pending_step_instructions_file
         self.repopulate_parameter_table()
-        self._show_pending_step_instructions()
+        # Repopulating may auto-skip this step and start the next one, which leaves its own pending entry
+        if self._pending_step_instructions_file == finished_instructions_file:
+            self._show_pending_step_instructions()
 
     def _stop_parameter_presence_check(self) -> bool:
         """Cancel reception and retain the connection lease until the worker has exited."""
