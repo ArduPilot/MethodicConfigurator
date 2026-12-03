@@ -10,12 +10,15 @@ SPDX-FileCopyrightText: 2026 Allister779
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+# pylint: disable=too-many-lines
+
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterValueUpdateStatus
+from ardupilot_methodic_configurator.plugins.backend_servo_telemetry import ServoTelemetryBackend
 from ardupilot_methodic_configurator.plugins.data_model_control_surface_setup import (
     ControlSurfaceSetupDataModel,
     ControlSurfaceSetupError,
@@ -67,7 +70,6 @@ def flight_controller() -> MagicMock:
     fc.request_servo_output_messages.return_value = (True, "")
     fc.is_battery_monitoring_enabled.return_value = True
     fc.request_periodic_battery_status.return_value = (True, "")
-    fc.get_battery_statuses.return_value = ({0: (12.4, 0.5)}, "")
     fc.info = SimpleNamespace(system_id="1", component_id="1")
     return fc
 
@@ -76,6 +78,10 @@ def _fc_returns(flight_controller: MagicMock, value: float) -> None:
     """Make every fetch_param return ``value``."""
     flight_controller.fetch_param.side_effect = None
     flight_controller.fetch_param.return_value = value
+
+
+def _battery(millivolts: int, battery_id: int = 0) -> SimpleNamespace:
+    return SimpleNamespace(get_type=lambda: "BATTERY_STATUS", id=battery_id, voltages=[millivolts] + [65535] * 9)
 
 
 def _heartbeat(custom_mode: int = 11, base_mode: int = 0) -> SimpleNamespace:
@@ -101,10 +107,11 @@ def clock() -> FakeClock:
 def _new_model(
     flight_controller: MagicMock, clock: FakeClock, editor: object = None, doc_dict: dict | None = None
 ) -> ControlSurfaceSetupDataModel:
-    """A model that has received a disarmed RTL heartbeat from the flight controller."""
+    """A model that has received a disarmed RTL heartbeat and a 12.4 V battery reading from the flight controller."""
     filesystem = SimpleNamespace(doc_dict=doc_dict or {})
     model = ControlSurfaceSetupDataModel(flight_controller, filesystem, editor, clock=clock)  # type: ignore[arg-type]
     model._handle_message(_heartbeat())
+    model._handle_message(_battery(12400))
     return model
 
 
@@ -161,11 +168,9 @@ class TestBatteryCheck:
         assert ok
         assert "12.40" in message
 
-    def test_voltage_at_or_below_arm_voltage_is_rejected(
-        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
-    ) -> None:
+    def test_voltage_at_or_below_arm_voltage_is_rejected(self, model: ControlSurfaceSetupDataModel) -> None:
         """GIVEN a voltage equal to BATT_ARM_VOLT WHEN checking THEN the check fails."""
-        flight_controller.get_battery_statuses.return_value = ({0: (11.0, 0.0)}, "")
+        model._handle_message(_battery(11000))
         ok, message = model.battery_voltage_status()
         assert not ok
         assert "BATT_ARM_VOLT" in message
@@ -177,6 +182,48 @@ class TestBatteryCheck:
         flight_controller.is_battery_monitoring_enabled.return_value = False
         ok, _message = model.battery_voltage_status()
         assert not ok
+
+    def test_old_reading_waits_for_telemetry(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
+        """GIVEN no BATTERY_STATUS for longer than the timeout WHEN checking THEN the check waits for telemetry."""
+        clock.now += 4
+        ok, message = model.battery_voltage_status()
+        assert not ok
+        assert "Waiting" in message
+
+    def test_other_battery_and_unknown_voltage_are_ignored(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN a second-battery reading, then an unknown first-battery voltage WHEN checking THEN only the latter counts."""
+        model._handle_message(_battery(9000, battery_id=1))
+        assert model.battery_voltage_status()[0]
+        model._handle_message(_battery(65535))
+        assert not model.battery_voltage_status()[0]
+
+    def test_check_does_not_read_the_link(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """
+        GIVEN the plugin's own reader supplies BATTERY_STATUS.
+
+        WHEN checking the voltage THEN nothing is read from the link, so no queued HEARTBEAT is discarded.
+        """
+        flight_controller.master.recv_match.reset_mock()
+        assert model.battery_voltage_status()[0]
+        flight_controller.master.recv_match.assert_not_called()
+        flight_controller.get_battery_statuses.assert_not_called()
+
+    def test_reconnect_forgets_the_voltage(self, model: ControlSurfaceSetupDataModel) -> None:
+        """GIVEN a battery reading WHEN the link reconnects THEN the check waits for a new reading."""
+        model._telemetry = MagicMock()
+        model._telemetry.sync_connection.return_value = True
+        model._telemetry.get_servo_telemetry.return_value = []
+        model.poll_telemetry()
+        assert not model.battery_voltage_status()[0]
+
+    def test_battery_stream_is_requested_with_the_servo_stream(self, flight_controller: MagicMock) -> None:
+        """GIVEN two battery monitors WHEN the servo telemetry starts THEN BATTERY_STATUS is requested every 0.25 s."""
+        flight_controller.fc_parameters = {**flight_controller.fc_parameters, "BATT_MONITOR": 4, "BATT2_MONITOR": 4}
+        flight_controller.master.recv_match.return_value = None
+        backend = ServoTelemetryBackend(flight_controller)
+        list(backend.get_servo_telemetry())
+        flight_controller.request_servo_output_messages.assert_called_once_with(100_000)
+        flight_controller.request_periodic_battery_status.assert_called_once_with(250_000)
 
 
 class TestFlightModes:
@@ -800,6 +847,44 @@ class TestTiltTypeReboot:
         _fc_reads(flight_controller, Q_TILT_TYPE=2.0)
         model.refresh_tilt_type()
         assert model.tilt_lock_problem() == ""
+
+    def test_tilt_type_write_refused_while_the_reboot_type_is_unread(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN a reboot seen while Q_TILT_TYPE cannot be read WHEN a new type is typed THEN it is not written."""
+        self._feed_uptime(model, 100)
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        clock.now += 1
+        self._feed_uptime(model, 3)
+        flight_controller.set_param.reset_mock()
+        with pytest.raises(ControlSurfaceSetupError, match="Could not read Q_TILT_TYPE"):
+            model.set_tilt_setting("Q_TILT_TYPE", 2)
+        flight_controller.set_param.assert_not_called()
+        _fc_reads(flight_controller, Q_TILT_TYPE=0.0)
+        model.refresh_tilt_type()
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        assert "Reboot" in model.tilt_lock_problem()
+
+    def test_no_reboot_listed_while_the_reboot_type_is_unread(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN Q_TILT_TYPE changed, then a reboot whose read failed WHEN listing reboots THEN it is not asked again."""
+        self._feed_uptime(model, 100)
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        clock.now += 1
+        self._feed_uptime(model, 3)
+        assert model.pending_reboot_parameters() == []
+
+    def test_lost_tilt_type_write_is_reported_as_unconfirmed(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN Q_TILT_TYPE written as 2 WHEN the FC reads back 0 THEN the read-back reports it as not confirmed."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        _fc_reads(flight_controller, Q_TILT_TYPE=0.0)
+        result = model.read_and_stage_parameters(["Q_TILT_TYPE"], "tilt")
+        assert result.mismatched == ["Q_TILT_TYPE"]
+        assert not result.staged
 
     def test_reboot_is_listed_after_a_pause(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
         """GIVEN a pending Q_TILT_TYPE reboot WHEN a new download drops the plugin's write THEN it is still listed."""
