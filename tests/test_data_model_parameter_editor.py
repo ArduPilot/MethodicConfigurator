@@ -539,7 +539,7 @@ def test_quick_tune_values_survive_the_save_and_upload_after_scripting_reboots(
         ("35_inflight_magnetometer_fit_setup.param", "copter-magfit-helper.lua", {"SCR_ENABLE": 1.0, "QUIK_ENABLE": 0.0}),
     ],
 )
-def test_user_can_save_script_settings_when_scripting_is_already_enabled(
+def test_user_can_save_script_settings_when_scripting_is_already_enabled(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     parameter_editor: ParameterEditor,
     mock_local_filesystem: MagicMock,
     mock_flight_controller: MagicMock,
@@ -574,6 +574,55 @@ def test_user_can_save_script_settings_when_scripting_is_already_enabled(
     )
     saved = mock_local_filesystem.export_to_param.call_args.args[0]
     assert {name: par.value for name, par in saved.items()} == expected_values
+
+
+@pytest.mark.parametrize(
+    ("script", "expects_reset_prompt"),
+    [
+        ("VTOL-quicktune.lua", True),
+        ("", False),
+    ],
+)
+def test_upload_asks_to_reset_for_absent_script_parameters_when_scripting_is_already_enabled(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    mock_flight_controller: MagicMock,
+    script: str,
+    expects_reset_prompt: bool,
+) -> None:
+    """
+    Ask for a reset when a newly uploaded script's parameter is absent but scripting is already enabled.
+
+    GIVEN: SCR_ENABLE is already 1 on the controller and QUIK_ENABLE is absent from it
+    WHEN: The user uploads the step, with or without the quicktune Lua script
+    THEN: A script upload asks for a reset listing QUIK_ENABLE, and QUIK_ENABLE is never written to the controller
+    """
+    parameter_editor.current_file = "33_quick_tune_setup.param"
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.get_upload_local_and_remote_filenames.return_value = (
+        (script, f"/APM/Scripts/{script}") if script else ("", "")
+    )
+    mock_local_filesystem.doc_dict = {
+        "SCR_ENABLE": {"RebootRequired": False},
+        "QUIK_ENABLE": {"RebootRequired": False},
+    }
+    mock_flight_controller.fc_parameters = {"SCR_ENABLE": 1.0}
+    parameter_editor._parameters_absent_from_firmware = {"QUIK_ENABLE"}
+    parameter_editor._reset_and_reconnect_flight_controller = MagicMock(return_value=None)
+    selected_params = {"SCR_ENABLE": Par(1.0, ""), "QUIK_ENABLE": Par(1.0, "")}
+    ask_confirmation = MagicMock(return_value=True)
+
+    reset_happened, uploaded_params, reset_succeeded = parameter_editor.upload_parameters_that_require_reset_workflow(
+        selected_params, ask_confirmation, MagicMock()
+    )
+
+    assert reset_succeeded is True
+    assert "QUIK_ENABLE" not in uploaded_params
+    mock_flight_controller.set_param.assert_not_called()
+    assert ask_confirmation.called is expects_reset_prompt
+    assert reset_happened is expects_reset_prompt
+    if expects_reset_prompt:
+        assert "QUIK_ENABLE" in ask_confirmation.call_args.args[1]
 
 
 def test_absent_parameters_stay_removed_across_later_rebuilds(step_with_absent_candidate: ParameterEditor) -> None:

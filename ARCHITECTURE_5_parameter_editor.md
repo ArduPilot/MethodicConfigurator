@@ -373,7 +373,9 @@ may require a reboot, it keeps the absent rows and their file values. Quick Tune
 and in-flight MagFit keep their script parameters even if `SCR_ENABLE` is already
 set, because the probe runs before the scripts are uploaded. The reset upload
 pass skips parameters still reported absent so the remaining upload pass can
-send them after a reboot.
+send them after a reboot. When the step uploads a Lua script, each such absent
+parameter also triggers the possible-reset prompt, because the script registers
+its parameters only after that reboot.
 The model forgets an absence when the file changes or the FC supplies a value for
 that name. A reconnect or parameter download that finds such a value rebuilds
 the step and restores the parameter if the file still contains it. Rebuilding
