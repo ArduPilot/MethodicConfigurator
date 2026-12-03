@@ -56,6 +56,7 @@ DEFAULT_SERVO_MAX_PWM = 1900
 MAX_SERVO_OUTPUTS = 32
 HEARTBEAT_TIMEOUT_S = 3.0  # ArduPilot sends HEARTBEAT at 1 Hz
 BATTERY_STATUS_TIMEOUT_S = 3.0  # BATTERY_STATUS is requested every 0.5 s
+BATTERY_STREAM_RETRY_S = 5.0  # re-request a silent BATTERY_STATUS stream this often, e.g. after an FC reboot
 MAV_MODE_FLAG_SAFETY_ARMED = 128
 READBACK_TOLERANCE = 0.001
 FC_UPTIME_WRAP_US = 1 << 32  # SERVO_OUTPUT_RAW.time_usec carries a 32-bit microsecond uptime
@@ -268,7 +269,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self.flight_controller = flight_controller
         self.filesystem = filesystem
         self.parameter_editor = parameter_editor
-        self._telemetry = ServoTelemetryBackend(flight_controller)
+        self._telemetry = ServoTelemetryBackend(flight_controller, on_heartbeat=self._observe_heartbeat)
         self._clock = clock
         self._servo_pwm: dict[int, int] = {}
         self._current_mode: int | None = None
@@ -276,6 +277,10 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._last_heartbeat: float | None = None
         # Voltage of battery 0 and when it was received, from the plugin's own telemetry reader.
         self._battery_voltage: tuple[float, float] | None = None
+        # When the plugin started waiting for a BATTERY_STATUS, or last re-requested the stream.
+        self._battery_wait_since: float | None = None
+        # True while queued telemetry is being discarded; HEARTBEATs seen by the hook are then old.
+        self._discarding = False
         self._initial_mode: int | None = None
         self._mode_changed_by_plugin = False
         self._live_values: dict[str, float] = {}
@@ -488,9 +493,9 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """
         if self.flight_controller.master is None or not self.flight_controller.is_battery_monitoring_enabled():
             return False, _("Battery monitoring is disabled. Enable it so the servo supply voltage can be checked.")
-        if self._battery_voltage is None or self._clock() - self._battery_voltage[1] > BATTERY_STATUS_TIMEOUT_S:
+        voltage = self._fresh_battery_voltage()
+        if voltage is None:
             return False, _("Waiting for battery voltage telemetry...")
-        voltage = self._battery_voltage[0]
         arm_voltage = self.fc_parameters.get("BATT_ARM_VOLT", 0.0)
         if isnan(voltage):
             return False, _("Battery voltage is unavailable.")
@@ -594,13 +599,28 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._armed = None
         self._last_heartbeat = None
         self._battery_voltage = None
+        self._battery_wait_since = None
         self._stale_backlog = not self._discard_queued_batches()
         if self._stale_backlog:
             self._boot.uptime_us = None
+        self._telemetry.watch_heartbeats()
 
     def _discard_queued_batches(self) -> bool:
         """Discard queued telemetry; True once the queue was seen empty."""
-        return any(self._telemetry.discard_pending_telemetry() for _batch in range(STALE_TELEMETRY_MAX_BATCHES))
+        self._discarding = True
+        try:
+            return any(self._telemetry.discard_pending_telemetry() for _batch in range(STALE_TELEMETRY_MAX_BATCHES))
+        finally:
+            self._discarding = False
+
+    def _observe_heartbeat(self, message: Any) -> None:  # noqa: ANN401
+        """Take a HEARTBEAT parsed by any reader on the link, unless it is queued telemetry being discarded."""
+        if not (self._discarding or self._stale_backlog):
+            self._handle_message(message)
+
+    def release_link(self) -> None:
+        """Stop watching the link while the plugin is not active; the next activation discards what was queued."""
+        self._telemetry.stop_watching_heartbeats()
 
     def poll_telemetry(self) -> None:
         """Read pending SERVO_OUTPUT_RAW, HEARTBEAT and BATTERY_STATUS messages into the model."""
@@ -610,7 +630,9 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._armed = None
             self._last_heartbeat = None
             self._battery_voltage = None
+            self._battery_wait_since = None
             self._stale_backlog = False
+        self._telemetry.watch_heartbeats()
         if self._stale_backlog:
             # Old packets are still queued; no heartbeat is taken, so bench commands stay disabled.
             self._stale_backlog = not self._discard_queued_batches()
@@ -634,6 +656,25 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         elif message_type == "BATTERY_STATUS" and int(message.id) == 0:
             millivolts = battery_status_millivolts(message.voltages, getattr(message, "voltages_ext", ()))
             self._battery_voltage = None if millivolts < 0 else (millivolts / 1000.0, self._clock())
+            if self._battery_voltage is not None:
+                self._battery_wait_since = None
+
+    def _fresh_battery_voltage(self) -> float | None:
+        """
+        Voltage of the first battery if received within the timeout, else None.
+
+        A stream that stays silent, for example because the FC rebooted and lost the requested
+        interval, is re-requested every few seconds while the FC is otherwise talking.
+        """
+        now = self._clock()
+        if self._battery_voltage is not None and now - self._battery_voltage[1] <= BATTERY_STATUS_TIMEOUT_S:
+            return self._battery_voltage[0]
+        if self._battery_wait_since is None:
+            self._battery_wait_since = now
+        elif now - self._battery_wait_since >= BATTERY_STREAM_RETRY_S and not self.bench_command_problem():
+            self._battery_wait_since = now
+            self._telemetry.request_battery_stream()
+        return None
 
     def _note_fc_uptime(self, time_usec: object) -> None:
         """

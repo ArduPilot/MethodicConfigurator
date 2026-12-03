@@ -460,6 +460,12 @@ class TestActions:
         view_env.dialogs.showinfo.assert_called_once()
         view_env.base_window.parameter_editor_table.repopulate_table.assert_called_once()
 
+    def test_read_back_refreshes_the_controls(self, view_env: SimpleNamespace, mocker) -> None:
+        """GIVEN the read changes Q_TILT_TYPE WHEN reading back THEN the fields are refreshed to the new mapping."""
+        sync = mocker.patch.object(view_env.view, "_sync_controls")
+        view_env.view._save(["Q_TILT_TYPE"], "reason")
+        sync.assert_called_once()
+
     def test_reboot_is_requested_when_needed(self, view_env: SimpleNamespace) -> None:
         """GIVEN a reboot-required parameter WHEN saving THEN a reboot warning is shown."""
         view_env.model.pending_reboot_parameters.return_value = ["Q_TILT_TYPE"]
@@ -484,6 +490,7 @@ class TestLifecycle:
         """GIVEN an active view WHEN suspended for any reason THEN polling stops, nothing is sent, and resume restarts it."""
         view_env.view.on_suspend(reason)
         assert view_env.view._telemetry_timer is None
+        view_env.model.release_link.assert_called_once()
         view_env.model.set_flight_mode.assert_not_called()
         view_env.model.shutdown.assert_not_called()
         view_env.view.on_resume()

@@ -66,7 +66,11 @@ aileron.
   flight mode that is restored when the plugin closes. The restore uses the same
   check: if the vehicle is armed or silent when the step is left, the mode is
   not changed and a warning is logged. A reconnect forgets the previous
-  heartbeat.
+  heartbeat. Parameter reads and command acknowledgements wait with a typed
+  `recv_match` that discards other messages, so while the plugin is active a
+  pymavlink message hook passes every HEARTBEAT from the selected FC to the
+  model, whichever reader parsed it. An FC that arms during such a read is
+  therefore seen before the write that follows it.
 - `Tiltrotor::setup()` reads `Q_TILT_TYPE` only at boot, but its metadata has no
   `RebootRequired` flag. The plugin treats it as reboot-required: after a change,
   the tilt tab shows a reboot request and disables the tilt end points, the
@@ -96,7 +100,9 @@ aileron.
   The voltage of the first battery comes from `BATTERY_STATUS` read by the
   plugin's own telemetry reader, requested with the servo stream, and must be
   less than 3 s old. A separate typed read for it would discard the HEARTBEATs
-  queued with it.
+  queued with it. If no reading arrives for 5 s while the FC is otherwise
+  talking (for example after a reboot, which loses the requested interval), the
+  stream is requested again, at most every 5 s.
 - Numeric fields write only when the user changed the value, so moving through
   fields sends nothing.
 - The tilt tab requires `Q_TILT_MASK > 0` and at least one tilt servo output.
@@ -152,15 +158,15 @@ which parameter it is and can adjust it directly.
   enables bench commands and an old servo packet never looks like a reboot. If
   the queue cannot be emptied at once, the FC uptime baseline is dropped and
   later polls keep discarding, without reading any heartbeat, until a poll finds
-  the queue empty. On a
+  the queue empty. The HEARTBEAT hook ignores what is discarded. On a
   tilt-rotor it reads `Q_TILT_TYPE` from the FC, because the parameter cache does
   not follow live writes. It then starts a 100 ms telemetry poll (servo PWM and
   flight mode) and a 1 s battery check.
 - `on_deactivate` / `destroy`: cancels the timers, restores the flight mode that
   was active before the plugin changed it, and restores the default
   `SERVO_OUTPUT_RAW` stream interval.
-- `on_suspend` (either reason) and `on_deactivate`: stop the timers and drop
-  scheduled field writes. Until the next activation, every write and read-back
+- `on_suspend` (either reason) and `on_deactivate`: stop the timers, detach the
+  HEARTBEAT hook and drop scheduled field writes. Until the next activation, every write and read-back
   is refused, so nothing is sent while an upload or connection recovery owns
   the link.
 - `on_resume`: forgets the plugin's own writes that the FC parameter cache has
@@ -169,7 +175,9 @@ which parameter it is and can adjust it directly.
   so ticking one bit never drops bits set elsewhere.
 
 Parameters marked `RebootRequired` in the metadata are listed after reading back,
-with a request to reboot the flight controller.
+with a request to reboot the flight controller. The controls are refreshed after
+reading back, because the read can change what a field maps to (`Q_TILT_TYPE`
+selects which tilt end point is edited).
 
 ## Source and tests
 

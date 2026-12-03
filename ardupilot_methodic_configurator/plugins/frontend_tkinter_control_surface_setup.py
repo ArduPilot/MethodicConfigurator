@@ -626,6 +626,8 @@ class ControlSurfaceSetupView(ttk.Frame):
             return
         self._commit_pending_edits()
         result: SaveResult = self.model.read_and_stage_parameters(names, reason)
+        # The read can change what the fields map to, e.g. Q_TILT_TYPE selects which tilt end point is edited.
+        self._sync_controls()
         if result.success:
             showinfo(_("Control surface setup"), result.message())
         else:
@@ -735,6 +737,7 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._active = False
         self._link_released = True
         self._stop_timers()
+        self.model.release_link()
         for spinbox in self._endpoint_spinboxes.values():
             spinbox.cancel_pending()
 
