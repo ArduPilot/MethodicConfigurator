@@ -17,6 +17,8 @@ The component editor is shown during the vehicle directory setup described in
 [Step 2: Vehicle Configuration Directory Selection](USERMANUAL.md#step-2-vehicle-configuration-directory-selection).
 It is also shown when you create a project from a `.bin` log, with the firmware fields already filled in
 (see [Create a New Vehicle Configuration Directory from a .bin Log File](USERMANUAL.md#create-a-new-vehicle-configuration-directory-from-a-bin-log-file)).
+For an existing project, the window opens from the parameter editor's **Edit vehicle components** button
+(see [Step 4: Parameter File Editor and uploader interface](USERMANUAL.md#step-4-parameter-file-editor-and-uploader-interface)).
 
 The data you enter is saved to the `vehicle_components.json` file in your vehicle directory.
 
@@ -37,7 +39,8 @@ The data you enter is saved to the `vehicle_components.json` file in your vehicl
   Scroll down to make sure you do not overlook any property.
 - **Vehicle image**: the picture of the vehicle. To change it, replace the `vehicle.jpg` file in the vehicle directory.
   If there is no `vehicle.jpg` file, the window asks you to add one.
-- **Component sections**: one section per component. Each section has a **Template** control (see [Templates](#templates)).
+- **Component sections**: one section per component. Switch to **normal** GUI complexity to access the **Template** controls
+  (see [Templates](#templates)).
 - **Help button**: at the bottom left of the window. Opens this user manual in your web browser.
 - **Save button**: `Save data and start configuration`, at the bottom right of the window.
 
@@ -71,7 +74,9 @@ Components marked as required must be filled in for every vehicle.
 | Propellers | No | Size, pitch, material and balance |
 | GNSS Receiver | No | Type, antenna configuration and precision |
 
-Optional components are hidden in *simple* GUI complexity. Switch to *normal* to see them.
+Components whose properties are all optional are hidden in *simple* GUI complexity.
+Components with non-optional properties remain visible even when the component itself is optional.
+Switch to *normal* to see all components and properties.
 
 ## Component details
 
@@ -207,7 +212,7 @@ For a 6S battery this is 6.
 The battery **Chemistry** selects the recommended cell voltage limits for the battery.
 The available chemistries are: `LiIon`, `LiIonSS`, `LiIonSSHV`, `Lipo`, `LipoHV`, `LipoHVSS`, `NiCd` and `NiMH`.
 
-When you change the chemistry, the software shows a warning and replaces the cell voltage limits (maximum, arm, low and critical)
+When you change the chemistry, the software shows a warning and replaces the cell voltage limits (maximum, arm, low, critical and minimum)
 with the recommended values for the new chemistry. **Any custom voltage values you typed are overwritten.**
 If you need custom limits, change the chemistry first and then edit the voltages.
 
@@ -342,7 +347,7 @@ If it is connected to a UART (e.g. CRSF, FPORT, DSM), choose the corresponding s
 The ArduPilot wiki contains more
 [information on connecting and configuring telemetry links](https://ardupilot.org/copter/docs/common-telemetry-landingpage.html) for copter vehicles.
 
-For extremely low cost, we recomend using [ESP32 hardware with dronebridge firmware](https://ardupilot.org/copter/docs/common-esp32-telemetry.html)
+For extremely low cost, we recommend using [ESP32 hardware with dronebridge firmware](https://ardupilot.org/copter/docs/common-esp32-telemetry.html)
 
 Select the FC connection **type** (serial port or CAN bus) and the matching **protocol**:
 
@@ -372,7 +377,7 @@ The software checks your input before saving:
 - Fields with an invalid value get a red background.
 - When you press `Save data and start configuration`, a *Validation Errors* message lists the first three problems
   and tells you how many more there are.
-- Correct the red fields and press `Save data and start configuration` again. Nothing is saved while errors remain.
+- Correct the red fields and press `Save data and start configuration` again. Nothing is saved by that button while errors remain.
 
 ## Templates
 
@@ -394,7 +399,9 @@ Saving a template does not change your vehicle directory. Only `Save data and st
 - **Confirmation dialog**: asks you to confirm that *all component properties are correct*, because the parameter values depend on them.
   Answer *Yes* only after you have scrolled through the whole window.
 - **Closing the window** (the window's close button) asks *Save changes?*:
-  - **Yes**: saves the data as above. If the save fails, the error is shown and the window stays open.
+  - **Yes**: saves the data and quits. This is not the same as the Save button: validation errors are not checked,
+    the confirmation dialog is not shown, and the parameter editor does not open. When you are creating a new project,
+    the program exits after saving. If the save fails, the error is shown and the window stays open.
   - **No**: discards your changes. If the vehicle directory was just created from a template, the files created for it are removed.
   - **Cancel**: returns to the window without closing it.
 
@@ -403,7 +410,7 @@ Saving a template does not change your vehicle directory. Only `Save data and st
 - **A field is red**: the value is invalid or outside the allowed range. Read the *Validation Errors* message and correct the value.
 - **The save fails**: the error message explains the problem, for example a file access or permission issue.
   Check that the vehicle directory is not open in another program and that you have write permission.
-- **A component is missing**: switch the **GUI Complexity** to *normal*. In *simple* mode, optional components are hidden.
+- **A component is missing**: switch the **GUI Complexity** to *normal*. In *simple* mode, components whose properties are all optional are hidden.
 - **You changed the wiring or the hardware**: update the affected components in the window and save again,
   so the parameter values are recalculated from the new data.
 - **Vehicle image missing**: add a `vehicle.jpg` file to the vehicle directory.
