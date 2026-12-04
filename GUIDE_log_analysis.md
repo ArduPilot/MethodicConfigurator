@@ -15,6 +15,7 @@ The current Log Analysis system provides **detailed analysis** for:
 * Attitude control saturation
 * Battery
 * ESC
+* Errors and failsafes
 * GPS/GNSS consistency and interference indicators
 * IMU
 * Vibration
@@ -22,7 +23,6 @@ The current Log Analysis system provides **detailed analysis** for:
 It also performs **data availability checks only** (no detailed analysis yet) for:
 
 * FFT
-* Errors
 * Performance Monitor
 * Arming
 * Flight Mode
@@ -431,6 +431,24 @@ Critical slew-limiter or P+D sum-limit findings indicate reduced attitude-contro
 Review the P and D gains and the reported limit.
 A slew limiter that is frequently active also indicates an oscillation tendency.
 
+## Error and Failsafe Analysis
+
+ArduPilot writes an `ERR` message whenever a subsystem reports an error or a failsafe triggers, and usually another one when it recovers.
+Error and Failsafe Analysis lists these events in time order. Each finding shows:
+
+* When it happened, and when it was resolved if the firmware logged the recovery
+* The subsystem and a readable description of the error code, for example a GPS glitch, a radio failsafe or a fence breach
+* The flight mode active at the time, when `MODE` messages are logged
+* The parameter that configures the reaction to it, for example `FS_THR_ENABLE`, `BATT_FS_LOW_ACT` or `FENCE_ACTION`, when that parameter is in the log
+
+Most failsafes, crashes and thrust loss are marked as severe, glitches and unhealthy sensors as needing attention, and EKF lane changes as informational.
+Errors whose recovery was not logged before the end of the log are reported as such.
+Subsystems or codes unknown to this version of Methodic Configurator are still listed with their raw numbers.
+
+A failsafe usually means that something outside the parameters went wrong first, such as a lost radio link, a depleted battery or poor GPS reception.
+Investigate that cause before changing the failsafe parameters.
+See the [ArduPilot failsafe documentation](https://ardupilot.org/copter/docs/failsafe-landing-page.html) for what each failsafe does.
+
 ## When an analysis is unavailable
 
 You may see a result such as:
@@ -581,7 +599,7 @@ Because an analysis based on missing or invalid data could produce a misleading 
 
 The Log Analysis feature makes it easier to understand what happened during an ArduPilot flight.
 
-Current detailed analyses include Attitude Saturation, Battery, ESC, IMU, Vibration, and GPS/GNSS.
-The system also performs data availability checks for other vehicle subsystems (FFT, Errors, Performance Monitor, Arming, and Flight Mode).
+Current detailed analyses include Attitude Saturation, Battery, ESC, Errors and Failsafes, IMU, Vibration, and GPS/GNSS.
+The system also performs data availability checks for other vehicle subsystems (FFT, Performance Monitor, Arming, and Flight Mode).
 The best results come from a correctly configured vehicle, a complete flight log, and investigating the reported findings
 rather than blindly changing parameters.

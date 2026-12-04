@@ -31,7 +31,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_batter
     BatteryLogAnalysis,
     BatteryLogAvailabilityModel,
 )
-from ardupilot_methodic_configurator.log_analysis.data_model_availability_err import ErrLogAvailabilityModel
+from ardupilot_methodic_configurator.log_analysis.data_model_availability_err import ErrLogAnalysis, ErrLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_esc import EscLogAnalysis, EscLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_fft import FftLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_gnss import GPSLogAvailabilityModel
@@ -93,7 +93,7 @@ LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
         AutoDynamicNotchLogAnalysis,
         ("Flight Controller", "ESC", "Motors"),
     ),
-    LogAnalysisModelSpec("err", ErrLogAvailabilityModel),
+    LogAnalysisModelSpec("err", ErrLogAvailabilityModel, ErrLogAnalysis),
     LogAnalysisModelSpec("pm", PmLogAvailabilityModel),
     LogAnalysisModelSpec("arm", ArmLogAvailabilityModel, ArmLogAnalysis),
     LogAnalysisModelSpec("mode", ModeLogAvailabilityModel),

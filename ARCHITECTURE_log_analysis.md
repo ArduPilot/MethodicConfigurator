@@ -215,7 +215,7 @@ The availability and analysis model registry is defined in [`data_model_log_anal
 | VIBE                    | VIBE                    |
 | FFT                     | None                    |
 | Automatic dynamic notch | Automatic dynamic notch |
-| ERR                     | None                    |
+| ERR                     | Errors and failsafes    |
 | PM                      | None                    |
 | ARM                     | Arming and safety       |
 | MODE                    | None                    |
@@ -247,11 +247,20 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
 
 5. **FFT** - Provides an availability model. An analysis model is not currently registered.
 
-6. **GPS, ERR, PM, MODE** - Provide availability checks without currently registered analysis models.
+6. **GPS, PM, MODE** - Provide availability checks without currently registered analysis models.
 
 7. **Automatic dynamic notch** - Fits the first harmonic notch from pre-filter gyro batches using ESC RPM or average-throttle tracking.
 
 8. **ARM** - Checks ARM event availability and analyzes arming and safety configuration from logged parameters.
+
+9. **ERR** - `data_model_availability_err.py` provides an availability model and an analysis model.
+   The analysis decodes each `Subsys`/`ECode` pair with the `LogErrorSubsystem` and `LogErrorCode` enums of
+   [AP_Logger.h](https://github.com/ArduPilot/ardupilot/blob/e87d40e0f3dcbefa3059da39fc015dd1a1b1774d/libraries/AP_Logger/AP_Logger.h#L114-L189)
+   and the vehicle code that writes them, pairs each error with the next resolution (`ECode` 0) of the same subsystem,
+   and reports the flight mode active from `MODE.ModeNum`.
+   `ECode` is a flight-mode number for `FLIGHT_MODE`, the new primary lane for `EKF_PRIMARY`, a fence-type bitmask for
+   `FAILSAFE_FENCE`, and the collision action for `FAILSAFE_ADSB`.
+   Findings link the parameter that configures the reaction (for example `FS_THR_ENABLE`) when it is logged, without suggesting a value.
 
 ## Automatic Dynamic Notch Analysis
 
@@ -625,7 +634,8 @@ The current implementation provides:
 * Attitude saturation analysis
 * FFT data availability checking
 * Automatic dynamic-notch parameter proposals from pre-filter gyro batches
-* Additional availability checks for ERR, PM, ARM, and MODE
+* ERR subsystem error and failsafe analysis
+* Additional availability checks for PM, ARM, and MODE
 * Configuration-step validation
 * Hardware report extraction
 * Tuning report parsing
