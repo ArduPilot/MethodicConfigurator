@@ -104,6 +104,27 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
                     reason=_("ARM data present but no armed RATE samples"),
                 )
 
+        outcomes, analysed_axes, skipped_axes = self._collect_outcomes(time_seconds, mask)
+        if analysed_axes == 0:
+            return LogAnalysisResult(
+                available=False,
+                outcomes=[],
+                name=_("Rate Loop Analysis"),
+                reason=_("RATE data present but too few usable samples"),
+            )
+
+        reason = self._completion_reason(outcomes, analysed_axes, skipped_axes, armed_note)
+        step, _name = self.resolve_message_step("RATE", _("Rate Loop"))
+        return LogAnalysisResult(
+            available=True,
+            outcomes=outcomes,
+            name=_("Rate Loop Analysis"),
+            reason=reason,
+            related_step=step,
+        )
+
+    def _collect_outcomes(self, time_seconds: np.ndarray, mask: np.ndarray) -> tuple[list[LogAnalysis], int, list[str]]:
+        """Analyse every axis and return outcomes, the analysed count and skipped axes."""
         outcomes: list[LogAnalysis] = []
         analysed_axes = 0
         skipped_axes: list[str] = []
@@ -115,15 +136,11 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
             analysed_axes += 1
             if outcome.severity is not None:
                 outcomes.append(outcome)
+        return outcomes, analysed_axes, skipped_axes
 
-        if analysed_axes == 0:
-            return LogAnalysisResult(
-                available=False,
-                outcomes=[],
-                name=_("Rate Loop Analysis"),
-                reason=_("RATE data present but too few usable samples"),
-            )
-
+    @staticmethod
+    def _completion_reason(outcomes: list[LogAnalysis], analysed_axes: int, skipped_axes: list[str], armed_note: str) -> str:
+        """Build the completion reason, naming any axes that could not be analysed."""
         if skipped_axes:
             if outcomes:
                 reason = _("Rate loop analysis complete for {n} of {total} axes; not analysed: {skipped}").format(
@@ -134,22 +151,13 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
                     "Rate loop analysis complete for {n} of {total} axes; all analysed axes are "
                     "within the acceptable boundary; not analysed: {skipped}"
                 ).format(n=analysed_axes, total=len(_AXES), skipped=", ".join(skipped_axes))
+        elif outcomes:
+            reason = _("Rate loop analysis complete")
         else:
-            reason = (
-                _("Rate loop analysis complete")
-                if outcomes
-                else _("Rate loop analysis complete; all axes are within the acceptable boundary")
-            )
+            reason = _("Rate loop analysis complete; all axes are within the acceptable boundary")
         if armed_note:
             reason = f"{reason}; {armed_note}"
-        step, _name = self.resolve_message_step("RATE", _("Rate Loop"))
-        return LogAnalysisResult(
-            available=True,
-            outcomes=outcomes,
-            name=_("Rate Loop Analysis"),
-            reason=reason,
-            related_step=step,
-        )
+        return reason
 
     def _armed_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
         """
@@ -201,7 +209,17 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         valid = mask & np.isfinite(out_values) & np.isfinite(des_values)
         if np.count_nonzero(valid) <= _MIN_SAMPLES:
             return None
+        return self._axis_outcome(axis, out_values, des_values, time_seconds, valid)
 
+    def _axis_outcome(
+        self,
+        axis: str,
+        out_values: np.ndarray,
+        des_values: np.ndarray,
+        time_seconds: np.ndarray,
+        valid: np.ndarray,
+    ) -> LogAnalysis:
+        """Grade one axis that has enough usable samples."""
         out_used = np.abs(out_values[valid])
         rms = float(np.sqrt(np.mean(out_used**2)))
         if rms < _RATE_OUT_WARN:

@@ -65,10 +65,14 @@ def _log_data(rate: np.ndarray | None, arm: np.ndarray | None = None) -> MagicMo
 
     def get_field(name: str, field: str, **_kwargs) -> np.ndarray:
         if name == "RATE":
-            return rate[field]
-        if name == "ARM":
-            return arm[field]
-        raise KeyError(name)
+            records = rate
+        elif name == "ARM":
+            records = arm
+        else:
+            raise KeyError(name)
+        if records is None:
+            raise KeyError(name)
+        return records[field]
 
     log_data.get_message_columns.side_effect = get_columns
     log_data.get_field.side_effect = get_field
@@ -77,7 +81,7 @@ def _log_data(rate: np.ndarray | None, arm: np.ndarray | None = None) -> MagicMo
 
 def _arm_records(states: list[int], times: list[float]) -> np.ndarray:
     return np.array(
-        [(state, time) for state, time in zip(states, times, strict=True)],
+        list(zip(states, times, strict=True)),
         dtype=[("ArmState", "f8"), ("TimeUS", "f8")],
     )
 
