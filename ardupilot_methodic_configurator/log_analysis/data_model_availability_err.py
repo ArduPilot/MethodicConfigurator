@@ -93,10 +93,10 @@ ERR_SUBSYSTEMS: dict[int, ErrSubsystem] = {
     20: ErrSubsystem(
         _("ADS-B failsafe"),
         "warning",
-        # ECode is the MAV_COLLISION_ACTION taken. ECode 0 also starts a failsafe in which no action is taken (the
-        # vehicle disarmed on the ground, or the mode change or manoeuvre failed), and it is the only record of a
-        # failsafe in modes that take no action (Copter LAND, THROW, FLIP; Plane MANUAL, AUTOTUNE, QLAND, ...).
-        # An ECode 0 that ends no logged avoidance action is therefore reported, not dropped.
+        # Only ArduCopter logs these records (ArduPlane only sends GCS text). ECode is the MAV_COLLISION_ACTION
+        # taken. ECode 0 also starts a failsafe in which no action is taken (the vehicle disarmed on the ground, or
+        # the mode change or manoeuvre failed), and it is the only record of a failsafe in modes that take no action
+        # (LAND, THROW, FLIP). An ECode 0 that ends no logged avoidance action is therefore reported, not dropped.
         {
             0: _("no avoidance action taken"),
             1: _("collision threat reported"),
