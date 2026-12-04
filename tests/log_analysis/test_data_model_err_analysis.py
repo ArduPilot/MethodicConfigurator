@@ -40,11 +40,8 @@ def _context(parameters: dict[str, float] | None = None, apm_doc: dict | None = 
 
 
 def _array(**fields: list[float]) -> np.ndarray:
-    length = len(next(iter(fields.values())))
-    records = np.zeros(length, dtype=[(name, "f8") for name in fields])
-    for name, values in fields.items():
-        records[name] = values
-    return records
+    """Build a structured array with one float column per keyword."""
+    return np.array(list(zip(*fields.values(), strict=True)), dtype=[(name, "f8") for name in fields])
 
 
 def _log(*errors: tuple[float, int, int], modes: tuple[tuple[float, float], ...] = ()) -> LogData:
