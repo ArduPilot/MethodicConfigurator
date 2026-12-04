@@ -1,22 +1,22 @@
-BRD_SAFETY_DEFLT,0
-MOT_PWM_MAX,1920
-MOT_PWM_MIN,1120
-MOT_SPIN_ARM,0.05
+BRD_SAFETY_DEFLT,0  # The button is broken on this vehicle
+MOT_PWM_MAX,1920  # From the ESC datasheet
+MOT_PWM_MIN,1120  # From the ESC datasheet
+MOT_SPIN_ARM,0.05  # The minimum value at which the motors start spinning reliably
 MOT_SPIN_MAX,0.95
-MOT_SPIN_MIN,0.08
-MOT_THST_EXPO,0.6
+MOT_SPIN_MIN,0.08  # MOT_SPIN_ARM plus at least 0.03
+MOT_THST_EXPO,0.6  # Derived from vehicle component editor propeller size
 NTF_BUZZ_TYPES,5  # Our FC has a buzzer.
 NTF_LED_TYPES,123079
-SERVO1_FUNCTION,33
+SERVO1_FUNCTION,33  # The motor order has been confirmed with tests
 SERVO1_MAX,1900  # Operating Pulse Width:1100-1900us(Fixed or cannot be Programmed)
 SERVO1_MIN,1100  # Operating Pulse Width:1100-1900us(Fixed or cannot be Programmed)
-SERVO2_FUNCTION,34
+SERVO2_FUNCTION,34  # The motor order has been confirmed with tests
 SERVO2_MAX,1900  # Operating Pulse Width:1100-1900us(Fixed or cannot be Programmed)
 SERVO2_MIN,1100  # Operating Pulse Width:1100-1900us(Fixed or cannot be Programmed)
-SERVO3_FUNCTION,35
+SERVO3_FUNCTION,35  # The motor order has been confirmed with tests
 SERVO3_MAX,1900  # Operating Pulse Width:1100-1900us(Fixed or cannot be Programmed)
 SERVO3_MIN,1100  # Operating Pulse Width:1100-1900us(Fixed or cannot be Programmed)
-SERVO4_FUNCTION,36
+SERVO4_FUNCTION,36  # The motor order has been confirmed with tests
 SERVO4_MAX,1900  # Operating Pulse Width:1100-1900us(Fixed or cannot be Programmed)
 SERVO4_MIN,1100  # Operating Pulse Width:1100-1900us(Fixed or cannot be Programmed)
 TKOFF_RPM_MIN,0  # No ESC telemetry available, so no way to measure RPM
