@@ -27,6 +27,8 @@ BATTERY_FAILSAFE = 6
 FENCE = 9
 FLIGHT_MODE = 10
 GPS = 11
+EKF_CHECK = 16
+ADSB_FAILSAFE = 20
 EKF_PRIMARY = 24
 
 COPTER_MODES_DOC = {"FLTMODE1": {"values": {"0": "Stabilize", "5": "Loiter", "6": "RTL"}}}
@@ -44,7 +46,7 @@ def _array(**fields: list[float]) -> np.ndarray:
     return np.array(list(zip(*fields.values(), strict=True)), dtype=[(name, "f8") for name in fields])
 
 
-def _log(*errors: tuple[float, int, int], modes: tuple[tuple[float, float], ...] = ()) -> LogData:
+def _log(*errors: tuple[float, float, float], modes: tuple[tuple[float, float], ...] = ()) -> LogData:
     """Build a log with ERR records given as (time in seconds, Subsys, ECode) and MODE changes as (time, ModeNum)."""
     log = LogData()
     if errors:
@@ -259,6 +261,90 @@ def test_records_are_analysed_in_time_order_and_orphan_recoveries_are_ignored() 
 
     assert outcome.message == "GPS: GPS glitch, resolved after 2.0 s"
     assert outcome.timestamp_us == pytest.approx(10e6)
+
+
+def test_user_sees_adsb_failsafes_in_which_no_avoidance_action_was_taken() -> None:
+    """
+    Report ADS-B failsafes that ArduPilot logs with ECode 0 instead of treating them as recoveries.
+
+    GIVEN an RTL avoidance at 10 s that ends at 15 s, a failsafe at 30 s whose mode change failed (ECode 0) and that
+    ends at 32 s, and a failsafe in a mode that takes no action, logged only by its end (ECode 0) at 50 s,
+    WHEN the error analysis runs,
+    THEN the RTL avoidance is reported with its duration, and every ECode 0 record that ends no logged avoidance
+    action is reported as a failsafe without an avoidance action, without an end-of-log remark.
+    """
+    log = _log(
+        (10.0, ADSB_FAILSAFE, 5),
+        (15.0, ADSB_FAILSAFE, 0),
+        (30.0, ADSB_FAILSAFE, 0),
+        (32.0, ADSB_FAILSAFE, 0),
+        (50.0, ADSB_FAILSAFE, 0),
+    )
+
+    result = ErrLogAnalysis(log, _context()).analyse()
+
+    assert [outcome.message for outcome in result.outcomes] == [
+        "ADS-B failsafe: returning to launch to avoid a collision, resolved after 5.0 s",
+        "ADS-B failsafe: no avoidance action taken",
+        "ADS-B failsafe: no avoidance action taken",
+        "ADS-B failsafe: no avoidance action taken",
+    ]
+    assert [outcome.timestamp_us for outcome in result.outcomes] == pytest.approx([10e6, 30e6, 32e6, 50e6])
+    assert all(outcome.end_timestamp_us is None for outcome in result.outcomes[1:])
+    assert all(outcome.evidence == {"Subsys": 20.0, "ECode": 0.0} for outcome in result.outcomes[1:])
+
+
+@pytest.mark.parametrize(
+    ("vehicle_type", "expected_message"),
+    [
+        ("ArduCopter", "EKF check: bad EKF variance, no recovery logged before the end of the log"),
+        ("ArduSub", "EKF check: bad EKF variance"),
+    ],
+)
+def test_ekf_check_end_of_log_remark_depends_on_whether_the_vehicle_logs_the_recovery(
+    vehicle_type: str, expected_message: str
+) -> None:
+    """
+    Only say an EKF check error lasted until the end of the log when the vehicle would have logged its recovery.
+
+    GIVEN an EKF check error without a later resolution, logged by Copter (which logs the recovery) or by Sub (which
+    never does),
+    WHEN the error analysis runs,
+    THEN only the Copter finding has the end-of-log remark.
+    """
+    log = _log((20.0, EKF_CHECK, 2))
+    log.vehicle_type = vehicle_type
+
+    (outcome,) = ErrLogAnalysis(log, _context()).analyse().outcomes
+
+    assert outcome.message == expected_message
+    assert outcome.end_timestamp_us is None
+
+
+def test_records_with_non_finite_values_are_skipped_and_counted() -> None:
+    """
+    Skip ERR records whose scaled values cannot be shown or paired, and say so.
+
+    GIVEN ERR records where one radio failsafe has a non-finite time (e.g. a corrupt TimeUS multiplier) and one GPS
+    record has a non-finite ECode,
+    WHEN the error analysis runs,
+    THEN only the valid failsafe and its recovery are analysed and the result counts the skipped records.
+    """
+    log = _log(
+        (float("nan"), RADIO_FAILSAFE, 1),
+        (10.0, RADIO_FAILSAFE, 1),
+        (12.0, RADIO_FAILSAFE, 0),
+        (float("inf"), GPS, 2),
+        (14.0, GPS, float("nan")),
+    )
+
+    result = ErrLogAnalysis(log, _context()).analyse()
+
+    (outcome,) = result.outcomes
+    assert outcome.message == "Radio failsafe: failsafe triggered, resolved after 2.0 s"
+    assert result.reason == (
+        "1 error or failsafe event(s) logged during this flight; 3 ERR record(s) with non-finite values skipped"
+    )
 
 
 def test_analysis_is_unavailable_when_err_fields_are_missing() -> None:

@@ -34,7 +34,9 @@ class ErrSubsystem:
     Meaning of the ERR messages that one ArduPilot subsystem writes.
 
     `resolved_code` is the ECode that marks the end of the error or failsafe, or None when ECode 0 is a
-    regular value (flight mode number, EKF lane) or the subsystem never logs a resolution.
+    regular value (flight mode number, EKF lane) or the subsystem never logs a resolution. A `resolved_code`
+    record that ends no logged error is ignored, unless `codes` describes it: then it is reported on its own.
+    `unresolved_on` lists the vehicles that never log a resolution for this subsystem.
     """
 
     name: str
@@ -42,6 +44,7 @@ class ErrSubsystem:
     codes: dict[int, str] = field(default_factory=dict)
     resolved_code: int | None = 0
     review_params: tuple[str, ...] = ()
+    unresolved_on: tuple[str, ...] = ()
 
 
 # ERR Subsys and ECode values from libraries/AP_Logger/AP_Logger.h (LogErrorSubsystem and LogErrorCode), and their use by the
@@ -76,15 +79,26 @@ ERR_SUBSYSTEMS: dict[int, ErrSubsystem] = {
         {2: _("not released, too low"), 3: _("not released, landed")},
         resolved_code=None,
     ),
-    16: ErrSubsystem(_("EKF check"), "warning", {2: _("bad EKF variance")}, review_params=("FS_EKF_THRESH",)),
+    # ArduSub logs bad EKF variance but never its recovery
+    16: ErrSubsystem(
+        _("EKF check"),
+        "warning",
+        {2: _("bad EKF variance")},
+        review_params=("FS_EKF_THRESH",),
+        unresolved_on=("ArduSub",),
+    ),
     17: ErrSubsystem(_("EKF failsafe"), "critical", _FAILSAFE_OCCURRED, review_params=("FS_EKF_ACTION",)),
     18: ErrSubsystem(_("Barometer"), "warning", {**_UNHEALTHY, 2: _("barometer glitch"), 3: _("bad depth")}),
     19: ErrSubsystem(_("CPU failsafe"), "critical", {1: _("main loop stalled")}),
     20: ErrSubsystem(
         _("ADS-B failsafe"),
         "warning",
-        # ECode is the MAV_COLLISION_ACTION taken
+        # ECode is the MAV_COLLISION_ACTION taken. ECode 0 also starts a failsafe in which no action is taken (the
+        # vehicle disarmed on the ground, or the mode change or manoeuvre failed), and it is the only record of a
+        # failsafe in modes that take no action (Copter LAND, THROW, FLIP; Plane MANUAL, AUTOTUNE, QLAND, ...).
+        # An ECode 0 that ends no logged avoidance action is therefore reported, not dropped.
         {
+            0: _("no avoidance action taken"),
             1: _("collision threat reported"),
             2: _("climbing or descending to avoid a collision"),
             3: _("moving horizontally to avoid a collision"),
@@ -199,20 +213,28 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
                 available=False, outcomes=[], name=name, reason=_("ERR records lack the TimeUS, Subsys or ECode fields")
             )
 
-        events = self._events()
+        events, skipped = self._events()
         outcomes = [self._outcome(event) for event in events]
-        return LogAnalysisResult(
-            available=True,
-            outcomes=outcomes,
-            name=name,
-            reason=_("{count} error or failsafe event(s) logged during this flight").format(count=len(events)),
-        )
+        reason = _("{count} error or failsafe event(s) logged during this flight").format(count=len(events))
+        if skipped:
+            reason = _("{reason}; {skipped} ERR record(s) with non-finite values skipped").format(
+                reason=reason, skipped=skipped
+            )
+        return LogAnalysisResult(available=True, outcomes=outcomes, name=name, reason=reason)
 
-    def _events(self) -> list[_ErrEvent]:
-        """Pair each logged error with the next resolution logged by the same subsystem."""
+    def _events(self) -> tuple[list[_ErrEvent], int]:
+        """
+        Pair each logged error with the next resolution logged by the same subsystem.
+
+        Returns the events and the number of records skipped because their time, Subsys or ECode is not finite
+        (for example a corrupt FMTU multiplier), as such records can neither be shown nor paired.
+        """
         time_s = np.asarray(self.log_data.get_field("ERR", "TimeUS"), dtype=float)
-        subsystems = np.asarray(self.log_data.get_field("ERR", "Subsys"), dtype=int)
-        codes = np.asarray(self.log_data.get_field("ERR", "ECode"), dtype=int)
+        subsystems = np.asarray(self.log_data.get_field("ERR", "Subsys"), dtype=float)
+        codes = np.asarray(self.log_data.get_field("ERR", "ECode"), dtype=float)
+        finite = np.isfinite(time_s) & np.isfinite(subsystems) & np.isfinite(codes)
+        skipped = int(np.count_nonzero(~finite))
+        time_s, subsystems, codes = time_s[finite], subsystems[finite], codes[finite]
 
         events: list[_ErrEvent] = []
         open_events: dict[int, list[_ErrEvent]] = {}
@@ -222,14 +244,19 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
             timestamp_s = float(time_s[index])
             definition = ERR_SUBSYSTEMS.get(subsystem)
             if definition is not None and definition.resolved_code == code:
-                for event in open_events.pop(subsystem, []):
+                resolved = open_events.pop(subsystem, [])
+                for event in resolved:
                     event.resolved_time_s = timestamp_s
+                if resolved or code not in definition.codes:
+                    continue
+                # A described resolution code that ends no logged error is an event of its own
+                events.append(_ErrEvent(subsystem, code, timestamp_s))
                 continue
             event = _ErrEvent(subsystem, code, timestamp_s)
             events.append(event)
             if definition is not None and definition.resolved_code is not None:
                 open_events.setdefault(subsystem, []).append(event)
-        return events
+        return events, skipped
 
     def _outcome(self, event: _ErrEvent) -> LogAnalysis:
         definition = ERR_SUBSYSTEMS.get(event.subsystem)
@@ -255,7 +282,7 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
             message = _("{event}, resolved after {duration:.1f} s").format(
                 event=message, duration=event.resolved_time_s - event.time_s
             )
-        elif definition.resolved_code is not None:
+        elif self._recovery_is_logged(event, definition):
             message = _("{event}, no recovery logged before the end of the log").format(event=message)
 
         param_name = next((param for param in definition.review_params if param in self.parameters), None)
@@ -272,6 +299,14 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
             severity=definition.severity,
             source="ERR",
             evidence={"Subsys": float(event.subsystem), "ECode": float(event.code)},
+        )
+
+    def _recovery_is_logged(self, event: _ErrEvent, definition: ErrSubsystem) -> bool:
+        """Whether the firmware would have logged the end of this event, had it ended during the log."""
+        return (
+            definition.resolved_code is not None
+            and event.code != definition.resolved_code
+            and self.log_data.vehicle_type not in definition.unresolved_on
         )
 
     def _describe_code(self, subsystem: int, code: int, definition: ErrSubsystem) -> str:
