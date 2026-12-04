@@ -1,5 +1,5 @@
 FRAME_CLASS,1  # Selected in the component editor
-SERVO1_FUNCTION,33
-SERVO2_FUNCTION,34
-SERVO3_FUNCTION,35
-SERVO4_FUNCTION,36
+SERVO1_FUNCTION,33  # These are the vehicle's main engines. Their sequence may change later
+SERVO2_FUNCTION,34  # These are the vehicle's main engines. Their sequence may change later
+SERVO3_FUNCTION,35  # These are the vehicle's main engines. Their sequence may change later
+SERVO4_FUNCTION,36  # These are the vehicle's main engines. Their sequence may change later
