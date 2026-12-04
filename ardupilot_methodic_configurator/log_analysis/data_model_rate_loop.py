@@ -5,6 +5,8 @@ This is a Phase 1 pilot: it grades the rate-controller output RMS of each
 axis against the METHODIC-PID acceptable and oscillation boundaries. It
 does not assess D-term noise or suggest parameter changes yet.
 
+This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
+
 SPDX-FileCopyrightText: 2026 L-X-Yao <46416489+L-X-Yao@users.noreply.github.com>
 
 SPDX-License-Identifier: GPL-3.0-or-later
@@ -42,6 +44,15 @@ _AXES = (
 _RATE_OUT_WARN = 0.10
 _RATE_OUT_CRIT = 0.15
 _MIN_SAMPLES = 10  # ArduScope requires more than 10 usable samples
+
+# Copter land-detector event ids in AP_Logger.h.
+_EV_LAND_COMPLETE = 18
+_EV_NOT_LANDED = 28
+
+
+def _axis_label(axis: str) -> str:
+    """Translate the axis name at call time so the active GUI language is used."""
+    return {"Roll": _("Roll"), "Pitch": _("Pitch"), "Yaw": _("Yaw")}[axis]
 
 
 class RateLoopLogAvailabilityModel(BaseLogAvailabilityModel):
@@ -90,19 +101,14 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
                 reason=time_issues[0].message if time_issues else _("RATE time data unavailable"),
             )
 
-        mask = self._armed_mask(time_seconds)
-        if mask is None:
-            mask = np.ones(len(time_seconds), dtype=bool)
-            armed_note = _("No ARM message; all RATE samples were used")
-        else:
-            armed_note = ""
-            if not mask.any():
-                return LogAnalysisResult(
-                    available=False,
-                    outcomes=[],
-                    name=_("Rate Loop Analysis"),
-                    reason=_("ARM data present but no armed RATE samples"),
-                )
+        mask, armed_note, empty_reason = self._analysis_mask(time_seconds)
+        if not mask.any():
+            return LogAnalysisResult(
+                available=False,
+                outcomes=[],
+                name=_("Rate Loop Analysis"),
+                reason=empty_reason,
+            )
 
         outcomes, analysed_axes, skipped_axes = self._collect_outcomes(time_seconds, mask)
         if analysed_axes == 0:
@@ -144,13 +150,17 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         if skipped_axes:
             if outcomes:
                 reason = _("Rate loop analysis complete for {n} of {total} axes; not analysed: {skipped}").format(
-                    n=analysed_axes, total=len(_AXES), skipped=", ".join(skipped_axes)
+                    n=analysed_axes, total=len(_AXES), skipped=", ".join(_axis_label(axis) for axis in skipped_axes)
                 )
             else:
                 reason = _(
                     "Rate loop analysis complete for {n} of {total} axes; all analysed axes are "
                     "within the acceptable boundary; not analysed: {skipped}"
-                ).format(n=analysed_axes, total=len(_AXES), skipped=", ".join(skipped_axes))
+                ).format(
+                    n=analysed_axes,
+                    total=len(_AXES),
+                    skipped=", ".join(_axis_label(axis) for axis in skipped_axes),
+                )
         elif outcomes:
             reason = _("Rate loop analysis complete")
         else:
@@ -158,6 +168,45 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         if armed_note:
             reason = f"{reason}; {armed_note}"
         return reason
+
+    def _analysis_mask(self, time_seconds: np.ndarray) -> tuple[np.ndarray, str, str]:
+        """Return the sample mask, its scope note, and the reason to use when it is empty."""
+        armed = self._armed_mask(time_seconds)
+        flight = self._flight_mask(time_seconds)
+        if armed is None:
+            if flight is None:
+                note = _("No ARM message; all RATE samples were used")
+                return np.ones(len(time_seconds), dtype=bool), note, _("No RATE samples in flight")
+            return flight, _("No ARM message; in-flight samples were used"), _("No RATE samples in flight")
+        if flight is None:
+            note = _("No in-flight evidence; all armed RATE samples were used")
+            return armed, note, _("ARM data present but no armed RATE samples")
+        return armed & flight, "", _("ARM data present but no armed in-flight RATE samples")
+
+    def _flight_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
+        """Return NOT_LANDED to LAND_COMPLETE windows, or None when there are no such marks."""
+        if not self.field_available("EV", "Id") or not self.field_available("EV", "TimeUS"):
+            return None
+        event_ids = self.log_data.get_field("EV", "Id")
+        event_times = self.log_data.get_field("EV", "TimeUS")
+        marks = sorted(
+            (float(when), int(event_id))
+            for when, event_id in zip(event_times, event_ids, strict=True)
+            if event_id in (_EV_LAND_COMPLETE, _EV_NOT_LANDED)
+        )
+        if not marks:
+            return None
+        flying = marks[0][1] == _EV_LAND_COMPLETE
+        since = float(time_seconds[0]) if len(time_seconds) else 0.0
+        mask = np.zeros(len(time_seconds), dtype=bool)
+        for when, event_id in marks:
+            if flying:
+                mask |= (time_seconds >= since) & (time_seconds < when)
+            flying = event_id == _EV_NOT_LANDED
+            since = when
+        if flying:
+            mask |= time_seconds >= since
+        return mask
 
     def _armed_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
         """
@@ -170,7 +219,7 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         saturation model.
         """
         arm = self.log_data.get_message_columns("ARM")
-        if arm is None:
+        if arm is None or len(arm) == 0:
             return None
         names = tuple(arm.dtype.names or ())
         mask = np.zeros(len(time_seconds), dtype=bool)
@@ -209,13 +258,12 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         valid = mask & np.isfinite(out_values) & np.isfinite(des_values)
         if np.count_nonzero(valid) <= _MIN_SAMPLES:
             return None
-        return self._axis_outcome(axis, out_values, des_values, time_seconds, valid)
+        return self._axis_outcome(axis, out_values, time_seconds, valid)
 
     def _axis_outcome(
         self,
         axis: str,
         out_values: np.ndarray,
-        des_values: np.ndarray,
         time_seconds: np.ndarray,
         valid: np.ndarray,
     ) -> LogAnalysis:
@@ -225,7 +273,7 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         if rms < _RATE_OUT_WARN:
             return LogAnalysis(
                 message=_("{axis} rate output RMS is {rms:.3f}, within the {limit:.2f} acceptable boundary").format(
-                    axis=axis, rms=rms, limit=_RATE_OUT_WARN
+                    axis=_axis_label(axis), rms=rms, limit=_RATE_OUT_WARN
                 ),
                 value=rms,
             )
@@ -233,18 +281,16 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         peak_index = int(np.argmax(out_used))
         peak_value = float(out_used[peak_index])
         peak_time_us = float(time_seconds[valid][peak_index] * 1e6)
-        des_max = float(np.max(np.abs(des_values[valid])))
         severity: Literal["warning", "critical"] = "critical" if rms >= _RATE_OUT_CRIT else "warning"
         if severity == "critical":
             message = _(
                 "{axis} rate output RMS is {rms:.3f} (critical, METHODIC-PID oscillation boundary "
-                "{limit:.2f}); peak {peak:.3f}, desired peak {des:.3f}"
-            ).format(axis=axis, rms=rms, limit=_RATE_OUT_CRIT, peak=peak_value, des=des_max)
+                "{limit:.2f}); peak {peak:.3f}"
+            ).format(axis=_axis_label(axis), rms=rms, limit=_RATE_OUT_CRIT, peak=peak_value)
         else:
             message = _(
-                "{axis} rate output RMS is {rms:.3f} (warning, METHODIC-PID acceptable boundary "
-                "{limit:.2f}); peak {peak:.3f}, desired peak {des:.3f}"
-            ).format(axis=axis, rms=rms, limit=_RATE_OUT_WARN, peak=peak_value, des=des_max)
+                "{axis} rate output RMS is {rms:.3f} (warning, METHODIC-PID acceptable boundary {limit:.2f}); peak {peak:.3f}"
+            ).format(axis=_axis_label(axis), rms=rms, limit=_RATE_OUT_WARN, peak=peak_value)
         return LogAnalysis(
             message=message,
             timestamp_us=peak_time_us,
