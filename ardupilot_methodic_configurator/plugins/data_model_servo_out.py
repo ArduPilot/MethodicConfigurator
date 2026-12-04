@@ -34,6 +34,7 @@ _OUTPUT_NUMBERS_BY_FIRST_CONNECTION_TYPE = {
 }
 
 _NO_CHANGES_MESSAGE = _("All motor output functions are already assigned; no changes are needed.")
+_MOTOR_OUTPUT_CHANGE_REASON = _("These are the vehicle's main engines. Their sequence may change later")
 _TRICOPTER_FRAME_CLASS = 7
 _TRICOPTER_YAW_MOTOR_NUMBER = 7
 _TRICOPTER_YAW_OUTPUT_NUMBER = 7
@@ -208,6 +209,8 @@ class ServoOutDataModel:
                     continue
             result = self._parameter_editor.update_parameter_value(parameter_name, str(value))
             if result.status in (ParameterValueUpdateStatus.UPDATED, ParameterValueUpdateStatus.UNCHANGED):
+                if not self._is_tricopter_yaw_output(parameter_name):
+                    self._parameter_editor.set_change_reason(parameter_name, _MOTOR_OUTPUT_CHANGE_REASON)
                 applied.append(parameter_name)
             else:
                 failed.append(parameter_name)
@@ -221,6 +224,12 @@ class ServoOutDataModel:
         if unassigned_message:
             message += " " + unassigned_message
         return applied, message, ServoOutRecommendationStatus.APPLIED if applied else ServoOutRecommendationStatus.ERROR
+
+    def _is_tricopter_yaw_output(self, parameter_name: str) -> bool:
+        return (
+            self._get_frame_class() == _TRICOPTER_FRAME_CLASS
+            and parameter_name == f"SERVO{_TRICOPTER_YAW_OUTPUT_NUMBER}_FUNCTION"
+        )
 
     def _get_connection_type(self) -> str:
         data = _as_mapping(self._local_filesystem.vehicle_components_fs.data)

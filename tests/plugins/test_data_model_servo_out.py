@@ -47,6 +47,7 @@ def servo_model_factory() -> Callable[[str, int, dict[str, object] | None], Serv
         editor = SimpleNamespace(
             fc_parameters={"FRAME_CLASS": frame_class},
             current_step_parameters=parameters or {},
+            set_change_reason=MagicMock(return_value=True),
         )
         return ServoOutDataModel(filesystem, editor)
 
@@ -636,6 +637,9 @@ class TestServoOutputApplication:
         assert status is ServoOutRecommendationStatus.APPLIED
         assert message == "Applied 4 motor output assignment(s)."
         assert {name: par.value for name, par in editor.get_parameters_as_par_dict().items()} == expected_functions
+        assert {name: editor.current_step_parameters[name].change_reason for name in expected_functions} == dict.fromkeys(
+            expected_functions, "These are the vehicle's main engines. Their sequence may change later"
+        )
 
     def test_partial_application_names_assignments_that_could_not_be_applied(self) -> None:
         """
@@ -890,6 +894,52 @@ def test_multiple_later_servo_changes_explain_conflicts_without_discarding_recom
         "Recommended 4 motor output assignment(s). "
         "Skipped outputs with later saved changes because those steps would overwrite assignments: "
         "SERVO1_FUNCTION (14_later_setup.param), SERVO2_FUNCTION (14_later_setup.param)."
+    )
+
+
+def test_tricopter_yaw_servo_is_not_described_as_a_main_engine(tmp_path) -> None:
+    """
+    Motor reason applies to main engines only, not to the tricopter yaw servo.
+
+    GIVEN: A tricopter has Main Out wiring and no servo parameters in this step
+    WHEN: The user applies the recommendations
+    THEN: The main engine outputs get the main engine reason and SERVO7 gets none
+    """
+    # Arrange (Given)
+    controller = MagicMock()
+    controller.fc_parameters = {
+        "FRAME_CLASS": 7.0,
+        "SERVO1_FUNCTION": 0.0,
+        "SERVO2_FUNCTION": 0.0,
+        "SERVO3_FUNCTION": 0.0,
+        "SERVO7_FUNCTION": 0.0,
+    }
+    filesystem = LocalFilesystem(
+        str(tmp_path),
+        "ArduCopter",
+        "4.6.3",
+        allow_editing_template_files=False,
+        save_component_to_system_templates=False,
+        load_project=False,
+    )
+    filesystem.vehicle_components_fs.data = {"Components": {"ESC": {"FC->ESC Connection": {"Type": "Main Out"}}}}
+    current_file = "07_servo_outputs.param"
+    filesystem.file_parameters[current_file] = ParDict()
+    editor = ParameterEditor(current_file, controller, filesystem)
+    model = ServoOutDataModel(filesystem, editor)
+
+    # Act (When)
+    applied, _message, _status = model.apply_recommendations()
+
+    # Assert (Then)
+    assert "SERVO7_FUNCTION" in applied
+    assert editor.current_step_parameters["SERVO7_FUNCTION"].change_reason == ""
+    main_engine_outputs = [name for name in applied if name != "SERVO7_FUNCTION"]
+    assert main_engine_outputs
+    assert all(
+        editor.current_step_parameters[name].change_reason
+        == "These are the vehicle's main engines. Their sequence may change later"
+        for name in main_engine_outputs
     )
 
 
