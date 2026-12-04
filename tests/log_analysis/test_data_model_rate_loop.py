@@ -53,23 +53,20 @@ def _rate_records(
     )
 
 
-def _log_data(rate: np.ndarray | None, arm: np.ndarray | None = None) -> MagicMock:
+def _log_data(
+    rate: np.ndarray | None,
+    arm: np.ndarray | None = None,
+    events: np.ndarray | None = None,
+    throttle: np.ndarray | None = None,
+) -> MagicMock:
     log_data = MagicMock()
+    messages = {"RATE": rate, "ARM": arm, "EV": events, "CTUN": throttle}
 
     def get_columns(name: str) -> np.ndarray | None:
-        if name == "RATE":
-            return rate
-        if name == "ARM":
-            return arm
-        return None
+        return messages.get(name)
 
     def get_field(name: str, field: str, **_kwargs) -> np.ndarray:
-        if name == "RATE":
-            records = rate
-        elif name == "ARM":
-            records = arm
-        else:
-            raise KeyError(name)
+        records = messages.get(name)
         if records is None:
             raise KeyError(name)
         return records[field]
@@ -83,6 +80,20 @@ def _arm_records(states: list[int], times: list[float]) -> np.ndarray:
     return np.array(
         list(zip(states, times, strict=True)),
         dtype=[("ArmState", "f8"), ("TimeUS", "f8")],
+    )
+
+
+def _ev_records(event_ids: list[int], times: list[float]) -> np.ndarray:
+    return np.array(
+        list(zip(times, event_ids, strict=True)),
+        dtype=[("TimeUS", "f8"), ("Id", "f8")],
+    )
+
+
+def _throttle_records(throttle: np.ndarray, times: np.ndarray) -> np.ndarray:
+    return np.array(
+        list(zip(times, throttle, strict=True)),
+        dtype=[("TimeUS", "f8"), ("ThO", "f8")],
     )
 
 
@@ -278,3 +289,122 @@ class TestRateLoopEdges:
         result = RateLoopLogAnalysis(_log_data(rate, arm), _context()).analyse()
         assert result.available is False
         assert "no armed RATE samples" in result.reason
+
+
+class TestRateLoopFlightScope:
+    """Only EV NOT_LANDED to LAND_COMPLETE samples are graded."""
+
+    def test_ground_stick_movement_is_not_graded(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[times < 2.0] = 1.0
+        yaw[times > 8.0] = 1.0
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        events = _ev_records([28, 18], [2.0, 8.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert not result.outcomes
+
+    def test_zero_throttle_flight_samples_are_graded(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.2)
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        events = _ev_records([28, 18], [2.0, 8.0])
+        throttle = _throttle_records(np.zeros(100), times)
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events, throttle), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        assert result.outcomes[0].severity == "critical"
+
+    def test_no_land_detector_events_grades_armed_samples_with_a_caveat(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[times < 2.0] = 1.0
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        result = RateLoopLogAnalysis(_log_data(rate, arm), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        assert "No in-flight evidence" in result.reason
+
+    def test_first_event_land_complete_means_the_log_starts_in_flight(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[times >= 5.0] = 1.0
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        events = _ev_records([18], [5.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert not result.outcomes
+
+    def test_multiple_flights_are_all_graded(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[(times >= 2.0) & (times < 4.0)] = 0.2
+        yaw[(times >= 6.0) & (times < 8.0)] = 0.4
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        events = _ev_records([28, 18, 28, 18], [2.0, 4.0, 6.0, 8.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        assert result.outcomes[0].value == pytest.approx(np.sqrt(0.1))
+
+    def test_open_not_landed_window_reaches_the_last_rate_sample(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[times >= 5.0] = 1.0
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        events = _ev_records([28], [5.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        assert result.outcomes[0].value == pytest.approx(1.0)
+
+    def test_no_arm_message_uses_in_flight_samples(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[times < 2.0] = 1.0
+        yaw[times > 8.0] = 1.0
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        events = _ev_records([28, 18], [2.0, 8.0])
+        result = RateLoopLogAnalysis(_log_data(rate, events=events), _context()).analyse()
+        assert result.available is True
+        assert not result.outcomes
+        assert "No ARM message; in-flight samples were used" in result.reason
+
+    def test_empty_arm_table_uses_all_samples(self) -> None:
+        rate = _rate_records(
+            {"ROut": np.full(100, 0.12)},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = np.array([], dtype=[("ArmState", "f8"), ("TimeUS", "f8")])
+        result = RateLoopLogAnalysis(_log_data(rate, arm), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        assert "No ARM message" in result.reason

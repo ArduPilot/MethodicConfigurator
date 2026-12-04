@@ -213,6 +213,7 @@ The availability and analysis model registry is defined in [`data_model_log_anal
 | ESC                     | ESC                     |
 | IMU                     | IMU                     |
 | VIBE                    | VIBE                    |
+| Rate loop               | Rate loop               |
 | FFT                     | None                    |
 | Automatic dynamic notch | Automatic dynamic notch |
 | ERR                     | Errors and failsafes    |
@@ -245,15 +246,21 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
    including NAV_ATTITUDE_TIME even without `GUIA`.
    Findings distinguish pilot lean-range usage from position-controller limiting.
 
-5. **FFT** - Provides an availability model. An analysis model is not currently registered.
+5. **Rate loop** - `data_model_rate_loop.py` provides an availability model and an analysis model.
+   The analysis grades the rate-controller output RMS of each axis against the METHODIC-PID acceptable (0.10) and
+   oscillation (0.15) boundaries. It uses only armed, in-flight samples: Copter land-detector `EV` events bound the
+   flight; a log without those events falls back to the armed time and says so. It does not assess D-term noise or
+   suggest parameter changes yet.
 
-6. **GPS, PM, MODE** - Provide availability checks without currently registered analysis models.
+6. **FFT** - Provides an availability model. An analysis model is not currently registered.
 
-7. **Automatic dynamic notch** - Fits the first harmonic notch from pre-filter gyro batches using ESC RPM or average-throttle tracking.
+7. **GPS, PM, MODE** - Provide availability checks without currently registered analysis models.
 
-8. **ARM** - Checks ARM event availability and analyzes arming and safety configuration from logged parameters.
+8. **Automatic dynamic notch** - Fits the first harmonic notch from pre-filter gyro batches using ESC RPM or average-throttle tracking.
 
-9. **ERR** - `data_model_availability_err.py` provides an availability model and an analysis model.
+9. **ARM** - Checks ARM event availability and analyzes arming and safety configuration from logged parameters.
+
+10. **ERR** - `data_model_availability_err.py` provides an availability model and an analysis model.
    The analysis decodes each `Subsys`/`ECode` pair with the `LogErrorSubsystem` and `LogErrorCode` enums of
    [AP_Logger.h](https://github.com/ArduPilot/ardupilot/blob/e87d40e0f3dcbefa3059da39fc015dd1a1b1774d/libraries/AP_Logger/AP_Logger.h#L114-L189)
    and the vehicle code that writes them, pairs each error with the next resolution (`ECode` 0) of the same subsystem,

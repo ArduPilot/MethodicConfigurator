@@ -18,6 +18,7 @@ The current Log Analysis system provides **detailed analysis** for:
 * Errors and failsafes
 * GPS/GNSS consistency and interference indicators
 * IMU
+* Rate loop
 * Vibration
 
 It also performs **data availability checks only** (no detailed analysis yet) for:
@@ -430,6 +431,21 @@ Check target tracking and disturbances before raising the limit.
 Critical slew-limiter or P+D sum-limit findings indicate reduced attitude-control authority.
 Review the P and D gains and the reported limit.
 A slew limiter that is frequently active also indicates an oscillation tendency.
+
+## Rate Loop Analysis
+
+Rate Loop Analysis grades the rate-controller output of each axis against the METHODIC-PID tuning boundaries.
+It needs the `RATE` message and the `TimeUS`, `ROut`, `POut`, `YOut`, `RDes`, `PDes` and `YDes` fields.
+For each axis it computes the RMS of the controller output, with an acceptable boundary of 0.10 and an oscillation boundary of 0.15.
+
+Only armed, in-flight samples are graded.
+Copter land-detector events (`EV` `NOT_LANDED` and `LAND_COMPLETE`) bound the flight, so stick movement before take-off is excluded.
+The RMS covers the whole `NOT_LANDED` to `LAND_COMPLETE` window, including the landing flare and the samples before the land detector confirms touchdown.
+A log without those events falls back to the armed time and says so; that scope can include ground samples.
+When there are no ARM records, all in-flight samples are used.
+
+The finding reports the RMS and the peak output.
+It does not assess D-term noise or suggest parameter changes yet.
 
 ## Error and Failsafe Analysis
 
