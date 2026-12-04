@@ -45,9 +45,12 @@ _RATE_OUT_WARN = 0.10
 _RATE_OUT_CRIT = 0.15
 _MIN_SAMPLES = 10  # ArduScope requires more than 10 usable samples
 
-# Copter land-detector event ids in AP_Logger.h.
+# Copter land-detector event ids in AP_Logger.h. 17 is the possible
+# touchdown that precedes the confirmed 18.
+_EV_LAND_COMPLETE_MAYBE = 17
 _EV_LAND_COMPLETE = 18
 _EV_NOT_LANDED = 28
+_EV_FLIGHT_END = (_EV_LAND_COMPLETE_MAYBE, _EV_LAND_COMPLETE)
 
 
 def _axis_label(axis: str) -> str:
@@ -184,7 +187,7 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         return armed & flight, "", _("ARM data present but no armed in-flight RATE samples")
 
     def _flight_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
-        """Return NOT_LANDED to LAND_COMPLETE windows, or None when there are no such marks."""
+        """Return NOT_LANDED to the first land-completion window, or None without such marks."""
         if not self.field_available("EV", "Id") or not self.field_available("EV", "TimeUS"):
             return None
         event_ids = self.log_data.get_field("EV", "Id")
@@ -192,11 +195,11 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         marks = sorted(
             (float(when), int(event_id))
             for when, event_id in zip(event_times, event_ids, strict=True)
-            if event_id in (_EV_LAND_COMPLETE, _EV_NOT_LANDED)
+            if event_id in (_EV_NOT_LANDED, *_EV_FLIGHT_END)
         )
         if not marks:
             return None
-        flying = marks[0][1] == _EV_LAND_COMPLETE
+        flying = marks[0][1] in _EV_FLIGHT_END
         since = float(time_seconds[0]) if len(time_seconds) else 0.0
         mask = np.zeros(len(time_seconds), dtype=bool)
         for when, event_id in marks:

@@ -439,8 +439,8 @@ It needs the `RATE` message and the `TimeUS`, `ROut`, `POut`, `YOut`, `RDes`, `P
 For each axis it computes the RMS of the controller output, with an acceptable boundary of 0.10 and an oscillation boundary of 0.15.
 
 Only armed, in-flight samples are graded.
-Copter land-detector events (`EV` `NOT_LANDED` and `LAND_COMPLETE`) bound the flight, so stick movement before take-off is excluded.
-The RMS covers the whole `NOT_LANDED` to `LAND_COMPLETE` window, including the landing flare and the samples before the land detector confirms touchdown.
+Copter land-detector events (`EV` `NOT_LANDED` and the first `LAND_COMPLETE_MAYBE`/`LAND_COMPLETE`) bound the flight, so stick movement before take-off and the disarm tail after touchdown are excluded.
+The RMS covers the whole window, including the landing flare before touchdown.
 A log without those events falls back to the armed time and says so; that scope can include ground samples.
 When there are no ARM records, all in-flight samples are used.
 

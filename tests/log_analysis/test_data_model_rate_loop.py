@@ -22,6 +22,8 @@ from ardupilot_methodic_configurator.log_analysis.data_model_rate_loop import (
     RateLoopLogAvailabilityModel,
 )
 
+# pylint: disable=duplicate-code  # shares the LogData mock helper shape with the VIBE tests
+
 
 def _context(parameters: dict[str, float] | None = None) -> LogAnalysisContext:
     return LogAnalysisContext(
@@ -305,6 +307,20 @@ class TestRateLoopFlightScope:
         )
         arm = _arm_records([1, 0], [0.5, 9.5])
         events = _ev_records([28, 18], [2.0, 8.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert not result.outcomes
+
+    def test_yaw_between_land_complete_maybe_and_land_complete_is_not_graded(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[(times >= 7.0) & (times < 8.0)] = 1.0
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        events = _ev_records([28, 17, 18], [2.0, 7.0, 8.0])
         result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
         assert result.available is True
         assert not result.outcomes
