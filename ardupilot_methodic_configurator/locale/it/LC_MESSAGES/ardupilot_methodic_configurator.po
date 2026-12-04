@@ -2405,7 +2405,7 @@ msgstr "Timeout in attesa del parametro %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_params.py:463
 msgid "Timeout for parameter presence check is non-positive, skipping request"
-msgstr ""
+msgstr "Il timeout per la verifica della presenza del parametro non è positivo, richiesta ignorata"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_reconnect.py:149
 msgid "The original flight controller is not available."
@@ -6916,7 +6916,7 @@ msgstr "Impossibile applicare il parametro derivato %s: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:2390
 msgid "Removing parameters %s from '%s': not available in this firmware"
-msgstr ""
+msgstr "Rimozione dei parametri %s da '%s': non disponibili in questo firmware"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:2406
 msgid "Parameter not found"
@@ -11280,7 +11280,7 @@ msgstr "Nessun parametro diverso trovato in {selected_file}. Salto..."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor_table.py:355
 msgid "Checking flight-controller parameter availability..."
-msgstr ""
+msgstr "Verifica della disponibilità dei parametri del controllore di volo..."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor_table.py:415
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor_table.py:494

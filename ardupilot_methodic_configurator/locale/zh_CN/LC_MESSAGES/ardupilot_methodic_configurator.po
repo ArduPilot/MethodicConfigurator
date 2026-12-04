@@ -2166,7 +2166,7 @@ msgstr "等待参数 %s 超时"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_params.py:463
 msgid "Timeout for parameter presence check is non-positive, skipping request"
-msgstr ""
+msgstr "参数存在性检查的超时时间不是正数，跳过请求"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_reconnect.py:149
 msgid "The original flight controller is not available."
@@ -6106,7 +6106,7 @@ msgstr "应用派生参数 %s 失败: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:2390
 msgid "Removing parameters %s from '%s': not available in this firmware"
-msgstr ""
+msgstr "正在移除参数 %s（来自 '%s'）：此固件不支持这些参数"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:2406
 msgid "Parameter not found"
@@ -10207,7 +10207,7 @@ msgstr "在 {selected_file} 中未找到不同的参数，跳过..."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor_table.py:355
 msgid "Checking flight-controller parameter availability..."
-msgstr ""
+msgstr "正在检查飞行控制器参数的可用性..."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor_table.py:415
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor_table.py:494
