@@ -170,7 +170,7 @@
                 "Type": "RCin/SBUS",
                 "Protocol": "SBUS"
             },
-            "Notes": ""
+            "Notes": "Archer R6 uses SBUS connection"
         },
         "Telemetry": {
             "Product": {
