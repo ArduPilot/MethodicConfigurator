@@ -249,8 +249,8 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
 5. **Rate loop** - `data_model_rate_loop.py` provides an availability model and an analysis model.
    The analysis grades the rate-controller output RMS of each axis against the METHODIC-PID acceptable (0.10) and
    oscillation (0.15) boundaries. It uses only armed, in-flight samples: Copter land-detector `EV` events bound the
-   flight; a log without those events falls back to the armed time and says so. It does not assess D-term noise or
-   suggest parameter changes yet.
+   flight, ending at the first completion event; a log without those events falls back to the armed time and says so.
+   It does not assess D-term noise or suggest parameter changes yet.
 
 6. **FFT** - Provides an availability model. An analysis model is not currently registered.
 
