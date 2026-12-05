@@ -17,14 +17,20 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import tkinter as tk
 from collections.abc import Callable
+from contextlib import nullcontext
 from logging import warning as logging_warning
 from tkinter import ttk
-from tkinter.messagebox import showerror, showinfo, showwarning
+from tkinter.messagebox import askyesno, showerror, showinfo, showwarning
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
+from ardupilot_methodic_configurator.frontend_tkinter_progress_window import (
+    ProgressWindow,
+    update_flight_controller_restart_progress,
+)
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import Tooltip, show_tooltip
+from ardupilot_methodic_configurator.macos_utilities import is_macos_sequoia_or_older
 from ardupilot_methodic_configurator.plugins.data_model_control_surface_setup import (
     AIRFRAME_MOVEMENT_CHECKS,
     Q_OPTIONS,
@@ -127,6 +133,10 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._tilt_controls: list[ttk.Widget] = []
         self._tilt_mode_buttons: list[ttk.Button] = []
         self._tilt_reboot_label: ttk.Label | None = None
+        self._reboot_button: ttk.Button | None = None
+        # Name of the current Q_TILT_TYPE, and the vectored-yaw hint shown only for that type.
+        self._tilt_type_label: ttk.Label | None = None
+        self._vectored_yaw_hint: ttk.Label | None = None
         self._pwm_labels: list[tuple[ServoChannel, ttk.Label]] = []
         self._trim_warnings: dict[int, ttk.Label] = {}
         self._q_option_vars: dict[int, tk.BooleanVar] = {}
@@ -337,44 +347,9 @@ class ControlSurfaceSetupView(ttk.Frame):
         if problem:
             self._no_channels(tab, problem)
             return
-        settings = ttk.LabelFrame(tab, text=_("Tilt settings (verify or change)"))
-        settings.pack(fill="x", pady=4)
+        self._create_tilt_settings(tab)
         self._tilt_reboot_label = ttk.Label(tab, text="", foreground="red", wraplength=WRAP_LENGTH, justify="left")
         self._tilt_reboot_label.pack(anchor="w")
-        tooltips = {
-            "Q_TILT_TYPE": _("0 Continuous, 1 Binary, 2 Vectored yaw, 3 Bicopter"),
-            "Q_TILT_YAW_ANGLE": _("Vectored yaw: degrees the tilt mechanism can travel past vertical"),
-            "Q_TILT_FIX_ANGLE": _("Maximum tilt angle used for fixed-wing roll and pitch assistance"),
-        }
-        for row, name in enumerate(TILT_SETTING_PARAMETERS):
-            ttk.Label(settings, text=name).grid(row=row, column=0, sticky="w", padx=4)
-            spinbox = _LiveSpinbox(
-                settings,
-                self.model.tilt_setting_value(name) or 0,
-                lambda value, n=name: self._on_tilt_setting(n, value),  # type: ignore[misc]
-                from_=0,
-                to=90,
-                increment=1,
-            )
-            spinbox.grid(row=row, column=1, padx=4)
-            self._endpoint_spinboxes[name] = spinbox
-            show_tooltip(spinbox, tooltips[name])
-        if self.model.tilt_type() in self.model.tilt_type_options():
-            ttk.Label(settings, text=self.model.tilt_type_options()[self.model.tilt_type()]).grid(row=0, column=2, sticky="w")
-        self._q_options_frame(settings).grid(row=len(TILT_SETTING_PARAMETERS), column=0, columnspan=3, sticky="we", pady=4)
-        read_settings = ttk.Button(
-            settings,
-            text=_("Read from flight controller"),
-            command=lambda: self._save([*TILT_SETTING_PARAMETERS, Q_OPTIONS], _("Tilt-rotor settings verified")),
-        )
-        read_settings.grid(row=len(TILT_SETTING_PARAMETERS) + 1, column=0, columnspan=2, sticky="w", pady=4)
-        show_tooltip(
-            read_settings,
-            _(
-                "Read the tilt settings and Q_OPTIONS from the flight controller and record them in the current "
-                "configuration step."
-            ),
-        )
         self._instructions(
             tab,
             _(
@@ -384,14 +359,19 @@ class ControlSurfaceSetupView(ttk.Frame):
                 "right, because each end point can also move the other position."
             ),
         )
-        if self.model.is_vectored_yaw():
-            self._instructions(
-                tab,
-                _(
-                    "Vectored yaw: set Q_OPTIONS bit 10 (Disarmed Yaw Tilt) to check in QSTABILIZE that the "
-                    "rudder stick drives the motors to their yaw limits without binding."
-                ),
-            )
+        # Packed without padding, so it takes no space while the hint is hidden.
+        hint_frame = ttk.Frame(tab)
+        hint_frame.pack(fill="x")
+        self._vectored_yaw_hint = ttk.Label(
+            hint_frame,
+            text=_(
+                "Vectored yaw: set Q_OPTIONS bit 10 (Disarmed Yaw Tilt) to check in QSTABILIZE that the "
+                "rudder stick drives the motors to their yaw limits without binding."
+            ),
+            wraplength=WRAP_LENGTH,
+            justify="left",
+        )
+        self._refresh_tilt_type_texts()
 
         channels = self.model.tilt_servo_channels()
         forward = ttk.LabelFrame(tab, text=_("Forward flight (MANUAL)"))
@@ -443,6 +423,54 @@ class ControlSurfaceSetupView(ttk.Frame):
             tab,
             self.model.tilt_parameters,
             _("Tilt servo end points adjusted for forward flight and hover"),
+        )
+
+    def _create_tilt_settings(self, tab: ttk.Frame) -> None:
+        """Q_TILT_* fields with the type name, Q_OPTIONS bits, and the read-back and reboot buttons."""
+        settings = ttk.LabelFrame(tab, text=_("Tilt settings (verify or change)"))
+        settings.pack(fill="x", pady=4)
+        tooltips = {
+            "Q_TILT_TYPE": _("0 Continuous, 1 Binary, 2 Vectored yaw, 3 Bicopter"),
+            "Q_TILT_YAW_ANGLE": _("Vectored yaw: degrees the tilt mechanism can travel past vertical"),
+            "Q_TILT_FIX_ANGLE": _("Maximum tilt angle used for fixed-wing roll and pitch assistance"),
+        }
+        for row, name in enumerate(TILT_SETTING_PARAMETERS):
+            ttk.Label(settings, text=name).grid(row=row, column=0, sticky="w", padx=4)
+            spinbox = _LiveSpinbox(
+                settings,
+                self.model.tilt_setting_value(name) or 0,
+                lambda value, n=name: self._on_tilt_setting(n, value),  # type: ignore[misc]
+                from_=0,
+                to=90,
+                increment=1,
+            )
+            spinbox.grid(row=row, column=1, padx=4)
+            self._endpoint_spinboxes[name] = spinbox
+            show_tooltip(spinbox, tooltips[name])
+        self._tilt_type_label = ttk.Label(settings, text="")
+        self._tilt_type_label.grid(row=0, column=2, sticky="w")
+        self._q_options_frame(settings).grid(row=len(TILT_SETTING_PARAMETERS), column=0, columnspan=3, sticky="we", pady=4)
+        read_settings = ttk.Button(
+            settings,
+            text=_("Read from flight controller"),
+            command=lambda: self._save([*TILT_SETTING_PARAMETERS, Q_OPTIONS], _("Tilt-rotor settings verified")),
+        )
+        read_settings.grid(row=len(TILT_SETTING_PARAMETERS) + 1, column=0, columnspan=2, sticky="w", pady=4)
+        show_tooltip(
+            read_settings,
+            _(
+                "Read the tilt settings and Q_OPTIONS from the flight controller and record them in the current "
+                "configuration step."
+            ),
+        )
+        self._reboot_button = ttk.Button(settings, text=_("Reboot flight controller"), command=self._reboot_flight_controller)
+        self._reboot_button.grid(row=len(TILT_SETTING_PARAMETERS) + 1, column=2, sticky="w", pady=4)
+        show_tooltip(
+            self._reboot_button,
+            _(
+                "Reboot the flight controller so a changed Q_TILT_TYPE takes effect, then download its "
+                "parameters again. The vehicle must be disarmed."
+            ),
         )
 
     def _q_options_frame(self, parent: tk.Misc) -> ttk.LabelFrame:
@@ -606,7 +634,19 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._live(lambda: self.model.set_servo_reversed(channel, reversed_=reversed_))
         self._refresh_tilt_endpoints()
 
+    def _refresh_tilt_type_texts(self) -> None:
+        """Name the current Q_TILT_TYPE and show the vectored-yaw hint only for that type."""
+        if self._tilt_type_label is not None:
+            self._tilt_type_label.configure(text=self.model.tilt_type_options().get(self.model.tilt_type(), ""))
+        if self._vectored_yaw_hint is not None:
+            if self.model.is_vectored_yaw():
+                self._vectored_yaw_hint.pack(anchor="w", pady=(4, 4))
+            else:
+                self._vectored_yaw_hint.pack_forget()
+
     def _refresh_tilt_endpoints(self) -> None:
+        """Follow a Q_TILT_TYPE change: it selects the edited tilt end points and the type texts."""
+        self._refresh_tilt_type_texts()
         for key, spinbox in self._endpoint_spinboxes.items():
             if key.startswith("tilt_"):
                 refresh = getattr(spinbox, "refresh_endpoint", None)
@@ -622,6 +662,61 @@ class ControlSurfaceSetupView(ttk.Frame):
             label.configure(text=_("Trim is more than 50 µs from 1500; adjust the linkage mechanically."))
         else:
             label.configure(text="")
+
+    def _reboot_flight_controller(self) -> None:
+        """Reboot the FC after confirmation, so a Q_TILT_TYPE change takes effect without a power cycle."""
+        if self._link_released:
+            return
+        self._commit_pending_edits()
+        problem = self.model.bench_command_problem()
+        if problem:
+            showerror(_("Reboot flight controller"), problem)
+            return
+        if not askyesno(
+            _("Reboot flight controller"),
+            _(
+                "Reboot the flight controller now? The servos lose power and telemetry stops until it has "
+                "reconnected, and its parameters are then downloaded again."
+            ),
+        ):
+            return
+        owner = object()
+        # The progress window pumps Tk's event loop while the FC is disconnected; keep the
+        # step navigation and connection recovery from using the link meanwhile.
+        self.base_window.navigation_lock.acquire(owner)
+        progress_window: ProgressWindow | None = None
+        # Telemetry and live writes stop until the FC has reconnected.
+        self._release_link()
+        try:
+            progress_window = ProgressWindow(
+                self.base_window.root,
+                _("Restarting Flight Controller"),
+                _("Reset command sent"),
+                auto_close_on_complete=False,
+            )
+            window = progress_window
+
+            def on_progress(current: int, total: int) -> None:
+                update_flight_controller_restart_progress(window, current, total)
+
+            recovery = getattr(self.base_window, "_connection_recovery", None)
+            with recovery.operation() if recovery is not None else nullcontext():
+                if is_macos_sequoia_or_older():
+                    window.run_task(self.model.reboot_flight_controller, on_progress=on_progress)
+                else:
+                    self.model.reboot_flight_controller(on_progress)
+        except ControlSurfaceSetupError as error:
+            showerror(_("Reboot flight controller"), str(error))
+        finally:
+            try:
+                if progress_window is not None:
+                    progress_window.destroy()
+            finally:
+                self.base_window.navigation_lock.release(owner)
+        if self.winfo_exists():
+            # The cache was downloaded again: take its values, then restart telemetry.
+            self.on_resume()
+            refresh_parameter_editor_table(self.base_window)
 
     def _save(self, names: list[str], reason: str) -> None:
         if self._link_released:
@@ -682,6 +777,8 @@ class ControlSurfaceSetupView(ttk.Frame):
         for button in self._mode_buttons:
             locked = problem or (tilt_reboot and button in self._tilt_mode_buttons)
             button.state(["disabled"] if locked else ["!disabled"])
+        if self._reboot_button is not None:
+            self._reboot_button.state(["disabled"] if problem else ["!disabled"])
 
     def _on_telemetry_timer(self) -> None:
         self._telemetry_timer = None

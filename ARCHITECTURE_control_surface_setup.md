@@ -91,6 +91,20 @@ aileron.
   controller** tries again; after an unread reboot, the first successful read
   becomes the boot type. Until then, `Q_TILT_TYPE` cannot be changed, and it is
   not listed as needing a reboot.
+- The tilt settings' **Reboot flight controller** button reboots the FC from
+  the plugin, so the user does not have to power-cycle it. It needs the same
+  fresh, disarmed heartbeat as bench commands, and asks for confirmation. It
+  writes any typed value first, then stops polling and holds the navigation lock
+  and the connection-recovery lease while AMC's restart progress window shows
+  the reset, the `BRD_BOOT_DELAY` wait and the reconnect
+  (`FlightController.reset_and_reconnect()`). The reconnect clears the parameter
+  cache, so the parameters are downloaded again, to a temporary directory. A
+  reboot done here is certain, so the saved `Q_TILT_TYPE` is read as the boot
+  type without waiting for the uptime check. The step then resumes as after a
+  pause: live writes superseded by the download are dropped, telemetry restarts
+  on the new connection, and the parameter table is refreshed. The flight mode
+  to restore on exit is kept, so leaving the step still returns the FC from its
+  `INITIAL_MODE` to the mode it had before the plugin changed it.
 - Each servo row keeps the output function it was built with. Before each
   write to a row, `SERVOx_FUNCTION` is read from the FC, because the parameter
   cache does not follow uploads or other ground stations. If it has changed,
