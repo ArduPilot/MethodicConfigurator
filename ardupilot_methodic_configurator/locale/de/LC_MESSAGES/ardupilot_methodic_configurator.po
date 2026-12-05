@@ -15551,17 +15551,17 @@ msgstr "Status: {n} potenzielle(s) Problem(e) zur Überprüfung gefunden."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:113
 msgid "RATE messages not found, the rate-loop check needs them"
-msgstr ""
+msgstr "Keine RATE-Nachrichten gefunden; die Überprüfung des Drehratenregelkreises benötigt diese"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:114
 msgid "No RATE messages found"
-msgstr ""
+msgstr "Keine RATE-Nachrichten gefunden"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:115
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:119
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:169
 msgid "Rate Loop"
-msgstr ""
+msgstr "Drehratenregelkreis"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:132
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:146
@@ -15569,90 +15569,90 @@ msgstr ""
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:164
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:173
 msgid "Rate Loop Analysis"
-msgstr ""
+msgstr "Analyse des Drehratenregelkreises"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:133
 msgid "No RATE data available for analysis"
-msgstr ""
+msgstr "Keine RATE-Daten für die Analyse verfügbar"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:139
 msgid "TimeUS field not present in this firmware's RATE schema"
-msgstr ""
+msgstr "Das Feld TimeUS ist im RATE-Schema dieser Firmware nicht vorhanden"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:140
 msgid "TimeUS missing from RATE records"
-msgstr ""
+msgstr "TimeUS fehlt in den RATE-Datensätzen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:147
 msgid "RATE time data unavailable"
-msgstr ""
+msgstr "RATE-Zeitdaten nicht verfügbar"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:165
 msgid "RATE data present but too few usable samples"
-msgstr ""
+msgstr "RATE-Daten vorhanden, aber zu wenige verwendbare Messwerte"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:198
 msgid ""
 "Rate loop analysis complete for {n} of {total} axes; not analysed: {skipped}"
-msgstr ""
+msgstr "Analyse des Drehratenregelkreises für {n} von {total} Achsen abgeschlossen; nicht analysiert: {skipped}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:202
 msgid ""
 "Rate loop analysis complete for {n} of {total} axes; all analysed axes are "
 "within the acceptable boundary; not analysed: {skipped}"
-msgstr ""
+msgstr "Analyse des Drehratenregelkreises für {n} von {total} Achsen abgeschlossen; alle analysierten Achsen liegen innerhalb des akzeptablen Grenzwerts; nicht analysiert: {skipped}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:211
 msgid "Rate loop analysis complete"
-msgstr ""
+msgstr "Analyse des Drehratenregelkreises abgeschlossen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:213
 msgid ""
 "Rate loop analysis complete; all axes are within the acceptable boundary"
-msgstr ""
+msgstr "Analyse des Drehratenregelkreises abgeschlossen; alle Achsen liegen innerhalb des akzeptablen Grenzwerts"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:224
 msgid "No ARM message; all RATE samples were used"
-msgstr ""
+msgstr "Keine ARM-Nachricht; alle RATE-Messwerte wurden verwendet"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:225
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
 msgid "No RATE samples in flight"
-msgstr ""
+msgstr "Keine RATE-Messwerte während des Fluges"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
 msgid "No ARM message; in-flight samples were used"
-msgstr ""
+msgstr "Keine ARM-Nachricht; die Messwerte während des Fluges wurden verwendet"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:228
 msgid "No in-flight evidence; all armed RATE samples were used"
-msgstr ""
+msgstr "Kein Hinweis auf einen Flug; alle RATE-Messwerte im scharfgeschalteten Zustand wurden verwendet"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:229
 msgid "ARM data present but no armed RATE samples"
-msgstr ""
+msgstr "ARM-Daten vorhanden, aber keine RATE-Messwerte im scharfgeschalteten Zustand"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:230
 msgid "ARM data present but no armed in-flight RATE samples"
-msgstr ""
+msgstr "ARM-Daten vorhanden, aber keine RATE-Messwerte während des Fluges im scharfgeschalteten Zustand"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:316
 msgid ""
 "{axis} rate output RMS is {rms:.3f}, within the {limit:.2f} acceptable "
 "boundary"
-msgstr ""
+msgstr "Der Effektivwert des Drehratenreglerausgangs für {axis} beträgt {rms:.3f} und liegt innerhalb des akzeptablen Grenzwerts von {limit:.2f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:327
 msgid ""
 "{axis} rate output RMS is {rms:.3f} (critical, METHODIC-PID oscillation "
 "boundary {limit:.2f}); peak {peak:.3f}"
-msgstr ""
+msgstr "Der Effektivwert des Drehratenreglerausgangs für {axis} beträgt {rms:.3f} (kritisch, METHODIC-PID-Schwingungsgrenze {limit:.2f}); Spitzenwert {peak:.3f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:332
 msgid ""
 "{axis} rate output RMS is {rms:.3f} (warning, METHODIC-PID acceptable "
 "boundary {limit:.2f}); peak {peak:.3f}"
-msgstr ""
+msgstr "Der Effektivwert des Drehratenreglerausgangs für {axis} beträgt {rms:.3f} (Warnung, akzeptabler METHODIC-PID-Grenzwert {limit:.2f}); Spitzenwert {peak:.3f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_accelerometer_calibration.py:31
 msgid "Place vehicle LEVEL and click Continue"
