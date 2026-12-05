@@ -24,7 +24,7 @@ from tkinter.messagebox import showerror, showinfo, showwarning
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
-from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
+from ardupilot_methodic_configurator.frontend_tkinter_show import Tooltip, show_tooltip
 from ardupilot_methodic_configurator.plugins.data_model_control_surface_setup import (
     AIRFRAME_MOVEMENT_CHECKS,
     Q_OPTIONS,
@@ -133,6 +133,8 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._endpoint_spinboxes: dict[str, _LiveSpinbox] = {}
         self._servo_reversed_vars: dict[int, tk.BooleanVar] = {}
         self._rc_reversed_vars: dict[StickAxis, tk.BooleanVar] = {}
+        # Label and checkbox tooltip of each stick axis, which name its RCMAP channel.
+        self._rc_axis_texts: dict[StickAxis, tuple[ttk.Label, Tooltip]] = {}
         self._battery_var = tk.StringVar(value=_("Checking battery voltage..."))
         self._mode_var = tk.StringVar(value="")
         self._mode_buttons: list[ttk.Button] = []
@@ -271,10 +273,9 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._check_table(tab, STICK_MOVEMENT_CHECKS, _("Move the sticks"))
         grid = ttk.LabelFrame(tab, text=_("RCx_REVERSED"))
         grid.pack(fill="x", pady=4)
-        axis_names = {StickAxis.ROLL: _("Roll"), StickAxis.PITCH: _("Pitch"), StickAxis.YAW: _("Yaw")}
         for row, axis in enumerate(StickAxis):
-            rc_channel = self.model.rc_channel(axis)
-            ttk.Label(grid, text=f"{axis_names[axis]} (RC{rc_channel})").grid(row=row, column=0, sticky="w", padx=4)
+            label = ttk.Label(grid)
+            label.grid(row=row, column=0, sticky="w", padx=4)
             var = tk.BooleanVar(value=self.model.is_rc_reversed(axis))
             self._rc_reversed_vars[axis] = var
             check = ttk.Checkbutton(
@@ -284,7 +285,8 @@ class ControlSurfaceSetupView(ttk.Frame):
                 command=lambda a=axis, v=var: self._live(lambda: self.model.set_rc_reversed(a, reversed_=v.get())),  # type: ignore[misc]
             )
             check.grid(row=row, column=1, sticky="w")
-            show_tooltip(check, _("Live-write RC%(channel)d_REVERSED") % {"channel": rc_channel})
+            self._rc_axis_texts[axis] = (label, show_tooltip(check, ""))
+        self._refresh_rc_axis_texts()
         outputs = ttk.LabelFrame(tab, text=_("Surface outputs"))
         outputs.pack(fill="x", pady=4)
         for row, channel in enumerate(self.model.control_surface_channels()):
@@ -654,6 +656,7 @@ class ControlSurfaceSetupView(ttk.Frame):
                     spinbox.set_value(self.model.servo_endpoint(channel, kind))
         for axis, var in self._rc_reversed_vars.items():
             var.set(self.model.is_rc_reversed(axis))
+        self._refresh_rc_axis_texts()
         for bit, var in self._q_option_vars.items():
             var.set(self.model.is_q_option_set(bit))
         for name in TILT_SETTING_PARAMETERS:
@@ -662,6 +665,14 @@ class ControlSurfaceSetupView(ttk.Frame):
             if spinbox is not None and value is not None:
                 spinbox.set_value(value)
         self._refresh_tilt_endpoints()
+
+    def _refresh_rc_axis_texts(self) -> None:
+        """Name the RC channel each stick axis is mapped to now; RCMAP_* can change while the plugin is paused."""
+        axis_names = {StickAxis.ROLL: _("Roll"), StickAxis.PITCH: _("Pitch"), StickAxis.YAW: _("Yaw")}
+        for axis, (label, tooltip) in self._rc_axis_texts.items():
+            rc_channel = self.model.rc_channel(axis)
+            label.configure(text=f"{axis_names[axis]} (RC{rc_channel})")
+            tooltip.text = _("Live-write RC%(channel)d_REVERSED") % {"channel": rc_channel}
 
     def _update_mode(self) -> None:
         problem = self.model.bench_command_problem()
@@ -710,6 +721,7 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._link_released = False
         self.model.discard_stale_telemetry()
         self.model.refresh_tilt_type()
+        self.model.refresh_rc_map()
         self._sync_controls()
         self._on_telemetry_timer()
         self._on_battery_timer()
