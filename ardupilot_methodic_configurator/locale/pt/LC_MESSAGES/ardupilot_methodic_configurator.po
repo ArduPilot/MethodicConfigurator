@@ -15426,17 +15426,17 @@ msgstr "Estado: Foram encontrados {n} problema(s) potencial(is) para rever."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:113
 msgid "RATE messages not found, the rate-loop check needs them"
-msgstr ""
+msgstr "Não foram encontradas mensagens RATE, necessárias para a verificação da malha de velocidade angular"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:114
 msgid "No RATE messages found"
-msgstr ""
+msgstr "Não foram encontradas mensagens RATE"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:115
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:119
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:169
 msgid "Rate Loop"
-msgstr ""
+msgstr "Malha de velocidade angular"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:132
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:146
@@ -15444,90 +15444,90 @@ msgstr ""
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:164
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:173
 msgid "Rate Loop Analysis"
-msgstr ""
+msgstr "Análise da malha de velocidade angular"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:133
 msgid "No RATE data available for analysis"
-msgstr ""
+msgstr "Não existem dados RATE disponíveis para análise"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:139
 msgid "TimeUS field not present in this firmware's RATE schema"
-msgstr ""
+msgstr "O campo TimeUS não está presente no esquema RATE deste firmware"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:140
 msgid "TimeUS missing from RATE records"
-msgstr ""
+msgstr "O campo TimeUS está em falta nos registos RATE"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:147
 msgid "RATE time data unavailable"
-msgstr ""
+msgstr "Dados temporais RATE indisponíveis"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:165
 msgid "RATE data present but too few usable samples"
-msgstr ""
+msgstr "Existem dados RATE, mas há amostras utilizáveis insuficientes"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:198
 msgid ""
 "Rate loop analysis complete for {n} of {total} axes; not analysed: {skipped}"
-msgstr ""
+msgstr "Análise da malha de velocidade angular concluída para {n} de {total} eixos; não analisados: {skipped}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:202
 msgid ""
 "Rate loop analysis complete for {n} of {total} axes; all analysed axes are "
 "within the acceptable boundary; not analysed: {skipped}"
-msgstr ""
+msgstr "Análise da malha de velocidade angular concluída para {n} de {total} eixos; todos os eixos analisados estão dentro do limite aceitável; não analisados: {skipped}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:211
 msgid "Rate loop analysis complete"
-msgstr ""
+msgstr "Análise da malha de velocidade angular concluída"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:213
 msgid ""
 "Rate loop analysis complete; all axes are within the acceptable boundary"
-msgstr ""
+msgstr "Análise da malha de velocidade angular concluída; todos os eixos estão dentro do limite aceitável"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:224
 msgid "No ARM message; all RATE samples were used"
-msgstr ""
+msgstr "Sem mensagem ARM; foram utilizadas todas as amostras RATE"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:225
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
 msgid "No RATE samples in flight"
-msgstr ""
+msgstr "Não existem amostras RATE em voo"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
 msgid "No ARM message; in-flight samples were used"
-msgstr ""
+msgstr "Sem mensagem ARM; foram utilizadas as amostras em voo"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:228
 msgid "No in-flight evidence; all armed RATE samples were used"
-msgstr ""
+msgstr "Sem indícios de voo; foram utilizadas todas as amostras RATE com o veículo armado"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:229
 msgid "ARM data present but no armed RATE samples"
-msgstr ""
+msgstr "Existem dados ARM, mas não há amostras RATE com o veículo armado"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:230
 msgid "ARM data present but no armed in-flight RATE samples"
-msgstr ""
+msgstr "Existem dados ARM, mas não há amostras RATE em voo com o veículo armado"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:316
 msgid ""
 "{axis} rate output RMS is {rms:.3f}, within the {limit:.2f} acceptable "
 "boundary"
-msgstr ""
+msgstr "O valor RMS da saída de velocidade angular de {axis} é {rms:.3f}, dentro do limite aceitável de {limit:.2f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:327
 msgid ""
 "{axis} rate output RMS is {rms:.3f} (critical, METHODIC-PID oscillation "
 "boundary {limit:.2f}); peak {peak:.3f}"
-msgstr ""
+msgstr "O valor RMS da saída de velocidade angular de {axis} é {rms:.3f} (crítico, limite de oscilação METHODIC-PID {limit:.2f}); pico {peak:.3f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:332
 msgid ""
 "{axis} rate output RMS is {rms:.3f} (warning, METHODIC-PID acceptable "
 "boundary {limit:.2f}); peak {peak:.3f}"
-msgstr ""
+msgstr "O valor RMS da saída de velocidade angular de {axis} é {rms:.3f} (aviso, limite aceitável METHODIC-PID {limit:.2f}); pico {peak:.3f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_accelerometer_calibration.py:31
 msgid "Place vehicle LEVEL and click Continue"

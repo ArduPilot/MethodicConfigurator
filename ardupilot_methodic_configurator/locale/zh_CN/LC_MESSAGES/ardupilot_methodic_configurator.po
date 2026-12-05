@@ -14089,17 +14089,17 @@ msgstr "状态：发现 {n} 个需要检查的潜在问题。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:113
 msgid "RATE messages not found, the rate-loop check needs them"
-msgstr ""
+msgstr "未找到 RATE 消息，速率环检查需要这些消息"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:114
 msgid "No RATE messages found"
-msgstr ""
+msgstr "未找到 RATE 消息"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:115
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:119
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:169
 msgid "Rate Loop"
-msgstr ""
+msgstr "速率环"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:132
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:146
@@ -14107,90 +14107,90 @@ msgstr ""
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:164
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:173
 msgid "Rate Loop Analysis"
-msgstr ""
+msgstr "速率环分析"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:133
 msgid "No RATE data available for analysis"
-msgstr ""
+msgstr "没有可供分析的 RATE 数据"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:139
 msgid "TimeUS field not present in this firmware's RATE schema"
-msgstr ""
+msgstr "此固件的 RATE 数据结构中不存在 TimeUS 字段"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:140
 msgid "TimeUS missing from RATE records"
-msgstr ""
+msgstr "RATE 记录中缺少 TimeUS 字段"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:147
 msgid "RATE time data unavailable"
-msgstr ""
+msgstr "RATE 时间数据不可用"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:165
 msgid "RATE data present but too few usable samples"
-msgstr ""
+msgstr "存在 RATE 数据，但可用样本过少"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:198
 msgid ""
 "Rate loop analysis complete for {n} of {total} axes; not analysed: {skipped}"
-msgstr ""
+msgstr "已完成 {total} 个轴中 {n} 个轴的速率环分析；未分析：{skipped}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:202
 msgid ""
 "Rate loop analysis complete for {n} of {total} axes; all analysed axes are "
 "within the acceptable boundary; not analysed: {skipped}"
-msgstr ""
+msgstr "已完成 {total} 个轴中 {n} 个轴的速率环分析；所有已分析轴均在可接受范围内；未分析：{skipped}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:211
 msgid "Rate loop analysis complete"
-msgstr ""
+msgstr "速率环分析完成"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:213
 msgid ""
 "Rate loop analysis complete; all axes are within the acceptable boundary"
-msgstr ""
+msgstr "速率环分析完成；所有轴均在可接受范围内"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:224
 msgid "No ARM message; all RATE samples were used"
-msgstr ""
+msgstr "没有 ARM 消息；已使用所有 RATE 样本"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:225
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
 msgid "No RATE samples in flight"
-msgstr ""
+msgstr "没有飞行中的 RATE 样本"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
 msgid "No ARM message; in-flight samples were used"
-msgstr ""
+msgstr "没有 ARM 消息；已使用飞行中的样本"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:228
 msgid "No in-flight evidence; all armed RATE samples were used"
-msgstr ""
+msgstr "没有飞行证据；已使用所有已解锁状态下的 RATE 样本"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:229
 msgid "ARM data present but no armed RATE samples"
-msgstr ""
+msgstr "存在 ARM 数据，但没有已解锁状态下的 RATE 样本"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:230
 msgid "ARM data present but no armed in-flight RATE samples"
-msgstr ""
+msgstr "存在 ARM 数据，但没有已解锁且处于飞行状态的 RATE 样本"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:316
 msgid ""
 "{axis} rate output RMS is {rms:.3f}, within the {limit:.2f} acceptable "
 "boundary"
-msgstr ""
+msgstr "{axis} 轴速率输出的均方根值为 {rms:.3f}，在 {limit:.2f} 的可接受范围内"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:327
 msgid ""
 "{axis} rate output RMS is {rms:.3f} (critical, METHODIC-PID oscillation "
 "boundary {limit:.2f}); peak {peak:.3f}"
-msgstr ""
+msgstr "{axis} 轴速率输出的均方根值为 {rms:.3f}（严重，METHODIC-PID 振荡阈值为 {limit:.2f}）；峰值为 {peak:.3f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:332
 msgid ""
 "{axis} rate output RMS is {rms:.3f} (warning, METHODIC-PID acceptable "
 "boundary {limit:.2f}); peak {peak:.3f}"
-msgstr ""
+msgstr "{axis} 轴速率输出的均方根值为 {rms:.3f}（警告，METHODIC-PID 可接受阈值为 {limit:.2f}）；峰值为 {peak:.3f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_accelerometer_calibration.py:31
 msgid "Place vehicle LEVEL and click Continue"

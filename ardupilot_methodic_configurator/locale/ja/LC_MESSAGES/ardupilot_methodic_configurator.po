@@ -14995,17 +14995,17 @@ msgstr "状態: 確認が必要な潜在的な問題を {n} 件検出しまし�
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:113
 msgid "RATE messages not found, the rate-loop check needs them"
-msgstr ""
+msgstr "RATEメッセージが見つかりません。レートループのチェックには必要です"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:114
 msgid "No RATE messages found"
-msgstr ""
+msgstr "RATEメッセージが見つかりません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:115
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:119
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:169
 msgid "Rate Loop"
-msgstr ""
+msgstr "レートループ"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:132
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:146
@@ -15013,90 +15013,90 @@ msgstr ""
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:164
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:173
 msgid "Rate Loop Analysis"
-msgstr ""
+msgstr "レートループ解析"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:133
 msgid "No RATE data available for analysis"
-msgstr ""
+msgstr "解析に使用できるRATEデータがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:139
 msgid "TimeUS field not present in this firmware's RATE schema"
-msgstr ""
+msgstr "このファームウェアのRATEスキーマにTimeUSフィールドがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:140
 msgid "TimeUS missing from RATE records"
-msgstr ""
+msgstr "RATEレコードにTimeUSがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:147
 msgid "RATE time data unavailable"
-msgstr ""
+msgstr "RATEの時刻データを利用できません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:165
 msgid "RATE data present but too few usable samples"
-msgstr ""
+msgstr "RATEデータはありますが、使用可能なサンプルが少なすぎます"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:198
 msgid ""
 "Rate loop analysis complete for {n} of {total} axes; not analysed: {skipped}"
-msgstr ""
+msgstr "全{total}軸中{n}軸のレートループ解析が完了しました。未解析: {skipped}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:202
 msgid ""
 "Rate loop analysis complete for {n} of {total} axes; all analysed axes are "
 "within the acceptable boundary; not analysed: {skipped}"
-msgstr ""
+msgstr "全{total}軸中{n}軸のレートループ解析が完了しました。解析済みの全軸は許容範囲内です。未解析: {skipped}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:211
 msgid "Rate loop analysis complete"
-msgstr ""
+msgstr "レートループ解析が完了しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:213
 msgid ""
 "Rate loop analysis complete; all axes are within the acceptable boundary"
-msgstr ""
+msgstr "レートループ解析が完了しました。全軸は許容範囲内です"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:224
 msgid "No ARM message; all RATE samples were used"
-msgstr ""
+msgstr "ARMメッセージがないため、すべてのRATEサンプルを使用しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:225
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
 msgid "No RATE samples in flight"
-msgstr ""
+msgstr "飛行中のRATEサンプルがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
 msgid "No ARM message; in-flight samples were used"
-msgstr ""
+msgstr "ARMメッセージがないため、飛行中のサンプルを使用しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:228
 msgid "No in-flight evidence; all armed RATE samples were used"
-msgstr ""
+msgstr "飛行中であることを示すデータがないため、アーム状態のすべてのRATEサンプルを使用しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:229
 msgid "ARM data present but no armed RATE samples"
-msgstr ""
+msgstr "ARMデータはありますが、アーム状態のRATEサンプルがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:230
 msgid "ARM data present but no armed in-flight RATE samples"
-msgstr ""
+msgstr "ARMデータはありますが、アーム状態かつ飛行中のRATEサンプルがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:316
 msgid ""
 "{axis} rate output RMS is {rms:.3f}, within the {limit:.2f} acceptable "
 "boundary"
-msgstr ""
+msgstr "{axis}軸のレート出力RMSは{rms:.3f}で、許容境界値{limit:.2f}以内です"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:327
 msgid ""
 "{axis} rate output RMS is {rms:.3f} (critical, METHODIC-PID oscillation "
 "boundary {limit:.2f}); peak {peak:.3f}"
-msgstr ""
+msgstr "{axis}軸のレート出力RMSは{rms:.3f}です（重大、METHODIC-PIDの振動境界値{limit:.2f}）。ピーク値: {peak:.3f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:332
 msgid ""
 "{axis} rate output RMS is {rms:.3f} (warning, METHODIC-PID acceptable "
 "boundary {limit:.2f}); peak {peak:.3f}"
-msgstr ""
+msgstr "{axis}軸のレート出力RMSは{rms:.3f}です（警告、METHODIC-PIDの許容境界値{limit:.2f}）。ピーク値: {peak:.3f}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_accelerometer_calibration.py:31
 msgid "Place vehicle LEVEL and click Continue"
