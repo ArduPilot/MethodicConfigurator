@@ -34,6 +34,7 @@ from ardupilot_methodic_configurator.data_model_parameter_editor import (
     ParameterValueUpdateResult,
     ParameterValueUpdateStatus,
 )
+from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.frontend_tkinter_pair_tuple_combobox import (
     PairTupleCombobox,
     setup_combobox_mousewheel_handling,
@@ -310,6 +311,7 @@ def parameter_editor_table(
 
         # Create a mock ParameterEditor
         mock_param_editor = MagicMock(spec=ParameterEditor)
+        mock_param_editor.upload_selection = UploadSelection()
         mock_param_editor._local_filesystem = mock_local_filesystem
         mock_param_editor.current_file = "test_file"
         mock_param_editor.is_fc_connected = True
@@ -423,6 +425,7 @@ def test_init_configures_style(parameter_editor_table: ParameterEditorTable) -> 
 
         # Create a mock ParameterEditor for the new instance
         mock_param_editor = MagicMock(spec=ParameterEditor)
+        mock_param_editor.upload_selection = UploadSelection()
         mock_param_editor._local_filesystem = parameter_editor_table.parameter_editor._local_filesystem
         mock_param_editor.current_file = "test_file"
         mock_param_editor.get_parameters_as_par_dict.return_value = (
@@ -451,6 +454,7 @@ def test_init_with_style_lookup_failure(mock_master, mock_local_filesystem, mock
         style_instance.lookup.return_value = None  # Simulate style lookup failure
 
         mock_param_editor = MagicMock(spec=ParameterEditor)
+        mock_param_editor.upload_selection = UploadSelection()
         mock_param_editor._local_filesystem = mock_local_filesystem
         mock_param_editor.current_file = "test_file"
         mock_param_editor.get_parameters_as_par_dict.return_value = {}
@@ -488,25 +492,6 @@ def test_repopulate_empty_parameters(parameter_editor_table: ParameterEditorTabl
     parameter_editor_table.add_parameter_row.assert_not_called()
 
 
-def test_repopulate_resets_upload_selection_when_file_changes(parameter_editor_table: ParameterEditorTable) -> None:
-    """Selections from one file must not become defaults for the next file."""
-    parameter_editor_table._upload_selection_defaults_file = "first.param"
-    parameter_editor_table.parameter_editor.current_file = "first.param"
-    parameter_editor_table.upload_checkbutton_var = {"PARAM": tk.BooleanVar(value=False)}
-    parameter_editor_table._bulk_upload_selected = False
-    parameter_editor_table._render_table = MagicMock()
-
-    parameter_editor_table.repopulate_table(show_only_differences=False, gui_complexity="simple")
-    assert parameter_editor_table._upload_selection_defaults == {"PARAM": False}
-    assert parameter_editor_table._bulk_upload_selected is False
-
-    parameter_editor_table.parameter_editor.current_file = "second.param"
-    parameter_editor_table.repopulate_table(show_only_differences=False, gui_complexity="simple")
-
-    assert parameter_editor_table._upload_selection_defaults == {}
-    assert parameter_editor_table._bulk_upload_selected is None
-
-
 @pytest.mark.parametrize("initial_selection", [(True, True), (True, False), (False, False)])
 @pytest.mark.parametrize("external_table", [False, True])
 def test_user_can_toggle_all_upload_checkboxes_by_clicking_header(
@@ -536,6 +521,30 @@ def test_user_can_toggle_all_upload_checkboxes_by_clicking_header(
     for expected_selection in (False, True, False):
         header.event_generate("<Button-1>")
         assert [variable.get() for variable in table.upload_checkbutton_var.values()] == [expected_selection] * len(params)
+
+
+def test_rebuilding_table_releases_old_upload_checkbox_resources(parameter_editor_table: ParameterEditorTable) -> None:
+    """
+    Rebuilding rows releases the old Tcl variables and their callback commands.
+
+    GIVEN: A selected upload checkbox in a rendered row
+    WHEN: The user clears the checkbox and the table is rebuilt
+    THEN: The new checkbox keeps the choice and the old Tcl resources are gone
+    """
+    table = parameter_editor_table
+    table.parameter_editor.current_step_parameters = {"PARAM": create_mock_data_model_ardupilot_parameter(name="PARAM")}
+    table.parameter_editor_window.gui_complexity = "advanced"
+    table.repopulate_table(show_only_differences=False, gui_complexity="advanced")
+    checkbox = next(widget for widget in table.view_port.winfo_children() if isinstance(widget, ttk.Checkbutton))
+    variable_name = str(table.upload_checkbutton_var["PARAM"])
+    callback_name = table.upload_checkbutton_var["PARAM"].trace_info()[0][1]
+
+    checkbox.invoke()
+    table.repopulate_table(show_only_differences=False, gui_complexity="advanced")
+
+    assert table.upload_checkbutton_var["PARAM"].get() is False
+    assert not table.tk.getboolean(table.tk.call("info", "exists", variable_name))
+    assert not table.tk.call("info", "commands", callback_name)
 
 
 @pytest.mark.parametrize("fc_connected", [False, True])
@@ -3060,6 +3069,29 @@ class TestUploadSelectionBehavior:
         result = parameter_editor_table.get_upload_selected_params("normal")
         assert result == ParDict({"A": Par(1.0, "")})
 
+    def test_get_upload_selected_params_ignores_parameters_without_rendered_row(
+        self, parameter_editor_table: ParameterEditorTable
+    ) -> None:
+        """
+        Parameters hidden from the table are never uploaded.
+
+        GIVEN: A connected flight controller and a step with parameters A and B, where only A has a rendered upload checkbox
+        WHEN: The upload selection is computed
+        THEN: Only A is uploaded, because B was never shown to the user
+        """
+        parameter_editor_table._should_show_upload_column = MagicMock(return_value=True)
+        parameter_editor_table.parameter_editor.is_fc_connected = True
+        parameter_editor_table.parameters = None
+        parameter_editor_table.parameter_editor.current_step_parameters = {
+            "A": create_mock_data_model_ardupilot_parameter(name="A", fc_value=0.0),
+            "B": create_mock_data_model_ardupilot_parameter(name="B", fc_value=0.0),
+        }
+        parameter_editor_table.upload_checkbutton_var = {"A": tk.BooleanVar(value=True)}
+
+        parameter_editor_table.get_upload_selected_params("normal")
+
+        parameter_editor_table.parameter_editor.get_parameters_as_par_dict.assert_called_once_with(["A"])
+
 
 @pytest.fixture
 def configured_parameter_editor_table(parameter_editor_table: ParameterEditorTable) -> ParameterEditorTable:
@@ -3258,18 +3290,18 @@ class TestManualUploadSelection:
             "MISSING",
         }
         configured_parameter_editor_table.parameters = {
-            "SELECTED": SimpleNamespace(is_dirty=True, is_different_from_fc=True),
-            "UNCHANGED": SimpleNamespace(is_dirty=True, is_different_from_fc=False),
-            "Z_PARAM": SimpleNamespace(is_dirty=True, is_different_from_fc=True),
-            "A_PARAM": SimpleNamespace(is_dirty=True, is_different_from_fc=True),
+            "SELECTED": SimpleNamespace(is_readonly=False, has_fc_value=True, is_dirty=True, is_different_from_fc=True),
+            "UNCHANGED": SimpleNamespace(is_readonly=False, has_fc_value=True, is_dirty=True, is_different_from_fc=False),
+            "Z_PARAM": SimpleNamespace(is_readonly=False, has_fc_value=True, is_dirty=True, is_different_from_fc=True),
+            "A_PARAM": SimpleNamespace(is_readonly=False, has_fc_value=True, is_dirty=True, is_different_from_fc=True),
         }
-        configured_parameter_editor_table.upload_checkbutton_var = {
-            "SELECTED": SimpleNamespace(get=lambda: True),
-            "A_PARAM": SimpleNamespace(get=lambda: False),
-        }
+        table = configured_parameter_editor_table
+        assert table.parameters is not None
+        table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
+        table.upload_selection.set_all(table.parameters, selected=False)
+        table.upload_selection.set("SELECTED", selected=True)
 
         result = configured_parameter_editor_table.get_unselected_manually_edited_different_parameter_names()
-
         assert result == ["A_PARAM", "Z_PARAM"]
 
     def test_returns_empty_list_without_parameters(self, configured_parameter_editor_table: ParameterEditorTable) -> None:

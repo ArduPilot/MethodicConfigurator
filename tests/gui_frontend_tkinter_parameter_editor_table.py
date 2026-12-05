@@ -23,6 +23,7 @@ from conftest import PARAMETER_EDITOR_TABLE_HEADERS_ADVANCED, PARAMETER_EDITOR_T
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter, Par
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
+from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.frontend_tkinter_pair_tuple_combobox import PairTupleCombobox
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table import (
     ParameterEditorTable,
@@ -77,6 +78,7 @@ class TestParameterEditorTableUserWorkflows:
     def mock_parameter_editor(self) -> Mock:
         """Create a mock parameter editor with gui_complexity attribute."""
         mock_editor = Mock()
+        mock_editor.upload_selection = UploadSelection()
         mock_editor.gui_complexity = "normal"
         return mock_editor
 
