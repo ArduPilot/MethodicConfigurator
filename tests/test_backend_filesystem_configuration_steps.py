@@ -20,7 +20,7 @@ from unittest.mock import call, mock_open, patch
 import pytest
 from jsonschema.exceptions import ValidationError
 
-from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import ConfigurationSteps
+from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import ConfigurationSteps, PhaseData
 
 # pylint: disable=protected-access, too-many-lines, redefined-outer-name
 
@@ -1844,7 +1844,7 @@ class TestAddFromFCShorthand:
 # ---------------------------------------------------------------------------
 
 
-class TestConfigurationNavigation:
+class TestConfigurationNavigation:  # pylint: disable=too-many-public-methods
     """Tests for lookup helpers: auto_changed_by, jump_possible, documentation, tooltip, and plugins."""
 
     def test_auto_changed_by_returns_value_for_known_file(self, config_steps: ConfigurationSteps) -> None:
@@ -2082,6 +2082,25 @@ class TestConfigurationNavigation:
 
         assert "no_start_phase" not in result
         assert "has_start_phase" in result
+
+    @pytest.mark.parametrize(
+        "phases",
+        [{}, {"no_start_phase": {"description": "No start"}}],
+        ids=["no-phases", "no-start"],
+    )
+    def test_get_sorted_phases_returns_empty_when_no_phase_has_a_start(
+        self, config_steps: ConfigurationSteps, phases: dict[str, PhaseData]
+    ) -> None:
+        """
+        Only phases with a start can define a step range.
+
+        GIVEN: A configuration with no phases or only phases without a start
+        WHEN: The phase ranges are requested
+        THEN: An empty mapping is returned
+        """
+        config_steps.configuration_phases = phases
+
+        assert config_steps.get_sorted_phases_with_end_and_weight(10) == {}
 
     def test_get_sorted_phases_clamps_weight_to_minimum_of_two(self, config_steps: ConfigurationSteps) -> None:
         """

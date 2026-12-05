@@ -56,6 +56,7 @@ from ardupilot_methodic_configurator.data_model_parameter_conversion import (
     parameters_as_par_dict as convert_parameters_to_par_dict,
 )
 from ardupilot_methodic_configurator.data_model_safe_evaluator import ConfigurationStepEvalError, safe_evaluate
+from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
 from ardupilot_methodic_configurator.tempcal_imu import IMUfit
@@ -173,6 +174,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         *,
         parameter_download_dir: Path | None = None,
     ) -> None:
+        self.upload_selection = UploadSelection()
         self.current_file = current_file
         self._flight_controller = flight_controller
         self._local_filesystem = filesystem
@@ -777,7 +779,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         handle_imu_temp_cal(selected_file)
 
         # Handle file jumping
-        self.current_file = self._handle_file_jump_workflow(selected_file, gui_complexity, ask_confirmation)
+        next_file = self._handle_file_jump_workflow(selected_file, gui_complexity, ask_confirmation)
+        if self.current_file != next_file:
+            self.upload_selection.reset()
+        self.current_file = next_file
 
         # Open documentation if configured
         if auto_open_documentation or gui_complexity == "simple":
@@ -2516,6 +2521,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # If it was previously added in this session, remove from added set
         self._added_parameters.discard(param_name)
 
+        self.upload_selection.forget(param_name)
+
         # Remove from runtime state
         if param_name in self.current_step_parameters:
             del self.current_step_parameters[param_name]
@@ -2781,6 +2788,44 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
     def parameter_documentation_available(self) -> bool:
         return bool(self._local_filesystem.doc_dict)
+
+    def get_configuration_step_definition(self, filename: str | None = None) -> dict[str, Any]:
+        return deepcopy(self._local_filesystem.configuration_steps.get(filename or self.current_file, {}))
+
+    def get_parameter_metadata(self, name: str) -> dict[str, Any]:
+        return deepcopy(self._local_filesystem.doc_dict.get(name, {}))
+
+    def get_parameter_default(self, name: str) -> float | None:
+        default = self._local_filesystem.param_default_dict.get(name)
+        return default.value if default is not None else None
+
+    def get_phase_for_step(self, filename: str) -> str | None:
+        if not filename[:2].isdigit():
+            return None
+        number = int(filename[:2])
+        last_file_nr = max(self.get_last_configuration_step_number() or 0, number + 1)
+        phases = self.get_sorted_phases_with_end_and_weight(last_file_nr)
+        return next(
+            (
+                name
+                for name, phase in phases.items()
+                if "start" in phase and "end" in phase and phase["start"] <= number < phase["end"]
+            ),
+            None,
+        )
+
+    def has_unsaved_changes(self) -> bool:
+        return self._has_unsaved_changes()
+
+    def set_manual_override(self, name: str, enabled: bool) -> None:
+        if name not in self.current_step_parameters:
+            raise InvalidParameterNameError(name)
+        self.current_step_parameters[name].set_manual_override(enabled)
+
+    def set_change_reason(self, name: str, reason: str) -> bool:
+        if name not in self.current_step_parameters:
+            raise InvalidParameterNameError(name)
+        return self.current_step_parameters[name].set_change_reason(reason)
 
     def get_parameter_choices(self, parameter_name: str) -> dict[str, str]:
         """Return loaded enum choices without exposing filesystem internals."""

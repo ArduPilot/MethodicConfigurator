@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import USAGE_POPUP_WINDOWS
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
+from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table import (
     ParameterEditorTable,
     ParameterEditorTableDialogs,
@@ -51,6 +52,7 @@ class StubParameterEditor:
 
     def __init__(self, on_add: Optional[Callable[[str], bool]] = None) -> None:  # noqa: UP045
         self.current_step_parameters: dict[str, StubStepParameter] = {}
+        self.upload_selection = UploadSelection()
         self.current_file = "01_test.param"
         self._on_add = on_add
 
