@@ -720,8 +720,10 @@ class ControlSurfaceSetupView(ttk.Frame):
         self._active = True
         self._link_released = False
         self.model.discard_stale_telemetry()
-        self.model.refresh_tilt_type()
-        self.model.refresh_rc_map()
+        # After a failed Q_TILT_TYPE read the link is probably down; the RCMAP_* reads would each
+        # wait for their own timeout. The check before each RCx_REVERSED write still catches a remap.
+        if self.model.refresh_tilt_type():
+            self.model.refresh_rc_map()
         self._sync_controls()
         self._on_telemetry_timer()
         self._on_battery_timer()

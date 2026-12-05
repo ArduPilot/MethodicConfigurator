@@ -305,6 +305,52 @@ class TestBatteryCheck:
         assert model.battery_voltage_status()[0]
         assert flight_controller.fetch_param.call_count == 2
 
+    def test_reading_gone_stale_during_a_slow_arm_voltage_read_is_not_used(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """
+        GIVEN reading BATT_ARM_VOLT takes 4 s, so the battery reading is then older than 3 s.
+
+        WHEN checking THEN the check waits for a new reading, which then passes without another read.
+        """
+
+        def slow_fetch(name: str, *_args: object, **_kwargs: object) -> float | None:
+            clock.now += 4
+            value: float | None = flight_controller.fc_parameters.get(name)
+            return value
+
+        flight_controller.fetch_param.side_effect = slow_fetch
+        ok, message = model.battery_voltage_status()
+        assert not ok
+        assert "Waiting" in message
+        model._handle_message(_heartbeat())
+        model._handle_message(_battery(12400))
+        assert model.battery_voltage_status()[0]
+        flight_controller.fetch_param.assert_called_once_with("BATT_ARM_VOLT")
+
+    def test_failed_arm_voltage_read_is_retried_5_s_after_it_gave_up(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN a BATT_ARM_VOLT read that times out after 5 s WHEN checking 1 s later THEN it is not read again yet."""
+
+        def timeout(*_args: object, **_kwargs: object) -> float | None:
+            clock.now += 5
+            msg = "no reply"
+            raise TimeoutError(msg)
+
+        flight_controller.fetch_param.side_effect = timeout
+        assert not model.battery_voltage_status()[0]
+        clock.now += 1
+        model._handle_message(_heartbeat())
+        model._handle_message(_battery(12400))
+        assert not model.battery_voltage_status()[0]
+        assert flight_controller.fetch_param.call_count == 1
+        clock.now += 4
+        model._handle_message(_heartbeat())
+        model._handle_message(_battery(12400))
+        model.battery_voltage_status()
+        assert flight_controller.fetch_param.call_count == 2
+
     def test_arm_voltage_is_not_read_without_a_heartbeat(
         self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
     ) -> None:
@@ -1029,6 +1075,22 @@ class TestTiltTypeReboot:
         flight_controller.fetch_param.side_effect = TimeoutError("no reply")
         model.refresh_tilt_type()
         assert model.tilt_type() == 2
+
+    def test_tilt_type_refresh_reports_a_failed_read(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN the FC answers, then stops answering WHEN refreshing Q_TILT_TYPE THEN only the failed read reports False."""
+        assert model.refresh_tilt_type()
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        assert not model.refresh_tilt_type()
+
+    def test_tilt_type_refresh_reads_nothing_on_a_plane_without_tilt(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN Q_TILT_ENABLE=0 WHEN refreshing Q_TILT_TYPE THEN nothing is read and the refresh reports success."""
+        flight_controller.fc_parameters["Q_TILT_ENABLE"] = 0
+        assert model.refresh_tilt_type()
+        flight_controller.fetch_param.assert_not_called()
 
     def test_unread_tilt_type_locks_tilt_calibration(
         self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock

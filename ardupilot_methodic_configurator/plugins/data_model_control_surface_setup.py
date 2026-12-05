@@ -504,26 +504,34 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         so a vehicle that only uses BATT2 is checked against BATT2_ARM_VOLT. The battery is
         chosen from telemetry, not from ``BATTx_MONITOR``: the parameter cache does not follow
         other ground stations, and a changed monitor only takes effect after a reboot. For the
-        same reason ``*_ARM_VOLT`` is read from the FC; until it is, the check fails.
+        same reason ``*_ARM_VOLT`` is read from the FC; until it is, the check fails. That read
+        discards the BATTERY_STATUS packets that arrive while it waits, so the reading's age is
+        checked again afterwards.
 
         Returns:
             (ok, message) where message describes the reading for display
 
         """
         reading = self._fresh_battery_reading() if self.flight_controller.master is not None else None
-        if reading is None:
+        arm: tuple[str, float] | None = None
+        if reading is not None:
+            arm_param = f"{get_battery_parameter_prefix(reading[0])}_ARM_VOLT"
+            arm_voltage = self._arm_voltage(arm_param)
+            if arm_voltage is None:
+                return False, _(
+                    "Could not read %(param)s from the flight controller yet, so the battery voltage cannot be checked."
+                ) % {"param": arm_param}
+            # A reading that went stale while *_ARM_VOLT was read is not used; the next check takes a new one.
+            if self._fresh_battery_reading() == reading:
+                arm = (arm_param, arm_voltage)
+        if reading is None or arm is None:
             if self.flight_controller.master is None or (
                 not self._battery_readings and not self.flight_controller.is_battery_monitoring_enabled()
             ):
                 return False, _("Battery monitoring is disabled. Enable it so the servo supply voltage can be checked.")
             return False, _("Waiting for battery voltage telemetry...")
-        battery_id, voltage = reading
-        arm_param = f"{get_battery_parameter_prefix(battery_id)}_ARM_VOLT"
-        arm_voltage = self._arm_voltage(arm_param)
-        if arm_voltage is None:
-            return False, _(
-                "Could not read %(param)s from the flight controller yet, so the battery voltage cannot be checked."
-            ) % {"param": arm_param}
+        voltage = reading[1]
+        arm_param, arm_voltage = arm
         if isnan(voltage):
             return False, _("Battery voltage is unavailable.")
         if voltage <= arm_voltage or voltage <= 0:
@@ -542,17 +550,17 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """
         ``param`` (a ``*_ARM_VOLT``) as read from the FC during this activation, or None.
 
-        Each parameter is read once, and a failed read is tried again every few seconds while
-        heartbeats arrive, so a dead link does not block the window on every check.
+        Each parameter is read once, and a failed read is tried again a few seconds after it
+        gave up, while heartbeats arrive, so a dead link does not block the window on every check.
         """
         if param in self._arm_voltages:
             return self._arm_voltages[param]
-        now = self._clock()
         tried_at = self._arm_voltage_tried_at.get(param)
-        if not self._heartbeat_is_fresh() or (tried_at is not None and now - tried_at < STREAM_RETRY_S):
+        if not self._heartbeat_is_fresh() or (tried_at is not None and self._clock() - tried_at < STREAM_RETRY_S):
             return None
-        self._arm_voltage_tried_at[param] = now
         value = self._read_from_fc(param)
+        # Stamped after the read, which can wait several seconds before it gives up.
+        self._arm_voltage_tried_at[param] = self._clock()
         if value is not None:
             self._arm_voltages[param] = value
         return value
@@ -784,16 +792,16 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         boot.uptime_us = time_usec
         boot.seen_at = now
 
-    def refresh_tilt_type(self) -> None:
+    def refresh_tilt_type(self) -> bool:
         """
-        Read Q_TILT_TYPE from the FC on a tilt-rotor.
+        Read Q_TILT_TYPE from the FC on a tilt-rotor; False if that read failed.
 
         The parameter cache does not follow live writes, so after the step is reopened it can
         still hold the type from before a change. A fresh read keeps the shown value and the
-        reboot request right.
+        reboot request right. A failed read suggests the link is down, so the caller can skip
+        further reads instead of waiting for each to time out.
         """
-        if self.is_tilt_rotor():
-            self._fetch_tilt_type()
+        return not self.is_tilt_rotor() or self._fetch_tilt_type() is not None
 
     def _fetch_tilt_type(self) -> int | None:
         """
