@@ -67,10 +67,14 @@ class ServoTelemetryBackend(RCTelemetryBackend):
         super().stop_monitoring(restore_intervals=restore_intervals)
 
     def _request_stream(self) -> None:
+        self.request_servo_stream()
+        self.request_battery_stream()
+
+    def request_servo_stream(self) -> None:
+        """Ask for SERVO_OUTPUT_RAW at 10 Hz; the interval is lost when the FC reboots."""
         success, error = self.flight_controller.request_servo_output_messages(_SERVO_OUTPUT_INTERVAL_US)
         if not success:
             logging_debug("Could not request servo output telemetry interval: %s", error)
-        self.request_battery_stream()
 
     def request_battery_stream(self) -> None:
         """Ask for BATTERY_STATUS when battery monitoring is enabled; the interval is lost when the FC reboots."""
