@@ -4468,11 +4468,11 @@ msgstr "大多数载具只需要主谐波"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:432
 msgid "Motor thrust compensation stops adding scaling above this voltage"
-msgstr ""
+msgstr "电压高于此值时，电机推力补偿不再增加缩放系数"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:433
 msgid "Motor thrust compensation stops adding scaling below this voltage"
-msgstr ""
+msgstr "电压低于此值时，电机推力补偿不再增加缩放系数"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:434
 msgid "No more system identification chip injections"
@@ -15234,7 +15234,7 @@ msgstr "所有电机输出功能均已分配；无需更改。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_servo_out.py:37
 msgid "These are the vehicle's main engines. Their sequence may change later"
-msgstr ""
+msgstr "这些是飞行器的主电机。它们的顺序以后可能会改变"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_servo_out.py:75
 msgid ""
