@@ -306,6 +306,15 @@ class TestPausedLink:
         assert [c.args[0] for c in order.call_args_list][:2] == ["read", "sync"]
         view_env.view.on_deactivate()
 
+    def test_activation_skips_the_rc_map_after_a_failed_tilt_type_read(self, view_env: SimpleNamespace) -> None:
+        """GIVEN Q_TILT_TYPE cannot be read WHEN the view resumes THEN RCMAP_* is not read, so a dead link costs one wait."""
+        view_env.view.on_suspend()
+        view_env.model.refresh_tilt_type.return_value = False
+        view_env.model.refresh_rc_map.reset_mock()
+        view_env.view.on_resume()
+        view_env.model.refresh_rc_map.assert_not_called()
+        view_env.view.on_deactivate()
+
     def test_activation_discards_stale_telemetry_and_refreshes_tilt_type(self, view_env: SimpleNamespace) -> None:
         """GIVEN a paused view WHEN it resumes THEN queued telemetry is dropped and Q_TILT_TYPE is read again."""
         view_env.view.on_suspend()
