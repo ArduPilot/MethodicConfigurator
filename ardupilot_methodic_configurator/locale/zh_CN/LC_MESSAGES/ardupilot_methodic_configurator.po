@@ -836,7 +836,7 @@ msgstr "未找到迁移源文件，跳过提取：%s"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_migration.py:1017
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_migration.py:1243
 msgid "Extracted %d parameter line(s) from %s for %s"
-msgstr "从 %s 为 %s 提取了 %d 行参数"
+msgstr "提取了 %d 行参数，来源：%s，用于：%s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_migration.py:1029
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_migration.py:1277
@@ -860,7 +860,7 @@ msgstr "已创建新文件：%s"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_migration.py:1050
 msgid ""
 "Deleting obsolete file %s which still contains %d unmigrated parameter(s): %s"
-msgstr "删除仍包含 %d 个未迁移参数的过时文件 %s：%s"
+msgstr "正在删除过时文件 %s，该文件仍包含 %d 个未迁移的参数：%s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_migration.py:1057
 msgid "Deleted obsolete file: %s"
@@ -1849,7 +1849,7 @@ msgstr ""
 "    fuser {device}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:799
-msgid "ChibiOS version mismatch: %s (BANNER) != % s (AUTOPILOT_VERSION)"
+msgid "ChibiOS version mismatch: %s (BANNER) != %s (AUTOPILOT_VERSION)"
 msgstr "ChibiOS版本不匹配：%s (BANNER) != %s (AUTOPILOT_VERSION)"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:876
@@ -5790,7 +5790,7 @@ msgid ""
 "{url}?"
 msgstr ""
 "是否应从 URL\n"
-" 下载  文件？"
+"{url} 下载 {local_filename} 文件？"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:853
 msgid "Download file from URL"
@@ -6670,7 +6670,7 @@ msgstr "%s 的电压值为零或无效：%s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:665
 msgid "Estimated cell count %d from %s seems unreasonable"
-msgstr "来自 %s 的估算电池数量 %d 似乎不合理"
+msgstr "估算的电池单体数为 %d（来源：%s），似乎不合理"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:731
 msgid ""
