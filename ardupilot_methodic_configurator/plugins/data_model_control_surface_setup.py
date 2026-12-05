@@ -30,13 +30,16 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from logging import warning as logging_warning
-from math import isnan
+from math import isnan, nan
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import battery_status_millivolts
+from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import (
+    battery_status_millivolts,
+    get_battery_parameter_prefix,
+)
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterValueUpdateStatus
 from ardupilot_methodic_configurator.plugins.backend_servo_telemetry import ServoTelemetryBackend
 
@@ -56,7 +59,8 @@ DEFAULT_SERVO_MAX_PWM = 1900
 MAX_SERVO_OUTPUTS = 32
 HEARTBEAT_TIMEOUT_S = 3.0  # ArduPilot sends HEARTBEAT at 1 Hz
 BATTERY_STATUS_TIMEOUT_S = 3.0  # BATTERY_STATUS is requested every 0.5 s
-BATTERY_STREAM_RETRY_S = 5.0  # re-request a silent BATTERY_STATUS stream this often, e.g. after an FC reboot
+SERVO_OUTPUT_TIMEOUT_S = 0.5  # SERVO_OUTPUT_RAW is requested every 0.1 s
+STREAM_RETRY_S = 5.0  # re-request a silent telemetry stream this often, e.g. after an FC reboot
 MAV_MODE_FLAG_SAFETY_ARMED = 128
 READBACK_TOLERANCE = 0.001
 FC_UPTIME_WRAP_US = 1 << 32  # SERVO_OUTPUT_RAW.time_usec carries a 32-bit microsecond uptime
@@ -275,10 +279,15 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._current_mode: int | None = None
         self._armed: bool | None = None
         self._last_heartbeat: float | None = None
-        # Voltage of battery 0 and when it was received, from the plugin's own telemetry reader.
-        self._battery_voltage: tuple[float, float] | None = None
+        # Voltage (NaN if unknown) of each battery the FC reports and when it was received,
+        # from the plugin's own telemetry reader, keyed by the zero-based BATTERY_STATUS id.
+        self._battery_readings: dict[int, tuple[float, float]] = {}
         # When the plugin started waiting for a BATTERY_STATUS, or last re-requested the stream.
         self._battery_wait_since: float | None = None
+        # When the last SERVO_OUTPUT_RAW arrived, and when the plugin started waiting for one
+        # or last re-requested the stream.
+        self._last_servo_output: float | None = None
+        self._servo_wait_since: float | None = None
         # True while queued telemetry is being discarded; HEARTBEATs seen by the hook are then old.
         self._discarding = False
         self._initial_mode: int | None = None
@@ -485,27 +494,36 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
 
     def battery_voltage_status(self) -> tuple[bool, str]:
         """
-        Check that the servos have power: battery voltage must exceed BATT_ARM_VOLT.
+        Check that the servos have power: battery voltage must exceed the arm voltage.
+
+        The lowest-numbered battery the FC reports is checked against its own ``*_ARM_VOLT``,
+        so a vehicle that only uses BATT2 is checked against BATT2_ARM_VOLT. The battery is
+        chosen from telemetry, not from ``BATTx_MONITOR``: the parameter cache does not follow
+        other ground stations, and a changed monitor only takes effect after a reboot.
 
         Returns:
             (ok, message) where message describes the reading for display
 
         """
-        if self.flight_controller.master is None or not self.flight_controller.is_battery_monitoring_enabled():
-            return False, _("Battery monitoring is disabled. Enable it so the servo supply voltage can be checked.")
-        voltage = self._fresh_battery_voltage()
-        if voltage is None:
+        reading = self._fresh_battery_reading() if self.flight_controller.master is not None else None
+        if reading is None:
+            if self.flight_controller.master is None or not self.flight_controller.is_battery_monitoring_enabled():
+                return False, _("Battery monitoring is disabled. Enable it so the servo supply voltage can be checked.")
             return False, _("Waiting for battery voltage telemetry...")
-        arm_voltage = self.fc_parameters.get("BATT_ARM_VOLT", 0.0)
+        battery_id, voltage = reading
+        arm_param = f"{get_battery_parameter_prefix(battery_id)}_ARM_VOLT"
+        arm_voltage = self.fc_parameters.get(arm_param, 0.0)
         if isnan(voltage):
             return False, _("Battery voltage is unavailable.")
         if voltage <= arm_voltage or voltage <= 0:
-            return False, _("Battery voltage %(voltage).2fV must be greater than BATT_ARM_VOLT (%(arm).2fV).") % {
+            return False, _("Battery voltage %(voltage).2fV must be greater than %(param)s (%(arm).2fV).") % {
                 "voltage": voltage,
+                "param": arm_param,
                 "arm": arm_voltage,
             }
-        return True, _("Battery voltage %(voltage).2fV (BATT_ARM_VOLT %(arm).2fV)") % {
+        return True, _("Battery voltage %(voltage).2fV (%(param)s %(arm).2fV)") % {
             "voltage": voltage,
+            "param": arm_param,
             "arm": arm_voltage,
         }
 
@@ -598,8 +616,10 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._current_mode = None
         self._armed = None
         self._last_heartbeat = None
-        self._battery_voltage = None
+        self._battery_readings.clear()
         self._battery_wait_since = None
+        self._last_servo_output = None
+        self._servo_wait_since = None
         self._stale_backlog = not self._discard_queued_batches()
         if self._stale_backlog:
             self._boot.uptime_us = None
@@ -629,8 +649,10 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._current_mode = None
             self._armed = None
             self._last_heartbeat = None
-            self._battery_voltage = None
+            self._battery_readings.clear()
             self._battery_wait_since = None
+            self._last_servo_output = None
+            self._servo_wait_since = None
             self._stale_backlog = False
         self._telemetry.watch_heartbeats()
         if self._stale_backlog:
@@ -639,10 +661,12 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             return
         for message in self._telemetry.get_servo_telemetry():
             self._handle_message(message)
+        self._retry_silent_servo_stream()
 
     def _handle_message(self, message: Any) -> None:  # noqa: ANN401
         message_type = message.get_type()
         if message_type == "SERVO_OUTPUT_RAW":
+            self._last_servo_output = self._clock()
             self._note_fc_uptime(getattr(message, "time_usec", None))
             first_servo = 1 + 16 * int(getattr(message, "port", 0))
             for index in range(16):
@@ -653,28 +677,54 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._current_mode = int(message.custom_mode)
             self._armed = bool(int(message.base_mode) & MAV_MODE_FLAG_SAFETY_ARMED)
             self._last_heartbeat = self._clock()
-        elif message_type == "BATTERY_STATUS" and int(message.id) == 0:
+        elif message_type == "BATTERY_STATUS":
             millivolts = battery_status_millivolts(message.voltages, getattr(message, "voltages_ext", ()))
-            self._battery_voltage = None if millivolts < 0 else (millivolts / 1000.0, self._clock())
-            if self._battery_voltage is not None:
-                self._battery_wait_since = None
+            self._battery_readings[int(message.id)] = (nan if millivolts < 0 else millivolts / 1000.0, self._clock())
+            self._battery_wait_since = None
 
-    def _fresh_battery_voltage(self) -> float | None:
+    def _fresh_battery_reading(self) -> tuple[int, float] | None:
         """
-        Voltage of the first battery if received within the timeout, else None.
+        Id and voltage of the lowest-numbered battery reported within the timeout, else None.
+
+        ArduPilot only sends BATTERY_STATUS for batteries with a monitor running, so this is the
+        first battery monitor the FC booted with. A battery whose voltage is unknown is still
+        chosen, so the check fails rather than falling back to another battery.
 
         A stream that stays silent, for example because the FC rebooted and lost the requested
         interval, is re-requested every few seconds while the FC is otherwise talking.
         """
         now = self._clock()
-        if self._battery_voltage is not None and now - self._battery_voltage[1] <= BATTERY_STATUS_TIMEOUT_S:
-            return self._battery_voltage[0]
+        fresh = [
+            (battery_id, voltage)
+            for battery_id, (voltage, seen_at) in self._battery_readings.items()
+            if now - seen_at <= BATTERY_STATUS_TIMEOUT_S
+        ]
+        if fresh:
+            return min(fresh)
         if self._battery_wait_since is None:
             self._battery_wait_since = now
-        elif now - self._battery_wait_since >= BATTERY_STREAM_RETRY_S and not self.bench_command_problem():
+        elif now - self._battery_wait_since >= STREAM_RETRY_S and not self.bench_command_problem():
             self._battery_wait_since = now
             self._telemetry.request_battery_stream()
         return None
+
+    def _retry_silent_servo_stream(self) -> None:
+        """
+        Re-request SERVO_OUTPUT_RAW when it has gone quiet while the FC is otherwise talking.
+
+        The requested interval is lost when the FC reboots. The outputs then arrive only at the
+        SRx_RC_CHAN rate (1 Hz by default on Plane), or not at all, so a gap longer than a few
+        intervals means the stream must be requested again. Messages arriving at the slower rate
+        do not restart the wait, so the stream is re-requested at most every few seconds.
+        """
+        now = self._clock()
+        if self._last_servo_output is not None and now - self._last_servo_output <= SERVO_OUTPUT_TIMEOUT_S:
+            return
+        if self._servo_wait_since is None:
+            self._servo_wait_since = now
+        elif now - self._servo_wait_since >= STREAM_RETRY_S and not self.bench_command_problem():
+            self._servo_wait_since = now
+            self._telemetry.request_servo_stream()
 
     def _note_fc_uptime(self, time_usec: object) -> None:
         """
@@ -784,8 +834,37 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """Whether RCx_REVERSED is set for the channel mapped to ``axis``."""
         return self._int_value(f"RC{self.rc_channel(axis)}_REVERSED", 0) == 1
 
+    def refresh_rc_map(self) -> None:
+        """
+        Read RCMAP_ROLL, RCMAP_PITCH and RCMAP_YAW from the FC, which also updates the cache.
+
+        The cache does not follow other ground stations, so a remap made there would otherwise
+        leave the stick rows naming, and writing, the old channels. A failed read keeps the cached
+        value; the check before each write still catches a remap.
+        """
+        for axis in StickAxis:
+            self._read_from_fc(axis.value)
+
+    def _require_rc_map_unchanged(self, axis: StickAxis) -> None:
+        """Refuse an RCx_REVERSED write unless RCMAP_*, read from the FC, still maps ``axis`` to the shown channel."""
+        shown = self.rc_channel(axis)
+        names = {"param": axis.value, "output": f"RC{shown}_REVERSED"}
+        mapped = self._read_from_fc(axis.value)
+        if mapped is None:
+            message = _("Could not read %(param)s from the flight controller, so %(output)s was not changed. Try again.")
+        elif int(mapped) != shown:
+            names["channel"] = f"RC{int(mapped)}"
+            message = _(
+                "%(param)s now maps this stick to %(channel)s, so %(output)s was not changed. "
+                "The row has been updated; check the stick direction again."
+            )
+        else:
+            return
+        raise ControlSurfaceSetupError(message % names)
+
     def set_rc_reversed(self, axis: StickAxis, *, reversed_: bool) -> None:
-        """Live-write RCx_REVERSED for the channel mapped to ``axis``."""
+        """Live-write RCx_REVERSED for the channel mapped to ``axis``, after checking RCMAP_* on the FC."""
+        self._require_rc_map_unchanged(axis)
         self.write_parameter(f"RC{self.rc_channel(axis)}_REVERSED", 1 if reversed_ else 0)
 
     def servo_reversed_parameters(self) -> list[str]:

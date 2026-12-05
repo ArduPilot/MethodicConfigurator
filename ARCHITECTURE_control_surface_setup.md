@@ -96,13 +96,26 @@ aileron.
   cache does not follow uploads or other ground stations. If it has changed,
   the write is refused and the user is asked to reopen the step; if it cannot
   be read, the write is refused and the user is asked to try again.
-- A mode switch is refused unless the battery voltage is above `BATT_ARM_VOLT`.
-  The voltage of the first battery comes from `BATTERY_STATUS` read by the
+- Likewise, before each `RCx_REVERSED` write the stick's `RCMAP_*` is read from
+  the FC. If it now maps the stick to another channel, the write is refused and
+  the row is updated to the new channel, so the user checks the direction again.
+- A mode switch is refused unless the battery voltage is above the arm voltage
+  of the lowest-numbered battery the FC reports (`BATT_ARM_VOLT` for id 0,
+  `BATT2_ARM_VOLT` for id 1, and so on). The battery is chosen from
+  `BATTERY_STATUS` telemetry, not from `BATTx_MONITOR`: the parameter cache does
+  not follow other ground stations, and a changed monitor only takes effect
+  after a reboot. ArduPilot only reports batteries with a running monitor. The
+  voltage is read by the
   plugin's own telemetry reader, requested with the servo stream, and must be
   less than 3 s old. A separate typed read for it would discard the HEARTBEATs
   queued with it. If no reading arrives for 5 s while the FC is otherwise
   talking (for example after a reboot, which loses the requested interval), the
   stream is requested again, at most every 5 s.
+- The same reboot also drops the `SERVO_OUTPUT_RAW` interval, so outputs then
+  arrive only at the `SRx_RC_CHAN` rate (1 Hz by default on Plane) or not at
+  all. When no `SERVO_OUTPUT_RAW` has arrived for 0.5 s while a fresh, disarmed
+  heartbeat shows the FC is talking, the stream is requested again, at most
+  every 5 s.
 - Numeric fields write only when the user changed the value, so moving through
   fields sends nothing.
 - The tilt tab requires `Q_TILT_MASK > 0` and at least one tilt servo output.
@@ -160,7 +173,8 @@ which parameter it is and can adjust it directly.
   later polls keep discarding, without reading any heartbeat, until a poll finds
   the queue empty. The HEARTBEAT hook ignores what is discarded. On a
   tilt-rotor it reads `Q_TILT_TYPE` from the FC, because the parameter cache does
-  not follow live writes. It then starts a 100 ms telemetry poll (servo PWM and
+  not follow live writes. It reads `RCMAP_ROLL/PITCH/YAW` from the FC too, so
+  the stick rows name the channels mapped on the FC. It then starts a 100 ms telemetry poll (servo PWM and
   flight mode) and a 1 s battery check.
 - `on_deactivate` / `destroy`: cancels the timers, restores the flight mode that
   was active before the plugin changed it, and restores the default

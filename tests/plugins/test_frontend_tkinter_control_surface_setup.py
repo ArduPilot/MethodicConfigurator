@@ -281,6 +281,31 @@ class TestPausedLink:
         view_env.model.set_servo_endpoint.assert_called_once_with(AILERON, EndpointKind.TRIM, 1520)
         view_env.view.on_deactivate()
 
+    def test_resume_names_the_remapped_rc_channel(self, view_env: SimpleNamespace) -> None:
+        """
+        GIVEN RCMAP_ROLL changed from 1 to 3 while the plugin was paused.
+
+        WHEN it resumes THEN the roll row and its tooltip name RC3, the channel its checkbox now writes.
+        """
+        label, tooltip = view_env.view._rc_axis_texts[StickAxis.ROLL]
+        assert "RC1" in label.cget("text")
+        view_env.view.on_suspend()
+        view_env.model.rc_channel.side_effect = lambda axis: {StickAxis.ROLL: 3, StickAxis.PITCH: 2, StickAxis.YAW: 4}[axis]
+        view_env.view.on_resume()
+        assert "RC3" in label.cget("text")
+        assert "RC3_REVERSED" in tooltip.text
+        view_env.view.on_deactivate()
+
+    def test_activation_reads_the_rc_map_before_refreshing_the_rows(self, view_env: SimpleNamespace, mocker) -> None:
+        """GIVEN a paused view WHEN it resumes THEN RCMAP_* is read from the FC before the stick rows are refreshed."""
+        view_env.view.on_suspend()
+        order = mocker.MagicMock()
+        view_env.model.refresh_rc_map.side_effect = lambda: order("read")
+        mocker.patch.object(view_env.view, "_sync_controls", side_effect=lambda: order("sync"))
+        view_env.view.on_resume()
+        assert [c.args[0] for c in order.call_args_list][:2] == ["read", "sync"]
+        view_env.view.on_deactivate()
+
     def test_activation_discards_stale_telemetry_and_refreshes_tilt_type(self, view_env: SimpleNamespace) -> None:
         """GIVEN a paused view WHEN it resumes THEN queued telemetry is dropped and Q_TILT_TYPE is read again."""
         view_env.view.on_suspend()
