@@ -20,6 +20,7 @@ import pytest
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterValueUpdateStatus
 from ardupilot_methodic_configurator.plugins.backend_servo_telemetry import ServoTelemetryBackend
 from ardupilot_methodic_configurator.plugins.data_model_control_surface_setup import (
+    MAV_MODE_FLAG_SAFETY_ARMED,
     ControlSurfaceSetupDataModel,
     ControlSurfaceSetupError,
     EndpointKind,
@@ -177,12 +178,14 @@ class TestBatteryCheck:
         assert "BATT_ARM_VOLT" in message
 
     def test_disabled_battery_monitor_blocks_the_check(
-        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
     ) -> None:
-        """GIVEN no battery monitor WHEN checking THEN the user is told to enable it."""
+        """GIVEN no battery monitor and no battery reported WHEN checking THEN the user is told to enable it."""
         flight_controller.is_battery_monitoring_enabled.return_value = False
-        ok, _message = model.battery_voltage_status()
+        clock.now += 4
+        ok, message = model.battery_voltage_status()
         assert not ok
+        assert "disabled" in message
 
     def test_old_reading_waits_for_telemetry(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
         """GIVEN no BATTERY_STATUS for longer than the timeout WHEN checking THEN the check waits for telemetry."""
@@ -197,6 +200,42 @@ class TestBatteryCheck:
         assert model.battery_voltage_status()[0]
         model._handle_message(_battery(65535))
         assert not model.battery_voltage_status()[0]
+
+    def test_battery_is_chosen_from_telemetry_not_the_cache(self, flight_controller: MagicMock, clock: FakeClock) -> None:
+        """
+        GIVEN the cache still says BATT_MONITOR=4, but the FC only sends BATTERY_STATUS id 1 (BATT2).
+
+        WHEN checking THEN battery 1 is checked against BATT2_ARM_VOLT.
+        """
+        flight_controller.fc_parameters = {**flight_controller.fc_parameters, "BATT_MONITOR": 4, "BATT2_ARM_VOLT": 13.0}
+        model = ControlSurfaceSetupDataModel(flight_controller, SimpleNamespace(doc_dict={}), clock=clock)  # type: ignore[arg-type]
+        model._handle_message(_heartbeat())
+        model._handle_message(_battery(12400, battery_id=1))
+        ok, message = model.battery_voltage_status()
+        assert not ok
+        assert "BATT2_ARM_VOLT" in message
+        model._handle_message(_battery(13500, battery_id=1))
+        ok, message = model.battery_voltage_status()
+        assert ok
+        assert "BATT2_ARM_VOLT 13.00V" in message
+
+    def test_battery_reported_while_the_cache_has_no_monitor(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN the cache shows no battery monitor WHEN the FC still reports a battery THEN that battery is checked."""
+        flight_controller.is_battery_monitoring_enabled.return_value = False
+        assert model.battery_voltage_status()[0]
+
+    def test_lowest_reported_battery_is_checked(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
+        """GIVEN the FC reports batteries 0 and 1 WHEN checking THEN battery 0 is used until it goes quiet."""
+        model._handle_message(_battery(9000, battery_id=1))
+        ok, message = model.battery_voltage_status()
+        assert ok
+        assert "BATT_ARM_VOLT 11.00V" in message
+        clock.now += 2
+        model._handle_message(_battery(9000, battery_id=1))
+        clock.now += 2
+        assert "9.00V (BATT2_ARM_VOLT" in model.battery_voltage_status()[1]
 
     def test_check_does_not_read_the_link(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
         """
@@ -246,6 +285,78 @@ class TestBatteryCheck:
         list(backend.get_servo_telemetry())
         flight_controller.request_servo_output_messages.assert_called_once_with(100_000)
         flight_controller.request_periodic_battery_status.assert_called_once_with(250_000)
+
+
+def _servo_output() -> SimpleNamespace:
+    return SimpleNamespace(get_type=lambda: "SERVO_OUTPUT_RAW", port=0, time_usec=None, servo1_raw=1500)
+
+
+class TestServoStreamRetry:
+    """SERVO_OUTPUT_RAW is requested again when it goes quiet, e.g. after an FC reboot."""
+
+    @pytest.fixture
+    def telemetry(self, model: ControlSurfaceSetupDataModel) -> MagicMock:
+        """The model's telemetry reader, replaced by a mock that delivers what each test feeds it."""
+        telemetry = MagicMock()
+        telemetry.sync_connection.return_value = False
+        model._telemetry = telemetry
+        return telemetry
+
+    @staticmethod
+    def _poll_for(  # pylint: disable=too-many-arguments
+        model: ControlSurfaceSetupDataModel,
+        telemetry: MagicMock,
+        clock: FakeClock,
+        seconds: float,
+        servo_period_s: float | None,
+        *,
+        base_mode: int = 0,
+    ) -> None:
+        """Poll every 0.1 s for ``seconds``, with a heartbeat each second and servo outputs every ``servo_period_s``."""
+        next_servo = clock.now
+        end = clock.now + seconds
+        ticks = 0
+        while clock.now < end:
+            messages = [_heartbeat(base_mode=base_mode)] if ticks % 10 == 0 else []
+            if servo_period_s is not None and clock.now >= next_servo:
+                messages.append(_servo_output())
+                next_servo += servo_period_s
+            telemetry.get_servo_telemetry.return_value = messages
+            model.poll_telemetry()
+            clock.now += 0.1
+            ticks += 1
+
+    def test_full_rate_stream_is_left_alone(
+        self, model: ControlSurfaceSetupDataModel, telemetry: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN SERVO_OUTPUT_RAW at 10 Hz WHEN polling for 20 s THEN the stream is not requested again."""
+        self._poll_for(model, telemetry, clock, 20, servo_period_s=0.1)
+        telemetry.request_servo_stream.assert_not_called()
+
+    @pytest.mark.parametrize("servo_period_s", [1.0, None], ids=["SRx_RC_CHAN 1 Hz", "silent"])
+    def test_slow_or_silent_stream_is_requested_every_5_s(
+        self, model: ControlSurfaceSetupDataModel, telemetry: MagicMock, clock: FakeClock, servo_period_s: float | None
+    ) -> None:
+        """
+        GIVEN the FC rebooted, so outputs come only at the SRx_RC_CHAN rate or not at all.
+
+        WHEN polling for 12 s THEN the stream is requested again twice, once every 5 s.
+        """
+        self._poll_for(model, telemetry, clock, 12, servo_period_s=servo_period_s)
+        assert telemetry.request_servo_stream.call_count == 2
+
+    def test_no_request_without_a_disarmed_heartbeat(
+        self, model: ControlSurfaceSetupDataModel, telemetry: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN an armed vehicle WHEN the servo outputs are silent THEN no stream request is sent."""
+        self._poll_for(model, telemetry, clock, 12, servo_period_s=None, base_mode=MAV_MODE_FLAG_SAFETY_ARMED)
+        telemetry.request_servo_stream.assert_not_called()
+
+    def test_backend_requests_servo_outputs_at_10_hz(self, flight_controller: MagicMock) -> None:
+        """GIVEN the servo telemetry backend WHEN the servo stream is requested again THEN 100 ms is asked for."""
+        ServoTelemetryBackend(flight_controller).request_servo_stream()
+        flight_controller.request_servo_output_messages.assert_called_once_with(100_000)
+        flight_controller.request_periodic_battery_status.assert_not_called()
 
 
 class TestFlightModes:
@@ -1103,6 +1214,64 @@ class TestServoFunctionChanged:
         """GIVEN SERVO1 is still an aileron WHEN reversing it THEN SERVO1_REVERSED is written."""
         model.set_servo_reversed(model.control_surface_channels()[0], reversed_=True)
         flight_controller.set_param.assert_called_with("SERVO1_REVERSED", 1.0)
+
+
+def _fc_has(flight_controller: MagicMock, values: dict[str, float]) -> None:
+    """Make the FC hold ``values``, which differ from the cache until fetch_param reads them into it."""
+
+    def fetch(name: str, *_args: object, **_kwargs: object) -> float | None:
+        if name in values:
+            flight_controller.fc_parameters[name] = values[name]
+        value: float | None = flight_controller.fc_parameters.get(name)
+        return value
+
+    flight_controller.fetch_param.side_effect = fetch
+
+
+class TestRcMapChanged:
+    """A stick remapped on the FC (e.g. from MAVProxy) is never written to its old RC channel."""
+
+    def test_remap_is_read_when_the_step_opens(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN another ground station set RCMAP_ROLL=3 WHEN the step opens THEN the roll row uses RC3."""
+        _fc_has(flight_controller, {"RCMAP_ROLL": 3.0})
+        model.refresh_rc_map()
+        assert model.rc_channel(StickAxis.ROLL) == 3
+        assert "RC3_REVERSED" in model.rc_reversed_parameters()
+
+    def test_remap_while_open_refuses_the_write_and_updates_the_row(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """
+        GIVEN RCMAP_ROLL changed from 1 to 3 on the FC while the step is open.
+
+        WHEN roll is reversed THEN RC1_REVERSED is not written, the row now uses RC3, and the next click writes RC3_REVERSED.
+        """
+        _fc_has(flight_controller, {"RCMAP_ROLL": 3.0})
+        flight_controller.set_param.reset_mock()
+        with pytest.raises(ControlSurfaceSetupError, match="RCMAP_ROLL now maps this stick to RC3, so RC1_REVERSED"):
+            model.set_rc_reversed(StickAxis.ROLL, reversed_=True)
+        flight_controller.set_param.assert_not_called()
+        assert model.rc_channel(StickAxis.ROLL) == 3
+        model.set_rc_reversed(StickAxis.ROLL, reversed_=True)
+        flight_controller.set_param.assert_called_with("RC3_REVERSED", 1.0)
+
+    def test_unreadable_rc_map_is_not_written(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
+        """GIVEN RCMAP_ROLL cannot be read WHEN roll is reversed THEN nothing is written."""
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        flight_controller.set_param.reset_mock()
+        with pytest.raises(ControlSurfaceSetupError, match="Could not read RCMAP_ROLL"):
+            model.set_rc_reversed(StickAxis.ROLL, reversed_=True)
+        flight_controller.set_param.assert_not_called()
+
+    def test_failed_refresh_keeps_the_cached_map(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN RCMAP_* cannot be read WHEN the step opens THEN the cached channels are kept."""
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        model.refresh_rc_map()
+        assert model.rc_channel(StickAxis.ROLL) == 1
 
 
 class TestReconcileAfterPause:
