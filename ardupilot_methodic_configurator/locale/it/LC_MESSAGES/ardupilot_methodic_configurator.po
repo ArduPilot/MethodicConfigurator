@@ -5124,11 +5124,11 @@ msgstr "La maggior parte dei veicoli richiede solo l'armonica principale"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:432
 msgid "Motor thrust compensation stops adding scaling above this voltage"
-msgstr ""
+msgstr "La compensazione della spinta dei motori smette di aumentare il fattore di scala al di sopra di questa tensione"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:433
 msgid "Motor thrust compensation stops adding scaling below this voltage"
-msgstr ""
+msgstr "La compensazione della spinta dei motori smette di aumentare il fattore di scala al di sotto di questa tensione"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:434
 msgid "No more system identification chip injections"
@@ -16807,7 +16807,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_servo_out.py:37
 msgid "These are the vehicle's main engines. Their sequence may change later"
-msgstr ""
+msgstr "Questi sono i motori principali del veicolo. Il loro ordine potrebbe cambiare in seguito"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_servo_out.py:75
 msgid ""
