@@ -60,10 +60,6 @@ from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
 from ardupilot_methodic_configurator.tempcal_imu import IMUfit
 
-# GNSS MAVLink protocol default value (ArduPilot GPS_TYPE value 5 = MAVLink GPS)
-_GNSS_MAVLINK_PROTOCOL_VALUE = "5"
-# The rename_connection expression that identifies a GNSS-via-MAVLink step
-_GNSS_FC_CONNECTION_RENAME_EXPR = "vehicle_components['GNSS Receiver']['FC Connection']['Type']"
 _ENABLE_PARAMETER_SUFFIXES = ("_EN", "_ENABLE")
 
 
@@ -201,9 +197,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # Parameters the firmware reported as non-existent for the current step.
         self._parameters_absent_from_firmware: set[str] = set()
 
-        # Track connection renames applied for the current step: maps original_file_param_name → current renamed name.
-        # Used by refresh_current_step_connection_renames() to undo/redo renames without a full rebuild.
+        # Connection renames applied for the current step: original_file_param_name → current renamed name.
+        # A rebuild uses it to carry unsaved edits of a renamed row over to its new name.
         self._connection_renames: dict[str, str] = {}
+
+        # Protocol rows of serial ports the user left in the current step: name → (value before leaving, value kept).
+        # The kept value stays on the old port's name while the rest of its settings follow the new connection.
+        self._retired_serial_protocols: dict[str, tuple[Par, Par]] = {}
 
         self._at_least_one_changed = False
 
@@ -314,24 +314,43 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """Return True when the FC now provides a value for a parameter previously reported absent."""
         return not self._parameters_absent_from_firmware.isdisjoint(self.fc_parameters)
 
-    def rebuild_current_step_parameters_after_fc_parameter_update(
+    def rebuild_current_step_parameters(
         self, absent_names: Iterable[str] = ()
     ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         """
-        Refresh live computations while retaining edits and showing only new messages.
+        Re-run the step-load logic after component data or FC parameters changed, retaining unsaved user changes.
+
+        Derived, forced, added, deleted and renamed rows are decided only by the step-load code; the user's edits,
+        additions and deletions are captured beforehand and re-applied afterwards.
 
         Args:
             absent_names: Parameters the firmware just reported as non-existent. A script upload or
                 pending enable change can keep them in the step until they become available.
 
+        Returns:
+            Only the (errors, infos) messages that were not already reported for this step.
+
         """
         self._parameters_absent_from_firmware.update(absent_names)
         self._parameters_absent_from_firmware.difference_update(self.fc_parameters)
-        edited_parameters = {name: param for name, param in self.current_step_parameters.items() if param.is_dirty}
+        # Key edits by the name in the file, so a renamed row keeps its edit under its new name.
+        # Rows the user added are not in the file, so their names must not be mapped.
+        file_name_of = {new: old for old, new in self._connection_renames.items()}
+        self._reactivate_selected_serial_protocol()
+        edited_parameters = {
+            file_name_of.get(name, name): param
+            for name, param in self.current_step_parameters.items()
+            if param.is_dirty
+            and not isinstance(self._parameter_membership_edits.get(name), ArduPilotParameter)
+            and file_name_of.get(name, name) not in self._retired_serial_protocols
+        }
         previous_errors, previous_infos = self._step_ui_messages
         errors, infos = self._repopulate_configuration_step_parameters()
         self._restore_unsaved_parameter_membership()
-        self._restore_unsaved_parameter_edits(edited_parameters)
+        self._restore_unsaved_parameter_edits(
+            {self._connection_renames.get(name, name): param for name, param in edited_parameters.items()}
+        )
+        self._apply_retired_serial_protocols()
         self._delete_parameters_absent_from_firmware()
         self._step_ui_messages = (previous_errors | set(errors), previous_infos | set(infos))
         return (
@@ -786,6 +805,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # Process configuration step and create domain model parameters
         self._parameters_absent_from_firmware.clear()
         self._parameter_membership_edits.clear()
+        self._retired_serial_protocols.clear()
         (ui_errors, ui_infos) = self._repopulate_configuration_step_parameters()
         self._step_ui_messages = (set(ui_errors), set(ui_infos))
 
@@ -1010,7 +1030,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 param_obj.set_fc_value(fc_parameters.get(param_name))
             if self.has_absent_parameters_with_fc_value():
                 # A parameter that was absent before a reset may now be available.
-                errors, infos = self.rebuild_current_step_parameters_after_fc_parameter_update()
+                errors, infos = self.rebuild_current_step_parameters()
                 for title, message in errors:
                     logging_warning("%s: %s", title, message)
                 for title, message in infos:
@@ -2319,7 +2339,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 if old_name in self.current_step_parameters:
                     del self.current_step_parameters[old_name]
 
-                # Track the rename so refresh_current_step_connection_renames() can undo/redo it
+                # Track the rename so the step rebuild can map edits to the renamed parameter
                 self._connection_renames[old_name] = new_name
 
         # Add forced parameters not yet in the file to both the GUI and the saved-changes tracker.
@@ -2515,7 +2535,6 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # If it was previously added in this session, remove from added set
         self._added_parameters.discard(param_name)
-
         # Remove from runtime state
         if param_name in self.current_step_parameters:
             del self.current_step_parameters[param_name]
@@ -2944,155 +2963,6 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """Return True if the in-memory component data differs from what was last saved to disk."""
         return self._local_filesystem.vehicle_components_fs.has_unsaved_changes("Components")
 
-    def refresh_current_step_computed_parameters(self) -> None:
-        """
-        Recompute derived parameters and connection renames for the current step after component data changed.
-
-        Unlike _repopulate_configuration_step_parameters(), this performs a lightweight
-        in-place update: only the derived parameter *values* are recalculated and patched
-        into the existing current_step_parameters dict, and any rename_connection renames
-        are re-evaluated and applied.  The full parameter set is NOT rebuilt from
-        file_parameters and the delete_parameters logic is NOT re-run, so:
-          - parameters that were already removed by the delete logic stay removed
-          - user edits to non-derived parameters are preserved
-          - the 'show only differences' filter does not cause derived params to disappear
-        """
-        if not self.current_file or self.current_file not in self._local_filesystem.configuration_steps:
-            return
-        step_info = self._local_filesystem.configuration_steps[self.current_file]
-
-        if "derived_parameters" not in step_info and "rename_connection" not in step_info:
-            return
-
-        variables = self._config_step_processor.variables.copy()
-        if self.fc_parameters:
-            variables["fc_parameters"] = self.fc_parameters
-
-        if "derived_parameters" in step_info:
-            # Recompute derived params with the updated vehicle_components dict
-            self._local_filesystem.compute_parameters(self.current_file, step_info, "derived", variables)
-
-        # Patch only the derived values in the existing domain model - no rebuild, no deletions
-        for param_name, derived_par in self._local_filesystem.derived_parameters.get(self.current_file, ParDict()).items():
-            if param_name in self.current_step_parameters:
-                existing = self.current_step_parameters[param_name]
-                if not (existing.is_forced or existing.is_derived):
-                    # The parameter was created before its derived value could be evaluated (e.g. the
-                    # vehicle_components dict was incomplete at step-load time).  Now that evaluation
-                    # succeeded, re-create it so it carries the derived flag and the correct value.
-                    original_par = self._local_filesystem.file_parameters.get(self.current_file, ParDict()).get(param_name)
-                    if original_par is not None:
-                        self.current_step_parameters[param_name] = self._config_step_processor.create_ardupilot_parameter(
-                            param_name, original_par, self.current_file, self.fc_parameters or {}
-                        )
-                    continue
-                try:
-                    self.current_step_parameters[param_name].set_forced_or_derived_value(float(derived_par.value))
-                    if derived_par.comment:
-                        self.current_step_parameters[param_name].set_forced_or_derived_change_reason(derived_par.comment)
-                except (ValueError, TypeError) as e:
-                    logging_error(_("Failed to patch derived parameter %s: %s"), param_name, str(e))
-
-        if "rename_connection" in step_info:
-            self._refresh_current_step_connection_renames(step_info, variables)
-
-    def _apply_gnss_protocol_value(self, target_name: str) -> None:
-        """Set the GNSS MAVLink protocol value on a newly renamed _PROTOCOL parameter, ignoring no-op updates."""
-        with contextlib.suppress(ParameterUnchangedError):
-            self.current_step_parameters[target_name].set_new_value(_GNSS_MAVLINK_PROTOCOL_VALUE, ignore_out_of_range=True)
-
-    def _refresh_current_step_connection_renames(self, step_info: dict, variables: dict) -> None:  # pylint: disable=too-many-branches
-        """
-        Re-evaluate the rename_connection expression and apply any changed renames in-place.
-
-        Called by refresh_current_step_computed_parameters() after the user edits a component
-        field that affects the FC Connection Type.  Only the *delta* is applied:
-          - Previously renamed parameters whose new target name changed are moved.
-          - Parameters that are now targeted for rename but were not before are renamed.
-          - Parameters whose rename is no longer applicable are restored to their original name.
-        """
-        rename_expr = step_info.get("rename_connection")
-        if not rename_expr:
-            return
-        is_gnss = "gnss" in self.current_file.lower() and rename_expr == _GNSS_FC_CONNECTION_RENAME_EXPR
-
-        variables["new_connection_prefix"] = rename_expr
-        original_params = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
-
-        # Calculate what the renames SHOULD be with the updated component data
-        try:
-            _duplicates, new_renamed_pairs = self._config_step_processor.calculate_connection_rename_operations(
-                original_params, rename_expr, variables
-            )
-        except Exception as exc:  # pylint: disable=broad-except
-            logging_warning(_("rename_connection eval failed for %s: %s"), self.current_file, exc)
-            return  # evaluation failed — leave current state unchanged
-
-        new_rename_map: dict[str, str] = dict(new_renamed_pairs)
-
-        # Process renames that already exist: update if the target changed
-        for orig_name, current_target in list(self._connection_renames.items()):
-            new_target = new_rename_map.get(orig_name)
-            if new_target is None:
-                # Rename no longer applicable — restore original name
-                if current_target in self.current_step_parameters:
-                    self._added_parameters.discard(current_target)
-                    del self.current_step_parameters[current_target]
-                if orig_name in original_params:
-                    self.current_step_parameters[orig_name] = self._config_step_processor.create_ardupilot_parameter(
-                        orig_name, original_params[orig_name], self.current_file, self.fc_parameters
-                    )
-                    self._deleted_parameters.discard(orig_name)
-                del self._connection_renames[orig_name]
-            elif new_target != current_target:
-                # Target changed — move the parameter to the new name
-                if new_target in self.current_step_parameters and new_target not in self._connection_renames.values():
-                    logging_warning(_("Skipping connection rename %s → %s: target already exists"), current_target, new_target)
-                else:
-                    if current_target in self.current_step_parameters:
-                        self._added_parameters.discard(current_target)
-                        del self.current_step_parameters[current_target]
-                    if orig_name in original_params:
-                        self.current_step_parameters[new_target] = self._config_step_processor.create_ardupilot_parameter(
-                            new_target, original_params[orig_name], self.current_file, self.fc_parameters
-                        )
-                        if is_gnss and new_target.endswith("_PROTOCOL"):
-                            self._apply_gnss_protocol_value(new_target)
-                        self._added_parameters.add(new_target)
-                    self._connection_renames[orig_name] = new_target
-                    logging_info(_("Renamed connection parameter %s → %s"), current_target, new_target)
-
-        # Apply renames that are new (not previously tracked)
-        for orig_name, new_target in new_rename_map.items():
-            if orig_name in self._connection_renames:
-                continue  # already handled above
-            if orig_name in original_params:
-                self._apply_new_connection_rename(orig_name, new_target, original_params, is_gnss)
-
-    def _apply_new_connection_rename(
-        self,
-        orig_name: str,
-        new_target: str,
-        original_params: ParDict,
-        is_gnss: bool,
-    ) -> None:
-        """Apply a single connection rename that was not previously tracked."""
-        if new_target in self.current_step_parameters:
-            logging_warning(_("Skipping connection rename %s → %s: target already exists"), orig_name, new_target)
-            return
-        # Remove the original (un-renamed) parameter if it is still present
-        if orig_name in self.current_step_parameters:
-            del self.current_step_parameters[orig_name]
-            self._deleted_parameters.add(orig_name)
-        self.current_step_parameters[new_target] = self._config_step_processor.create_ardupilot_parameter(
-            new_target, original_params[orig_name], self.current_file, self.fc_parameters
-        )
-        if is_gnss and new_target.endswith("_PROTOCOL"):
-            self._apply_gnss_protocol_value(new_target)
-        self._added_parameters.add(new_target)
-        self._connection_renames[orig_name] = new_target
-        logging_info(_("Renamed connection parameter %s → %s"), orig_name, new_target)
-
     def revert_vehicle_components(self) -> None:
         """
         Revert in-memory component data to the last version saved to (or loaded from) disk.
@@ -3101,6 +2971,118 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         restored dict is the same object already referenced by expression evaluators.
         """
         self._local_filesystem.vehicle_components_fs.revert_key_in_place("Components")
+
+    def _current_connection(self) -> str:
+        expression = self._current_rename_connection_expression()
+        if expression is None:
+            return ""
+        try:
+            result = safe_evaluate(expression, self._config_step_processor.variables)
+        except ConfigurationStepEvalError:
+            return ""
+        return result if isinstance(result, str) else ""
+
+    def _set_serial_protocol_row(self, name: str, par: Par) -> bool:
+        """Show the protocol row with the given value and reason, adding it when missing."""
+        if name not in self.current_step_parameters:
+            on_file = self._local_filesystem.file_parameters.get(self.current_file, ParDict()).get(name, par)
+            self.current_step_parameters[name] = self._config_step_processor.create_ardupilot_parameter(
+                name, on_file, self.current_file, self.fc_parameters
+            )
+        result = self.update_parameter_value(name, str(par.value), include_range_check=False)
+        if result.status is ParameterValueUpdateStatus.ERROR:
+            return False
+        self.current_step_parameters[name].set_change_reason(par.comment or "")
+        return True
+
+    def _apply_retired_serial_protocols(self) -> set[str]:
+        """Keep each left port's protocol on its own name, and its previous value on the port that took over its rows."""
+        failed: set[str] = set()
+        for name, (previous, kept) in self._retired_serial_protocols.items():
+            target = self.current_step_parameters.get(self._connection_renames.get(name, ""))
+            if target is not None and target.get_new_value() == kept.value != previous.value:
+                self._set_serial_protocol_row(self._connection_renames[name], previous)
+            if not self._set_serial_protocol_row(name, kept):
+                failed.add(name)
+        return failed
+
+    def _reactivate_selected_serial_protocol(self) -> None:
+        """Selecting a port again undoes what was kept or disabled when it was left."""
+        connection = self._current_connection()
+        for name in [name for name in self._retired_serial_protocols if name == f"{connection}_PROTOCOL"]:
+            previous, _kept = self._retired_serial_protocols.pop(name)
+            if name in self.current_step_parameters:
+                self._set_serial_protocol_row(name, previous)
+
+    def retire_serial_protocol(self, port: str, previous: Par, *, disable: bool) -> bool:
+        """
+        Record that the user left a serial port, keeping or disabling its protocol on the port's own name.
+
+        Args:
+            port: The serial port that is no longer selected, e.g. SERIAL3.
+            previous: The protocol row captured by serial_protocol_snapshot() before the connection change.
+            disable: Stage -1 for the old port instead of keeping its previous assignment.
+
+        Returns:
+            False when the protocol row could not be shown.
+
+        """
+        name = f"{port}_PROTOCOL"
+        kept = Par(-1.0, _("Disable the previously selected serial connection")) if disable else previous
+        self._retired_serial_protocols[name] = (previous, kept)
+        if name in self._apply_retired_serial_protocols():
+            del self._retired_serial_protocols[name]
+            return False
+        return True
+
+    def _current_rename_connection_expression(self) -> str | None:
+        expression = self._local_filesystem.configuration_steps.get(self.current_file, {}).get("rename_connection")
+        return str(expression) if expression else None
+
+    def get_connection_change(self, components: dict) -> tuple[str, str] | None:
+        """Return (old, new) when the proposed components select another connection for this step, else None."""
+        expression = self._current_rename_connection_expression()
+        fs_data = self._local_filesystem.vehicle_components_fs.data
+        if expression is None or not fs_data:
+            return None
+        return ConfigurationStepProcessor.evaluate_connection_change(
+            expression, self._config_step_processor.variables, fs_data.get("Components", {}), components
+        )
+
+    def connection_change_will_rename(self, components: dict) -> bool:
+        """Whether applying the proposed components would rename the saved rows or undo a rename shown now."""
+        expression = self._current_rename_connection_expression()
+        if expression is None:
+            return False
+        variables = {**self._config_step_processor.variables, "vehicle_components": components}
+        try:
+            _duplicates, pairs = self._config_step_processor.calculate_connection_rename_operations(
+                self._local_filesystem.file_parameters.get(self.current_file, ParDict()), expression, variables
+            )
+        except ConfigurationStepEvalError:
+            return False
+        return bool(pairs or self._connection_renames)
+
+    def connection_change_conflicts(self, old: str, new: str) -> list[tuple[str, str]]:
+        """List the (source, target) renames that would land on a parameter already in the current step."""
+        return ConfigurationStepProcessor.connection_rename_conflicts(self.current_step_parameters, old, new)
+
+    def serial_protocol_snapshot(self, port: str) -> Par | None:
+        """Copy the value and reason of a serial port's protocol row, which a connection change may remove."""
+        if not ConfigurationStepProcessor.is_serial_port(port):
+            return None
+        param = self.current_step_parameters.get(f"{port}_PROTOCOL")
+        return None if param is None else Par(param.get_new_value(), param.change_reason)
+
+    def can_disable_serial_protocol(self, port: str) -> bool:
+        """Whether the port's protocol parameter is writable and known to the firmware, the docs or the step."""
+        return ConfigurationStepProcessor.can_disable_serial_protocol(
+            port,
+            self._local_filesystem.doc_dict,
+            self.fc_parameters,
+            fc_link_connected=self.is_fc_link_connected,
+            row_exists=f"{port}_PROTOCOL" in self.current_step_parameters,
+        )
 
     def update_vehicle_components(self, components: dict) -> bool:
         """

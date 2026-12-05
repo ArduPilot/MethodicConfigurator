@@ -512,6 +512,13 @@ def _outgoing_motor_upload(root, monkeypatch) -> Iterator[SimpleNamespace]:
     editor.parameter_editor.current_file = "motors.param"
     editor.parameter_editor.get_plugin.return_value = editor.current_plugin
     editor.parameter_editor.get_instructions_popup.return_value = None
+    editor.parameter_editor.configure_mock(
+        **{
+            "get_connection_change.return_value": None,
+            "update_vehicle_components.return_value": True,
+            "rebuild_current_step_parameters.return_value": ([], []),
+        }
+    )
     editor.file_selection_combobox = ttk.Combobox(root, values=("motors.param", "next.param"))
     editor.file_selection_combobox.set("next.param")
     editor.documentation_frame = MagicMock()
@@ -582,6 +589,7 @@ def test_outgoing_motor_buttons_and_shortcuts_cannot_interrupt_configured_upload
     editor._updating_inline_editor = False  # pylint: disable=protected-access
     editor.inline_component_editor = MagicMock()
     editor.inline_component_editor.get_component_data.return_value = {"Components": {"Battery": {}}}
+    editor.parameter_editor.rebuild_current_step_parameters.return_value = ([], [])
     started, finish = Event(), Event()
     observations: dict[str, Any] = {}
     ui_thread = current_thread()

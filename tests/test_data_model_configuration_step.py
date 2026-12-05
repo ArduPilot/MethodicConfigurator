@@ -1892,3 +1892,132 @@ class TestDeleteParametersPriority:
         if passed_delete_set is None and len(call_kwargs.args) > 4:
             passed_delete_set = call_kwargs.args[4]
         assert passed_delete_set == delete_set
+
+
+GNSS_CONNECTION = "vehicle_components['GNSS']['Type']"
+
+
+@pytest.mark.parametrize(
+    ("connection", "expected"),
+    [
+        ("SERIAL3", True),
+        ("SERIAL10", True),
+        ("SERIAL", False),
+        ("SERIAL3_X", False),
+        ("XSERIAL3", False),
+        ("CAN1", False),
+        ("", False),
+    ],
+)
+def test_only_numbered_serial_ports_are_recognised_as_serial_connections(connection: str, expected: bool) -> None:
+    """GIVEN a connection name, WHEN classified, THEN only SERIAL<number> is a serial port."""
+    assert ConfigurationStepProcessor.is_serial_port(connection) is expected
+
+
+@pytest.mark.parametrize(
+    ("old_components", "new_components", "expected"),
+    [
+        ({"GNSS": {"Type": "SERIAL3"}}, {"GNSS": {"Type": "SERIAL4"}}, ("SERIAL3", "SERIAL4")),
+        ({"GNSS": {"Type": "SERIAL3"}}, {"GNSS": {"Type": "SERIAL3"}}, None),
+        ({"GNSS": {"Type": "SERIAL3"}}, {"GNSS": {}}, None),
+        ({"GNSS": {"Type": "SERIAL3"}}, {"GNSS": {"Type": 4}}, None),
+        ({"GNSS": {}}, {"GNSS": {"Type": "SERIAL4"}}, ("", "SERIAL4")),
+        ({"GNSS": {"Type": 3}}, {"GNSS": {"Type": "SERIAL4"}}, ("", "SERIAL4")),
+        ({"GNSS": {"Type": ""}}, {"GNSS": {"Type": "SERIAL4"}}, ("", "SERIAL4")),
+    ],
+)
+def test_connection_change_reports_old_and_new_only_when_the_proposed_components_select_another_connection(
+    old_components: dict, new_components: dict, expected: tuple[str, str] | None
+) -> None:
+    """
+    Compare the saved and proposed connections.
+
+    GIVEN: A rename_connection expression and the current and proposed component values
+    WHEN: Both are evaluated
+    THEN: A different connection is reported, and an unusable current value is reported as empty.
+    """
+    result = ConfigurationStepProcessor.evaluate_connection_change(
+        GNSS_CONNECTION, {"vehicle_components": {}}, old_components, new_components
+    )
+
+    assert result == expected
+
+
+def test_connection_change_evaluation_does_not_mutate_the_shared_variables() -> None:
+    """GIVEN shared evaluator variables, WHEN comparing connections, THEN neither component set replaces the shared one."""
+    shared = {"vehicle_components": {"GNSS": {"Type": "SERIAL1"}}, "other": 1}
+
+    ConfigurationStepProcessor.evaluate_connection_change(
+        GNSS_CONNECTION, shared, {"GNSS": {"Type": "SERIAL3"}}, {"GNSS": {"Type": "SERIAL4"}}
+    )
+
+    assert shared == {"vehicle_components": {"GNSS": {"Type": "SERIAL1"}}, "other": 1}
+
+
+@pytest.mark.parametrize(
+    ("names", "old", "new", "expected"),
+    [
+        (["SERIAL3_BAUD", "SERIAL4_BAUD"], "SERIAL3", "SERIAL4", [("SERIAL3_BAUD", "SERIAL4_BAUD")]),
+        (["SERIAL3_BAUD", "SERIAL3_PROTOCOL"], "SERIAL3", "SERIAL4", []),
+        (["SERIAL4_BAUD", "SERIAL3_BAUD"], "", "SERIAL4", []),
+        (["SERIAL4_BAUD", "SERIAL3_BAUD"], "SERIAL5", "SERIAL4", []),
+        (["SERIAL3_BAUD", "SERIAL4_BAUD"], "SERIAL3", "CAN1", []),
+        (["SERIAL3_BAUD", "SERIAL4_BAUD"], "SERIAL3", "SERIAL3", []),
+        (["CAN_P1_DRIVER", "CAN_P2_DRIVER"], "CAN1", "CAN2", [("CAN_P1_DRIVER", "CAN_P2_DRIVER")]),
+        (["BRD_SER3_RTSCTS", "BRD_SER4_RTSCTS"], "SERIAL3", "SERIAL4", [("BRD_SER3_RTSCTS", "BRD_SER4_RTSCTS")]),
+        (["SERIAL3_BAUD", "SERIAL4_BAUD", "SERIAL3_OPTIONS"], "SERIAL3", "SERIAL4", [("SERIAL3_BAUD", "SERIAL4_BAUD")]),
+    ],
+)
+def test_rename_conflicts_list_old_connection_rows_whose_new_name_is_already_taken(
+    names: list[str], old: str, new: str, expected: list[tuple[str, str]]
+) -> None:
+    """
+    Detect renames that would land on an existing parameter.
+
+    GIVEN: The names in a step and a change from an old to a new connection
+    WHEN: Conflicts are computed
+    THEN: Each old-connection row whose renamed target is already present is reported with that target.
+    """
+    assert ConfigurationStepProcessor.connection_rename_conflicts(names, old, new) == expected
+
+
+def test_rename_conflicts_accept_any_iterable_of_names() -> None:
+    """GIVEN a dict of rows, WHEN conflicts are computed, THEN its keys are the names that can collide."""
+    rows = {"SERIAL3_BAUD": 1, "SERIAL4_BAUD": 2}
+
+    assert ConfigurationStepProcessor.connection_rename_conflicts(rows, "SERIAL3", "SERIAL4") == [
+        ("SERIAL3_BAUD", "SERIAL4_BAUD")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("port", "doc_dict", "fc_parameters", "link", "row_exists", "expected"),
+    [
+        ("SERIAL3", {}, {"SERIAL3_PROTOCOL": 5}, True, True, True),
+        ("SERIAL3", {}, {"SERIAL4_PROTOCOL": 5}, True, True, False),
+        ("SERIAL3", {"SERIAL3_PROTOCOL": {"ReadOnly": True}}, {"SERIAL3_PROTOCOL": 5}, True, True, False),
+        ("SERIAL3", {"SERIAL3_PROTOCOL": {"ReadOnly": False}}, {"SERIAL3_PROTOCOL": 5}, True, True, True),
+        ("SERIAL3", {"SERIAL3_PROTOCOL": {}}, {}, True, True, False),
+        ("SERIAL3", {"SERIAL3_PROTOCOL": {}}, {}, False, False, True),
+        ("SERIAL3", {}, {}, False, True, True),
+        ("SERIAL3", {}, {}, False, False, False),
+        ("SERIAL3", {"SERIAL3_PROTOCOL": {"ReadOnly": True}}, {}, False, True, False),
+        ("CAN1", {"CAN1_PROTOCOL": {}}, {"CAN1_PROTOCOL": 1}, True, True, False),
+    ],
+)
+def test_serial_protocol_can_be_disabled_only_when_writable_and_known(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    port: str, doc_dict: dict, fc_parameters: dict[str, float], link: bool, row_exists: bool, expected: bool
+) -> None:
+    """
+    Decide whether a serial port may be disabled.
+
+    GIVEN: A port, the documentation, the downloaded FC values, the link state and whether the row exists
+    WHEN: Eligibility is evaluated
+    THEN: Read-only, firmware-unknown, non-serial and unverifiable ports are refused.
+    """
+    assert (
+        ConfigurationStepProcessor.can_disable_serial_protocol(
+            port, doc_dict, fc_parameters, fc_link_connected=link, row_exists=row_exists
+        )
+        is expected
+    )
