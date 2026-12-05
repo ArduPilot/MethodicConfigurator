@@ -1699,15 +1699,15 @@ msgstr "Motor-Stopp-Befehl fehlgeschlagen: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_commands.py:657
 msgid "No flight controller connection available for flight mode change"
-msgstr ""
+msgstr "Keine Verbindung zur Flugsteuerung für den Flugmoduswechsel verfügbar"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_commands.py:668
 msgid "Flight mode %(mode)d confirmed"
-msgstr ""
+msgstr "Flugmodus %(mode)d bestätigt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_commands.py:670
 msgid "Flight mode change failed: %(error)s"
-msgstr ""
+msgstr "Flugmoduswechsel fehlgeschlagen: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_commands.py:700
 msgid "No flight controller connection available for accelerometer calibration"
@@ -8175,11 +8175,11 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_component_editor_base.py:241
 msgid "{filename} in {vehicle_dir} does not contain valid component data"
-msgstr ""
+msgstr "{filename} in {vehicle_dir} enthält keine gültigen Komponentendaten"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_component_editor_base.py:247
 msgid "No {filename} found in directory {vehicle_dir}"
-msgstr ""
+msgstr "Keine Datei {filename} im Verzeichnis {vehicle_dir} gefunden"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_component_editor_base.py:256
 msgid " - Vehicle Component Editor"
@@ -8243,7 +8243,7 @@ msgstr "Hilfe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_component_editor_base.py:392
 msgid "Open the component editor user manual"
-msgstr ""
+msgstr "Benutzerhandbuch für den Komponenteneditor öffnen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_component_editor_base.py:394
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_usage_popup_windows.py:111
@@ -8260,7 +8260,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_component_editor_base.py:613
 msgid "Open the user manual section for this component"
-msgstr ""
+msgstr "Abschnitt im Benutzerhandbuch für diese Komponente öffnen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_component_editor_base.py:701
 msgid "Validation Errors"
@@ -13977,255 +13977,255 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:53
 msgid "failsafe triggered"
-msgstr ""
+msgstr "Failsafe ausgelöst"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:54
 msgid "unhealthy"
-msgstr ""
+msgstr "Fehlerzustand"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:57
 msgid "INS sample delay"
-msgstr ""
+msgstr "Verzögerung der INS-Messwerte"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:57
 msgid "Main loop"
-msgstr ""
+msgstr "Hauptschleife"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:58
 msgid "Radio"
-msgstr ""
+msgstr "Funk"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:58
 msgid "late RC frames"
-msgstr ""
+msgstr "verspätete RC-Datenpakete"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:59
 msgid "Compass"
-msgstr ""
+msgstr "Kompass"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:60
 msgid "Radio failsafe"
-msgstr ""
+msgstr "Funk-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:62
 msgid "Battery failsafe"
-msgstr ""
+msgstr "Akku-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:64
 msgid "GCS failsafe"
-msgstr ""
+msgstr "Bodenstations-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:65
 msgid "Fence breach"
-msgstr ""
+msgstr "Geofence-Verletzung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:66
 msgid "Flight mode change failed"
-msgstr ""
+msgstr "Flugmoduswechsel fehlgeschlagen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:67
 msgid "GPS glitch"
-msgstr ""
+msgstr "GPS-Störung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:69
 msgid "Crash check"
-msgstr ""
+msgstr "Absturzprüfung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:71
 msgid "crash detected"
-msgstr ""
+msgstr "Absturz erkannt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:71
 msgid "loss of control detected"
-msgstr ""
+msgstr "Kontrollverlust erkannt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:75
 msgid "Flip"
-msgstr ""
+msgstr "Überschlag"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:75
 msgid "flip abandoned"
-msgstr ""
+msgstr "Überschlag abgebrochen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:77
 msgid "Parachute"
-msgstr ""
+msgstr "Fallschirm"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:79
 msgid "not released, landed"
-msgstr ""
+msgstr "nicht ausgelöst, gelandet"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:79
 msgid "not released, too low"
-msgstr ""
+msgstr "nicht ausgelöst, zu niedrig"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:84
 msgid "EKF check"
-msgstr ""
+msgstr "EKF-Prüfung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:86
 msgid "bad EKF variance"
-msgstr ""
+msgstr "fehlerhafte EKF-Varianz"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:90
 msgid "EKF failsafe"
-msgstr ""
+msgstr "EKF-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:91
 msgid "Barometer"
-msgstr ""
+msgstr "Barometer"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:91
 msgid "bad depth"
-msgstr ""
+msgstr "fehlerhafter Tiefenwert"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:91
 msgid "barometer glitch"
-msgstr ""
+msgstr "Barometerstörung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:92
 msgid "CPU failsafe"
-msgstr ""
+msgstr "CPU-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:92
 msgid "main loop stalled"
-msgstr ""
+msgstr "Hauptschleife angehalten"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:94
 msgid "ADS-B failsafe"
-msgstr ""
+msgstr "ADS-B-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:101
 msgid "no avoidance action taken"
-msgstr ""
+msgstr "keine Ausweichmaßnahme ergriffen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:102
 msgid "collision threat reported"
-msgstr ""
+msgstr "Kollisionsgefahr gemeldet"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:103
 msgid "climbing or descending to avoid a collision"
-msgstr ""
+msgstr "Steigen oder Sinken zur Kollisionsvermeidung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:104
 msgid "moving horizontally to avoid a collision"
-msgstr ""
+msgstr "horizontale Bewegung zur Kollisionsvermeidung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:105
 msgid "moving perpendicular to avoid a collision"
-msgstr ""
+msgstr "Bewegung im rechten Winkel zur Kollisionsvermeidung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:106
 msgid "returning to launch to avoid a collision"
-msgstr ""
+msgstr "Rückkehr zum Startpunkt zur Kollisionsvermeidung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:107
 msgid "hovering to avoid a collision"
-msgstr ""
+msgstr "Schweben zur Kollisionsvermeidung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:111
 msgid "Terrain"
-msgstr ""
+msgstr "Gelände"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:111
 msgid "missing terrain data"
-msgstr ""
+msgstr "fehlende Geländedaten"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:113
 msgid "Navigation"
-msgstr ""
+msgstr "Navigation"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:116
 msgid "failed to set destination"
-msgstr ""
+msgstr "Ziel konnte nicht gesetzt werden"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:117
 msgid "RTL restarted"
-msgstr ""
+msgstr "RTL neu gestartet"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:118
 msgid "failed to initialize circle"
-msgstr ""
+msgstr "Kreisflug konnte nicht initialisiert werden"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:119
 msgid "destination outside fence"
-msgstr ""
+msgstr "Ziel außerhalb des Geofence"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:120
 msgid "RTL missing rangefinder"
-msgstr ""
+msgstr "Entfernungsmesser für RTL fehlt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:124
 msgid "Terrain failsafe"
-msgstr ""
+msgstr "Gelände-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:125
 msgid "EKF primary lane changed"
-msgstr ""
+msgstr "Primäre EKF-Lane gewechselt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:126
 msgid "Thrust loss check"
-msgstr ""
+msgstr "Prüfung auf Schubverlust"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:126
 msgid "thrust loss detected"
-msgstr ""
+msgstr "Schubverlust erkannt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:127
 msgid "Sensor failsafe"
-msgstr ""
+msgstr "Sensor-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:127
 msgid "bad depth sensor"
-msgstr ""
+msgstr "Tiefensensor fehlerhaft"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:128
 msgid "Leak failsafe"
-msgstr ""
+msgstr "Leckage-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:128
 msgid "leak detected"
-msgstr ""
+msgstr "Leckage erkannt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:130
 msgid "Pilot input failsafe"
-msgstr ""
+msgstr "Failsafe für Piloteneingaben"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:130
 msgid "no pilot input"
-msgstr ""
+msgstr "keine Piloteneingabe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:132
 msgid "Vibration failsafe"
-msgstr ""
+msgstr "Vibrations-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:133
 msgid "Internal error"
-msgstr ""
+msgstr "Interner Fehler"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:133
 msgid "internal errors detected"
-msgstr ""
+msgstr "interne Fehler erkannt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:135
 msgid "Dead reckoning failsafe"
-msgstr ""
+msgstr "Koppelnavigations-Failsafe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:145
 msgid "maximum altitude"
-msgstr ""
+msgstr "maximale Höhe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:146
 msgid "circle"
-msgstr ""
+msgstr "Kreis"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:147
 msgid "polygon"
-msgstr ""
+msgstr "Polygon"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:148
 msgid "minimum altitude"
-msgstr ""
+msgstr "minimale Höhe"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:171
 msgid "No errors logged during this flight"
@@ -14233,67 +14233,67 @@ msgstr "Während dieses Flugs wurden keine Fehler protokolliert"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:204
 msgid "Error and Failsafe Analysis"
-msgstr ""
+msgstr "Fehler- und Failsafe-Analyse"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:208
 msgid "No errors or failsafes logged during this flight"
-msgstr ""
+msgstr "Während dieses Flugs wurden keine Fehler oder Failsafes protokolliert"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:213
 msgid "ERR records lack the TimeUS, Subsys or ECode fields"
-msgstr ""
+msgstr "In ERR-Datensätzen fehlen die Felder TimeUS, Subsys oder ECode"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:218
 msgid "{count} error or failsafe event(s) logged during this flight"
-msgstr ""
+msgstr "Während dieses Flugs wurden {count} Fehler- oder Failsafe-Ereignisse protokolliert"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:220
 msgid "{reason}; {skipped} ERR record(s) with non-finite values skipped"
-msgstr ""
+msgstr "{reason}; {skipped} ERR-Datensätze mit nicht endlichen Werten übersprungen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:265
 msgid "Unknown subsystem {subsystem} logged error code {code}"
-msgstr ""
+msgstr "Unbekanntes Subsystem {subsystem} hat den Fehlercode {code} protokolliert"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:275
 msgid "{subsystem}: {description}"
-msgstr ""
+msgstr "{subsystem}: {description}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:280
 msgid "{event} (in {mode})"
-msgstr ""
+msgstr "{event} (in {mode})"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:282
 msgid "{event}, resolved after {duration:.1f} s"
-msgstr ""
+msgstr "{event}, nach {duration:.1f} s behoben"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:286
 msgid "{event}, no recovery logged before the end of the log"
-msgstr ""
+msgstr "{event}, bis zum Ende des Protokolls keine Wiederherstellung aufgezeichnet"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:290
 msgid "{event}. Review {param} and related settings."
-msgstr ""
+msgstr "{event}. Überprüfen Sie {param} und die zugehörigen Einstellungen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:314
 msgid "could not enter {mode}"
-msgstr ""
+msgstr "Wechsel zu {mode} nicht möglich"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:316
 msgid "lane {lane} is now primary"
-msgstr ""
+msgstr "Lane {lane} ist jetzt primär"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:320
 msgid "{fences} fence breached"
-msgstr ""
+msgstr "Geofence {fences} verletzt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:323
 msgid "error code {code}"
-msgstr ""
+msgstr "Fehlercode {code}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:332
 msgid "mode {number}"
-msgstr ""
+msgstr "Modus {number}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_esc.py:62
 msgid "ESC telemetry not logged"
@@ -15900,171 +15900,171 @@ msgstr "Kompasskalibrierungsfortschritt angefordert während nicht verbunden."
 msgid ""
 "Read %(count)d parameter(s) from the flight controller and recorded them in "
 "the current step: %(names)s"
-msgstr ""
+msgstr "%(count)d Parameter von der Flugsteuerung gelesen und im aktuellen Schritt erfasst: %(names)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:226
 msgid "Could not read from the flight controller: %(names)s"
-msgstr ""
+msgstr "Lesen von der Flugsteuerung fehlgeschlagen: %(names)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:230
 msgid "The flight controller did not confirm: %(names)s"
-msgstr ""
+msgstr "Die Flugsteuerung hat Folgendes nicht bestätigt: %(names)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:233
 msgid ""
 "Nothing was recorded in the current step. Check the connection and try again."
-msgstr ""
+msgstr "Im aktuellen Schritt wurde nichts erfasst. Überprüfen Sie die Verbindung und versuchen Sie es erneut."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:236
 msgid "Could not add to the current step: %(names)s"
-msgstr ""
+msgstr "Zum aktuellen Schritt konnte Folgendes nicht hinzugefügt werden: %(names)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:239
 msgid "There are no parameters to read."
-msgstr ""
+msgstr "Es sind keine Parameter zum Lesen vorhanden."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:342
 msgid "Failed to set %(param)s: %(error)s"
-msgstr ""
+msgstr "Setzen von %(param)s fehlgeschlagen: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:391
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:729
 msgid "Could not read %(param)s: %(error)s"
-msgstr ""
+msgstr "Lesen von %(param)s fehlgeschlagen: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:421
 msgid "Could not add %(param)s to the current step: %(error)s"
-msgstr ""
+msgstr "%(param)s konnte nicht zum aktuellen Schritt hinzugefügt werden: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:495
 msgid ""
 "Battery monitoring is disabled. Enable it so the servo supply voltage can be "
 "checked."
-msgstr ""
+msgstr "Die Batterieüberwachung ist deaktiviert. Aktivieren Sie sie, damit die Servo-Versorgungsspannung überprüft werden kann."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:498
 msgid "Waiting for battery voltage telemetry..."
-msgstr ""
+msgstr "Warten auf Telemetriedaten zur Batteriespannung..."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:501
 msgid "Battery voltage is unavailable."
-msgstr ""
+msgstr "Die Batteriespannung ist nicht verfügbar."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:503
 msgid ""
 "Battery voltage %(voltage).2fV must be greater than BATT_ARM_VOLT "
 "(%(arm).2fV)."
-msgstr ""
+msgstr "Die Batteriespannung %(voltage).2fV muss größer als BATT_ARM_VOLT (%(arm).2fV) sein."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:507
 msgid "Battery voltage %(voltage).2fV (BATT_ARM_VOLT %(arm).2fV)"
-msgstr ""
+msgstr "Batteriespannung %(voltage).2fV (BATT_ARM_VOLT %(arm).2fV)"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:516
 msgid ""
 "KFF_RDDRMIX is 0, so the rudder will not respond when the plane is rolled in "
 "FBWA."
-msgstr ""
+msgstr "KFF_RDDRMIX ist 0, daher reagiert das Seitenruder nicht, wenn das Flugzeug im FBWA-Modus rollt."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:543
 msgid "Waiting for a heartbeat from the flight controller..."
-msgstr ""
+msgstr "Warten auf ein Heartbeat-Signal der Flugsteuerung..."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:545
 msgid "The vehicle is armed. Disarm it before using this setup."
-msgstr ""
+msgstr "Das Fahrzeug ist scharfgeschaltet. Schalten Sie es unscharf, bevor Sie diese Einrichtung verwenden."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:567
 msgid "Could not switch to %(mode)s: %(error)s"
-msgstr ""
+msgstr "Wechsel zu %(mode)s fehlgeschlagen: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:579
 msgid "The original flight mode was not restored: %(reason)s"
-msgstr ""
+msgstr "Der ursprüngliche Flugmodus wurde nicht wiederhergestellt: %(reason)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:584
 msgid "Could not restore the original flight mode: %(error)s"
-msgstr ""
+msgstr "Der ursprüngliche Flugmodus konnte nicht wiederhergestellt werden: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:766
 msgid ""
 "Could not read %(param)s from the flight controller, so %(output)s was not "
 "changed. Try again."
-msgstr ""
+msgstr "%(param)s konnte nicht von der Flugsteuerung gelesen werden, daher wurde %(output)s nicht geändert. Versuchen Sie es erneut."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:768
 msgid ""
 "%(param)s changed since this step was opened, so %(output)s was not changed. "
 "Reopen the step."
-msgstr ""
+msgstr "%(param)s wurde seit dem Öffnen dieses Schritts geändert, daher wurde %(output)s nicht geändert. Öffnen Sie den Schritt erneut."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:829
 msgid ""
 "%(param)s is outside the usual %(min)d-%(max)d µs. Check the servo is not "
 "driven against a stop."
-msgstr ""
+msgstr "%(param)s liegt außerhalb des üblichen Bereichs von %(min)d-%(max)d µs. Prüfen Sie, ob das Servo gegen einen Anschlag fährt."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:843
 msgid "%(param)s must be a positive number of microseconds."
-msgstr ""
+msgstr "%(param)s muss eine positive Anzahl von Mikrosekunden sein."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:847
 msgid "%(param)s must be between %(min)d and %(max)d µs."
-msgstr ""
+msgstr "%(param)s muss zwischen %(min)d und %(max)d µs liegen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:857
 msgid "%(min)s must stay below %(max)s."
-msgstr ""
+msgstr "%(min)s muss kleiner als %(max)s bleiben."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:863
 msgid "%(min)s <= %(trim)s <= %(max)s must hold."
-msgstr ""
+msgstr "Es muss gelten: %(min)s <= %(trim)s <= %(max)s."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:941
 msgid "%(param)s must be between %(min)g and %(max)g."
-msgstr ""
+msgstr "%(param)s muss zwischen %(min)g und %(max)g liegen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:953
 msgid "%(param)s is not a tilt setting"
-msgstr ""
+msgstr "%(param)s ist keine Neigungseinstellung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:995
 msgid "Q_OPTIONS has no bit %(bit)d"
-msgstr ""
+msgstr "Q_OPTIONS hat kein Bit %(bit)d"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1006
 msgid ""
 "Could not read Q_OPTIONS from the flight controller, so it was not changed. "
 "Try again."
-msgstr ""
+msgstr "Q_OPTIONS konnte nicht von der Flugsteuerung gelesen werden und wurde daher nicht geändert. Versuchen Sie es erneut."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1015
 msgid ""
 "Could not read Q_TILT_TYPE from the flight controller, so the tilt servos "
 "are locked. Click Read from flight controller in the tilt settings to try "
 "again."
-msgstr ""
+msgstr "Q_TILT_TYPE konnte nicht von der Flugsteuerung gelesen werden, daher sind die Neigungsservos gesperrt. Klicken Sie in den Neigungseinstellungen auf „Von der Flugsteuerung lesen“, um es erneut zu versuchen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1025
 msgid ""
 "Q_TILT_TYPE changed from %(old)d to %(new)d. Reboot the flight controller "
 "for the change to take effect before adjusting the tilt servos."
-msgstr ""
+msgstr "Q_TILT_TYPE wurde von %(old)d auf %(new)d geändert. Starten Sie die Flugsteuerung neu, damit die Änderung wirksam wird, bevor Sie die Neigungsservos einstellen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1038
 msgid "Q_TILT_ENABLE is not 1; this is not a tilt-rotor."
-msgstr ""
+msgstr "Q_TILT_ENABLE ist nicht 1; dies ist kein Kipprotor."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1040
 msgid ""
 "Q_TILT_MASK must be greater than 0. Set the bits of the motors that tilt."
-msgstr ""
+msgstr "Q_TILT_MASK muss größer als 0 sein. Setzen Sie die Bits der Motoren, die sich neigen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1042
 msgid ""
 "No servo output is assigned to a tilt servo function (41, 45, 46, 47, 75 or "
 "76)."
-msgstr ""
+msgstr "Keinem Servoausgang ist eine Neigungsservofunktion (41, 45, 46, 47, 75 oder 76) zugewiesen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_esc_rpm_scale.py:128
 msgid "RPM scale factor must be a finite positive number"
@@ -17412,48 +17412,48 @@ msgstr "Kompasskalibrierung konnte nicht gestartet werden: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:85
 msgid "Please enter a number."
-msgstr ""
+msgstr "Bitte geben Sie eine Zahl ein."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:136
 msgid "Checking battery voltage..."
-msgstr ""
+msgstr "Akkuspannung wird geprüft..."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:154
 msgid ""
 "Remove the propellers before you start. The plugin switches flight modes and "
 "moves the servos."
-msgstr ""
+msgstr "Entfernen Sie die Propeller, bevor Sie beginnen. Das Plugin wechselt die Flugmodi und bewegt die Servos."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:176
 msgid "Switch to %(mode)s"
-msgstr ""
+msgstr "Zu %(mode)s wechseln"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:181
 msgid ""
 "Command the flight controller into %(mode)s, even if it is not one of your "
 "FLTMODEx settings. Available only while a recent heartbeat shows the vehicle "
 "disarmed."
-msgstr ""
+msgstr "Den Flugcontroller in den Modus %(mode)s schalten, auch wenn dieser nicht in den FLTMODEx-Einstellungen hinterlegt ist. Nur verfügbar, solange ein kürzlich empfangener Heartbeat anzeigt, dass das Fahrzeug nicht scharfgeschaltet ist."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:203
 msgid "Live output PWM of %(name)s"
-msgstr ""
+msgstr "Aktuelle PWM-Ausgabe von %(name)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:208
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:365
 msgid "Read from flight controller"
-msgstr ""
+msgstr "Vom Flugcontroller auslesen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:212
 msgid ""
 "Your edits are already written to the flight controller. This reads every "
 "value on this tab back from the flight controller and records them in the "
 "current configuration step."
-msgstr ""
+msgstr "Ihre Änderungen wurden bereits auf den Flugcontroller geschrieben. Hiermit werden alle Werte auf dieser Registerkarte vom Flugcontroller zurückgelesen und im aktuellen Konfigurationsschritt gespeichert."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:222
 msgid "1. Servo direction"
-msgstr ""
+msgstr "1. Servorichtung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:226
 msgid ""
@@ -17461,71 +17461,71 @@ msgid ""
 "by hand. The autopilot moves the surfaces to oppose the motion. Tick "
 "Reversed on any surface that moves the wrong way; the change is applied "
 "immediately."
-msgstr ""
+msgstr "Halten Sie das Flugzeug im Modus FBWA waagerecht und bewegen Sie es dann von Hand, ohne die Steuerknüppel zu berühren. Der Autopilot bewegt die Ruderflächen entgegen der Bewegung. Aktivieren Sie „Umgekehrt“ für jede Ruderfläche, die sich in die falsche Richtung bewegt; die Änderung wird sofort übernommen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:232
 msgid "Move the plane"
-msgstr ""
+msgstr "Flugzeug bewegen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:238
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:308
 msgid "No servo output is assigned to a primary flight control function."
-msgstr ""
+msgstr "Keinem Servoausgang ist eine primäre Flugsteuerungsfunktion zugewiesen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:240
 msgid "SERVOx_REVERSED"
-msgstr ""
+msgstr "SERVOx_REVERSED"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:249
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:282
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:414
 msgid "Reversed"
-msgstr ""
+msgstr "Umgekehrt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:254
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:419
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:540
 msgid "Live-write %(param)s"
-msgstr ""
+msgstr "%(param)s direkt schreiben"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:255
 msgid "Control surface direction checked in FBWA"
-msgstr ""
+msgstr "Richtung der Ruderflächen in FBWA geprüft"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:258
 msgid "2. Stick direction"
-msgstr ""
+msgstr "2. Steuerknüppelrichtung"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:265
 msgid ""
 "Choose FBWA or MANUAL, keep the plane level and move the transmitter sticks. "
 "If a surface moves the wrong way, tick Reversed on that stick's input "
 "channel. Do NOT reverse channels on the transmitter."
-msgstr ""
+msgstr "Wählen Sie FBWA oder MANUAL, halten Sie das Flugzeug waagerecht und bewegen Sie die Steuerknüppel des Senders. Bewegt sich eine Ruderfläche in die falsche Richtung, aktivieren Sie „Umgekehrt“ für den Eingangskanal des entsprechenden Steuerknüppels. Kehren Sie die Kanäle NICHT am Sender um."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:271
 msgid "Move the sticks"
-msgstr ""
+msgstr "Steuerknüppel bewegen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:272
 msgid "RCx_REVERSED"
-msgstr ""
+msgstr "RCx_REVERSED"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:287
 msgid "Live-write RC%(channel)d_REVERSED"
-msgstr ""
+msgstr "RC%(channel)d_REVERSED direkt schreiben"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:288
 msgid "Surface outputs"
-msgstr ""
+msgstr "Ruderflächenausgänge"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:293
 msgid "RC stick direction checked"
-msgstr ""
+msgstr "RC-Steuerknüppelrichtung geprüft"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:296
 msgid "3. Trim and travel"
-msgstr ""
+msgstr "3. Trimmung und Servoweg"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:300
 msgid ""
@@ -17533,49 +17533,49 @@ msgid ""
 "is neutral. Then move the transmitter sticks to their limits and adjust "
 "SERVOx_MIN and SERVOx_MAX so they move fully without binding, or keep the "
 "defaults. Values apply immediately."
-msgstr ""
+msgstr "Stellen Sie im Modus MANUAL bei zentrierten Steuerknüppeln jeden SERVOx_TRIM-Wert so ein, dass die jeweilige Ruderfläche neutral steht. Bewegen Sie anschließend die Steuerknüppel des Senders bis zu ihren Anschlägen und stellen Sie SERVOx_MIN und SERVOx_MAX so ein, dass die Ruderflächen ihren vollen Weg zurücklegen, ohne mechanisch zu blockieren, oder behalten Sie die Standardwerte bei. Die Werte werden sofort übernommen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:310
 msgid "SERVOx_MIN / TRIM / MAX (µs)"
-msgstr ""
+msgstr "SERVOx_MIN / TRIM / MAX (µs)"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:312
 msgid "Output"
-msgstr ""
+msgstr "Ausgang"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:329
 msgid "Servo trim and travel adjusted in MANUAL"
-msgstr ""
+msgstr "Servotrimmung und Servoweg in MANUAL eingestellt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:333
 msgid "4. Tilt rotors"
-msgstr ""
+msgstr "4. Kipprotoren"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:338
 msgid "Tilt settings (verify or change)"
-msgstr ""
+msgstr "Kippeinstellungen (prüfen oder ändern)"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:343
 msgid "0 Continuous, 1 Binary, 2 Vectored yaw, 3 Bicopter"
-msgstr ""
+msgstr "0 Kontinuierlich, 1 Binär, 2 Giersteuerung durch Schwenken, 3 Bicopter"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:344
 msgid "Vectored yaw: degrees the tilt mechanism can travel past vertical"
-msgstr ""
+msgstr "Giersteuerung durch Schwenken: Winkel in Grad, um den der Kippmechanismus über die Senkrechte hinaus schwenken kann"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:345
 msgid "Maximum tilt angle used for fixed-wing roll and pitch assistance"
-msgstr ""
+msgstr "Maximaler Kippwinkel zur Unterstützung der Roll- und Nicksteuerung im Flächenflug"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:366
 msgid "Tilt-rotor settings verified"
-msgstr ""
+msgstr "Kipprotor-Einstellungen geprüft"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:371
 msgid ""
 "Read the tilt settings and Q_OPTIONS from the flight controller and record "
 "them in the current configuration step."
-msgstr ""
+msgstr "Die Kippeinstellungen und Q_OPTIONS vom Flugcontroller auslesen und im aktuellen Konfigurationsschritt erfassen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:378
 msgid ""
@@ -17584,107 +17584,107 @@ msgid ""
 "in MANUAL and the vertical position in QSTABILIZE. Switch between the two "
 "modes and repeat both adjustments until both positions are right, because "
 "each end point can also move the other position."
-msgstr ""
+msgstr "Zuerst die obigen Kippeinstellungen festlegen: Q_TILT_YAW_ANGLE und Q_TILT_FIX_ANGLE ändern, wie ArduPilot die Motoren positioniert. Anschließend die Vorwärtsposition in MANUAL und die senkrechte Position in QSTABILIZE einstellen. Zwischen den beiden Modi wechseln und beide Einstellungen wiederholen, bis beide Positionen stimmen, da jeder Endpunkt auch die jeweils andere Position verschieben kann."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:388
 msgid ""
 "Vectored yaw: set Q_OPTIONS bit 10 (Disarmed Yaw Tilt) to check in "
 "QSTABILIZE that the rudder stick drives the motors to their yaw limits "
 "without binding."
-msgstr ""
+msgstr "Giersteuerung durch Schwenken: Q_OPTIONS-Bit 10 (Disarmed Yaw Tilt) setzen, um in QSTABILIZE zu prüfen, ob der Seitenruderknüppel die Motoren ohne Verklemmen bis zu ihren Giergrenzen bewegt."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:395
 msgid "Forward flight (MANUAL)"
-msgstr ""
+msgstr "Vorwärtsflug (MANUAL)"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:400
 msgid ""
 "Tick Reversed until every motor tilts forward in MANUAL and up in "
 "QSTABILIZE, then adjust the highlighted end point until each motor is "
 "exactly horizontal."
-msgstr ""
+msgstr "„Reversed“ so einstellen, dass jeder Motor in MANUAL nach vorne und in QSTABILIZE nach oben kippt. Anschließend den hervorgehobenen Endpunkt einstellen, bis jeder Motor genau waagerecht steht."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:423
 msgid "Hover (QSTABILIZE)"
-msgstr ""
+msgstr "Schwebeflug (QSTABILIZE)"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:428
 msgid ""
 "Adjust the highlighted end point until each motor points exactly vertical, "
 "or vertical when the AHRS horizon is level."
-msgstr ""
+msgstr "Den hervorgehobenen Endpunkt einstellen, bis jeder Motor genau senkrecht steht, beziehungsweise senkrecht steht, wenn der AHRS-Horizont waagerecht ist."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:443
 msgid "Tilt servo end points adjusted for forward flight and hover"
-msgstr ""
+msgstr "Endpunkte der Kippservos für Vorwärts- und Schwebeflug eingestellt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:452
 msgid ""
 "Q_OPTIONS bit descriptions are not available; set it in the parameter table "
 "instead."
-msgstr ""
+msgstr "Die Bitbeschreibungen für Q_OPTIONS sind nicht verfügbar; Q_OPTIONS stattdessen in der Parametertabelle einstellen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:468
 msgid "Live-write Q_OPTIONS bit %(bit)d: %(text)s"
-msgstr ""
+msgstr "Q_OPTIONS-Bit %(bit)d direkt schreiben: %(text)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:512
 msgid ""
 "Live-write the SERVOx_MIN, SERVOx_TRIM or SERVOx_MAX end point shown on the "
 "left. Tilt servos may need values outside the usual range; a warning is "
 "shown but the value is written."
-msgstr ""
+msgstr "Den links angezeigten Endpunkt SERVOx_MIN, SERVOx_TRIM oder SERVOx_MAX direkt schreiben. Kippservos können Werte außerhalb des üblichen Bereichs benötigen; eine Warnung wird angezeigt, der Wert wird jedoch geschrieben."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:549
 msgid "Control surface setup is paused; the change was not sent."
-msgstr ""
+msgstr "Die Einrichtung der Steuerflächen ist pausiert; die Änderung wurde nicht gesendet."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:555
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:632
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:634
 msgid "Control surface setup"
-msgstr ""
+msgstr "Einrichtung der Steuerflächen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:577
 msgid "Tilt servos locked"
-msgstr ""
+msgstr "Kippservos gesperrt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:581
 msgid "Servo power"
-msgstr ""
+msgstr "Stromversorgung der Servos"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:581
 msgid "The servos need battery power for this check."
-msgstr ""
+msgstr "Für diese Prüfung benötigen die Servos Strom aus dem Akku."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:588
 msgid "Please enter a whole number of microseconds."
-msgstr ""
+msgstr "Bitte eine ganze Zahl an Mikrosekunden eingeben."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:620
 msgid "Trim is more than 50 µs from 1500; adjust the linkage mechanically."
-msgstr ""
+msgstr "Der Trimmwert weicht um mehr als 50 µs von 1500 ab; das Gestänge mechanisch einstellen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:638
 msgid "Reboot required"
-msgstr ""
+msgstr "Neustart erforderlich"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:639
 msgid ""
 "Reboot the flight controller for these changes to take effect: %(names)s"
-msgstr ""
+msgstr "Starten Sie die Flugsteuerung neu, damit diese Änderungen wirksam werden: %(names)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:668
 msgid "Flight mode: %(mode)s"
-msgstr ""
+msgstr "Flugmodus: %(mode)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:682
 msgid "Servo telemetry error: %(error)s"
-msgstr ""
+msgstr "Servotelemetriefehler: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:723
 msgid "Control surface setup cleanup failed: %(error)s"
-msgstr ""
+msgstr "Bereinigung der Steuerflächenkonfiguration fehlgeschlagen: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_data_telemetry.py:47
 msgid ""
