@@ -2005,7 +2005,7 @@ msgstr ""
 "    fuser {device}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:799
-msgid "ChibiOS version mismatch: %s (BANNER) != % s (AUTOPILOT_VERSION)"
+msgid "ChibiOS version mismatch: %s (BANNER) != %s (AUTOPILOT_VERSION)"
 msgstr "ChibiOSバージョンの不一致: %s (BANNER) != %s (AUTOPILOT_VERSION)"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:876
@@ -2315,7 +2315,7 @@ msgstr "パラメータを受信しました: %s = %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_params.py:251
 msgid "Fetched %d parameter values from the %s flight controller"
-msgstr "%sフライトコントローラから%dパラメータ値を取得しました"
+msgstr "%d件のパラメータ値を取得しました（取得元：%sフライトコントローラ）"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_params.py:255
 msgid "Error: %s"
@@ -7087,7 +7087,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:112
 msgid "Length of values %u and fallbacks %u differ for %s"
-msgstr "%sの値の長さ%uとフォールバック値の長さ%uが異なります"
+msgstr "値の長さ%uとフォールバック値の長さ%uが異なります（対象：%s）"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:115
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_validation.py:564
@@ -7200,7 +7200,7 @@ msgstr "%sの電圧値がゼロまたは無効です: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:665
 msgid "Estimated cell count %d from %s seems unreasonable"
-msgstr "%sから推定されたセル数%dは不合理に思えます"
+msgstr "推定セル数%d（推定元：%s）は妥当ではないようです"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_components_import.py:731
 msgid ""
@@ -7772,7 +7772,7 @@ msgstr "アプリケーションアイコンを読み込めませんでした: %
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_base_window.py:347
 msgid "Calculated geometry for width %d and height %d with scaling factor %.2f"
-msgstr "スケーリング係数 %.2f で幅 %d、高さ %d の計算されたジオメトリ"
+msgstr "幅 %d、高さ %d、スケーリング係数 %.2f で計算されたジオメトリ"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_base_window.py:555
 msgid "Image filepath cannot be empty"
