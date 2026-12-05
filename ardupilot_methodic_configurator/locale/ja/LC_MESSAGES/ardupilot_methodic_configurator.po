@@ -5,7 +5,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: 1.1.1\n"
-"POT-Creation-Date: 2026-12-05 01:59+0000\n"
+"POT-Creation-Date: 2026-12-05 15:28+0000\n"
 "PO-Revision-Date: 2024-12-02 13:13+0100\n"
 "Last-Translator: Dr.-Ing. Amilcar do Carmo Lucas <amilcar.lucas@iav.de>\n"
 "Language-Team: JA\n"
@@ -4929,6 +4929,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:443
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_attitude_saturation.py:97
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:62
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:274
 msgid "Pitch"
 msgstr "ピッチ"
@@ -5011,6 +5012,7 @@ msgstr "ホームまたはラリーポイントに戻って着陸"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:462
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_attitude_saturation.py:97
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:62
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:274
 msgid "Roll"
 msgstr "ロール"
@@ -5280,6 +5282,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:514
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_attitude_saturation.py:97
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:62
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:274
 msgid "Yaw"
 msgstr "ヨー"
@@ -7851,7 +7854,8 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_component_editor_base.py:241
 msgid "{filename} in {vehicle_dir} does not contain valid component data"
-msgstr "{vehicle_dir} 内の {filename} に有効なコンポーネントデータが含まれていません"
+msgstr ""
+"{vehicle_dir} 内の {filename} に有効なコンポーネントデータが含まれていません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_component_editor_base.py:247
 msgid "No {filename} found in directory {vehicle_dir}"
@@ -9607,7 +9611,7 @@ msgid "Total Msgs:"
 msgstr "総メッセージ数:"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_log_availability.py:310
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:135
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:140
 msgid "System Performance"
 msgstr "システム性能"
 
@@ -13740,7 +13744,8 @@ msgstr "ERRレコードにTimeUS、Subsys、またはECodeフィールドがあ�
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:218
 msgid "{count} error or failsafe event(s) logged during this flight"
-msgstr "この飛行中に{count}件のエラーまたはフェイルセーフイベントが記録されました"
+msgstr ""
+"この飛行中に{count}件のエラーまたはフェイルセーフイベントが記録されました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_err.py:220
 msgid "{reason}; {skipped} ERR record(s) with non-finite values skipped"
@@ -14896,15 +14901,15 @@ msgstr ""
 "スプーフィングまたはGPS故障の疑い：慣性データの不一致と位置・速度データの不一"
 "致が同時に発生しています"
 
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:131
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:136
 msgid "Performance monitor data present and good for analysis"
 msgstr "パフォーマンスモニターデータがあり、解析に適しています"
 
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:133
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:138
 msgid "Performance monitor data has availability issues"
 msgstr "パフォーマンスモニターデータに利用可能性の問題があります"
 
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:205
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:210
 msgid ""
 "The selected log is from {log_vehicle_type}, but the currently open vehicle "
 "is {project_vehicle_type}."
@@ -14912,7 +14917,7 @@ msgstr ""
 "選択したログは {log_vehicle_type} のものですが、現在開いている機体は "
 "{project_vehicle_type} です。"
 
-#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:212
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py:217
 msgid ""
 "The selected log firmware version is {log_version}, but the currently open "
 "vehicle firmware version is {project_version}."
@@ -14987,6 +14992,111 @@ msgstr "状態: ログは健全です。重大な問題は検出されません�
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_log_report.py:57
 msgid "Status: Found {n} potential issue(s) to review."
 msgstr "状態: 確認が必要な潜在的な問題を {n} 件検出しました。"
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:113
+msgid "RATE messages not found, the rate-loop check needs them"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:114
+msgid "No RATE messages found"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:115
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:119
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:169
+msgid "Rate Loop"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:132
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:146
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:155
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:164
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:173
+msgid "Rate Loop Analysis"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:133
+msgid "No RATE data available for analysis"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:139
+msgid "TimeUS field not present in this firmware's RATE schema"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:140
+msgid "TimeUS missing from RATE records"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:147
+msgid "RATE time data unavailable"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:165
+msgid "RATE data present but too few usable samples"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:198
+msgid ""
+"Rate loop analysis complete for {n} of {total} axes; not analysed: {skipped}"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:202
+msgid ""
+"Rate loop analysis complete for {n} of {total} axes; all analysed axes are "
+"within the acceptable boundary; not analysed: {skipped}"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:211
+msgid "Rate loop analysis complete"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:213
+msgid ""
+"Rate loop analysis complete; all axes are within the acceptable boundary"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:224
+msgid "No ARM message; all RATE samples were used"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:225
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
+msgid "No RATE samples in flight"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:226
+msgid "No ARM message; in-flight samples were used"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:228
+msgid "No in-flight evidence; all armed RATE samples were used"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:229
+msgid "ARM data present but no armed RATE samples"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:230
+msgid "ARM data present but no armed in-flight RATE samples"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:316
+msgid ""
+"{axis} rate output RMS is {rms:.3f}, within the {limit:.2f} acceptable "
+"boundary"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:327
+msgid ""
+"{axis} rate output RMS is {rms:.3f} (critical, METHODIC-PID oscillation "
+"boundary {limit:.2f}); peak {peak:.3f}"
+msgstr ""
+
+#: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_rate_loop.py:332
+msgid ""
+"{axis} rate output RMS is {rms:.3f} (warning, METHODIC-PID acceptable "
+"boundary {limit:.2f}); peak {peak:.3f}"
+msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_accelerometer_calibration.py:31
 msgid "Place vehicle LEVEL and click Continue"
@@ -15328,7 +15438,9 @@ msgstr "切断中にコンパス校正進捗が要求されました。"
 msgid ""
 "Read %(count)d parameter(s) from the flight controller and recorded them in "
 "the current step: %(names)s"
-msgstr "フライトコントローラーから %(count)d 個のパラメータを読み取り、現在のステップに記録しました: %(names)s"
+msgstr ""
+"フライトコントローラーから %(count)d 個のパラメータを読み取り、現在のステップ"
+"に記録しました: %(names)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:226
 msgid "Could not read from the flight controller: %(names)s"
@@ -15341,7 +15453,9 @@ msgstr "フライトコントローラーから確認応答がありませんで
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:233
 msgid ""
 "Nothing was recorded in the current step. Check the connection and try again."
-msgstr "現在のステップには何も記録されませんでした。接続を確認して、もう一度お試しください。"
+msgstr ""
+"現在のステップには何も記録されませんでした。接続を確認して、もう一度お試しく"
+"ださい。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:236
 msgid "Could not add to the current step: %(names)s"
@@ -15368,7 +15482,9 @@ msgstr "%(param)s を現在のステップに追加できませんでした: %(e
 msgid ""
 "Battery monitoring is disabled. Enable it so the servo supply voltage can be "
 "checked."
-msgstr "バッテリー監視が無効です。サーボの供給電圧を確認できるように有効にしてください。"
+msgstr ""
+"バッテリー監視が無効です。サーボの供給電圧を確認できるように有効にしてくださ"
+"い。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:498
 msgid "Waiting for battery voltage telemetry..."
@@ -15382,7 +15498,9 @@ msgstr "バッテリー電圧を取得できません。"
 msgid ""
 "Battery voltage %(voltage).2fV must be greater than BATT_ARM_VOLT "
 "(%(arm).2fV)."
-msgstr "バッテリー電圧 %(voltage).2fV は BATT_ARM_VOLT（%(arm).2fV）より大きい必要があります。"
+msgstr ""
+"バッテリー電圧 %(voltage).2fV は BATT_ARM_VOLT（%(arm).2fV）より大きい必要が"
+"あります。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:507
 msgid "Battery voltage %(voltage).2fV (BATT_ARM_VOLT %(arm).2fV)"
@@ -15392,7 +15510,8 @@ msgstr "バッテリー電圧 %(voltage).2fV（BATT_ARM_VOLT %(arm).2fV）"
 msgid ""
 "KFF_RDDRMIX is 0, so the rudder will not respond when the plane is rolled in "
 "FBWA."
-msgstr "KFF_RDDRMIXが0のため、FBWAモードで機体をロールさせてもラダーは動きません。"
+msgstr ""
+"KFF_RDDRMIXが0のため、FBWAモードで機体をロールさせてもラダーは動きません。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:543
 msgid "Waiting for a heartbeat from the flight controller..."
@@ -15400,7 +15519,8 @@ msgstr "フライトコントローラからのハートビートを待機して
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:545
 msgid "The vehicle is armed. Disarm it before using this setup."
-msgstr "機体はアームされています。この設定を使用する前にディスアームしてください。"
+msgstr ""
+"機体はアームされています。この設定を使用する前にディスアームしてください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:567
 msgid "Could not switch to %(mode)s: %(error)s"
@@ -15418,19 +15538,25 @@ msgstr "元のフライトモードに戻せませんでした: %(error)s"
 msgid ""
 "Could not read %(param)s from the flight controller, so %(output)s was not "
 "changed. Try again."
-msgstr "フライトコントローラから%(param)sを読み取れなかったため、%(output)sは変更されませんでした。もう一度お試しください。"
+msgstr ""
+"フライトコントローラから%(param)sを読み取れなかったため、%(output)sは変更され"
+"ませんでした。もう一度お試しください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:768
 msgid ""
 "%(param)s changed since this step was opened, so %(output)s was not changed. "
 "Reopen the step."
-msgstr "このステップを開いてから%(param)sが変更されたため、%(output)sは変更されませんでした。ステップを開き直してください。"
+msgstr ""
+"このステップを開いてから%(param)sが変更されたため、%(output)sは変更されません"
+"でした。ステップを開き直してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:829
 msgid ""
 "%(param)s is outside the usual %(min)d-%(max)d µs. Check the servo is not "
 "driven against a stop."
-msgstr "%(param)sは通常の範囲%(min)d～%(max)d µsを外れています。サーボが可動限界に押し付けられていないか確認してください。"
+msgstr ""
+"%(param)sは通常の範囲%(min)d～%(max)d µsを外れています。サーボが可動限界に押"
+"し付けられていないか確認してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:843
 msgid "%(param)s must be a positive number of microseconds."
@@ -15464,20 +15590,27 @@ msgstr "Q_OPTIONSにはビット%(bit)dがありません"
 msgid ""
 "Could not read Q_OPTIONS from the flight controller, so it was not changed. "
 "Try again."
-msgstr "フライトコントローラからQ_OPTIONSを読み取れなかったため、変更されませんでした。もう一度お試しください。"
+msgstr ""
+"フライトコントローラからQ_OPTIONSを読み取れなかったため、変更されませんでし"
+"た。もう一度お試しください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1015
 msgid ""
 "Could not read Q_TILT_TYPE from the flight controller, so the tilt servos "
 "are locked. Click Read from flight controller in the tilt settings to try "
 "again."
-msgstr "フライトコントローラからQ_TILT_TYPEを読み取れなかったため、チルトサーボはロックされています。チルト設定の「フライトコントローラから読み取り」をクリックして再試行してください。"
+msgstr ""
+"フライトコントローラからQ_TILT_TYPEを読み取れなかったため、チルトサーボはロッ"
+"クされています。チルト設定の「フライトコントローラから読み取り」をクリックし"
+"て再試行してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1025
 msgid ""
 "Q_TILT_TYPE changed from %(old)d to %(new)d. Reboot the flight controller "
 "for the change to take effect before adjusting the tilt servos."
-msgstr "Q_TILT_TYPEが%(old)dから%(new)dに変更されました。チルトサーボを調整する前に、変更を有効にするためフライトコントローラを再起動してください。"
+msgstr ""
+"Q_TILT_TYPEが%(old)dから%(new)dに変更されました。チルトサーボを調整する前に、"
+"変更を有効にするためフライトコントローラを再起動してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1038
 msgid "Q_TILT_ENABLE is not 1; this is not a tilt-rotor."
@@ -15486,13 +15619,17 @@ msgstr "Q_TILT_ENABLEが1ではないため、これはティルトローター�
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1040
 msgid ""
 "Q_TILT_MASK must be greater than 0. Set the bits of the motors that tilt."
-msgstr "Q_TILT_MASKは0より大きくなければなりません。チルトするモーターのビットを設定してください。"
+msgstr ""
+"Q_TILT_MASKは0より大きくなければなりません。チルトするモーターのビットを設定"
+"してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1042
 msgid ""
 "No servo output is assigned to a tilt servo function (41, 45, 46, 47, 75 or "
 "76)."
-msgstr "チルトサーボ機能（41、45、46、47、75、76のいずれか）に割り当てられたサーボ出力がありません。"
+msgstr ""
+"チルトサーボ機能（41、45、46、47、75、76のいずれか）に割り当てられたサーボ出"
+"力がありません。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_esc_rpm_scale.py:128
 msgid "RPM scale factor must be a finite positive number"
@@ -16832,7 +16969,9 @@ msgstr "バッテリー電圧を確認しています..."
 msgid ""
 "Remove the propellers before you start. The plugin switches flight modes and "
 "moves the servos."
-msgstr "開始前にプロペラを取り外してください。このプラグインはフライトモードを切り替え、サーボを動かします。"
+msgstr ""
+"開始前にプロペラを取り外してください。このプラグインはフライトモードを切り替"
+"え、サーボを動かします。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:176
 msgid "Switch to %(mode)s"
@@ -16843,7 +16982,10 @@ msgid ""
 "Command the flight controller into %(mode)s, even if it is not one of your "
 "FLTMODEx settings. Available only while a recent heartbeat shows the vehicle "
 "disarmed."
-msgstr "FLTMODExに設定されていない場合でも、フライトコントローラーに%(mode)sへの切り替えを指示します。直近のハートビートで機体がディスアーム状態と確認できる場合にのみ使用できます。"
+msgstr ""
+"FLTMODExに設定されていない場合でも、フライトコントローラーに%(mode)sへの切り"
+"替えを指示します。直近のハートビートで機体がディスアーム状態と確認できる場合"
+"にのみ使用できます。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:203
 msgid "Live output PWM of %(name)s"
@@ -16859,7 +17001,10 @@ msgid ""
 "Your edits are already written to the flight controller. This reads every "
 "value on this tab back from the flight controller and records them in the "
 "current configuration step."
-msgstr "編集内容はすでにフライトコントローラーに書き込まれています。この操作により、このタブのすべての値をフライトコントローラーから読み戻し、現在の設定ステップに記録します。"
+msgstr ""
+"編集内容はすでにフライトコントローラーに書き込まれています。この操作により、"
+"このタブのすべての値をフライトコントローラーから読み戻し、現在の設定ステップ"
+"に記録します。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:222
 msgid "1. Servo direction"
@@ -16871,7 +17016,10 @@ msgid ""
 "by hand. The autopilot moves the surfaces to oppose the motion. Tick "
 "Reversed on any surface that moves the wrong way; the change is applied "
 "immediately."
-msgstr "機体をFBWAモードにし、スティックに触れずに機体を水平に保持してから手で動かします。オートパイロットは動きに逆らうように操縦翼面を動かします。逆方向に動く翼面の「反転」にチェックを入れてください。変更は直ちに適用されます。"
+msgstr ""
+"機体をFBWAモードにし、スティックに触れずに機体を水平に保持してから手で動かし"
+"ます。オートパイロットは動きに逆らうように操縦翼面を動かします。逆方向に動く"
+"翼面の「反転」にチェックを入れてください。変更は直ちに適用されます。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:232
 msgid "Move the plane"
@@ -16911,7 +17059,10 @@ msgid ""
 "Choose FBWA or MANUAL, keep the plane level and move the transmitter sticks. "
 "If a surface moves the wrong way, tick Reversed on that stick's input "
 "channel. Do NOT reverse channels on the transmitter."
-msgstr "FBWAまたはMANUALを選択し、機体を水平に保って送信機のスティックを動かします。翼面が逆方向に動く場合は、そのスティックの入力チャンネルの「反転」にチェックを入れてください。送信機側でチャンネルを反転させないでください。"
+msgstr ""
+"FBWAまたはMANUALを選択し、機体を水平に保って送信機のスティックを動かします。"
+"翼面が逆方向に動く場合は、そのスティックの入力チャンネルの「反転」にチェック"
+"を入れてください。送信機側でチャンネルを反転させないでください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:271
 msgid "Move the sticks"
@@ -16943,7 +17094,11 @@ msgid ""
 "is neutral. Then move the transmitter sticks to their limits and adjust "
 "SERVOx_MIN and SERVOx_MAX so they move fully without binding, or keep the "
 "defaults. Values apply immediately."
-msgstr "MANUALモードでスティックを中央に置き、各SERVOx_TRIMを調整して翼面を中立位置にします。次に送信機のスティックを端まで動かし、翼面が干渉せずに最大限動くようにSERVOx_MINとSERVOx_MAXを調整するか、初期値のままにします。値は直ちに適用されます。"
+msgstr ""
+"MANUALモードでスティックを中央に置き、各SERVOx_TRIMを調整して翼面を中立位置に"
+"します。次に送信機のスティックを端まで動かし、翼面が干渉せずに最大限動くよう"
+"にSERVOx_MINとSERVOx_MAXを調整するか、初期値のままにします。値は直ちに適用さ"
+"れます。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:310
 msgid "SERVOx_MIN / TRIM / MAX (µs)"
@@ -16985,7 +17140,9 @@ msgstr "ティルトローターの設定を確認済み"
 msgid ""
 "Read the tilt settings and Q_OPTIONS from the flight controller and record "
 "them in the current configuration step."
-msgstr "フライトコントローラーからティルト設定とQ_OPTIONSを読み取り、現在の設定ステップに記録します。"
+msgstr ""
+"フライトコントローラーからティルト設定とQ_OPTIONSを読み取り、現在の設定ステッ"
+"プに記録します。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:378
 msgid ""
@@ -16994,14 +17151,22 @@ msgid ""
 "in MANUAL and the vertical position in QSTABILIZE. Switch between the two "
 "modes and repeat both adjustments until both positions are right, because "
 "each end point can also move the other position."
-msgstr "まず上記のティルト設定を行ってください。Q_TILT_YAW_ANGLEとQ_TILT_FIX_ANGLEによって、ArduPilotがモーターを配置する位置が変わります。次に、MANUALで前方位置を、QSTABILIZEで垂直位置を調整します。一方のエンドポイントを調整すると他方の位置も変わることがあるため、2つのモードを切り替えながら、両方の位置が正しくなるまで調整を繰り返してください。"
+msgstr ""
+"まず上記のティルト設定を行ってください。Q_TILT_YAW_ANGLEとQ_TILT_FIX_ANGLEに"
+"よって、ArduPilotがモーターを配置する位置が変わります。次に、MANUALで前方位置"
+"を、QSTABILIZEで垂直位置を調整します。一方のエンドポイントを調整すると他方の"
+"位置も変わることがあるため、2つのモードを切り替えながら、両方の位置が正しくな"
+"るまで調整を繰り返してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:388
 msgid ""
 "Vectored yaw: set Q_OPTIONS bit 10 (Disarmed Yaw Tilt) to check in "
 "QSTABILIZE that the rudder stick drives the motors to their yaw limits "
 "without binding."
-msgstr "ベクタードヨー：Q_OPTIONSのビット10（Disarmed Yaw Tilt）を設定し、QSTABILIZEでラダースティックを操作したとき、モーターが引っかかることなくヨーの可動限界まで動くことを確認してください。"
+msgstr ""
+"ベクタードヨー：Q_OPTIONSのビット10（Disarmed Yaw Tilt）を設定し、QSTABILIZE"
+"でラダースティックを操作したとき、モーターが引っかかることなくヨーの可動限界"
+"まで動くことを確認してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:395
 msgid "Forward flight (MANUAL)"
@@ -17012,7 +17177,10 @@ msgid ""
 "Tick Reversed until every motor tilts forward in MANUAL and up in "
 "QSTABILIZE, then adjust the highlighted end point until each motor is "
 "exactly horizontal."
-msgstr "MANUALですべてのモーターが前方に、QSTABILIZEで上方に傾くようにReversedにチェックを入れ、強調表示されたエンドポイントを調整して各モーターを正確に水平にしてください。"
+msgstr ""
+"MANUALですべてのモーターが前方に、QSTABILIZEで上方に傾くようにReversedに"
+"チェックを入れ、強調表示されたエンドポイントを調整して各モーターを正確に水平"
+"にしてください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:423
 msgid "Hover (QSTABILIZE)"
@@ -17022,7 +17190,9 @@ msgstr "ホバリング（QSTABILIZE）"
 msgid ""
 "Adjust the highlighted end point until each motor points exactly vertical, "
 "or vertical when the AHRS horizon is level."
-msgstr "強調表示されたエンドポイントを調整し、各モーターが正確に垂直を向くように、またはAHRSの地平線が水平なときに垂直を向くようにしてください。"
+msgstr ""
+"強調表示されたエンドポイントを調整し、各モーターが正確に垂直を向くように、ま"
+"たはAHRSの地平線が水平なときに垂直を向くようにしてください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:443
 msgid "Tilt servo end points adjusted for forward flight and hover"
@@ -17032,7 +17202,9 @@ msgstr "前進飛行とホバリング用にティルトサーボのエンドポ
 msgid ""
 "Q_OPTIONS bit descriptions are not available; set it in the parameter table "
 "instead."
-msgstr "Q_OPTIONSのビットの説明を取得できません。代わりにパラメーターテーブルで設定してください。"
+msgstr ""
+"Q_OPTIONSのビットの説明を取得できません。代わりにパラメーターテーブルで設定し"
+"てください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:468
 msgid "Live-write Q_OPTIONS bit %(bit)d: %(text)s"
@@ -17043,7 +17215,10 @@ msgid ""
 "Live-write the SERVOx_MIN, SERVOx_TRIM or SERVOx_MAX end point shown on the "
 "left. Tilt servos may need values outside the usual range; a warning is "
 "shown but the value is written."
-msgstr "左に表示されたSERVOx_MIN、SERVOx_TRIMまたはSERVOx_MAXのエンドポイントを即時書き込みします。ティルトサーボには通常の範囲外の値が必要な場合があります。警告が表示されますが、値は書き込まれます。"
+msgstr ""
+"左に表示されたSERVOx_MIN、SERVOx_TRIMまたはSERVOx_MAXのエンドポイントを即時書"
+"き込みします。ティルトサーボには通常の範囲外の値が必要な場合があります。警告"
+"が表示されますが、値は書き込まれます。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:549
 msgid "Control surface setup is paused; the change was not sent."
@@ -17073,7 +17248,9 @@ msgstr "マイクロ秒単位の整数を入力してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:620
 msgid "Trim is more than 50 µs from 1500; adjust the linkage mechanically."
-msgstr "トリムが1500から50 µsを超えて離れています。リンケージを機械的に調整してください。"
+msgstr ""
+"トリムが1500から50 µsを超えて離れています。リンケージを機械的に調整してくださ"
+"い。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:638
 msgid "Reboot required"
@@ -17082,7 +17259,9 @@ msgstr "再起動が必要です"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:639
 msgid ""
 "Reboot the flight controller for these changes to take effect: %(names)s"
-msgstr "これらの変更を有効にするには、フライトコントローラーを再起動してください: %(names)s"
+msgstr ""
+"これらの変更を有効にするには、フライトコントローラーを再起動してください: "
+"%(names)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:668
 msgid "Flight mode: %(mode)s"
