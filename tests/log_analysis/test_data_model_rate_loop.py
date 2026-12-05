@@ -325,6 +325,92 @@ class TestRateLoopFlightScope:
         assert result.available is True
         assert not result.outcomes
 
+    def test_repeated_land_complete_maybe_does_not_end_the_flight_early(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[(times >= 7.0) & (times < 8.0)] = 1.0  # between the two LAND_COMPLETE_MAYBE events
+        yaw[(times >= 8.0) & (times < 9.0)] = 5.0  # disarm tail before the confirmed landing
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        events = _ev_records([28, 17, 17, 18], [2.0, 7.0, 8.0, 9.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        expected = float(np.sqrt(np.mean(yaw[(times >= 2.0) & (times < 8.0)] ** 2)))
+        assert result.outcomes[0].value == pytest.approx(expected)
+
+    def test_land_complete_maybe_without_confirmation_grades_to_the_log_end(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[times >= 5.0] = 1.0
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1], [0.5])
+        events = _ev_records([28, 17], [2.0, 5.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        expected = float(np.sqrt(np.mean(yaw[times >= 2.0] ** 2)))
+        assert result.outcomes[0].value == pytest.approx(expected)
+
+    def test_not_landed_after_a_candidate_restarts_the_window(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[(times >= 2.0) & (times < 5.0)] = 0.2
+        yaw[(times >= 5.0) & (times < 7.0)] = 5.0  # ground while the LAND_COMPLETE was not logged
+        yaw[(times >= 7.0) & (times < 8.0)] = 0.25
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        events = _ev_records([28, 17, 28, 17, 18], [2.0, 5.0, 7.0, 8.0, 9.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        window = ((times >= 2.0) & (times < 5.0)) | ((times >= 7.0) & (times < 8.0))
+        expected = float(np.sqrt(np.mean(yaw[window] ** 2)))
+        assert result.outcomes[0].value == pytest.approx(expected)
+
+    def test_trailing_land_complete_maybe_extends_the_window_to_the_confirmation(self) -> None:
+        times = np.linspace(0.0, 10.0, 100)
+        yaw = np.full(100, 0.05)
+        yaw[(times >= 7.0) & (times < 9.0)] = 1.0
+        yaw[times >= 9.0] = 5.0  # after the confirmed landing
+        rate = _rate_records(
+            {"YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+        )
+        arm = _arm_records([1, 0], [0.5, 9.5])
+        events = _ev_records([28, 17, 18, 17], [2.0, 7.0, 9.0, 9.001])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        expected = float(np.sqrt(np.mean(yaw[(times >= 2.0) & (times < 9.0)] ** 2)))
+        assert result.outcomes[0].value == pytest.approx(expected)
+
+    def test_a_late_land_complete_maybe_does_not_prove_the_candidate_was_cleared(self) -> None:
+        times = np.linspace(0.0, 25.0, 250)
+        yaw = np.full(250, 0.05)
+        yaw[(times >= 2.0) & (times < 7.0)] = 0.2
+        yaw[(times >= 7.0) & (times < 9.0)] = 5.0  # landing tail, must stay outside the window
+        rate = _rate_records(
+            {"TimeUS": times, "YOut": yaw},
+            ("TimeUS", "ROut", "POut", "YOut", "RDes", "PDes", "YDes"),
+            n=250,
+        )
+        arm = _arm_records([1], [0.5])
+        events = _ev_records([28, 17, 18, 17], [2.0, 7.0, 9.0, 20.0])
+        result = RateLoopLogAnalysis(_log_data(rate, arm, events), _context()).analyse()
+        assert result.available is True
+        assert len(result.outcomes) == 1
+        assert result.outcomes[0].value == pytest.approx(0.2)
+
     def test_zero_throttle_flight_samples_are_graded(self) -> None:
         times = np.linspace(0.0, 10.0, 100)
         yaw = np.full(100, 0.2)

@@ -51,11 +51,54 @@ _EV_LAND_COMPLETE_MAYBE = 17
 _EV_LAND_COMPLETE = 18
 _EV_NOT_LANDED = 28
 _EV_FLIGHT_END = (_EV_LAND_COMPLETE_MAYBE, _EV_LAND_COMPLETE)
+# The init and disarm land-flag setters write LAND_COMPLETE and then
+# LAND_COMPLETE_MAYBE back to back, so only a 17 that close to the 18 proves
+# the earlier candidate had been cleared; 1 s is a scheduling-stall margin.
+_EV_CONFIRM_PAIR_SEC = 1.0
 
 
 def _axis_label(axis: str) -> str:
     """Translate the axis name at call time so the active GUI language is used."""
     return {"Roll": _("Roll"), "Pitch": _("Pitch"), "Yaw": _("Yaw")}[axis]
+
+
+def _flight_windows(marks: list[tuple[float, int]], start: float) -> list[tuple[float, float]]:
+    """
+    Group land-detector marks into in-flight windows.
+
+    NOT_LANDED starts a flight, and every later NOT_LANDED ends the previous
+    segment even if its LAND_COMPLETE was lost. LAND_COMPLETE ends the flight
+    at the last LAND_COMPLETE_MAYBE before it, unless a LAND_COMPLETE_MAYBE
+    follows it back to back: the land-flag setters log both events together,
+    so the trailing event proves the earlier candidate had been cleared and
+    the flight ran to the LAND_COMPLETE. An unconfirmed candidate leaves the
+    window open; an open window is returned with an infinite end.
+    """
+    windows: list[tuple[float, float]] = []
+    flying = marks[0][1] in _EV_FLIGHT_END
+    touchdown: float | None = None
+    for index, (when, event_id) in enumerate(marks):
+        if event_id == _EV_NOT_LANDED:
+            if flying:
+                windows.append((start, touchdown if touchdown is not None else when))
+            start = when
+            flying = True
+            touchdown = None
+        elif event_id == _EV_LAND_COMPLETE:
+            if flying:
+                cleared = (
+                    index + 1 < len(marks)
+                    and marks[index + 1][1] == _EV_LAND_COMPLETE_MAYBE
+                    and marks[index + 1][0] - when <= _EV_CONFIRM_PAIR_SEC
+                )
+                windows.append((start, when if cleared else (touchdown if touchdown is not None else when)))
+            flying = False
+            touchdown = None
+        elif flying:
+            touchdown = when
+    if flying:
+        windows.append((start, float("inf")))
+    return windows
 
 
 class RateLoopLogAvailabilityModel(BaseLogAvailabilityModel):
@@ -187,7 +230,7 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         return armed & flight, "", _("ARM data present but no armed in-flight RATE samples")
 
     def _flight_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
-        """Return NOT_LANDED to the first land-completion window, or None without such marks."""
+        """Return the in-flight RATE window, or None when the log has no land-detector marks."""
         if not self.field_available("EV", "Id") or not self.field_available("EV", "TimeUS"):
             return None
         event_ids = self.log_data.get_field("EV", "Id")
@@ -199,16 +242,11 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         )
         if not marks:
             return None
-        flying = marks[0][1] in _EV_FLIGHT_END
-        since = float(time_seconds[0]) if len(time_seconds) else 0.0
+
+        start = float(time_seconds[0]) if len(time_seconds) else 0.0
         mask = np.zeros(len(time_seconds), dtype=bool)
-        for when, event_id in marks:
-            if flying:
-                mask |= (time_seconds >= since) & (time_seconds < when)
-            flying = event_id == _EV_NOT_LANDED
-            since = when
-        if flying:
-            mask |= time_seconds >= since
+        for begin, end in _flight_windows(marks, start):
+            mask |= (time_seconds >= begin) & (time_seconds < end)
         return mask
 
     def _armed_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
