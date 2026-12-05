@@ -104,13 +104,19 @@ aileron.
   `BATT2_ARM_VOLT` for id 1, and so on). The battery is chosen from
   `BATTERY_STATUS` telemetry, not from `BATTx_MONITOR`: the parameter cache does
   not follow other ground stations, and a changed monitor only takes effect
-  after a reboot. ArduPilot only reports batteries with a running monitor. The
-  voltage is read by the
-  plugin's own telemetry reader, requested with the servo stream, and must be
+  after a reboot. ArduPilot only reports batteries with a running monitor. For
+  the same reason the chosen battery's `*_ARM_VOLT` is read from the FC, once
+  per activation, so a battery enabled after the cache was downloaded is not
+  checked against a missing (0 V) value. Until that read succeeds the check
+  fails; a failed read is retried every 5 s, and only while heartbeats arrive.
+  The voltage is read by the plugin's own telemetry reader, requested with the servo stream, and must be
   less than 3 s old. A separate typed read for it would discard the HEARTBEATs
   queued with it. If no reading arrives for 5 s while the FC is otherwise
   talking (for example after a reboot, which loses the requested interval), the
-  stream is requested again, at most every 5 s.
+  stream is requested again, at most every 5 s, also for batteries the cache
+  shows as disabled once the FC has reported them. "Battery monitoring is
+  disabled" is only shown when the cache shows no monitor and no battery has
+  been reported since the step opened.
 - The same reboot also drops the `SERVO_OUTPUT_RAW` interval, so outputs then
   arrive only at the `SRx_RC_CHAN` rate (1 Hz by default on Plane) or not at
   all. When no `SERVO_OUTPUT_RAW` has arrived for 0.5 s while a fresh, disarmed
@@ -174,7 +180,8 @@ which parameter it is and can adjust it directly.
   the queue empty. The HEARTBEAT hook ignores what is discarded. On a
   tilt-rotor it reads `Q_TILT_TYPE` from the FC, because the parameter cache does
   not follow live writes. It reads `RCMAP_ROLL/PITCH/YAW` from the FC too, so
-  the stick rows name the channels mapped on the FC. It then starts a 100 ms telemetry poll (servo PWM and
+  the stick rows name the channels mapped on the FC; after the first failed
+  read it stops, so a dead link blocks the window for one 5 s timeout, not three. It then starts a 100 ms telemetry poll (servo PWM and
   flight mode) and a 1 s battery check.
 - `on_deactivate` / `destroy`: cancels the timers, restores the flight mode that
   was active before the plugin changed it, and restores the default

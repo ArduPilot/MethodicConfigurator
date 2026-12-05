@@ -177,15 +177,32 @@ class TestBatteryCheck:
         assert not ok
         assert "BATT_ARM_VOLT" in message
 
-    def test_disabled_battery_monitor_blocks_the_check(
-        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
-    ) -> None:
+    def test_disabled_battery_monitor_blocks_the_check(self, flight_controller: MagicMock, clock: FakeClock) -> None:
         """GIVEN no battery monitor and no battery reported WHEN checking THEN the user is told to enable it."""
         flight_controller.is_battery_monitoring_enabled.return_value = False
-        clock.now += 4
+        model = ControlSurfaceSetupDataModel(flight_controller, SimpleNamespace(doc_dict={}), clock=clock)  # type: ignore[arg-type]
+        model._handle_message(_heartbeat())
         ok, message = model.battery_voltage_status()
         assert not ok
         assert "disabled" in message
+
+    def test_quiet_reported_battery_waits_instead_of_disabled(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """
+        GIVEN the cache shows no battery monitor, but the FC reported a battery that has since gone quiet.
+
+        WHEN checking THEN the check waits for telemetry, and the stream is requested for the reported battery.
+        """
+        flight_controller.is_battery_monitoring_enabled.return_value = False
+        flight_controller.request_periodic_battery_status.reset_mock()
+        clock.now += 4
+        model._handle_message(_heartbeat())
+        assert "Waiting" in model.battery_voltage_status()[1]
+        clock.now += 5
+        model._handle_message(_heartbeat())
+        assert "Waiting" in model.battery_voltage_status()[1]
+        flight_controller.request_periodic_battery_status.assert_called_once_with(500_000)
 
     def test_old_reading_waits_for_telemetry(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
         """GIVEN no BATTERY_STATUS for longer than the timeout WHEN checking THEN the check waits for telemetry."""
@@ -226,8 +243,11 @@ class TestBatteryCheck:
         flight_controller.is_battery_monitoring_enabled.return_value = False
         assert model.battery_voltage_status()[0]
 
-    def test_lowest_reported_battery_is_checked(self, model: ControlSurfaceSetupDataModel, clock: FakeClock) -> None:
+    def test_lowest_reported_battery_is_checked(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
         """GIVEN the FC reports batteries 0 and 1 WHEN checking THEN battery 0 is used until it goes quiet."""
+        _fc_has(flight_controller, {"BATT2_ARM_VOLT": 8.0})
         model._handle_message(_battery(9000, battery_id=1))
         ok, message = model.battery_voltage_status()
         assert ok
@@ -235,7 +255,64 @@ class TestBatteryCheck:
         clock.now += 2
         model._handle_message(_battery(9000, battery_id=1))
         clock.now += 2
-        assert "9.00V (BATT2_ARM_VOLT" in model.battery_voltage_status()[1]
+        model._handle_message(_heartbeat())
+        assert "9.00V (BATT2_ARM_VOLT 8.00V)" in model.battery_voltage_status()[1]
+
+    def test_arm_voltage_missing_from_the_cache_is_read_from_the_fc(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """
+        GIVEN BATT2 was enabled after the cache was downloaded, so the cache has no BATT2_ARM_VOLT.
+
+        WHEN battery 1 reports 12.4 V THEN it is checked against BATT2_ARM_VOLT 13 V read from the FC, and refused.
+        """
+        _fc_has(flight_controller, {"BATT2_ARM_VOLT": 13.0})
+        model._handle_message(_battery(12400, battery_id=1))
+        model._battery_readings.pop(0)
+        ok, message = model.battery_voltage_status()
+        assert not ok
+        assert "BATT2_ARM_VOLT (13.00V)" in message
+
+    def test_arm_voltage_changed_elsewhere_is_read_once(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN BATT_ARM_VOLT raised to 12.5 V elsewhere WHEN checking twice THEN 12.4 V fails and it is read once."""
+        _fc_has(flight_controller, {"BATT_ARM_VOLT": 12.5})
+        flight_controller.fetch_param.reset_mock()
+        assert not model.battery_voltage_status()[0]
+        assert not model.battery_voltage_status()[0]
+        flight_controller.fetch_param.assert_called_once_with("BATT_ARM_VOLT")
+
+    def test_unreadable_arm_voltage_fails_the_check_and_is_retried_later(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN BATT_ARM_VOLT cannot be read WHEN checking THEN the check fails, and the read is retried after 5 s."""
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        ok, message = model.battery_voltage_status()
+        assert not ok
+        assert "Could not read BATT_ARM_VOLT" in message
+        clock.now += 1
+        model.battery_voltage_status()
+        assert flight_controller.fetch_param.call_count == 1
+        clock.now += 1.5
+        model._handle_message(_heartbeat())
+        model._handle_message(_battery(12400))
+        clock.now += 2.5
+        model._handle_message(_heartbeat())
+        model._handle_message(_battery(12400))
+        flight_controller.fetch_param.side_effect = None
+        flight_controller.fetch_param.return_value = 11.0
+        assert model.battery_voltage_status()[0]
+        assert flight_controller.fetch_param.call_count == 2
+
+    def test_arm_voltage_is_not_read_without_a_heartbeat(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN no recent heartbeat WHEN checking THEN BATT_ARM_VOLT is not read, so a dead link does not block the window."""
+        clock.now += 4
+        model._handle_message(_battery(12400))
+        assert not model.battery_voltage_status()[0]
+        flight_controller.fetch_param.assert_not_called()
 
     def test_check_does_not_read_the_link(self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock) -> None:
         """
@@ -276,6 +353,15 @@ class TestBatteryCheck:
         model._telemetry.get_servo_telemetry.return_value = []
         model.poll_telemetry()
         assert not model.battery_voltage_status()[0]
+
+    def test_battery_stream_is_requested_for_a_battery_seen_in_telemetry(self, flight_controller: MagicMock) -> None:
+        """GIVEN the cache shows no battery monitor WHEN battery 1 was reported THEN BATTERY_STATUS is still requested."""
+        flight_controller.is_battery_monitoring_enabled.return_value = False
+        backend = ServoTelemetryBackend(flight_controller)
+        backend.request_battery_stream()
+        flight_controller.request_periodic_battery_status.assert_not_called()
+        backend.request_battery_stream([1])
+        flight_controller.request_periodic_battery_status.assert_called_once_with(500_000)
 
     def test_battery_stream_is_requested_with_the_servo_stream(self, flight_controller: MagicMock) -> None:
         """GIVEN two battery monitors WHEN the servo telemetry starts THEN BATTERY_STATUS is requested every 0.25 s."""
@@ -1272,6 +1358,14 @@ class TestRcMapChanged:
         flight_controller.fetch_param.side_effect = TimeoutError("no reply")
         model.refresh_rc_map()
         assert model.rc_channel(StickAxis.ROLL) == 1
+
+    def test_refresh_stops_after_the_first_failed_read(
+        self, model: ControlSurfaceSetupDataModel, flight_controller: MagicMock
+    ) -> None:
+        """GIVEN a dead link that still looks connected WHEN the step opens THEN only one RCMAP_* read times out."""
+        flight_controller.fetch_param.side_effect = TimeoutError("no reply")
+        model.refresh_rc_map()
+        flight_controller.fetch_param.assert_called_once_with("RCMAP_ROLL")
 
 
 class TestReconcileAfterPause:
