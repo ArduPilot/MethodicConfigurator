@@ -284,6 +284,10 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._battery_readings: dict[int, tuple[float, float]] = {}
         # When the plugin started waiting for a BATTERY_STATUS, or last re-requested the stream.
         self._battery_wait_since: float | None = None
+        # *_ARM_VOLT of each checked battery, read from the FC once per activation, and when each
+        # read was last tried. The cache can lack a battery enabled since it was downloaded.
+        self._arm_voltages: dict[str, float] = {}
+        self._arm_voltage_tried_at: dict[str, float] = {}
         # When the last SERVO_OUTPUT_RAW arrived, and when the plugin started waiting for one
         # or last re-requested the stream.
         self._last_servo_output: float | None = None
@@ -499,7 +503,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         The lowest-numbered battery the FC reports is checked against its own ``*_ARM_VOLT``,
         so a vehicle that only uses BATT2 is checked against BATT2_ARM_VOLT. The battery is
         chosen from telemetry, not from ``BATTx_MONITOR``: the parameter cache does not follow
-        other ground stations, and a changed monitor only takes effect after a reboot.
+        other ground stations, and a changed monitor only takes effect after a reboot. For the
+        same reason ``*_ARM_VOLT`` is read from the FC; until it is, the check fails.
 
         Returns:
             (ok, message) where message describes the reading for display
@@ -507,12 +512,18 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """
         reading = self._fresh_battery_reading() if self.flight_controller.master is not None else None
         if reading is None:
-            if self.flight_controller.master is None or not self.flight_controller.is_battery_monitoring_enabled():
+            if self.flight_controller.master is None or (
+                not self._battery_readings and not self.flight_controller.is_battery_monitoring_enabled()
+            ):
                 return False, _("Battery monitoring is disabled. Enable it so the servo supply voltage can be checked.")
             return False, _("Waiting for battery voltage telemetry...")
         battery_id, voltage = reading
         arm_param = f"{get_battery_parameter_prefix(battery_id)}_ARM_VOLT"
-        arm_voltage = self.fc_parameters.get(arm_param, 0.0)
+        arm_voltage = self._arm_voltage(arm_param)
+        if arm_voltage is None:
+            return False, _(
+                "Could not read %(param)s from the flight controller yet, so the battery voltage cannot be checked."
+            ) % {"param": arm_param}
         if isnan(voltage):
             return False, _("Battery voltage is unavailable.")
         if voltage <= arm_voltage or voltage <= 0:
@@ -526,6 +537,25 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             "param": arm_param,
             "arm": arm_voltage,
         }
+
+    def _arm_voltage(self, param: str) -> float | None:
+        """
+        ``param`` (a ``*_ARM_VOLT``) as read from the FC during this activation, or None.
+
+        Each parameter is read once, and a failed read is tried again every few seconds while
+        heartbeats arrive, so a dead link does not block the window on every check.
+        """
+        if param in self._arm_voltages:
+            return self._arm_voltages[param]
+        now = self._clock()
+        tried_at = self._arm_voltage_tried_at.get(param)
+        if not self._heartbeat_is_fresh() or (tried_at is not None and now - tried_at < STREAM_RETRY_S):
+            return None
+        self._arm_voltage_tried_at[param] = now
+        value = self._read_from_fc(param)
+        if value is not None:
+            self._arm_voltages[param] = value
+        return value
 
     def rudder_mix_warning(self) -> str:
         """Warn when KFF_RDDRMIX is zero, which hides the FBWA rudder-on-roll response."""
@@ -557,11 +587,14 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """
         if self.flight_controller.master is None:
             return _("No flight controller connection available")
-        if self._last_heartbeat is None or self._clock() - self._last_heartbeat > HEARTBEAT_TIMEOUT_S:
+        if not self._heartbeat_is_fresh():
             return _("Waiting for a heartbeat from the flight controller...")
         if self._armed:
             return _("The vehicle is armed. Disarm it before using this setup.")
         return ""
+
+    def _heartbeat_is_fresh(self) -> bool:
+        return self._last_heartbeat is not None and self._clock() - self._last_heartbeat <= HEARTBEAT_TIMEOUT_S
 
     def _require_disarmed(self) -> None:
         problem = self.bench_command_problem()
@@ -616,14 +649,19 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._current_mode = None
         self._armed = None
         self._last_heartbeat = None
-        self._battery_readings.clear()
-        self._battery_wait_since = None
+        self._forget_battery_state()
         self._last_servo_output = None
         self._servo_wait_since = None
         self._stale_backlog = not self._discard_queued_batches()
         if self._stale_backlog:
             self._boot.uptime_us = None
         self._telemetry.watch_heartbeats()
+
+    def _forget_battery_state(self) -> None:
+        self._battery_readings.clear()
+        self._battery_wait_since = None
+        self._arm_voltages.clear()
+        self._arm_voltage_tried_at.clear()
 
     def _discard_queued_batches(self) -> bool:
         """Discard queued telemetry; True once the queue was seen empty."""
@@ -649,8 +687,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._current_mode = None
             self._armed = None
             self._last_heartbeat = None
-            self._battery_readings.clear()
-            self._battery_wait_since = None
+            self._forget_battery_state()
             self._last_servo_output = None
             self._servo_wait_since = None
             self._stale_backlog = False
@@ -705,7 +742,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             self._battery_wait_since = now
         elif now - self._battery_wait_since >= STREAM_RETRY_S and not self.bench_command_problem():
             self._battery_wait_since = now
-            self._telemetry.request_battery_stream()
+            self._telemetry.request_battery_stream(self._battery_readings.keys())
         return None
 
     def _retry_silent_servo_stream(self) -> None:
@@ -840,10 +877,12 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
 
         The cache does not follow other ground stations, so a remap made there would otherwise
         leave the stick rows naming, and writing, the old channels. A failed read keeps the cached
-        value; the check before each write still catches a remap.
+        values and stops the refresh, so a dead link blocks the window for one read timeout, not
+        three; the check before each write still catches a remap.
         """
         for axis in StickAxis:
-            self._read_from_fc(axis.value)
+            if self._read_from_fc(axis.value) is None:
+                return
 
     def _require_rc_map_unchanged(self, axis: StickAxis) -> None:
         """Refuse an RCx_REVERSED write unless RCMAP_*, read from the FC, still maps ``axis`` to the shown channel."""
