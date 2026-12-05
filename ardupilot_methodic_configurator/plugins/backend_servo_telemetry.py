@@ -8,7 +8,7 @@ SPDX-FileCopyrightText: 2026 Allister779
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from logging import debug as logging_debug
 from typing import TYPE_CHECKING, Any
 
@@ -76,16 +76,22 @@ class ServoTelemetryBackend(RCTelemetryBackend):
         if not success:
             logging_debug("Could not request servo output telemetry interval: %s", error)
 
-    def request_battery_stream(self) -> None:
-        """Ask for BATTERY_STATUS when battery monitoring is enabled; the interval is lost when the FC reboots."""
-        if self.flight_controller.is_battery_monitoring_enabled():
-            # ArduPilot sends one enabled battery per interval, in round-robin order.
-            monitor_count = max(1, len(get_enabled_battery_ids(self.flight_controller.fc_parameters)))
-            success, error = self.flight_controller.request_periodic_battery_status(
-                BATTERY_UPDATE_INTERVAL_MS * 1000 // monitor_count
-            )
-            if not success:
-                logging_debug("Could not request battery status telemetry interval: %s", error)
+    def request_battery_stream(self, reported_ids: Collection[int] = ()) -> None:
+        """
+        Ask for BATTERY_STATUS when a battery monitor is enabled; the interval is lost when the FC reboots.
+
+        ``reported_ids`` are batteries already seen in telemetry. They count as enabled even when
+        the parameter cache, which does not follow other ground stations, says otherwise.
+        """
+        battery_ids = set(get_enabled_battery_ids(self.flight_controller.fc_parameters)) | set(reported_ids)
+        if not battery_ids and not self.flight_controller.is_battery_monitoring_enabled():
+            return
+        # ArduPilot sends one enabled battery per interval, in round-robin order.
+        success, error = self.flight_controller.request_periodic_battery_status(
+            BATTERY_UPDATE_INTERVAL_MS * 1000 // max(1, len(battery_ids))
+        )
+        if not success:
+            logging_debug("Could not request battery status telemetry interval: %s", error)
 
     def _restore_stream(self) -> None:
         success, error = self.flight_controller.request_servo_output_messages(0)
