@@ -15958,7 +15958,7 @@ msgstr "Não foi possível adicionar %(param)s à etapa atual: %(error)s"
 msgid ""
 "Could not read %(param)s from the flight controller yet, so the battery "
 "voltage cannot be checked."
-msgstr ""
+msgstr "Ainda não foi possível ler %(param)s do controlador de voo, pelo que não é possível verificar a tensão da bateria."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:531
 msgid ""
@@ -15979,11 +15979,11 @@ msgstr "A tensão da bateria não está disponível."
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:538
 msgid ""
 "Battery voltage %(voltage).2fV must be greater than %(param)s (%(arm).2fV)."
-msgstr ""
+msgstr "A tensão da bateria %(voltage).2fV tem de ser superior a %(param)s (%(arm).2fV)."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:543
 msgid "Battery voltage %(voltage).2fV (%(param)s %(arm).2fV)"
-msgstr ""
+msgstr "Tensão da bateria %(voltage).2fV (%(param)s %(arm).2fV)"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:572
 msgid ""
@@ -16034,7 +16034,7 @@ msgstr ""
 msgid ""
 "%(param)s now maps this stick to %(channel)s, so %(output)s was not changed. "
 "The row has been updated; check the stick direction again."
-msgstr ""
+msgstr "%(param)s associa agora este manípulo a %(channel)s, pelo que %(output)s não foi alterado. A linha foi atualizada; verifique novamente a direção do manípulo."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:955
 msgid ""

@@ -14564,7 +14564,7 @@ msgstr "无法将 %(param)s 添加到当前步骤：%(error)s"
 msgid ""
 "Could not read %(param)s from the flight controller yet, so the battery "
 "voltage cannot be checked."
-msgstr ""
+msgstr "尚无法从飞控读取 %(param)s，因此无法检查电池电压。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:531
 msgid ""
@@ -14583,11 +14583,11 @@ msgstr "无法获取电池电压。"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:538
 msgid ""
 "Battery voltage %(voltage).2fV must be greater than %(param)s (%(arm).2fV)."
-msgstr ""
+msgstr "电池电压 %(voltage).2fV 必须大于 %(param)s（%(arm).2fV）。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:543
 msgid "Battery voltage %(voltage).2fV (%(param)s %(arm).2fV)"
-msgstr ""
+msgstr "电池电压 %(voltage).2fV（%(param)s %(arm).2fV）"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:572
 msgid ""
@@ -14633,7 +14633,7 @@ msgstr ""
 msgid ""
 "%(param)s now maps this stick to %(channel)s, so %(output)s was not changed. "
 "The row has been updated; check the stick direction again."
-msgstr ""
+msgstr "%(param)s 现在将此摇杆映射到 %(channel)s，因此未更改 %(output)s。该行已更新；请再次检查摇杆方向。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:955
 msgid ""

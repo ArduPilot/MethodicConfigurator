@@ -16093,7 +16093,7 @@ msgstr ""
 msgid ""
 "Could not read %(param)s from the flight controller yet, so the battery "
 "voltage cannot be checked."
-msgstr ""
+msgstr "%(param)s konnte noch nicht vom Flugcontroller gelesen werden, daher kann die Batteriespannung nicht überprüft werden."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:531
 msgid ""
@@ -16114,11 +16114,11 @@ msgstr "Die Batteriespannung ist nicht verfügbar."
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:538
 msgid ""
 "Battery voltage %(voltage).2fV must be greater than %(param)s (%(arm).2fV)."
-msgstr ""
+msgstr "Die Batteriespannung %(voltage).2fV muss größer als %(param)s (%(arm).2fV) sein."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:543
 msgid "Battery voltage %(voltage).2fV (%(param)s %(arm).2fV)"
-msgstr ""
+msgstr "Batteriespannung %(voltage).2fV (%(param)s %(arm).2fV)"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:572
 msgid ""
@@ -16172,7 +16172,7 @@ msgstr ""
 msgid ""
 "%(param)s now maps this stick to %(channel)s, so %(output)s was not changed. "
 "The row has been updated; check the stick direction again."
-msgstr ""
+msgstr "%(param)s ordnet diesen Steuerknüppel jetzt %(channel)s zu, daher wurde %(output)s nicht geändert. Die Zeile wurde aktualisiert; überprüfen Sie die Steuerknüppelrichtung erneut."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:955
 msgid ""

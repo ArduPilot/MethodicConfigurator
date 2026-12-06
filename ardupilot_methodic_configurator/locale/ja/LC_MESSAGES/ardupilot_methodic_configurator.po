@@ -15500,7 +15500,7 @@ msgstr "%(param)s を現在のステップに追加できませんでした: %(e
 msgid ""
 "Could not read %(param)s from the flight controller yet, so the battery "
 "voltage cannot be checked."
-msgstr ""
+msgstr "フライトコントローラーから%(param)sをまだ読み取れないため、バッテリー電圧を確認できません。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:531
 msgid ""
@@ -15521,11 +15521,11 @@ msgstr "バッテリー電圧を取得できません。"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:538
 msgid ""
 "Battery voltage %(voltage).2fV must be greater than %(param)s (%(arm).2fV)."
-msgstr ""
+msgstr "バッテリー電圧%(voltage).2fVは、%(param)s（%(arm).2fV）より大きくなければなりません。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:543
 msgid "Battery voltage %(voltage).2fV (%(param)s %(arm).2fV)"
-msgstr ""
+msgstr "バッテリー電圧%(voltage).2fV（%(param)s %(arm).2fV）"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:572
 msgid ""
@@ -15576,7 +15576,7 @@ msgstr ""
 msgid ""
 "%(param)s now maps this stick to %(channel)s, so %(output)s was not changed. "
 "The row has been updated; check the stick direction again."
-msgstr ""
+msgstr "%(param)sにより、このスティックは現在%(channel)sに割り当てられているため、%(output)sは変更されませんでした。行が更新されたので、スティックの方向を再度確認してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:955
 msgid ""
