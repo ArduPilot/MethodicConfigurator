@@ -96,10 +96,14 @@ aileron.
   fresh, disarmed heartbeat as bench commands, and asks for confirmation. It
   writes any typed value first, then stops polling and holds the navigation lock
   and the connection-recovery lease while AMC's restart progress window shows
-  the reset, the `BRD_BOOT_DELAY` wait and the reconnect
-  (`FlightController.reset_and_reconnect()`). The reconnect clears the parameter
-  cache, so the parameters are downloaded again, to a temporary directory. A
-  reboot done here is certain, so the saved `Q_TILT_TYPE` is read as the boot
+  the reset, the `BRD_BOOT_DELAY` wait and the reconnect. The reboot and the
+  download that follows use the parameter editor's own
+  `reset_and_reconnect_workflow()` and `download_flight_controller_parameters()`,
+  as an upload of a parameter that needs a reboot does, so the current step's
+  rows get the FC's new values. The reconnect clears the parameter cache, which
+  is why the parameters are downloaded again. Without a parameter editor
+  (standalone use) the plugin calls `FlightController.reset_and_reconnect()` and
+  downloads to a temporary directory instead. A reboot done here is certain, so the saved `Q_TILT_TYPE` is read as the boot
   type without waiting for the uptime check. The step then resumes as after a
   pause: live writes superseded by the download are dropped, telemetry restarts
   on the new connection, and the parameter table is refreshed. The flight mode
