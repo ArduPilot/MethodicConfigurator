@@ -1459,3 +1459,83 @@ class TestReconcileAfterPause:
         flight_controller.fc_parameters["SERVO1_TRIM"] = 1490
         model.reconcile_after_pause()
         assert model.servo_endpoint(channel, EndpointKind.TRIM) == 1490
+
+
+class TestRebootFlightController:
+    """The tilt tab can reboot the FC, so a changed Q_TILT_TYPE takes effect without a power cycle."""
+
+    @pytest.fixture
+    def rebootable(self, flight_controller: MagicMock) -> MagicMock:
+        """An FC that reboots, reconnects and downloads its parameters, now holding Q_TILT_TYPE=2."""
+
+        def download(**_kwargs: object) -> tuple[dict[str, float], dict]:
+            flight_controller.fc_parameters = {**_fc_parameters(), "Q_TILT_TYPE": 2}
+            return dict(flight_controller.fc_parameters), {}
+
+        flight_controller.reset_and_reconnect.return_value = ""
+        flight_controller.download_params.side_effect = download
+        return flight_controller
+
+    def test_reboot_unlocks_a_changed_tilt_type(self, model: ControlSurfaceSetupDataModel, rebootable: MagicMock) -> None:
+        """GIVEN Q_TILT_TYPE changed from 0 to 2 WHEN the FC is rebooted from the plugin THEN tilt calibration unlocks."""
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        assert "Reboot" in model.tilt_lock_problem()
+        model.reboot_flight_controller()
+        model.reconcile_after_pause()
+        assert model.tilt_lock_problem() == ""
+        assert model.pending_reboot_parameters() == []
+        rebootable.reset_and_reconnect.assert_called_once()
+
+    def test_reboot_waits_for_the_boot_delay(self, model: ControlSurfaceSetupDataModel, rebootable: MagicMock) -> None:
+        """GIVEN BRD_BOOT_DELAY=3000 ms WHEN rebooting THEN the reconnect waits 4 s longer than the normal reboot time."""
+        rebootable.fc_parameters["BRD_BOOT_DELAY"] = 3000
+        progress = MagicMock()
+        model.reboot_flight_controller(progress)
+        rebootable.reset_and_reconnect.assert_called_once_with(progress, 4)
+
+    def test_parameters_are_downloaded_outside_the_project(
+        self, model: ControlSurfaceSetupDataModel, rebootable: MagicMock, tmp_path, monkeypatch
+    ) -> None:
+        """GIVEN the reboot cleared the cache WHEN downloading again THEN no file is written to the working directory."""
+        monkeypatch.chdir(tmp_path)
+        model.reboot_flight_controller()
+        kwargs = rebootable.download_params.call_args.kwargs
+        assert kwargs["parameter_values_filename"].parent != tmp_path
+        assert not kwargs["parameter_values_filename"].parent.exists()
+        assert not list(tmp_path.iterdir())
+
+    def test_armed_vehicle_is_not_rebooted(self, model: ControlSurfaceSetupDataModel, rebootable: MagicMock) -> None:
+        """GIVEN an armed vehicle WHEN rebooting THEN it is refused and no reset is sent."""
+        model._handle_message(_heartbeat(base_mode=MAV_MODE_FLAG_SAFETY_ARMED))
+        with pytest.raises(ControlSurfaceSetupError, match="armed"):
+            model.reboot_flight_controller()
+        rebootable.reset_and_reconnect.assert_not_called()
+
+    def test_failed_reconnect_is_reported(self, model: ControlSurfaceSetupDataModel, rebootable: MagicMock) -> None:
+        """GIVEN the FC does not come back WHEN rebooting THEN the reconnect error is shown and nothing is downloaded."""
+        rebootable.reset_and_reconnect.return_value = "no heartbeat"
+        with pytest.raises(ControlSurfaceSetupError, match="no heartbeat"):
+            model.reboot_flight_controller()
+        rebootable.download_params.assert_not_called()
+
+    def test_failed_download_is_reported(self, model: ControlSurfaceSetupDataModel, rebootable: MagicMock) -> None:
+        """GIVEN the parameters cannot be downloaded after the reboot WHEN rebooting THEN the user is told to reconnect."""
+        rebootable.download_params.side_effect = None
+        rebootable.download_params.return_value = ({}, {})
+        with pytest.raises(ControlSurfaceSetupError, match="could not be downloaded"):
+            model.reboot_flight_controller()
+
+    def test_original_mode_is_restored_after_a_reboot(
+        self, model: ControlSurfaceSetupDataModel, rebootable: MagicMock
+    ) -> None:
+        """
+        GIVEN the plugin switched from RTL to MANUAL, then rebooted the FC, which booted in INITIAL_MODE (MANUAL).
+
+        WHEN the step is left THEN the FC is returned to RTL.
+        """
+        model.set_flight_mode(PlaneMode.MANUAL)
+        model.reboot_flight_controller()
+        model._handle_message(_heartbeat(custom_mode=int(PlaneMode.MANUAL)))
+        rebootable.set_flight_mode.reset_mock()
+        model.restore_initial_mode()
+        rebootable.set_flight_mode.assert_called_once_with(11)

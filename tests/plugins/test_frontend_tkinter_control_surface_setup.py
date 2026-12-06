@@ -171,12 +171,38 @@ class TestLayout:
         parent = ttk.Frame(tk_root)
         view = ControlSurfaceSetupView(parent, model, SimpleNamespace(root=tk_root))  # type: ignore[arg-type]
         try:
-            texts = [label.cget("text") for label in _widgets(view, ttk.Label)]
-            assert any("Q_OPTIONS bit 10" in text for text in texts)
-            assert any("repeat both adjustments" in text for text in texts)
+            shown = [label.cget("text") for label in _widgets(view, ttk.Label) if label.winfo_manager()]
+            assert any("Q_OPTIONS bit 10" in text for text in shown)
+            assert any("repeat both adjustments" in text for text in shown)
         finally:
             view.destroy()
             parent.destroy()
+
+    def test_tilt_type_texts_follow_a_changed_type(self, view_env: SimpleNamespace) -> None:
+        """
+        GIVEN the step opened with Q_TILT_TYPE 0 (Continuous).
+
+        WHEN the user changes it to 2 THEN the type is named Vectored yaw and the bench yaw hint appears, and
+        both go back when it is changed back.
+        """
+        model = view_env.model
+        model.tilt_type_options.return_value = {0: "Continuous", 2: "Vectored yaw"}
+        view = view_env.view
+        assert view._tilt_type_label is not None
+        assert view._vectored_yaw_hint is not None
+        view._on_tilt_setting("Q_TILT_TYPE", 0)
+        assert view._tilt_type_label.cget("text") == "Continuous"
+        assert not view._vectored_yaw_hint.winfo_manager()
+        model.tilt_type.return_value = 2
+        model.is_vectored_yaw.return_value = True
+        view._on_tilt_setting("Q_TILT_TYPE", 2)
+        assert view._tilt_type_label.cget("text") == "Vectored yaw"
+        assert view._vectored_yaw_hint.winfo_manager()
+        model.tilt_type.return_value = 0
+        model.is_vectored_yaw.return_value = False
+        view._sync_controls()
+        assert view._tilt_type_label.cget("text") == "Continuous"
+        assert not view._vectored_yaw_hint.winfo_manager()
 
     def test_tilt_tab_records_the_models_tilt_parameters(self, view_env: SimpleNamespace) -> None:
         """GIVEN the tilt tab WHEN reading back THEN the model's tilt parameter list is used."""
@@ -545,3 +571,81 @@ class TestRegistration:  # pylint: disable=too-few-public-methods
             parameter_editor=MagicMock(),
         )
         assert isinstance(plugin_factory.create_model(PLUGIN_CONTROL_SURFACE_SETUP, context), ControlSurfaceSetupDataModel)
+
+
+class TestRebootButton:
+    """The tilt settings offer a reboot, so a Q_TILT_TYPE change takes effect without a power cycle."""
+
+    @pytest.fixture
+    def reboot_env(self, view_env: SimpleNamespace, mocker) -> SimpleNamespace:
+        """The view with a navigation lock, a stubbed progress window and a confirmation dialog."""
+        view_env.base_window.navigation_lock = MagicMock()
+        view_env.progress = mocker.patch(f"{MODULE}.ProgressWindow")
+        mocker.patch(f"{MODULE}.is_macos_sequoia_or_older", return_value=False)
+        view_env.askyesno = mocker.patch(f"{MODULE}.askyesno", return_value=True)
+        return view_env
+
+    def test_tilt_settings_offer_a_reboot(self, view_env: SimpleNamespace) -> None:
+        """GIVEN a tilt-rotor WHEN the tilt tab is shown THEN a Reboot flight controller button sits in the settings."""
+        assert view_env.view._reboot_button is not None
+        assert view_env.view._reboot_button.cget("text") == "Reboot flight controller"
+
+    def test_confirmed_reboot_reloads_the_step(self, reboot_env: SimpleNamespace) -> None:
+        """
+        GIVEN the user confirms the reboot.
+
+        WHEN it completes THEN the step takes the downloaded values, restarts telemetry and refreshes the table.
+        """
+        reboot_env.model.reconcile_after_pause.reset_mock()
+        reboot_env.model.discard_stale_telemetry.reset_mock()
+        reboot_env.base_window.parameter_editor_table.repopulate_table.reset_mock()
+        reboot_env.view._reboot_flight_controller()
+        reboot_env.model.reboot_flight_controller.assert_called_once()
+        reboot_env.model.release_link.assert_called()
+        reboot_env.model.reconcile_after_pause.assert_called_once()
+        reboot_env.model.discard_stale_telemetry.assert_called_once()
+        reboot_env.base_window.parameter_editor_table.repopulate_table.assert_called_once()
+        reboot_env.base_window.navigation_lock.release.assert_called_once()
+        reboot_env.progress.return_value.destroy.assert_called_once()
+        assert reboot_env.view._active
+
+    def test_declined_reboot_sends_nothing(self, reboot_env: SimpleNamespace) -> None:
+        """GIVEN the user declines the confirmation WHEN rebooting THEN nothing is sent and polling continues."""
+        reboot_env.askyesno.return_value = False
+        reboot_env.view._reboot_flight_controller()
+        reboot_env.model.reboot_flight_controller.assert_not_called()
+        assert reboot_env.view._active
+
+    def test_armed_vehicle_is_not_rebooted(self, reboot_env: SimpleNamespace) -> None:
+        """GIVEN an armed vehicle WHEN rebooting THEN the reason is shown without asking to confirm."""
+        reboot_env.model.bench_command_problem.return_value = "The vehicle is armed."
+        reboot_env.view._reboot_flight_controller()
+        reboot_env.dialogs.showerror.assert_called_once()
+        reboot_env.askyesno.assert_not_called()
+        reboot_env.model.reboot_flight_controller.assert_not_called()
+
+    def test_failed_reboot_is_shown_and_the_step_resumes(self, reboot_env: SimpleNamespace) -> None:
+        """GIVEN the FC does not reconnect WHEN rebooting THEN the error is shown, and the lock and window are released."""
+        reboot_env.model.reboot_flight_controller.side_effect = ControlSurfaceSetupError("no heartbeat")
+        reboot_env.view._reboot_flight_controller()
+        assert "no heartbeat" in reboot_env.dialogs.showerror.call_args.args[1]
+        reboot_env.base_window.navigation_lock.release.assert_called_once()
+        reboot_env.progress.return_value.destroy.assert_called_once()
+        assert reboot_env.view._active
+
+    def test_paused_step_does_not_reboot(self, reboot_env: SimpleNamespace) -> None:
+        """GIVEN another owner holds the link WHEN the reboot button is clicked THEN nothing happens."""
+        reboot_env.view.on_suspend()
+        reboot_env.view._reboot_flight_controller()
+        reboot_env.askyesno.assert_not_called()
+        reboot_env.model.reboot_flight_controller.assert_not_called()
+
+    def test_button_is_disabled_while_commands_are_blocked(self, view_env: SimpleNamespace) -> None:
+        """GIVEN no fresh disarmed heartbeat WHEN the mode display updates THEN the reboot button is disabled."""
+        button = view_env.view._reboot_button
+        view_env.model.bench_command_problem.return_value = "Waiting for a heartbeat from the flight controller..."
+        view_env.view._update_mode()
+        assert button.instate(["disabled"])
+        view_env.model.bench_command_problem.return_value = ""
+        view_env.view._update_mode()
+        assert not button.instate(["disabled"])
