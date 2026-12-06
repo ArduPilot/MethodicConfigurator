@@ -845,11 +845,14 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         """
         Reboot the FC so a changed Q_TILT_TYPE takes effect, then download its parameters again.
 
-        The reboot drops the connection, which clears the parameter cache the plugin reads its
-        channels and settings from. A reboot just done here is certain, so the Q_TILT_TYPE the FC
-        now runs with is read without waiting for the uptime check. Telemetry restarts on the next
-        poll, which sees the new connection. The flight mode to restore on exit is kept: the FC
-        boots in INITIAL_MODE, and leaving the step still returns it to the mode it had before.
+        Inside AMC this uses the parameter editor's own reboot and download, as an upload of a
+        parameter that needs a reboot does: it waits for BRD_BOOT_DELAY, and the download also
+        updates the FC values of the current step's rows. The reboot drops the connection, which
+        clears the parameter cache the plugin reads its channels and settings from. A reboot just
+        done here is certain, so the Q_TILT_TYPE the FC now runs with is read without waiting for
+        the uptime check. Telemetry restarts on the next poll, which sees the new connection. The
+        flight mode to restore on exit is kept: the FC boots in INITIAL_MODE, and leaving the step
+        still returns it to the mode it had before.
 
         Raises:
             ControlSurfaceSetupError: If the vehicle is not known to be disarmed, the FC does not
@@ -857,27 +860,53 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
 
         """
         self._require_disarmed()
-        boot_delay_ms = self.fc_parameters.get("BRD_BOOT_DELAY", 0.0)
-        extra_sleep_s = int(boot_delay_ms // 1000 + 1) if not isnan(boot_delay_ms) else 1
         self.release_link()
-        error = self.flight_controller.reset_and_reconnect(progress_callback, extra_sleep_s)
+        error = self._reset_and_reconnect(progress_callback)
         if error or self.flight_controller.master is None:
             raise ControlSurfaceSetupError(
                 _("Could not reconnect to the flight controller after the reboot: %(error)s")
                 % {"error": error or _("not connected")}
             )
-        # MAVFTP writes files; keep them out of the working directory and the vehicle project.
-        with TemporaryDirectory() as directory:
-            downloaded, _defaults = self.flight_controller.download_params(
-                parameter_values_filename=Path(directory) / "complete.param",
-                parameter_defaults_filename=Path(directory) / "00_default.param",
-            )
-        if not downloaded:
+        if not self._download_parameters():
             raise ControlSurfaceSetupError(
                 _("The flight controller rebooted, but its parameters could not be downloaded. Reconnect to it.")
             )
         self._boot.uptime_us = None
         self._note_reboot()
+
+    def _reset_and_reconnect(self, progress_callback: Callable[[int, int], None] | None) -> str:
+        """Reboot the FC and wait for it to reconnect; return an error message, or "" on success."""
+        editor = self.parameter_editor
+        if editor is None:
+            # Standalone use: wait for the FC's own boot delay.
+            boot_delay_ms = self.fc_parameters.get("BRD_BOOT_DELAY", 0.0)
+            extra_sleep_s = int(boot_delay_ms // 1000 + 1) if not isnan(boot_delay_ms) else 1
+            return self.flight_controller.reset_and_reconnect(progress_callback, extra_sleep_s) or ""
+        errors: list[str] = []
+        reconnected = editor.reset_and_reconnect_workflow(
+            fc_reset_required=True,
+            fc_reset_unsure=[],
+            ask_confirmation=lambda _title, _message: True,  # the user already confirmed the reboot
+            show_error=lambda _title, message: errors.append(message),
+            progress_callback=progress_callback,
+        )
+        if reconnected:
+            return ""
+        return errors[0] if errors else _("unknown error")
+
+    def _download_parameters(self) -> bool:
+        """Download every FC parameter again into the cache; return whether any arrived."""
+        editor = self.parameter_editor
+        if editor is not None:
+            fc_parameters, _defaults = editor.download_flight_controller_parameters()
+            return bool(fc_parameters)
+        # Standalone use: MAVFTP writes files; keep them out of the working directory.
+        with TemporaryDirectory() as directory:
+            downloaded, _defaults = self.flight_controller.download_params(
+                parameter_values_filename=Path(directory) / "complete.param",
+                parameter_defaults_filename=Path(directory) / "00_default.param",
+            )
+        return bool(downloaded)
 
     def servo_pwm(self, servo_number: int) -> int | None:
         """Latest PWM output of ``servo_number`` or None if not received yet."""

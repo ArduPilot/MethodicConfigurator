@@ -12,6 +12,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # pylint: disable=too-many-lines
 
+from collections.abc import Callable
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -1522,6 +1523,66 @@ class TestRebootFlightController:
         """GIVEN the parameters cannot be downloaded after the reboot WHEN rebooting THEN the user is told to reconnect."""
         rebootable.download_params.side_effect = None
         rebootable.download_params.return_value = ({}, {})
+        with pytest.raises(ControlSurfaceSetupError, match="could not be downloaded"):
+            model.reboot_flight_controller()
+
+    @pytest.fixture
+    def editor_model(self, rebootable: MagicMock, clock: FakeClock) -> tuple[ControlSurfaceSetupDataModel, MagicMock]:
+        """A model inside AMC, whose parameter editor reboots the FC and downloads its parameters."""
+        editor = _editor()
+        editor.reset_and_reconnect_workflow.return_value = True
+
+        def download() -> tuple[dict[str, float], dict]:
+            rebootable.fc_parameters = {**_fc_parameters(), "Q_TILT_TYPE": 2}
+            return dict(rebootable.fc_parameters), {}
+
+        editor.download_flight_controller_parameters.side_effect = download
+        return _new_model(rebootable, clock, editor), editor
+
+    def test_parameter_editor_reboots_and_downloads(
+        self, editor_model: tuple[ControlSurfaceSetupDataModel, MagicMock], rebootable: MagicMock
+    ) -> None:
+        """
+        GIVEN the plugin runs inside AMC.
+
+        WHEN the FC is rebooted THEN the parameter editor's reboot and download are used, so the
+        boot delay and the parameter table follow the editor, and tilt calibration unlocks.
+        """
+        model, editor = editor_model
+        model.set_tilt_setting("Q_TILT_TYPE", 2)
+        progress = MagicMock()
+        model.reboot_flight_controller(progress)
+        model.reconcile_after_pause()
+        kwargs = editor.reset_and_reconnect_workflow.call_args.kwargs
+        assert kwargs["fc_reset_required"] is True
+        assert kwargs["progress_callback"] is progress
+        editor.download_flight_controller_parameters.assert_called_once_with()
+        rebootable.reset_and_reconnect.assert_not_called()
+        rebootable.download_params.assert_not_called()
+        assert model.tilt_lock_problem() == ""
+
+    def test_parameter_editor_reconnect_error_is_reported(
+        self, editor_model: tuple[ControlSurfaceSetupDataModel, MagicMock]
+    ) -> None:
+        """GIVEN the editor's reboot fails WHEN rebooting THEN its error is shown and nothing is downloaded."""
+        model, editor = editor_model
+
+        def fail(*, show_error: Callable[[str, str], None], **_kwargs: object) -> bool:
+            show_error("AMC", "no heartbeat")
+            return False
+
+        editor.reset_and_reconnect_workflow.side_effect = fail
+        with pytest.raises(ControlSurfaceSetupError, match="no heartbeat"):
+            model.reboot_flight_controller()
+        editor.download_flight_controller_parameters.assert_not_called()
+
+    def test_parameter_editor_download_failure_is_reported(
+        self, editor_model: tuple[ControlSurfaceSetupDataModel, MagicMock]
+    ) -> None:
+        """GIVEN the editor downloads no parameters after the reboot WHEN rebooting THEN the user is told to reconnect."""
+        model, editor = editor_model
+        editor.download_flight_controller_parameters.side_effect = None
+        editor.download_flight_controller_parameters.return_value = ({}, {})
         with pytest.raises(ControlSurfaceSetupError, match="could not be downloaded"):
             model.reboot_flight_controller()
 
