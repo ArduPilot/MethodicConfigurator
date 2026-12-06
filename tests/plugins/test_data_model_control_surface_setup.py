@@ -1502,7 +1502,7 @@ class TestRebootFlightController:
         kwargs = rebootable.download_params.call_args.kwargs
         assert kwargs["parameter_values_filename"].parent != tmp_path
         assert not kwargs["parameter_values_filename"].parent.exists()
-        assert list(tmp_path.iterdir()) == []
+        assert not list(tmp_path.iterdir())
 
     def test_armed_vehicle_is_not_rebooted(self, model: ControlSurfaceSetupDataModel, rebootable: MagicMock) -> None:
         """GIVEN an armed vehicle WHEN rebooting THEN it is refused and no reset is sent."""

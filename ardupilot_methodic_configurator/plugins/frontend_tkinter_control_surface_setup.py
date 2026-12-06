@@ -17,7 +17,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import tkinter as tk
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from logging import warning as logging_warning
 from tkinter import ttk
 from tkinter.messagebox import askyesno, showerror, showinfo, showwarning
@@ -684,35 +684,31 @@ class ControlSurfaceSetupView(ttk.Frame):
         # The progress window pumps Tk's event loop while the FC is disconnected; keep the
         # step navigation and connection recovery from using the link meanwhile.
         self.base_window.navigation_lock.acquire(owner)
-        progress_window: ProgressWindow | None = None
-        # Telemetry and live writes stop until the FC has reconnected.
-        self._release_link()
         try:
-            progress_window = ProgressWindow(
-                self.base_window.root,
-                _("Restarting Flight Controller"),
-                _("Reset command sent"),
-                auto_close_on_complete=False,
-            )
-            window = progress_window
+            # Closes the progress window, then releases the lock even if closing it fails.
+            with ExitStack() as cleanup:
+                cleanup.callback(self.base_window.navigation_lock.release, owner)
+                # Telemetry and live writes stop until the FC has reconnected.
+                self._release_link()
+                window = ProgressWindow(
+                    self.base_window.root,
+                    _("Restarting Flight Controller"),
+                    _("Reset command sent"),
+                    auto_close_on_complete=False,
+                )
+                cleanup.callback(window.destroy)
 
-            def on_progress(current: int, total: int) -> None:
-                update_flight_controller_restart_progress(window, current, total)
+                def on_progress(current: int, total: int) -> None:
+                    update_flight_controller_restart_progress(window, current, total)
 
-            recovery = getattr(self.base_window, "_connection_recovery", None)
-            with recovery.operation() if recovery is not None else nullcontext():
-                if is_macos_sequoia_or_older():
-                    window.run_task(self.model.reboot_flight_controller, on_progress=on_progress)
-                else:
-                    self.model.reboot_flight_controller(on_progress)
+                recovery = getattr(self.base_window, "_connection_recovery", None)
+                with recovery.operation() if recovery is not None else nullcontext():
+                    if is_macos_sequoia_or_older():
+                        window.run_task(self.model.reboot_flight_controller, on_progress=on_progress)
+                    else:
+                        self.model.reboot_flight_controller(on_progress)
         except ControlSurfaceSetupError as error:
             showerror(_("Reboot flight controller"), str(error))
-        finally:
-            try:
-                if progress_window is not None:
-                    progress_window.destroy()
-            finally:
-                self.base_window.navigation_lock.release(owner)
         if self.winfo_exists():
             # The cache was downloaded again: take its values, then restart telemetry.
             self.on_resume()
