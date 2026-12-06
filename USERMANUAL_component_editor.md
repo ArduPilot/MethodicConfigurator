@@ -73,6 +73,7 @@ Components marked as required must be filled in for every vehicle.
 | Telemetry | No | Radio type, frequency and range |
 | Propellers | No | Size, pitch, material and balance |
 | GNSS Receiver | No | Type, antenna configuration and precision |
+| Rangefinder | No | Connection and sensor type |
 
 Components whose properties are all optional are hidden in *simple* GUI complexity.
 Components with non-optional properties remain visible even when the component itself is optional.
@@ -305,6 +306,20 @@ Select the FC connection **type** (serial port or CAN bus) and the matching **pr
 | serial port — vendor-specific | other |
 
 If you do not have a GNSS receiver, select `None` as the connection type.
+
+### Rangefinder
+
+The ArduPilot wiki contains more
+[information on connecting and configuring rangefinders](https://ardupilot.org/plane/docs/common-rangefinder-landingpage.html).
+
+This describes the first rangefinder (`RNGFND1`).
+Select the FC connection **type** (serial port, I2C bus, CAN bus, analog or PWM input) and then the **protocol**,
+which is the sensor type.
+The protocol list only offers the sensors that can use the chosen connection type.
+The sensor names come from the ArduPilot parameter documentation of your firmware version.
+
+If you do not have a rangefinder, leave both fields at `None`.
+Only the ArduPlane *range finder* configuration step uses this component at the moment.
 
 ### RC Controller
 

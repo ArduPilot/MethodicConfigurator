@@ -85,6 +85,7 @@ def translatable_descriptions() -> None:  # noqa: PLR0915 # pylint: disable=too-
     _vehicle_components_descriptions = _("Critical voltage per cell below which damage may occur (e.g., 3.3V)")
     _vehicle_components_descriptions = _("Data path from flight controller to ESC")
     _vehicle_components_descriptions = _("Details about how a component connects to the flight controller")
+    _vehicle_components_descriptions = _("Distance sensor, configured as the first ArduPilot rangefinder (RNGFND1)")
     _vehicle_components_descriptions = _("ESC firmware information")
     _vehicle_components_descriptions = _("Electronic Speed Controller component with (optional) telemetry")
     _vehicle_components_descriptions = _("Electronic Speed Controller for the motors")
