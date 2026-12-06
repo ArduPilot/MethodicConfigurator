@@ -3,7 +3,7 @@
 """
 Extract translatable strings from all vehicle_components.json files to pygettext compatible format.
 
-It also extracts all description strings from the vehicle_components_schema.json file.
+It also extracts all description strings and component names from the vehicle_components_schema.json file.
 It creates a vehicle_components.py python file that pygettext can process.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
@@ -116,6 +116,29 @@ def extract_descriptions_from_schema(schema_file: str) -> list[str]:
     return sorted(descriptions)
 
 
+def extract_component_names_from_schema(schema_file: str) -> list[str]:
+    """
+    Extract the component names from the schema file.
+
+    Optional components need not appear in any vehicle_components.json template,
+    but their names are still shown in the component editor.
+
+    Args:
+        schema_file: Path to the schema file
+
+    Returns:
+        Sorted list of component names
+
+    """
+    try:
+        with open(schema_file, encoding="utf-8") as f:
+            schema = json.load(f)
+        return sorted(schema["properties"]["Components"]["properties"])
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as e:
+        logger.error("Error reading component names from schema file %s: %s", schema_file, e)
+        return []
+
+
 def generate_vehicle_components_output(sorted_keys: list[str], sorted_descriptions: list[str], output_file: str) -> None:
     """
     Generate the vehicle_components.py file with translatable strings.
@@ -193,8 +216,10 @@ def main() -> None:
     schema_file = os.path.join(base_dir, "ardupilot_methodic_configurator", "vehicle_components_schema.json")
     output_file = os.path.join(base_dir, "ardupilot_methodic_configurator", "vehicle_components.py")
 
-    # Gather all translatable strings from component files
-    translatable_strings = gather_translatable_strings(templates_dir)
+    # Gather all translatable strings from component files, plus the component names from the schema
+    translatable_strings = sorted(
+        set(gather_translatable_strings(templates_dir)) | set(extract_component_names_from_schema(schema_file))
+    )
 
     # Extract descriptions from schema file
     translatable_descriptions = extract_descriptions_from_schema(schema_file)

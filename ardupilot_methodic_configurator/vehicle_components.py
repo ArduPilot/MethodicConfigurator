@@ -48,6 +48,7 @@ def translatable_strings() -> None:
     _vehicle_components_strings = _("RC Controller")
     _vehicle_components_strings = _("RC Receiver")
     _vehicle_components_strings = _("RC Transmitter")
+    _vehicle_components_strings = _("Rangefinder")
     _vehicle_components_strings = _("Specifications")
     _vehicle_components_strings = _("TOW max Kg")
     _vehicle_components_strings = _("TOW min Kg")
