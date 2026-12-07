@@ -841,7 +841,11 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         self._boot.reboot_type_unread = True
         self._fetch_tilt_type()
 
-    def reboot_flight_controller(self, progress_callback: Callable[[int, int], None] | None = None) -> None:
+    def reboot_flight_controller(
+        self,
+        progress_callback: Callable[[int, int], None] | None = None,
+        download_progress_callback: Callable[[int, int], None] | None = None,
+    ) -> None:
         """
         Reboot the FC so a changed Q_TILT_TYPE takes effect, then download its parameters again.
 
@@ -867,7 +871,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
                 _("Could not reconnect to the flight controller after the reboot: %(error)s")
                 % {"error": error or _("not connected")}
             )
-        if not self._download_parameters():
+        if not self._download_parameters(download_progress_callback):
             raise ControlSurfaceSetupError(
                 _("The flight controller rebooted, but its parameters could not be downloaded. Reconnect to it.")
             )
@@ -894,15 +898,16 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
             return ""
         return errors[0] if errors else _("unknown error")
 
-    def _download_parameters(self) -> bool:
+    def _download_parameters(self, progress_callback: Callable[[int, int], None] | None) -> bool:
         """Download every FC parameter again into the cache; return whether any arrived."""
         editor = self.parameter_editor
         if editor is not None:
-            fc_parameters, _defaults = editor.download_flight_controller_parameters()
+            fc_parameters, _defaults = editor.download_flight_controller_parameters(lambda: progress_callback)
             return bool(fc_parameters)
         # Standalone use: MAVFTP writes files; keep them out of the working directory.
         with TemporaryDirectory() as directory:
             downloaded, _defaults = self.flight_controller.download_params(
+                progress_callback,
                 parameter_values_filename=Path(directory) / "complete.param",
                 parameter_defaults_filename=Path(directory) / "00_default.param",
             )

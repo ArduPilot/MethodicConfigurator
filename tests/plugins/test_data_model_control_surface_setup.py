@@ -1469,7 +1469,7 @@ class TestRebootFlightController:
     def rebootable(self, flight_controller: MagicMock) -> MagicMock:
         """An FC that reboots, reconnects and downloads its parameters, now holding Q_TILT_TYPE=2."""
 
-        def download(**_kwargs: object) -> tuple[dict[str, float], dict]:
+        def download(*_args: object, **_kwargs: object) -> tuple[dict[str, float], dict]:
             flight_controller.fc_parameters = {**_fc_parameters(), "Q_TILT_TYPE": 2}
             return dict(flight_controller.fc_parameters), {}
 
@@ -1532,7 +1532,7 @@ class TestRebootFlightController:
         editor = _editor()
         editor.reset_and_reconnect_workflow.return_value = True
 
-        def download() -> tuple[dict[str, float], dict]:
+        def download(*_args: object) -> tuple[dict[str, float], dict]:
             rebootable.fc_parameters = {**_fc_parameters(), "Q_TILT_TYPE": 2}
             return dict(rebootable.fc_parameters), {}
 
@@ -1556,10 +1556,24 @@ class TestRebootFlightController:
         kwargs = editor.reset_and_reconnect_workflow.call_args.kwargs
         assert kwargs["fc_reset_required"] is True
         assert kwargs["progress_callback"] is progress
-        editor.download_flight_controller_parameters.assert_called_once_with()
+        editor.download_flight_controller_parameters.assert_called_once()
         rebootable.reset_and_reconnect.assert_not_called()
         rebootable.download_params.assert_not_called()
         assert model.tilt_lock_problem() == ""
+
+    def test_download_progress_is_reported(
+        self, editor_model: tuple[ControlSurfaceSetupDataModel, MagicMock], rebootable: MagicMock, clock: FakeClock
+    ) -> None:
+        """GIVEN a download progress callback WHEN rebooting THEN the editor's or the FC's download reports to it."""
+        model, editor = editor_model
+        download_progress = MagicMock()
+        model.reboot_flight_controller(MagicMock(), download_progress)
+        factory = editor.download_flight_controller_parameters.call_args.args[0]
+        assert factory() is download_progress
+
+        standalone = _new_model(rebootable, clock)
+        standalone.reboot_flight_controller(MagicMock(), download_progress)
+        assert rebootable.download_params.call_args.args[0] is download_progress
 
     def test_parameter_editor_reconnect_error_is_reported(
         self, editor_model: tuple[ControlSurfaceSetupDataModel, MagicMock]

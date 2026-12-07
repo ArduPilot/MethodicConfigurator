@@ -26,6 +26,7 @@ from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
 from ardupilot_methodic_configurator.frontend_tkinter_progress_window import (
     ProgressWindow,
+    TkThreadCallbacks,
     update_flight_controller_restart_progress,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
@@ -697,22 +698,39 @@ class ControlSurfaceSetupView(ttk.Frame):
                     auto_close_on_complete=False,
                 )
                 cleanup.callback(window.destroy)
-
-                def on_progress(current: int, total: int) -> None:
-                    update_flight_controller_restart_progress(window, current, total)
-
-                recovery = getattr(self.base_window, "_connection_recovery", None)
-                with recovery.operation() if recovery is not None else nullcontext():
-                    if is_macos_sequoia_or_older():
-                        window.run_task(self.model.reboot_flight_controller, on_progress=on_progress)
-                    else:
-                        self.model.reboot_flight_controller(on_progress)
+                self._run_reboot(window)
         except ControlSurfaceSetupError as error:
             showerror(_("Reboot flight controller"), str(error))
-        if self.winfo_exists():
-            # The cache was downloaded again: take its values, then restart telemetry.
-            self.on_resume()
-            refresh_parameter_editor_table(self.base_window)
+        finally:
+            # Also after an unexpected error, so the step is never left paused.
+            if self.winfo_exists():
+                # The cache was downloaded again: take its values, then restart telemetry.
+                self.on_resume()
+                refresh_parameter_editor_table(self.base_window)
+
+    def _run_reboot(self, window: ProgressWindow) -> None:
+        """Reboot the FC and download its parameters, showing the progress of both in ``window``."""
+        callbacks = TkThreadCallbacks()
+
+        def on_restart(current: int, total: int) -> None:
+            update_flight_controller_restart_progress(window, current, total)
+
+        def on_download(current: int, total: int) -> None:
+            window.update_progress_bar_with_message(current, total, _("Downloaded {} of {} parameters").format(current, total))
+
+        # On the FC's worker thread these queue the progress for Tk to draw.
+        restart_progress = callbacks.progress(on_restart)
+        download_progress = callbacks.progress(on_download)
+
+        def reboot() -> None:
+            self.model.reboot_flight_controller(restart_progress, download_progress)
+
+        recovery = getattr(self.base_window, "_connection_recovery", None)
+        with recovery.operation() if recovery is not None else nullcontext():
+            if is_macos_sequoia_or_older():
+                window.run_task(lambda _report: reboot(), poll_callbacks=callbacks.poll)
+            else:
+                reboot()
 
     def _save(self, names: list[str], reason: str) -> None:
         if self._link_released:
