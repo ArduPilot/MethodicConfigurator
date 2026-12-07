@@ -11,7 +11,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import tkinter as tk
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from tkinter import ttk
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -632,6 +632,43 @@ class TestRebootButton:
         reboot_env.base_window.navigation_lock.release.assert_called_once()
         reboot_env.progress.return_value.destroy.assert_called_once()
         assert reboot_env.view._active
+
+    def test_unexpected_reboot_error_still_resumes_the_step(self, reboot_env: SimpleNamespace) -> None:
+        """
+        GIVEN the reboot fails with an error the plugin does not expect, e.g. writing complete.param.
+
+        WHEN rebooting THEN the error still reaches AMC, but the step resumes polling instead of staying paused.
+        """
+        reboot_env.model.reboot_flight_controller.side_effect = OSError("disk full")
+        reboot_env.model.reconcile_after_pause.reset_mock()
+        with pytest.raises(OSError, match="disk full"):
+            reboot_env.view._reboot_flight_controller()
+        reboot_env.model.reconcile_after_pause.assert_called_once()
+        reboot_env.base_window.navigation_lock.release.assert_called_once()
+        reboot_env.progress.return_value.destroy.assert_called_once()
+        assert reboot_env.view._active
+        assert not reboot_env.view._link_released
+
+    def test_restart_and_download_progress_are_shown(self, reboot_env: SimpleNamespace) -> None:
+        """GIVEN a reboot WHEN the FC reconnects and its parameters download THEN the window shows each stage."""
+
+        def reboot(restart: Callable[[int, int], None], download: Callable[[int, int], None]) -> None:
+            restart(100, 100)
+            download(250, 1000)
+
+        reboot_env.model.reboot_flight_controller.side_effect = reboot
+        reboot_env.view._reboot_flight_controller()
+        messages = [c.args[2] for c in reboot_env.progress.return_value.update_progress_bar_with_message.call_args_list]
+        assert messages == ["Flight Controller connected", "Downloaded 250 of 1000 parameters"]
+
+    def test_older_macos_reboots_on_a_worker(self, reboot_env: SimpleNamespace, mocker) -> None:
+        """GIVEN macOS Sequoia or older WHEN rebooting THEN the reboot runs as the progress window's task."""
+        mocker.patch(f"{MODULE}.is_macos_sequoia_or_older", return_value=True)
+        window = reboot_env.progress.return_value
+        window.run_task.side_effect = lambda task, **_kwargs: task(MagicMock())
+        reboot_env.view._reboot_flight_controller()
+        window.run_task.assert_called_once()
+        reboot_env.model.reboot_flight_controller.assert_called_once()
 
     def test_paused_step_does_not_reboot(self, reboot_env: SimpleNamespace) -> None:
         """GIVEN another owner holds the link WHEN the reboot button is clicked THEN nothing happens."""

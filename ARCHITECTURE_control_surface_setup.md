@@ -96,7 +96,9 @@ aileron.
   fresh, disarmed heartbeat as bench commands, and asks for confirmation. It
   writes any typed value first, then stops polling and holds the navigation lock
   and the connection-recovery lease while AMC's restart progress window shows
-  the reset, the `BRD_BOOT_DELAY` wait and the reconnect. The reboot and the
+  the reset, the `BRD_BOOT_DELAY` wait, the reconnect and then the parameter
+  download. The step resumes afterwards even if the reboot fails with an
+  unexpected error, so it is never left paused. The reboot and the
   download that follows use the parameter editor's own
   `reset_and_reconnect_workflow()` and `download_flight_controller_parameters()`,
   as an upload of a parameter that needs a reboot does, so the current step's
