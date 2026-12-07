@@ -597,6 +597,61 @@ class TestParameterUpgrade47:
         # Assert
         assert params["62_range_finder.param"] == metres
 
+    @pytest.mark.parametrize(
+        ("old_name", "old_value", "new_name", "new_value"),
+        [
+            ("WPNAV_ACCEL_C", 800.0, "WP_ACC_CNR", 8.0),
+            ("AVOID_ANGLE_MAX", 1500.0, "AVOID_ANG_MAX", 15.0),
+        ],
+    )
+    def test_user_keeps_corner_acceleration_and_avoidance_angle_when_upgrading_to_4_7(
+        self, old_name: str, old_value: float, new_name: str, new_value: float
+    ) -> None:
+        """
+        Waypoint corner acceleration and avoidance lean angle keep their physical value when 4.7 renames them.
+
+        GIVEN: A 4.6 project with WPNAV_ACCEL_C in cm/s/s or AVOID_ANGLE_MAX in centidegrees
+        WHEN: It is upgraded for a flight controller running 4.7
+        THEN: The parameter is renamed to WP_ACC_CNR or AVOID_ANG_MAX
+        AND: The value is converted to m/s/s or degrees and the comment is preserved
+        """
+        # Arrange
+        params = {"00_default.param": ParDict({old_name: Par(old_value, "tuned for this vehicle")})}
+
+        # Act
+        upgrade_parameters_for_firmware_version("4.6.3", "4.7.0", params)
+
+        # Assert: Only the 4.7 name remains, with the value in 4.7 units and the comment preserved
+        assert set(params["00_default.param"]) == {new_name}
+        assert params["00_default.param"][new_name].value == pytest.approx(new_value)
+        assert params["00_default.param"][new_name].comment == "tuned for this vehicle"
+
+    @pytest.mark.parametrize(("source_version", "target_version"), [("4.7.0", "4.7.3"), ("4.6.3", "4.7.0")])
+    def test_corner_acceleration_and_avoidance_angle_in_4_7_units_are_not_scaled_again(
+        self, source_version: str, target_version: str
+    ) -> None:
+        """
+        Parameters that already use the 4.7 names WP_ACC_CNR and AVOID_ANG_MAX are left unchanged.
+
+        GIVEN: A file that already uses WP_ACC_CNR in m/s/s and AVOID_ANG_MAX in degrees
+        WHEN: It is upgraded within 4.7, or goes through the 4.6 to 4.7 migration
+        THEN: The names, values and comments are unchanged (the values are not divided by 100 again)
+        """
+        # Arrange
+        already_47 = ParDict(
+            {
+                "AVOID_ANG_MAX": Par(15.0, "max lean angle used to avoid obstacles"),
+                "WP_ACC_CNR": Par(8.0, "2 * WP_ACC so that the cornering behaviour is mostly controlled"),
+            }
+        )
+        params = {"00_default.param": ParDict(already_47)}
+
+        # Act
+        upgrade_parameters_for_firmware_version(source_version, target_version, params)
+
+        # Assert
+        assert params["00_default.param"] == already_47
+
     def test_sr0_sr1_mapped_to_mav1_mav2_when_serial0_serial1_use_mavlink(self, sample_parameters_46_with_scaling) -> None:
         """
         SR0 and SR1 are mapped to MAV1 and MAV2 when SERIAL0 and SERIAL1 use MAVLink.
