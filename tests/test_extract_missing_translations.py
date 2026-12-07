@@ -199,7 +199,7 @@ class TestExtractMissingTranslations(unittest.TestCase):
             (
                 "ArduPilot Methodic Configurator Version: {_version}\n\n"
                 "A clear configuration sequence for ArduPilot vehicles.\n\n"
-                "Copyright © 2024-2025 Amilcar do Carmo Lucas and ArduPilot.org\n\n"
+                "Copyright © 2024-2026 Amilcar do Carmo Lucas and ArduPilot.org\n\n"
                 "Licensed under the GNU General Public License v3.0"
             ),
         ]
@@ -425,12 +425,12 @@ def test_extract_missing_translations_with_real_po_file() -> None:
 
         # Verify all expected strings are present with correct line numbers
         expected_strings = [
-            (20, "ArduPilot methodic configurator is a simple GUI"),
-            (24, "No serial ports found"),
-            (27, "Vehicle type not set explicitly, auto-detected %s."),
-            (32, "Vehicle type explicitly set to %s."),
-            (45, "Unknown"),
-            (56, "ArduPilot Methodic Configurator Version:"),
+            (19, "ArduPilot methodic configurator is a simple GUI"),
+            (23, "No serial ports found"),
+            (26, "Vehicle type not set explicitly, auto-detected %s."),
+            (31, "Vehicle type explicitly set to %s."),
+            (44, "Unknown"),
+            (55, "ArduPilot Methodic Configurator Version:"),
         ]
 
         for expected_line, expected_text in expected_strings:

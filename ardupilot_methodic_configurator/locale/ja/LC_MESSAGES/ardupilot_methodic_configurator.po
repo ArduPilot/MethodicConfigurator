@@ -1,6 +1,5 @@
 # ArduPilot Methodic Configurator.
-# Copyright (C) 2024-2025 Amilcar Lucas, ArduPilot.org
-# Amilcar Lucas <amilcar.lucas@iav.de>, 2024-2025.
+# Copyright (C) 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>, ArduPilot.org
 #
 msgid ""
 msgstr ""
