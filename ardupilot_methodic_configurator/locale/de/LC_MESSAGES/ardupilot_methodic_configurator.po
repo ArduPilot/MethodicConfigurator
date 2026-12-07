@@ -16160,21 +16160,21 @@ msgstr ""
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:871
 msgid ""
 "Could not reconnect to the flight controller after the reboot: %(error)s"
-msgstr ""
+msgstr "Nach dem Neustart konnte keine Verbindung zur Flugsteuerung hergestellt werden: %(error)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:872
 msgid "not connected"
-msgstr ""
+msgstr "nicht verbunden"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:876
 msgid ""
 "The flight controller rebooted, but its parameters could not be downloaded. "
 "Reconnect to it."
-msgstr ""
+msgstr "Die Flugsteuerung wurde neu gestartet, aber ihre Parameter konnten nicht heruntergeladen werden. Stellen Sie erneut eine Verbindung zu ihr her."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:899
 msgid "unknown error"
-msgstr ""
+msgstr "unbekannter Fehler"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:935
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:975
@@ -16261,7 +16261,7 @@ msgid ""
 "Q_TILT_TYPE changed from %(old)d to %(new)d. Reboot the flight controller "
 "for the change to take effect before adjusting the tilt servos: click Reboot "
 "flight controller in the tilt settings."
-msgstr ""
+msgstr "Q_TILT_TYPE wurde von %(old)d auf %(new)d geändert. Starten Sie die Flugsteuerung neu, damit die Änderung wirksam wird, bevor Sie die Neigungsservos einstellen: Klicken Sie in den Neigungseinstellungen auf „Flugsteuerung neu starten“."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_control_surface_setup.py:1238
 msgid "Q_TILT_ENABLE is not 1; this is not a tilt-rotor."
@@ -17887,13 +17887,13 @@ msgstr ""
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:677
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:703
 msgid "Reboot flight controller"
-msgstr ""
+msgstr "Flugsteuerung neu starten"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:471
 msgid ""
 "Reboot the flight controller so a changed Q_TILT_TYPE takes effect, then "
 "download its parameters again. The vehicle must be disarmed."
-msgstr ""
+msgstr "Starten Sie die Flugsteuerung neu, damit ein geänderter Q_TILT_TYPE wirksam wird, und laden Sie anschließend ihre Parameter erneut herunter. Das Fahrzeug darf nicht scharfgeschaltet sein."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:483
 msgid ""
@@ -17955,7 +17955,7 @@ msgstr ""
 msgid ""
 "Reboot the flight controller now? The servos lose power and telemetry stops "
 "until it has reconnected, and its parameters are then downloaded again."
-msgstr ""
+msgstr "Die Flugsteuerung jetzt neu starten? Die Servos verlieren ihre Stromversorgung und die Telemetrie wird unterbrochen, bis die Verbindung zur Flugsteuerung wiederhergestellt ist. Anschließend werden ihre Parameter erneut heruntergeladen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_control_surface_setup.py:749
 msgid "Reboot required"
