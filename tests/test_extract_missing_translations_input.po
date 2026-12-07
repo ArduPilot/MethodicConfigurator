@@ -1,6 +1,5 @@
 # ArduPilot Methodic Configurator.
-# Copyright (C) 2024-2025 Amilcar Lucas, ArduPilot.org
-# Amilcar Lucas <amilcar.lucas@iav.de>, 2024-2025.
+# Copyright (C) 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>, ArduPilot.org
 #
 msgid ""
 msgstr ""
@@ -52,7 +51,7 @@ msgid ""
 "\n"
 "A clear configuration sequence for ArduPilot vehicles.\n"
 "\n"
-"Copyright © 2024-2025 Amilcar do Carmo Lucas and ArduPilot.org\n"
+"Copyright © 2024-2026 Amilcar do Carmo Lucas and ArduPilot.org\n"
 "\n"
 "Licensed under the GNU General Public License v3.0"
 msgstr ""
