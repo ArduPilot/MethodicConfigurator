@@ -70,7 +70,7 @@ dynamic = ["version"]
 dev = [
     # astroid 4.4.0 makes pylint 4.1.4 report false positives on NumPy code
     "astroid==4.3.4",
-    "coverage==7.17.3",
+    "coverage==7.17.4",
     "mock==5.2.0",
     "mypy==2.4.1",
     "pre-commit==4.7.0",
