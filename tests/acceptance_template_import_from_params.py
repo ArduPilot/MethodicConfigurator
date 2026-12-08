@@ -822,6 +822,10 @@ class TestTemplateImportWithComponentInference:
         finally:
             os.chdir(original_cwd)
 
+    # Builds a project from each of ten templates, which takes 15-20 s on Windows CI runners,
+    # too close to the default 30 s per-test timeout when the runner's disk is slow.
+    @pytest.mark.slow
+    @pytest.mark.timeout(120)
     def test_component_inference_handles_various_configurations(
         self, compounded_params_files, tmp_test_dir, tmp_test_output_dir
     ):
