@@ -200,7 +200,8 @@ jobs:
             # disable X authentication
             export XAUTHORITY=/dev/null
             # disable access control restrictions
-            Xvfb :99 -screen 0 1024x768x16 -ac &
+            # 24-bit depth: Pillow cannot capture a 16-bit display and falls back to the unreliable gnome-screenshot
+            Xvfb :99 -screen 0 1024x768x24 -ac &
             # ensure Xvfb is fully started before running tests
             sleep 2
           fi
