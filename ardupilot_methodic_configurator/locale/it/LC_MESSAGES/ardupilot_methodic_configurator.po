@@ -5207,12 +5207,12 @@ msgstr "Q_M_SPIN_ARM più almeno 0.03"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:448
 msgid ""
 "QuadPlane motor thrust compensation stops adding scaling above this voltage"
-msgstr ""
+msgstr "La compensazione della spinta dei motori QuadPlane smette di applicare ulteriori variazioni del fattore di scala al di sopra di questa tensione"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:449
 msgid ""
 "QuadPlane motor thrust compensation stops adding scaling below this voltage"
-msgstr ""
+msgstr "La compensazione della spinta dei motori QuadPlane smette di applicare ulteriori variazioni del fattore di scala al di sotto di questa tensione"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:450
 msgid ""
