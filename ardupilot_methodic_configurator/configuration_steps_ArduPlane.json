@@ -344,7 +344,7 @@
             "mandatory_text": "100% mandatory (0% optional)",
             "component": "Battery",
             "auto_changed_by": "",
-            "autoimport_nondefault_regexp": ["BATT.*"],
+            "autoimport_nondefault_regexp": ["BATT.*", "Q_M_BAT_VOLT_(MAX|MIN)"],
             "forced_parameters": {
                 "BATT_FS_CRT_ACT": { "New Value": 2, "Change Reason": "Land: fly the nearest DO_LAND_START landing sequence in AUTO, otherwise RTL" },
                 "BATT_FS_LOW_ACT": { "New Value": 1, "Change Reason": "RTL: return to launch" }
@@ -353,7 +353,9 @@
                 "BATT_ARM_VOLT": { "New Value": "vehicle_components['Battery']['Specifications']['Volt per cell arm']*vehicle_components['Battery']['Specifications']['Number of cells']", "Change Reason": "Only arm above this voltage, to avoid taking off with insufficient battery capacity" },
                 "BATT_CAPACITY": { "New Value": "vehicle_components['Battery']['Specifications']['Capacity mAh']", "Change Reason": "Total battery capacity specified in the component editor" },
                 "BATT_CRT_VOLT": { "New Value": "vehicle_components['Battery']['Specifications']['Volt per cell crit']*vehicle_components['Battery']['Specifications']['Number of cells']", "Change Reason": "Critical failsafe voltage x nr. of cells" },
-                "BATT_LOW_VOLT": { "New Value": "vehicle_components['Battery']['Specifications']['Volt per cell low']*vehicle_components['Battery']['Specifications']['Number of cells']", "Change Reason": "Low failsafe voltage x nr. of cells" }
+                "BATT_LOW_VOLT": { "New Value": "vehicle_components['Battery']['Specifications']['Volt per cell low']*vehicle_components['Battery']['Specifications']['Number of cells']", "Change Reason": "Low failsafe voltage x nr. of cells" },
+                "Q_M_BAT_VOLT_MAX": { "if": "'Q_M_BAT_VOLT_MAX' in fc_parameters", "New Value": "vehicle_components['Battery']['Specifications']['Volt per cell max']*vehicle_components['Battery']['Specifications']['Number of cells']", "Change Reason": "QuadPlane motor thrust compensation stops adding scaling above this voltage" },
+                "Q_M_BAT_VOLT_MIN": { "if": "'Q_M_BAT_VOLT_MIN' in fc_parameters", "New Value": "vehicle_components['Battery']['Specifications']['Volt per cell min']*vehicle_components['Battery']['Specifications']['Number of cells']", "Change Reason": "QuadPlane motor thrust compensation stops adding scaling below this voltage" }
             },
             "delete_parameters": {
                 "BATT_AMP_OFFSET": {},
