@@ -38,6 +38,12 @@ class FlightControllerReconnect:  # pylint: disable=too-many-instance-attributes
     """
 
     HEARTBEAT_TIMEOUT = 8.0
+    # Upper bound on one idle read on the Tk thread. PyMAVLink parses roughly
+    # 50-100 us per message, so this covers a few thousand queued messages:
+    # several seconds of SITL/MAVProxy UDP traffic. A slow serial link only
+    # buffers a few hundred bytes per second, so its queue empties long before
+    # the budget, and recv_match(blocking=False) never waits for more data.
+    READ_BUDGET = 0.2
 
     def __init__(self, flight_controller: FlightController, clock: Callable[[], float] = monotonic) -> None:
         self._fc = flight_controller
@@ -99,7 +105,7 @@ class FlightControllerReconnect:  # pylint: disable=too-many-instance-attributes
         self._last_heartbeat = self._clock()
 
     def poll(self, *, read: bool) -> bool:
-        """Check liveness; read within a time budget only after the current owner yields."""
+        """Check liveness; drain queued packets within a time budget only after the current owner yields."""
         if not self.enabled or self.cancelled.is_set():
             return True
         if self._fc.master is None or self._fc.info.hw_unique_id != self._uid:
@@ -109,14 +115,13 @@ class FlightControllerReconnect:  # pylint: disable=too-many-instance-attributes
             return False
         if read:
             try:
-                deadline = self._clock() + 0.01
-                while self._clock() < deadline:
-                    message = self._master.recv_match(blocking=False)
-                    if message is None or (
-                        message.get_type() == "HEARTBEAT"
-                        and (message.get_srcSystem(), message.get_srcComponent()) == self._target
-                    ):
-                        break
+                # Drain the whole backlog, not just up to the first heartbeat:
+                # otherwise a fast link queues faster than we read, heartbeats
+                # fall ever further behind and a live link looks lost.
+                # The packet hook records every target heartbeat on the way.
+                deadline = self._clock() + self.READ_BUDGET
+                while self._clock() < deadline and self._master.recv_match(blocking=False) is not None:
+                    pass
             except (OSError, SerialException):
                 return False
         return self._clock() - self._last_heartbeat < self.HEARTBEAT_TIMEOUT
