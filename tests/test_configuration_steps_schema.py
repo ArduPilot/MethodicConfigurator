@@ -212,7 +212,8 @@ def test_arduplane_configuration_steps_use_plane_parameter_names() -> None:
 
     assert "THR_FS_VALUE" in rc_step["autoimport_nondefault_regexp"]
     assert "FS_THR_VALUE" not in rc_step["autoimport_nondefault_regexp"]
-    assert "FRAME_CLASS" not in steps["15_board_orientation.param"]["derived_parameters"]
+    assert all("FRAME_CLASS" not in step.get("derived_parameters", {}) for step in steps.values())
+    assert "Q_FRAME_CLASS" in steps["08_esc_telemetry.param"]["derived_parameters"]
     expected_acceleration_parameters = {f"Q_A_{name}_{axis}_MAX" for name in ("ACCEL", "ACC") for axis in "PRY"}
     assert expected_acceleration_parameters <= set(attitude_step["derived_parameters"])
     assert "Q_A_ACC(EL)?_[PRY]_MAX$" in attitude_step["autoimport_nondefault_regexp"]
@@ -528,11 +529,17 @@ def test_waypoint_advance_script_is_transferred_during_magfit_setup(vehicle_type
         steps = json.load(file)["steps"]
 
     quick_tune_step = next(step for filename, step in steps.items() if filename.endswith("_quick_tune_setup.param"))
-    assert quick_tune_step["download_file"][0]["source_url"] == (
-        "https://raw.githubusercontent.com/ArduPilot/ardupilot/Copter-4.5/libraries/AP_Scripting/applets/VTOL-quicktune.lua"
-    )
-    assert {entry["dest_local"] for entry in quick_tune_step["download_file"]} == {"VTOL-quicktune.lua"}
-    assert {entry["dest_on_fc"] for entry in quick_tune_step["upload_file"]} == {"/APM/Scripts/VTOL-quicktune.lua"}
+    if vehicle_type == "ArduPlane":
+        # Plane has Quicktune built into the firmware (QWIK_* parameters), so no script is transferred.
+        assert "download_file" not in quick_tune_step
+        assert "upload_file" not in quick_tune_step
+    else:
+        assert quick_tune_step["download_file"][0]["source_url"] == (
+            "https://raw.githubusercontent.com/ArduPilot/ardupilot/Copter-4.5/"
+            "libraries/AP_Scripting/applets/VTOL-quicktune.lua"
+        )
+        assert {entry["dest_local"] for entry in quick_tune_step["download_file"]} == {"VTOL-quicktune.lua"}
+        assert {entry["dest_on_fc"] for entry in quick_tune_step["upload_file"]} == {"/APM/Scripts/VTOL-quicktune.lua"}
 
     magfit_step = next(step for filename, step in steps.items() if filename.endswith("_inflight_magnetometer_fit_setup.param"))
     assert {entry["dest_local"] for entry in magfit_step["download_file"]} == {
