@@ -110,9 +110,22 @@ def test_passive_checks_never_read_plugin_messages(link: tuple, monkeypatch: pyt
     receive.assert_not_called()
 
 
+def charge_parse_time(fc: MagicMock, clock: list[float], monkeypatch: pytest.MonkeyPatch, cost: float) -> None:
+    """Advance the fake clock by a realistic PyMAVLink parse cost for every packet read."""
+    parse = fc.master.recv_match
+
+    def recv_match(**kwargs: object) -> object:
+        message = parse(**kwargs)
+        if message is not None:
+            clock[0] += cost
+        return message
+
+    monkeypatch.setattr(fc.master, "recv_match", recv_match)
+
+
 @pytest.mark.parametrize("backlog", [200, 1000])
 def test_buffered_target_heartbeat_keeps_a_busy_link_connected(link: tuple, backlog: int) -> None:
-    """GIVEN queued traffic, WHEN the target heartbeat follows it, THEN health recovers without draining later replies."""
+    """GIVEN queued traffic, WHEN the target heartbeat follows it, THEN health recovers and the stale queue is drained."""
     fc, monitor, clock, enqueue = link
     clock[0] = 20.0
     for _packet in range(backlog):
@@ -121,7 +134,44 @@ def test_buffered_target_heartbeat_keeps_a_busy_link_connected(link: tuple, back
     enqueue(mavlink.MAVLink_command_ack_message(400, 0))
 
     assert monitor.poll(read=True)
-    assert fc.master.recv_match(blocking=False).get_type() == "COMMAND_ACK"
+    assert fc.master.recv_match(blocking=False) is None
+    fc.connect.assert_not_called()
+
+
+def test_backlog_longer_than_a_10ms_read_is_not_a_lost_link(link: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    GIVEN a UDP queue holding ~30 ms of parsing before the target heartbeat.
+
+    WHEN the idle editor checks health,
+    THEN the heartbeat is still reached and the link stays connected.
+    """
+    fc, monitor, clock, enqueue = link
+    charge_parse_time(fc, clock, monkeypatch, cost=0.0001)
+    clock[0] = 20.0
+    for _packet in range(300):
+        enqueue(mavlink.MAVLink_attitude_message(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+    enqueue(heartbeat())
+
+    assert monitor.poll(read=True)
+    assert clock[0] - 20.0 > 0.01
+    fc.connect.assert_not_called()
+
+
+def test_idle_reads_keep_up_with_a_fast_link(link: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    GIVEN SITL through MAVProxy UDP sends ~1000 packets/s, ten times what 10 ms/s can parse.
+
+    WHEN the editor reads once per second for longer than the heartbeat timeout,
+    THEN every check sees the heartbeat and no reconnection starts.
+    """
+    fc, monitor, clock, enqueue = link
+    charge_parse_time(fc, clock, monkeypatch, cost=0.0001)
+    for second in range(20):
+        clock[0] = 20.0 + second
+        enqueue(heartbeat())
+        for _packet in range(1000):
+            enqueue(mavlink.MAVLink_attitude_message(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+        assert monitor.poll(read=True), f"false loss after {second} s"
     fc.connect.assert_not_called()
 
 
@@ -137,7 +187,8 @@ def test_busy_link_without_target_heartbeat_stops_reading_at_deadline(link: tupl
 
     monkeypatch.setattr(fc.master, "recv_match", receive)
     assert not monitor.poll(read=True)
-    assert 20.01 <= clock[0] < 20.014
+    budget = FlightControllerReconnect.READ_BUDGET
+    assert 20.0 + budget <= clock[0] < 20.0 + budget + 0.004
 
 
 def test_idle_editor_detects_transport_failure_without_waiting_for_timeout(
