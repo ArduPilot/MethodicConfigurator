@@ -261,9 +261,11 @@
             "mandatory_text": "100% mandatory (0% optional)",
             "component": "ESC",
             "auto_changed_by": "",
-            "autoimport_nondefault_regexp": ["SERVO_BLH_TRATE"],
+            "autoimport_nondefault_regexp": ["SERVO_BLH_TRATE", "Q_ENABLE", "Q_FRAME_CLASS", "Q_FRAME_TYPE", "Q_TILT_ENABLE"],
             "derived_parameters": {
                 "SCR_ENABLE": { "if": "vehicle_components['ESC']['ESC->FC Telemetry']['Protocol'] == 'Scripting'", "New Value": "1", "Change Reason": "ESC RPM telemetry requires lua scripting" },
+                "Q_ENABLE": { "if": "vehicle_components['Frame']['Specifications']['Frame class'] != 'Undefined'", "New Value": "1", "Change Reason": "QuadPlane, a VTOL frame class is selected in the component editor" },
+                "Q_FRAME_CLASS": { "if": "'Q_FRAME_CLASS' in fc_parameters", "New Value": "vehicle_components['Frame']['Specifications']['Frame class']", "Change Reason": "Selected in the component editor" },
                 "Q_M_PWM_TYPE": { "New Value": "vehicle_components['ESC']['FC->ESC Connection']['Protocol']", "Change Reason": "Specified in component editor window" },
                 "SERIAL1_PROTOCOL": { "if": "vehicle_components['ESC']['ESC->FC Telemetry']['Type'] == 'SERIAL1'", "New Value": "vehicle_components['ESC']['ESC->FC Telemetry']['Protocol']", "Change Reason": "Defined in ESC specifications above" },
                 "SERIAL2_PROTOCOL": { "if": "vehicle_components['ESC']['ESC->FC Telemetry']['Type'] == 'SERIAL2'", "New Value": "vehicle_components['ESC']['ESC->FC Telemetry']['Protocol']", "Change Reason": "Defined in ESC specifications above" },
@@ -507,10 +509,6 @@
                 "placement": "left"
             },
             "auto_changed_by": "",
-            "autoimport_nondefault_regexp": ["Q_ENABLE", "Q_FRAME_CLASS"],
-            "derived_parameters": {
-                "Q_FRAME_CLASS": { "if": "'Q_FRAME_CLASS' in fc_parameters", "New Value": "vehicle_components['Frame']['Specifications']['Frame class']", "Change Reason": "Selected in the component editor" }
-            },
             "old_filenames": []
         },
         "16_accelerometer_calibration.param": {
@@ -909,40 +907,34 @@
             "old_filenames": []
         },
         "33_quick_tune_setup.param": {
-            "why": "The VTOL-quicktune lua script can safely estimate good PID starting values for the vehicle.",
+            "why": "The built-in VTOL Quicktune can safely estimate good PID starting values for the vehicle.",
             "why_now": "Before the second flight so that the vehicle can be safely tuned.",
-            "blog_text": "Set up the in-flight VTOL-quicktune lua script to tune the PIDs before the MAGFit flight",
+            "blog_text": "Set up the built-in in-flight VTOL Quicktune to tune the PIDs before the MAGFit flight",
             "blog_url": "https://ardupilot.github.io/MethodicConfigurator/TUNING_GUIDE_ArduPlane#85-second-flight-pid-vtol-quiktune-lua-script-or-manual-pid-tune",
-            "wiki_text": "If lua scripting is not possible, do a manual tune instead",
-            "wiki_url": "https://ardupilot.org/copter/docs/ac_rollpitchtuning.html",
-            "external_tool_text": "VTOL-quicktune lua script",
-            "external_tool_url": "https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_Scripting/applets/VTOL-quicktune.md",
+            "wiki_text": "VTOL Quicktune - QWIK_* parameters",
+            "wiki_url": "https://ardupilot.org/plane/docs/quicktune.html",
+            "external_tool_text": "",
+            "external_tool_url": "",
             "mandatory_text": "80% mandatory (20% optional)",
             "auto_changed_by": "",
-            "autoimport_nondefault_regexp": ["QUIK_.*"],
+            "autoimport_nondefault_regexp": ["QWIK_.*"],
             "forced_parameters": {
                 "SCR_ENABLE": { "New Value": 1, "Change Reason": "Use lua scripting for VTOL-Quicktune" },
-                "QUIK_ENABLE": { "New Value": 1, "Change Reason": "Use VTOL-Quicktune lua script to estimate a good PID starting values" }
+                "QWIK_ENABLE": { "New Value": 1, "Change Reason": "Use the built-in VTOL Quicktune to estimate good PID starting values" }
             },
-            "old_filenames": [],
-            "download_file": [
-                { "source_url": "https://raw.githubusercontent.com/ArduPilot/ardupilot/Copter-4.5/libraries/AP_Scripting/applets/VTOL-quicktune.lua", "dest_local": "VTOL-quicktune.lua" }
-            ],
-            "upload_file": [
-                { "source_local": "VTOL-quicktune.lua", "dest_on_fc": "/APM/Scripts/VTOL-quicktune.lua" }
-            ]
+            "old_filenames": []
         },
         "34_quick_tune_results.param": {
-            "why": "The VTOL-quicktune lua script can safely estimate good PID starting values for the vehicle.",
+            "why": "The built-in VTOL Quicktune can safely estimate good PID starting values for the vehicle.",
             "why_now": "Before the second flight so that the vehicle can be safely tuned.",
-            "blog_text": "Results of the in-flight VTOL-quicktune lua script PIDs before the MAGFit flight.",
+            "blog_text": "Results of the built-in in-flight VTOL Quicktune PIDs before the MAGFit flight.",
             "blog_url": "https://ardupilot.github.io/MethodicConfigurator/TUNING_GUIDE_ArduPlane#85-second-flight-pid-vtol-quiktune-lua-script-or-manual-pid-tune",
-            "wiki_text": "If lua scripting is not possible, do a manual tune instead",
-            "wiki_url": "https://ardupilot.org/copter/docs/ac_rollpitchtuning.html",
-            "external_tool_text": "VTOL-quicktune lua script",
-            "external_tool_url": "https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_Scripting/applets/VTOL-quicktune.md",
+            "wiki_text": "VTOL Quicktune - QWIK_* parameters",
+            "wiki_url": "https://ardupilot.org/plane/docs/quicktune.html",
+            "external_tool_text": "",
+            "external_tool_url": "",
             "mandatory_text": "80% mandatory (20% optional)",
-            "auto_changed_by": "VTOL-quicktune lua script",
+            "auto_changed_by": "VTOL Quicktune",
             "add_parameters": {
                 "Q_A_RAT_PIT_D": { "if": "Version(vehicle_components['Flight Controller']['Firmware']['Version'].split(' ')[0]) <= Version('4.7')", "Change Reason": "Tuned by quiktune" },
                 "Q_A_RAT_PIT_FLTD": { "if": "Version(vehicle_components['Flight Controller']['Firmware']['Version'].split(' ')[0]) <= Version('4.7')", "Change Reason": "Tuned by quiktune" },
@@ -980,7 +972,7 @@
             "autoimport_nondefault_regexp": ["MAGH_.*"],
             "forced_parameters": {
                 "MAGH_LOG_ENABLE": { "New Value": 1, "Change Reason": "Activates the logging of the MAGH.Active message" },
-                "QUIK_ENABLE": { "New Value": 0, "Change Reason": "Quiktune is now completed. Disable it so that we can use the same RC switch to operate the advance-wp script" },
+                "QWIK_ENABLE": { "New Value": 0, "Change Reason": "Quiktune is now completed. Disable it so that we can use the same RC switch to operate the advance-wp script" },
                 "SCR_ENABLE": { "New Value": 1, "Change Reason": "Use lua scripting for MagFit flight path automation" }
             },
             "add_parameters": {
