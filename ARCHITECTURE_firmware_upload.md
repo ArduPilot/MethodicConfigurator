@@ -78,6 +78,13 @@ The connection manager remains the source of truth for MAVLink state. The bootlo
 adapter may close and recreate that connection, but does not keep a second long-lived
 connection state.
 
+Bootloader-only connections are opt-in. Only the firmware window passes
+`allow_bootloader=True` to `connect`. The connection manager then probes serial ports
+with the bootloader protocol after MAVLink attempts fail, and records the board ID with
+`bootloader_only` set and no MAVLink master. Other callers keep rejecting such ports.
+Upload then runs without a bootloader-entry command, since the controller is already in
+its bootloader. Bootloader-only connections are not saved as the last successful connection.
+
 ## Upload invariants
 
 The user-facing workflows for

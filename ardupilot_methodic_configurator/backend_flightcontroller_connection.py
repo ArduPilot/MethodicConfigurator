@@ -33,6 +33,7 @@ from serial.serialutil import SerialException
 from serial.tools.list_ports_common import ListPortInfo
 
 from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import BootloaderClient, open_serial_transport
 from ardupilot_methodic_configurator.backend_flightcontroller_factory_mavlink import (
     MavlinkConnectionFactory,
     SystemMavlinkConnectionFactory,
@@ -43,7 +44,8 @@ from ardupilot_methodic_configurator.backend_flightcontroller_factory_serial imp
 )
 from ardupilot_methodic_configurator.backend_radio_status import RadioStatusBackend
 from ardupilot_methodic_configurator.data_model_fc_diagnostics import StatusTextAssembler, message_source
-from ardupilot_methodic_configurator.data_model_fc_ids import VID_PID_PRODUCT_DICT, VID_VENDOR_DICT
+from ardupilot_methodic_configurator.data_model_fc_ids import APJ_BOARD_ID_NAME_DICT, VID_PID_PRODUCT_DICT, VID_VENDOR_DICT
+from ardupilot_methodic_configurator.data_model_firmware_upload import FirmwareUploadError
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 
 if TYPE_CHECKING:
@@ -85,6 +87,34 @@ def _connection_device_key(device: str, *, raise_on_resolution_error: bool = Fal
             raise
         # Inaccessible or disappearing POSIX paths must remain usable fallbacks.
         return device
+
+
+_NETWORK_ENDPOINT_PREFIXES = (
+    "udp:",
+    "udpin:",
+    "udpout:",
+    "udpbcast:",
+    "mcast:",
+    "tcp:",
+    "tcpin:",
+    "tcpout:",
+    "uds:",
+    "unix:",
+    "ws:",
+    "wss:",
+    "wsserver:",
+)
+
+
+def is_network_endpoint(device: str) -> bool:
+    """Return whether a connection string selects a MAVLink socket rather than a serial device."""
+    if device.lower().startswith(_NETWORK_ENDPOINT_PREFIXES):
+        return True
+    # PyMAVLink accepts bare host:port strings for UDP. Serial paths may also contain colons.
+    return ":" in device and "/" not in device and "\\" not in device
+
+
+_FLIGHT_CONTROLLER_RANK = 3  # Minimum _serial_port_autodetect_rank for a known flight-controller USB ID or name
 
 
 def _serial_port_autodetect_rank(port: ListPortInfo) -> int:
@@ -152,6 +182,9 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
     CONNECTION_RETRY_DELAY: ClassVar[float] = 1.0
     HEARTBEAT_POLL_DELAY: ClassVar[float] = 0.1
     BANNER_RECEIVE_TIMEOUT: ClassVar[float] = 1.0
+    # Bootloader-only probe: the bootloader's own serial rate and per-read timeout
+    BOOTLOADER_PROBE_BAUDRATE: ClassVar[int] = 115200
+    BOOTLOADER_PROBE_TIMEOUT: ClassVar[float] = 2.0
 
     # Default network ports to try
     DEFAULT_NETWORK_PORTS: ClassVar[list[str]] = [
@@ -181,6 +214,10 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         self.info = info
         self.master: MavlinkConnection | None = None
         self.comport: mavutil.SerialPort | serial.tools.list_ports_common.ListPortInfo | None = None
+        # True when only a bootloader answered: no MAVLink master, but its serial port can be flashed
+        self.bootloader_only = False
+        # True when the last connection attempt opened the port but received no heartbeat
+        self._heartbeat_missing = False
         self._baudrate = baudrate
         self._active_baudrate = baudrate
         self._network_ports = list(network_ports) if network_ports is not None else self.DEFAULT_NETWORK_PORTS[:]
@@ -358,6 +395,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             with contextlib.suppress(Exception):
                 self.master.close()  # pyright: ignore[reportAttributeAccessIssue]
             self.master = None
+        self.bootloader_only = False
         self._clear_diagnostics()
         self.info.reset()
 
@@ -419,7 +457,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             retries=retries,
         )
 
-    def connect(
+    def connect(  # pylint: disable=too-many-arguments
         self,
         device: str,
         progress_callback: Callable[[int, int], None] | None = None,
@@ -427,6 +465,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         baudrate: int | None = None,
         *,
         timeout: int = 5,
+        allow_bootloader: bool = False,
     ) -> str:
         """
         Establishes a connection to the FlightController using a specified device.
@@ -446,6 +485,9 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
                                     uses the default baudrate from initialization.
             timeout: Heartbeat collection window for an explicit device. Autodetection
                      uses CONNECTION_RETRY_TIMEOUT for its probes.
+            allow_bootloader: Only for firmware upload. When no MAVLink heartbeat is received,
+                     accept a serial port whose only answer is the bootloader. Such a connection
+                     has no MAVLink master and can only be used to flash firmware.
 
         Returns:
             str: An error message if the connection fails, otherwise an empty string indicating
@@ -459,50 +501,97 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         # components never display stale data while we probe ports.
         self._clear_diagnostics()
         self.info.reset()
+        self.bootloader_only = False
 
         if device:
             if device == "none":
                 return ""
-            self.add_connection(device)
-            self.comport = mavutil.SerialPort(device=device, description=device)
-            return self.create_connection_with_retry(
-                progress_callback=progress_callback, baudrate=connection_baudrate, log_errors=log_errors, timeout=timeout
+            return self._connect_explicit_device(
+                device, progress_callback, connection_baudrate, log_errors, timeout, allow_bootloader
             )
 
-        # Try to autodetect serial ports
         if progress_callback:
             progress_callback(10, 100)  # Starting serial detection
         autodetect_serial = self._auto_detect_serial() or []
+        if self._connect_autodetected_serial(autodetect_serial, progress_callback, connection_baudrate):
+            return ""
+        # Only firmware upload accepts a port answering just the bootloader, and only after every MAVLink probe failed
+        if allow_bootloader and any(
+            self._try_bootloader_connection(comport) for comport in self._bootloader_probe_candidates(autodetect_serial)
+        ):
+            return ""
+        if self._connect_network_ports(progress_callback):
+            return ""
+        return _("No auto-detected ports responded.")
+
+    def _connect_explicit_device(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        device: str,
+        progress_callback: Callable[[int, int], None] | None,
+        baudrate: int,
+        log_errors: bool,
+        timeout: int,
+        allow_bootloader: bool,
+    ) -> str:
+        """Connect to a user-selected device; return an error message, or an empty string on success."""
+        self.add_connection(device)
+        self.comport = mavutil.SerialPort(device=device, description=device)
+        err = self.create_connection_with_retry(
+            progress_callback=progress_callback, baudrate=baudrate, log_errors=log_errors, timeout=timeout
+        )
+        # Only a silent port can be a bootloader; a port that answered MAVLink or failed to open cannot
+        if (
+            err
+            and allow_bootloader
+            and self._heartbeat_missing
+            and not is_network_endpoint(device)
+            and self._try_bootloader_connection(self.comport)
+        ):
+            return ""
+        return err
+
+    def _connect_autodetected_serial(
+        self,
+        comports: list[mavutil.SerialPort],
+        progress_callback: Callable[[int, int], None] | None,
+        baudrate: int,
+    ) -> bool:
+        """Try each autodetected serial endpoint for MAVLink; return True on the first success."""
         # Prefer the last endpoint, as dual-interface FCs commonly expose SLCAN
         # first and MAVLink second. Fall back to the other detected endpoints.
-        for index, comport in enumerate(reversed(autodetect_serial)):
-            # Resolve each Linux symlink separately; only one endpoint may carry MAVLink.
-            if os_name == "posix":
-                try:
-                    device = comport.device
-                    logging_debug(_("Auto-detected device %s"), device)
-                    softlink_dir = os_path.dirname(device)
-                    comport.device = os_path.abspath(os_path.join(softlink_dir, os_readlink(device)))
-                    logging_debug(_("Resolved soft link %s to %s"), device, comport.device)
-                except OSError:
-                    pass  # Not a soft link, proceed with the original device path
+        for index, comport in enumerate(reversed(comports)):
+            self._resolve_posix_soft_link(comport)
             if progress_callback:
-                progress_callback(25 + index * 20 // max(1, len(autodetect_serial)), 100)
-            err = self._register_and_try_connect(
-                comport=comport,
-                progress_callback=progress_callback,
-                baudrate=connection_baudrate,
-                log_errors=False,
-            )
-            if err == "":
-                return ""
+                progress_callback(25 + index * 20 // max(1, len(comports)), 100)
+            if (
+                self._register_and_try_connect(
+                    comport=comport, progress_callback=progress_callback, baudrate=baudrate, log_errors=False
+                )
+                == ""
+            ):
+                return True
+        return False
 
-        # Try to autodetect network ports
+    @staticmethod
+    def _resolve_posix_soft_link(comport: mavutil.SerialPort) -> None:
+        """Resolve each Linux symlink separately; only one endpoint may carry MAVLink."""
+        if os_name != "posix":
+            return
+        try:
+            device = comport.device
+            logging_debug(_("Auto-detected device %s"), device)
+            softlink_dir = os_path.dirname(device)
+            comport.device = os_path.abspath(os_path.join(softlink_dir, os_readlink(device)))
+            logging_debug(_("Resolved soft link %s to %s"), device, comport.device)
+        except OSError:
+            pass  # Not a soft link, proceed with the original device path
+
+    def _connect_network_ports(self, progress_callback: Callable[[int, int], None] | None) -> bool:
+        """Try the "standard" ArduPilot UDP and TCP endpoints; return True on the first success."""
         if progress_callback:
             progress_callback(50, 100)  # Starting network detection
         netports = self.get_network_ports()
         for i, port in enumerate(netports):
-            # try to connect to each "standard" ArduPilot UDP and TCP ports
             logging_debug(_("Trying network port %s"), port)
             err = self._register_and_try_connect(
                 comport=mavutil.SerialPort(device=port, description=port),
@@ -515,9 +604,51 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
                 # Calculate progress: 50-100% range, update before attempting connection
                 progress_callback(50 + int(i * 50 / len(netports)), 100)
             if err == "":
-                return ""
+                return True
+        return False
 
-        return _("No auto-detected ports responded.")
+    def _bootloader_probe_candidates(self, comports: list[mavutil.SerialPort]) -> list[mavutil.SerialPort]:
+        """Keep only ports whose USB metadata identifies a flight controller, so unrelated devices are never probed."""
+        ranks = {
+            _connection_device_key(port.device): _serial_port_autodetect_rank(port)
+            for port in self._serial_port_discovery.get_available_ports()
+        }
+        return [port for port in comports if ranks.get(_connection_device_key(port.device), 0) >= _FLIGHT_CONTROLLER_RANK]
+
+    def _try_bootloader_connection(self, comport: mavutil.SerialPort | ListPortInfo) -> bool:
+        """
+        Accept a serial port that answers only with the bootloader.
+
+        The port is probed with the bootloader protocol at the bootloader's own baudrate and then
+        released, so the firmware upload can open it again. On success the connection has no MAVLink
+        master, and the board ID reported by the bootloader is exposed as the APJ board ID.
+
+        Args:
+            comport: Serial port to probe. Its device is used as-is.
+
+        Returns:
+            bool: True if a bootloader answered and the connection state was set.
+
+        """
+        try:
+            transport = open_serial_transport(comport.device, self.BOOTLOADER_PROBE_BAUDRATE, self.BOOTLOADER_PROBE_TIMEOUT)
+        except (SerialException, OSError) as exc:
+            logging_debug(_("Bootloader probe could not open %s: %s"), comport.device, exc)
+            return False
+        client = BootloaderClient(transport, timeout=self.BOOTLOADER_PROBE_TIMEOUT)
+        try:
+            bootloader_info = client.identify()
+        except (FirmwareUploadError, SerialException, OSError) as exc:
+            logging_debug(_("No bootloader answered on %s: %s"), comport.device, exc)
+            return False
+        finally:
+            client.close()
+        self.comport = comport
+        self.info.apj_board_id = str(bootloader_info.board_id)
+        self.info.firmware_type = str(",".join(APJ_BOARD_ID_NAME_DICT.get(bootloader_info.board_id, [_("Unknown")])))
+        self.bootloader_only = True
+        logging_info(_("Bootloader-only flight controller detected on %s"), comport.device)
+        return True
 
     def _create_mavlink_connection(
         self,
@@ -607,6 +738,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
 
         """
         if not detected_vehicles:
+            self._heartbeat_missing = True
             return _("No MAVLink heartbeat received, connection failed.")
 
         for (sysid, compid), m in detected_vehicles.items():
@@ -1043,6 +1175,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         attempts = max(1, retries) if reconnecting else 1
         attempt = 1
         while True:
+            self._heartbeat_missing = False
             retryable_failure = True
             try:
                 if attempt > 1 and (serial_number := getattr(comport, "serial_number", None)):

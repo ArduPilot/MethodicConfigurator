@@ -79,6 +79,8 @@ def upload_controller_fixture() -> SimpleNamespace:
     """Provide concrete connection metadata with only the hardware upload replaced."""
     return SimpleNamespace(
         master=object(),
+        has_firmware_link=True,
+        can_flash_firmware=True,
         comport=object(),
         comport_device="COM3",
         info=SimpleNamespace(apj_board_id=9, vehicle_type="ArduCopter", firmware_type="fmuv3"),
@@ -268,7 +270,7 @@ def test_usb_port_presence_controls_whether_stale_connection_is_released(port_pr
     THEN: The connection is released only if its port disappeared.
     """
     controller = MagicMock()
-    controller.master = object()
+    controller.can_flash_firmware = True
     controller.comport_device = "COM3"
     port = MagicMock()
     port.device = "COM3"
@@ -283,22 +285,39 @@ def test_usb_port_presence_controls_whether_stale_connection_is_released(port_pr
         controller.disconnect.assert_called_once_with()
 
 
-@pytest.mark.parametrize("device", ["udp:127.0.0.1:14550", "tcp:localhost:5760", ""])
-def test_serial_monitor_does_not_disconnect_network_connections(device: str) -> None:
+def test_serial_monitor_ignores_a_link_that_cannot_be_flashed() -> None:
     """
-    USB monitoring ignores connections without a serial endpoint.
+    USB monitoring ignores network connections and controllers without a serial device.
 
-    GIVEN: A network connection or a controller without a serial device.
+    GIVEN: A controller whose link the facade reports as not flashable.
     WHEN: USB presence is checked.
     THEN: No serial scan or disconnect is performed.
     """
     controller = MagicMock()
-    controller.comport_device = device
+    controller.can_flash_firmware = False
 
     assert not FirmwareUploadService.disconnect_if_serial_port_removed(controller)
 
     controller.get_serial_ports.assert_not_called()
     controller.disconnect.assert_not_called()
+
+
+def test_serial_port_path_with_colons_is_checked_for_removal() -> None:
+    """
+    USB by-path device names are checked for removal like any other serial port.
+
+    GIVEN: A controller connected through a /dev/serial/by-path link whose name contains colons.
+    WHEN: Its USB serial port has disappeared.
+    THEN: The stale connection is released.
+    """
+    controller = MagicMock()
+    controller.can_flash_firmware = True
+    controller.comport_device = "/dev/serial/by-path/pci-0000:00:14.0-usb-0:1.0-port0"
+    controller.get_serial_ports.return_value = []
+
+    assert FirmwareUploadService.disconnect_if_serial_port_removed(controller)
+
+    controller.disconnect.assert_called_once_with()
 
 
 def test_serial_scan_error_does_not_discard_a_working_connection() -> None:
@@ -310,6 +329,7 @@ def test_serial_scan_error_does_not_discard_a_working_connection() -> None:
     THEN: The monitor preserves the connection so a later check can retry.
     """
     controller = MagicMock()
+    controller.can_flash_firmware = True
     controller.comport_device = "COM3"
     controller.get_serial_ports.side_effect = OSError("discovery temporarily unavailable")
 

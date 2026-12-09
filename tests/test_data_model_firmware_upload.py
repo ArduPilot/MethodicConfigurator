@@ -235,6 +235,13 @@ class TestCompatibility:
 
         fw.verify_reconnected_firmware(image, board_id="9")
 
+    @pytest.mark.parametrize(
+        ("reported", "expected"),
+        [("9", 9), (9, 9), ("0", 0), ("-1", None), ("", None), ("not-a-number", None), (None, None)],
+    )
+    def test_reported_apj_board_id_is_a_non_negative_integer_or_none(self, reported: object, expected: int | None) -> None:
+        assert fw.parse_apj_board_id(reported) == expected
+
     def test_trusted_digest_must_match_the_complete_apj_descriptor(self, image: fw.FirmwareImage) -> None:
         fw.verify_expected_firmware_digest(image, image.metadata.apj_sha256.upper())
 

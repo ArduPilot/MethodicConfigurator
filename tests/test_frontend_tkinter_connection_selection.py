@@ -65,7 +65,7 @@ def mock_fc() -> MagicMock:
     """Minimal flight-controller mock used across most test classes."""
     fc = MagicMock()
     fc.comport = None
-    fc.master = None
+    fc.master = MagicMock()
     fc.get_connection_tuples.return_value = [
         ("COM1", "Serial Port COM1"),
         ("COM2", "Serial Port COM2"),
@@ -381,10 +381,34 @@ class TestConnectionSelectionWidgets:
             result = widget.reconnect("COM1")
 
         mock_progress_window.assert_called_once()
-        mock_fc.connect.assert_called_once_with("COM1", mock_progress_instance.update_progress_bar, baudrate=115200)
+        mock_fc.connect.assert_called_once_with(
+            "COM1", mock_progress_instance.update_progress_bar, baudrate=115200, allow_bootloader=False
+        )
         mock_show_error.assert_called_once_with("Connection error")
-        assert result
         mock_progress_instance.destroy.assert_called_once()
+        assert result
+
+    def test_firmware_window_connection_allows_bootloader_only_board(
+        self, basic_widget: tuple[ConnectionSelectionWidgets, MagicMock, MagicMock], mock_fc: MagicMock
+    ) -> None:
+        """
+        A window can opt in to bootloader-only boards.
+
+        GIVEN: A widget built with allow_bootloader=True
+        WHEN: The user connects
+        THEN: The flight controller is asked to also accept a bootloader-only board
+        """
+        widget, _, _ = basic_widget
+        widget.allow_bootloader = True
+
+        with (
+            patch(f"{_MOD}.ProgressWindow", return_value=MagicMock()) as mock_progress_window,
+            patch(f"{_MOD}.show_no_connection_error"),
+        ):
+            _configure_progress_task(mock_progress_window.return_value)
+            widget.reconnect("COM1")
+
+        assert mock_fc.connect.call_args.kwargs["allow_bootloader"] is True
 
     def test_reconnect_success_destroy_parent(
         self,
@@ -409,7 +433,9 @@ class TestConnectionSelectionWidgets:
             result = widget.reconnect("COM1")
 
         mock_progress_window.assert_called_once()
-        mock_fc.connect.assert_called_once_with("COM1", mock_progress_instance.update_progress_bar, baudrate=115200)
+        mock_fc.connect.assert_called_once_with(
+            "COM1", mock_progress_instance.update_progress_bar, baudrate=115200, allow_bootloader=False
+        )
         mock_progress_instance.destroy.assert_called_once()
         mock_show_error.assert_not_called()
         assert not result
@@ -897,8 +923,8 @@ class TestBaudrateSelectionBehavior:
 def periodic_widget(mock_parent: MagicMock) -> ConnectionSelectionWidgets:
     """ConnectionSelectionWidgets configured for periodic-refresh testing."""
     mock_fc = MagicMock()
+    mock_fc.master = MagicMock()
     mock_fc.comport = None
-    mock_fc.master = None
     mock_fc.get_connection_tuples.return_value = [
         ("COM1", "Serial Port COM1"),
         ("Add another", "Add another connection"),
@@ -1210,8 +1236,8 @@ def persist_widget(mock_parent: MagicMock) -> tuple[ConnectionSelectionWidgets, 
     Returns (widget, mock_fc, mock_combobox).
     """
     mock_fc = MagicMock()
+    mock_fc.master = MagicMock()
     mock_fc.comport = None
-    mock_fc.master = None
     mock_fc.get_connection_tuples.return_value = [("Add another", "Add another")]
     mock_combobox = MagicMock()
     mock_baudrate_var = MagicMock()
@@ -1351,6 +1377,31 @@ class TestPersistAndCacheConnectionBehavior:
             widget.reconnect("  COM3  ")
 
         assert widget.previous_selection == "COM3"
+
+    def test_bootloader_only_connection_is_not_remembered_as_previous_selection(
+        self, persist_widget: tuple[ConnectionSelectionWidgets, MagicMock, MagicMock]
+    ) -> None:
+        """
+        A bootloader-only board is not a usable application connection.
+
+        GIVEN: A successful connect that left no MAVLink master
+        WHEN: reconnect() finishes
+        THEN: The connection is not stored as the previous selection
+        """
+        widget, mock_fc, _ = persist_widget
+        mock_fc.master = None
+        mock_fc.comport = MagicMock(device="COM3")
+        mock_fc.connect.return_value = ""
+
+        with (
+            patch(f"{_MOD}.ProgressWindow") as mock_progress_window,
+            patch(f"{_MOD}.ProgramSettings.store_connection", return_value="COM3") as store,
+        ):
+            _configure_progress_task(mock_progress_window.return_value)
+            widget.reconnect("COM3")
+
+        assert widget.previous_selection != "COM3"
+        store.assert_not_called()
 
     def test_reconnect_registers_normalized_connection_with_flight_controller(
         self, persist_widget: tuple[ConnectionSelectionWidgets, MagicMock, MagicMock]

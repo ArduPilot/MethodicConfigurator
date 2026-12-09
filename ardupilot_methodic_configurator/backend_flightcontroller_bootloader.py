@@ -441,6 +441,7 @@ class BootloaderClient:
         self._timeout = timeout
         self._clock = clock
         self._sleep = sleep
+        self.rebooted_before_erase = False
 
     def close(self) -> None:
         # Cleanup must never replace the protocol error which caused the upload
@@ -465,6 +466,7 @@ class BootloaderClient:
         except BootloaderProtocolError as exc:
             logging_debug("Bootloader recovery reboot failed: %s", exc)
             return False
+        self.rebooted_before_erase = True
         return True
 
     def _reset_input_buffer(self) -> None:
@@ -740,8 +742,6 @@ class BootloaderClient:
             ):
                 msg = _("cannot reboot the held bootloader; power-cycle the flight controller before reconnecting")
                 raise FirmwareBootloaderRecoveryError(msg) from exc
-            if stage in {UploadStage.IDENTIFYING, UploadStage.AWAITING_CONFIRMATION}:
-                exc.bootloader_rebooted = True  # type: ignore[attr-defined]
             if isinstance(exc, BootloaderProtocolError):
                 exc.stage = stage.value
             if stage in {UploadStage.ERASING, UploadStage.PROGRAMMING, UploadStage.VERIFYING, UploadStage.REBOOTING}:
@@ -757,8 +757,6 @@ class BootloaderClient:
             ):
                 msg = _("cannot reboot the held bootloader; power-cycle the flight controller before reconnecting")
                 raise FirmwareBootloaderRecoveryError(msg) from exc
-            if stage in {UploadStage.IDENTIFYING, UploadStage.AWAITING_CONFIRMATION}:
-                exc.bootloader_rebooted = True  # type: ignore[attr-defined]
             if stage in {UploadStage.ERASING, UploadStage.PROGRAMMING, UploadStage.VERIFYING, UploadStage.REBOOTING}:
                 recovery_message = _(
                     "firmware upload failed during {stage}; the firmware flash may be incomplete. "
@@ -814,6 +812,8 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         self._retry_delay = retry_delay
         self._sleep = sleep
         self._clock = clock
+        # Set when a failed upload rebooted the board out of its bootloader before anything was erased.
+        self.bootloader_rebooted = False
 
     def inspect_firmware(self, path: Path) -> FirmwareImage:
         return load_apj(path)
@@ -845,15 +845,18 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
             self._enter_bootloader()
         client, info = self._wait_for_bootloader(cancellation_requested)
         # pylint: disable=duplicate-code
-        return client.upload(
-            image,
-            full_erase=full_erase,
-            cancellation_requested=cancellation_requested,
-            confirmation_requested=confirmation_requested,
-            progress_callback=progress_callback,
-            bootloader=info,
-            connected_board_id=connected_board_id,
-        )
+        try:
+            return client.upload(
+                image,
+                full_erase=full_erase,
+                cancellation_requested=cancellation_requested,
+                confirmation_requested=confirmation_requested,
+                progress_callback=progress_callback,
+                bootloader=info,
+                connected_board_id=connected_board_id,
+            )
+        finally:
+            self.bootloader_rebooted = client.rebooted_before_erase
         # pylint: enable=duplicate-code
 
     def _wait_for_bootloader(  # pylint: disable=too-many-locals
@@ -908,7 +911,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
                                 "Bootloader identification failed: {error}"
                             ).format(error=exc)
                             raise FirmwareBootloaderRecoveryError(msg) from exc
-                        exc.bootloader_rebooted = True  # type: ignore[attr-defined]
+                        self.bootloader_rebooted = True
                         exc.stage = UploadStage.IDENTIFYING.value
                     client.close()
             else:

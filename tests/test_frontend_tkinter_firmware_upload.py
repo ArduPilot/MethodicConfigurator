@@ -321,7 +321,7 @@ def test_connection_monitor_marks_restart_only_after_idle_board_removal(board_pr
     window = _headless_firmware_window()
     window.board_id = 9
     window.service.disconnect_if_serial_port_removed.return_value = not board_present
-    window.flight_controller.master = object() if board_present else None
+    window.flight_controller.has_firmware_link = board_present
     window._refresh_board = MagicMock()
 
     window._monitor_connection()
@@ -374,13 +374,13 @@ def test_connect_marks_restart_when_a_new_board_is_connected() -> None:
     THEN: The window records the restart requirement and restores the prior grab.
     """
     window = _headless_firmware_window()
-    window.flight_controller.master = None
+    window.flight_controller.has_firmware_link = False
     previous_grab = MagicMock()
     previous_grab.winfo_exists.return_value = True
     window.root.grab_current.return_value = previous_grab
 
     def connect_from_selector(_root: object) -> None:
-        window.flight_controller.master = object()
+        window.flight_controller.has_firmware_link = True
 
     window.root.wait_window.side_effect = connect_from_selector
     window._refresh_board = MagicMock()
@@ -671,7 +671,7 @@ def test_idle_connection_actions_handle_busy_states_and_optional_grabs() -> None
     selector.assert_not_called()
 
     window.uploading = False
-    window.flight_controller.master = object()
+    window.flight_controller.has_firmware_link = True
     window.root.grab_current.return_value = None
     window.root.winfo_exists.return_value = False
     window._refresh_board = MagicMock()
@@ -1364,7 +1364,8 @@ def firmware_window_fixture(
     owner = tk.Tk()
     owner.withdraw()
     controller = SimpleNamespace(
-        master=object(),
+        has_firmware_link=True,
+        can_flash_firmware=True,
         comport_device="COM3",
         info=SimpleNamespace(
             apj_board_id=9,
@@ -1378,7 +1379,7 @@ def firmware_window_fixture(
     )
 
     def disconnect() -> None:
-        controller.master = None
+        controller.has_firmware_link = False
 
     controller.disconnect.side_effect = disconnect
     service = MagicMock(spec=firmware_upload.FirmwareUploadService, wraps=firmware_upload.FirmwareUploadService())
@@ -1410,7 +1411,8 @@ def test_standalone_window_is_not_embedded_and_closes_without_amc_notice() -> No
     THEN: No AMC exit notice is shown.
     """
     controller = SimpleNamespace(
-        master=None,
+        has_firmware_link=False,
+        can_flash_firmware=False,
         comport_device="COM3",
         info=SimpleNamespace(
             apj_board_id=9,
@@ -1598,7 +1600,7 @@ def test_usb_removal_waits_for_window_close_before_exiting_amc(
     window._monitor_connection()
 
     window.flight_controller.disconnect.assert_called_once_with()
-    assert window.flight_controller.master is None
+    assert not window.flight_controller.has_firmware_link
     assert window.restart_required
     assert window.root.winfo_exists()
     assert str(window.cancel_button.cget("state")) == "disabled"

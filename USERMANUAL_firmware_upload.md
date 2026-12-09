@@ -63,6 +63,10 @@ specify `--device`, the connection selector lets you choose a flight controller.
 `--device` connection or another connection error displays an error and exits. Cancelling the
 startup selector exits the tool.
 
+Startup does not accept a controller that answers only with its bootloader. To flash such a
+controller, start with `--device none`, then click **Connect** in the Connected Flight Controller
+area and select its port.
+
 To specify a serial port, use `--device`. For example, on Linux:
 
 ```bash
@@ -264,8 +268,12 @@ successful or failed upload in the same window.
 ### No Controller or Board ID Detected
 
 Check the USB cable, power, and selected serial port. Close other programs using that port and
-retry the connection. Uploading requires a connection to the running flight controller; this
-window is not a bootloader-only recovery tool for a board that cannot start ArduPilot.
+retry the connection.
+
+If the controller answers only with its bootloader (for example, because ArduPilot firmware is
+missing or cannot start), AMC accepts the connection in this window. It shows the bootloader
+board ID and lets you flash a firmware image directly, without asking the controller to reboot
+into the bootloader. The main parameter editor still requires a running ArduPilot flight controller.
 
 ### Catalog Download Failed or No Firmware Listed
 

@@ -22,6 +22,7 @@ from typing import NamedTuple
 from unittest.mock import MagicMock, patch
 
 import pytest
+from serial.tools.list_ports_common import ListPortInfo
 
 from ardupilot_methodic_configurator import backend_firmware_upload as firmware_upload
 from ardupilot_methodic_configurator.backend_firmware_upload import (
@@ -30,6 +31,9 @@ from ardupilot_methodic_configurator.backend_firmware_upload import (
     download_firmware,
     fetch_firmware_manifest,
 )
+from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
+from ardupilot_methodic_configurator.backend_flightcontroller_connection import FlightControllerConnection, is_network_endpoint
+from ardupilot_methodic_configurator.backend_flightcontroller_factory_serial import FakeSerialPortDiscovery
 from ardupilot_methodic_configurator.data_model_firmware_catalog import FirmwareRelease
 from ardupilot_methodic_configurator.data_model_firmware_upload import (
     FirmwareCompatibilityError,
@@ -37,6 +41,7 @@ from ardupilot_methodic_configurator.data_model_firmware_upload import (
     FirmwareConnectionError,
     FirmwareUploadCancelledError,
 )
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 
 
 def _release(*, board_id: int = 50, git_sha: str = "") -> FirmwareRelease:
@@ -53,7 +58,8 @@ def _release(*, board_id: int = 50, git_sha: str = "") -> FirmwareRelease:
 
 def _controller(*, board_id: object = 50, device: str = "/dev/ttyACM0") -> SimpleNamespace:
     return SimpleNamespace(
-        master=object(),
+        has_firmware_link=True,
+        can_flash_firmware=bool(device) and not is_network_endpoint(device),
         comport=object(),
         comport_device=device,
         info=SimpleNamespace(apj_board_id=board_id, vehicle_type="ArduCopter", firmware_type="ExampleBoard"),
@@ -449,14 +455,46 @@ def test_serial_monitor_ignores_disconnected_controller() -> None:
     """
     A disconnected controller is left alone by stale-port monitoring.
 
-    GIVEN: A controller whose MAVLink master is already absent.
+    GIVEN: A controller whose firmware link is already absent.
     WHEN: The stale-port monitor checks the controller.
     THEN: No disconnect is requested.
     """
     controller = MagicMock()
-    controller.master = None
+    controller.can_flash_firmware = False
     assert not FirmwareUploadService.disconnect_if_serial_port_removed(controller)
     controller.disconnect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "127.0.0.1:14550",
+        "mcast:239.255.145.50:14550",
+        "uds:/tmp/ardupilot.sock",
+        "unix:/tmp/ardupilot.sock",
+        "wsserver:127.0.0.1:8765",
+    ],
+)
+def test_serial_monitor_preserves_live_nonserial_connections(device: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Firmware monitoring leaves live MAVLink sockets connected.
+
+    GIVEN: A live MAVLink connection whose endpoint cannot appear in a serial-port inventory.
+    WHEN: Firmware upload checks for a removed device.
+    THEN: The link remains connected and is not offered for flashing.
+    """
+    connection = FlightControllerConnection(info=FlightControllerInfo(), serial_port_discovery=FakeSerialPortDiscovery())
+    controller = FlightController(connection_manager=connection)
+    master = MagicMock()
+    connection.comport = ListPortInfo(device)
+    controller.set_master_for_testing(master)
+    monkeypatch.setattr("serial.tools.list_ports.comports", list)
+
+    removed = FirmwareUploadService.disconnect_if_serial_port_removed(controller)
+
+    assert not removed
+    assert controller.master is master
+    assert not controller.can_flash_firmware
 
 
 def test_serial_monitor_ignores_unavailable_port_inventory() -> None:
@@ -468,7 +506,7 @@ def test_serial_monitor_ignores_unavailable_port_inventory() -> None:
     THEN: It leaves the controller connected.
     """
     controller = MagicMock()
-    controller.master = object()
+    controller.can_flash_firmware = True
     controller.get_serial_ports.side_effect = OSError("scan failed")
     assert not FirmwareUploadService.disconnect_if_serial_port_removed(controller)
     controller.disconnect.assert_not_called()
@@ -483,7 +521,7 @@ def test_serial_monitor_detects_removed_board_with_unresolvable_bluetooth_port()
     THEN: The monitor disconnects the stale board instead of ignoring the failed scan.
     """
     controller = MagicMock()
-    controller.master = object()
+    controller.can_flash_firmware = True
     controller.comport_device = "COM28"
     controller.get_serial_ports.return_value = [
         SimpleNamespace(device="COM6", description="Standard Serial over Bluetooth link")
@@ -525,7 +563,7 @@ def test_serial_monitor_preserves_present_board_when_serial_alias_cannot_be_reso
     alias = "/dev/serial/by-id/usb-CubePilot-if00"
     canonical = "/dev/ttyACM0"
     controller = MagicMock()
-    controller.master = object()
+    controller.can_flash_firmware = True
     controller.comport_device = alias if connected_via_alias else canonical
     controller.get_serial_ports.return_value = [SimpleNamespace(device=canonical if connected_via_alias else alias)]
 
