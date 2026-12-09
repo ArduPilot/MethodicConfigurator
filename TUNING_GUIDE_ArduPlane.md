@@ -919,28 +919,30 @@ After the first flight connect the FC to the PC, start AMC and use the `28_throt
 In some situations you will need to configure the expected noise levels of the altitude sources.
 And the weight that EKF should use for each source on the `30_ekf_config.param` file.
 
-## 8.5 Second Flight: PID VTOL-Quiktune lua script or manual PID tune
+## 8.5 Second Flight: PID VTOL Quicktune or manual PID tune
 
-If your flight controller can run lua scripts perform a [PID lua VTOL-Quiktune](https://ardupilot.org/copter/docs/quiktune.html).
-If you have an STM32 F4 or F7 processor that can not run lua scripts perform a [manual PID tune](https://ardupilot.org/copter/docs/ac_rollpitchtuning.html) instead.
+If your firmware includes the built-in [VTOL Quicktune](https://ardupilot.org/plane/docs/quicktune.html) (ArduPlane 4.6 or newer) use it to tune the VTOL PIDs.
+If it does not, for example on a flight controller with 1 MB of flash, perform a [manual PID tune](https://ardupilot.org/copter/docs/ac_rollpitchtuning.html) instead.
 
-Set up the Lua scripts using:
+Quicktune is started from a three-position RC switch.
+Set the `RCx_OPTION` parameter of a free RC channel to `181` (QuickTune) in `06_remote_controller_controller.param`, or in the current file.
+The Quicktune documentation explains how to use the switch positions during the flight.
+
+Set up Quicktune using:
 
 1. Connect your flight controller to the PC
 1. Close mission planner, open *ArduPilot Methodic Configurator* and select your vehicle's directory
-1. Make sure your PC has internet connection
 1. On *ArduPilot Methodic Configurator* select `33_quick_tune_setup.param` on the *Current intermediate parameter file:* Combobox.
-1. When asked, download and upload `VTOL-quicktune.lua`.
 1. Read the documentation links inside the `33_quick_tune_setup.param documentation`
 1. Edit the parameters' `New Value` and `Change Reason` to suit your requirements
 1. Press `Upload selected params to FC, and advance to next file` button.
 1. Close *ArduPilot Methodic Configurator*
 
-WARNING: Quiktune requires moderate wind disturbances to calibrate properly.
-Flying in completely calm conditions or perfectly steady wind can cause Quiktune to calculate overly aggressive PID values.
+WARNING: Quicktune requires moderate wind disturbances to calibrate properly.
+Flying in completely calm conditions or perfectly steady wind can cause Quicktune to calculate overly aggressive PID values.
 These excessive settings may cause dangerous oscillations and potential crashes when your vehicle later encounters normal wind conditions.
 
-- Quiktune relies on external disturbance to tune against. Run it outdoors in light wind conditions.
+- Quicktune relies on external disturbance to tune against. Run it outdoors in light wind conditions.
 - Autotune provides its own, known disturbance (twitch) against which to tune. Run it in the calmest environment practical.
 
 Perform the flight and afterward:
@@ -1002,18 +1004,20 @@ The report should now look like this:
 
 ![Hardware-Report after MagFit](images/blog/hardware_report_magfit.png)
 
-## 9.2 Fourth Flight: PID VTOL-Quiktune lua script or manual PID tune (optional)
+## 9.2 Fourth Flight: PID VTOL Quicktune or manual PID tune (optional)
 
-If your flight controller can run lua scripts perform a [PID lua VTOL-Quicktune](https://ardupilot.org/copter/docs/quiktune.html).
-If you have an STM32 F4 or F7 processor that can not run lua scripts perform a [manual PID tune](https://ardupilot.org/copter/docs/ac_rollpitchtuning.html) instead.
+If your firmware includes the built-in [VTOL Quicktune](https://ardupilot.org/plane/docs/quicktune.html) (ArduPlane 4.6 or newer) use it to tune the VTOL PIDs.
+If it does not, for example on a flight controller with 1 MB of flash, perform a [manual PID tune](https://ardupilot.org/copter/docs/ac_rollpitchtuning.html) instead.
 
-### 9.2.1 Setup Quiktune
+### 9.2.1 Setup Quicktune
 
-Setup the lua script using:
+Quicktune is started from a three-position RC switch.
+Set the `RCx_OPTION` parameter of a free RC channel to `181` (QuickTune) in `06_remote_controller_controller.param`, or in the current file.
+The Quicktune documentation explains how to use the switch positions during the flight.
 
-1. Download the [VTOL-quicktune.lua](https://raw.githubusercontent.com/ArduPilot/ardupilot/master/libraries/AP_Scripting/applets/VTOL-quicktune.lua) to your PC
-1. connect your flight controller to the PC
-1. Copy the script to your autopilot’s SD card’s APM/scripts directory. If using MP it may be easiest to use the Config, MAVFtp screen.
+Set up Quicktune using:
+
+1. Connect your flight controller to the PC
 1. Close mission planner, open *ArduPilot Methodic Configurator* and select your vehicle's directory
 1. On *ArduPilot Methodic Configurator* select `33_quick_tune_setup.param` on the *Current intermediate parameter file:* Combobox.
 1. Read the documentation links inside the `33_quick_tune_setup.param documentation`
@@ -1021,16 +1025,16 @@ Setup the lua script using:
 1. Press `Upload selected params to FC, and advance to next file` button.
 1. When asked *Update file with values from FC?* select `Close` to close the application and go perform the experiment.
 
-WARNING: Quiktune requires moderate wind disturbances to calibrate properly.
-Flying in completely calm conditions or perfectly steady wind can cause Quiktune to calculate overly aggressive PID values.
+WARNING: Quicktune requires moderate wind disturbances to calibrate properly.
+Flying in completely calm conditions or perfectly steady wind can cause Quicktune to calculate overly aggressive PID values.
 These excessive settings may cause dangerous oscillations and potential crashes when your vehicle later encounters normal wind conditions.
 
-- Quiktune relies on external disturbance to tune against. Run it outdoors in light wind conditions.
+- Quicktune relies on external disturbance to tune against. Run it outdoors in light wind conditions.
 - Autotune provides its own, known disturbance (twitch) against which to tune. Run it in the calmest environment practical.
 
 Perform the flight and afterward:
 
-### 9.2.2 Store Quiktune results to file
+### 9.2.2 Store Quicktune results to file
 
 1. Connect the flight controller to the PC
 1. On *ArduPilot Methodic Configurator* select `34_quick_tune_results.param` on the *Current intermediate parameter file:* Combobox.
@@ -1051,7 +1055,7 @@ Follow the first part of [evaluating the aircraft tune](https://ardupilot.org/co
 
 After landing take a look at the `RATE.*out` values in the `.bin` log file, they all should be below 0.1.
 
-If the vehicle is not behaving well, perform a [manual PID tune](https://ardupilot.org/copter/docs/ac_rollpitchtuning.html) or a [lua Quicktune](https://ardupilot.org/copter/docs/quiktune.html) before proceeding.
+If the vehicle is not behaving well, perform a [manual PID tune](https://ardupilot.org/copter/docs/ac_rollpitchtuning.html) or a [VTOL Quicktune](https://ardupilot.org/plane/docs/quicktune.html) before proceeding.
 
 ## 9.4 Sixth flight: Evaluate the aircraft tune - part 2
 
