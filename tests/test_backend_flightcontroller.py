@@ -99,7 +99,9 @@ def test_remembered_blocking_endpoint_does_not_delay_automatic_discovery(discove
 
     assert fc.connect("", progress_callback=progress) == discovery_error
 
-    manager.connect.assert_called_once_with(device="", progress_callback=progress, log_errors=True, baudrate=None)
+    manager.connect.assert_called_once_with(
+        device="", progress_callback=progress, log_errors=True, baudrate=None, allow_bootloader=False
+    )
     expected_pair = (device, 57600) if discovery_error else ("COM2", 115200)
     assert ProgramSettings.get_last_successful_connection() == expected_pair
 
@@ -115,7 +117,9 @@ def test_remembered_blocking_endpoint_can_still_be_selected_explicitly(device: s
 
     assert fc.connect(device, baudrate=57600) == ""
 
-    manager.connect.assert_called_once_with(device=device, progress_callback=None, log_errors=True, baudrate=57600)
+    manager.connect.assert_called_once_with(
+        device=device, progress_callback=None, log_errors=True, baudrate=57600, allow_bootloader=False
+    )
     assert ProgramSettings.get_last_successful_connection() == (device, 57600)
 
 
@@ -136,7 +140,7 @@ def test_failed_remembered_connection_falls_back_and_only_success_replaces_it(tm
                     baudrate=57600,
                     timeout=FlightControllerConnection.CONNECTION_RETRY_TIMEOUT,
                 ),
-                call(device="", progress_callback=None, log_errors=True, baudrate=None),
+                call(device="", progress_callback=None, log_errors=True, baudrate=None, allow_bootloader=False),
             ]
         )
         manager.connect.side_effect = ["unavailable", ""]
@@ -171,7 +175,9 @@ def test_invalid_saved_connection_is_ignored(tmp_path: Path, saved: object) -> N
         fc, manager, *_ = _build_flight_controller_with_mocks()
         manager.connect.return_value = "no ports"
         assert fc.connect("") == "no ports"
-        manager.connect.assert_called_once_with(device="", progress_callback=None, log_errors=True, baudrate=None)
+        manager.connect.assert_called_once_with(
+            device="", progress_callback=None, log_errors=True, baudrate=None, allow_bootloader=False
+        )
 
 
 def test_explicit_connection_overrides_saved_pair_and_preserves_other_settings(tmp_path: Path) -> None:
@@ -184,7 +190,9 @@ def test_explicit_connection_overrides_saved_pair_and_preserves_other_settings(t
         manager.comport_device = "COM2"
         manager.active_baudrate = 1200
         assert fc.connect("COM2", baudrate=1200) == ""
-        manager.connect.assert_called_once_with(device="COM2", progress_callback=None, log_errors=True, baudrate=1200)
+        manager.connect.assert_called_once_with(
+            device="COM2", progress_callback=None, log_errors=True, baudrate=1200, allow_bootloader=False
+        )
         assert ProgramSettings.get_last_successful_connection() == ("COM2", 1200)
         assert ProgramSettings.get_setting("gui_complexity") == "normal"
 
@@ -220,9 +228,34 @@ def test_settings_io_failure_does_not_prevent_connecting(caplog: pytest.LogCaptu
         patch.object(ProgramSettings, "store_last_successful_connection", side_effect=OSError("write failed")),
     ):
         assert fc.connect("") == ""
-        manager.connect.assert_called_once_with(device="", progress_callback=None, log_errors=True, baudrate=None)
+        manager.connect.assert_called_once_with(
+            device="", progress_callback=None, log_errors=True, baudrate=None, allow_bootloader=False
+        )
         assert "Could not read last successful connection: read failed" in caplog.messages
         assert "Could not save last successful connection: write failed" in caplog.messages
+
+
+def test_firmware_connection_accepts_bootloader_but_never_remembers_it(tmp_path: Path) -> None:
+    """
+    Only firmware upload accepts a bootloader-only board, and it is never persisted.
+
+    GIVEN: A connection manager that reports a bootloader-only board without a MAVLink master
+    WHEN: connect(allow_bootloader=True) succeeds
+    THEN: The manager was asked to allow the bootloader and the connection is not stored as last successful
+    """
+    with patch.object(ProgramSettings, "_user_config_dir", return_value=str(tmp_path)):
+        fc, manager, *_ = _build_flight_controller_with_mocks()
+        manager.connect.return_value = ""
+        manager.master = None
+        manager.bootloader_only = True
+        manager.comport_device = "COM2"
+
+        assert fc.connect("COM2", baudrate=57600, allow_bootloader=True) == ""
+
+        manager.connect.assert_called_once_with(
+            device="COM2", progress_callback=None, log_errors=True, baudrate=57600, allow_bootloader=True
+        )
+        assert ProgramSettings.get_last_successful_connection() is None
 
 
 def _build_flight_controller_with_mocks(
@@ -236,6 +269,7 @@ def _build_flight_controller_with_mocks(
 
     mock_conn_mgr = MagicMock()
     mock_conn_mgr.master = mock_master
+    mock_conn_mgr.bootloader_only = False
     mock_conn_mgr.info = FlightControllerInfo()
     mock_conn_mgr.comport = "ttyACM0"
     mock_conn_mgr.comport_device = "/dev/ttyACM0"

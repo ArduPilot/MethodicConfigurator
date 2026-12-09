@@ -22,11 +22,13 @@ from unittest.mock import Mock, call, patch
 import pytest
 import serial.tools.list_ports_common
 from pymavlink import mavutil
+from serial.tools.list_ports_common import ListPortInfo
 
 from ardupilot_methodic_configurator.backend_flightcontroller_connection import (
     DEFAULT_BAUDRATE,
     SUPPORTED_BAUDRATES,
     FlightControllerConnection,
+    is_network_endpoint,
 )
 from ardupilot_methodic_configurator.backend_flightcontroller_factory_mavlink import (
     FakeMavlinkConnectionFactory,
@@ -37,6 +39,8 @@ from ardupilot_methodic_configurator.backend_flightcontroller_factory_serial imp
     FakeSerialPortDiscovery,
     SystemSerialPortDiscovery,
 )
+from ardupilot_methodic_configurator.data_model_fc_ids import VID_PID_PRODUCT_DICT
+from ardupilot_methodic_configurator.data_model_firmware_upload import FirmwareUploadError
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 
 if TYPE_CHECKING:
@@ -2326,6 +2330,31 @@ class TestConnectionStateManagement:
         assert connection.comport is None
 
 
+@pytest.mark.parametrize(
+    ("device", "expected"),
+    [
+        ("udp:127.0.0.1:14550", True),
+        ("UDPIN:0.0.0.0:14550", True),
+        ("udpbcast:192.168.1.255:14550", True),
+        ("tcp:localhost:5760", True),
+        ("wss://host/mavlink", True),
+        ("COM3", False),
+        ("/dev/ttyACM0", False),
+        ("/dev/serial/by-path/pci-0000:00:14.0-usb-0:1.0-port0", False),
+        ("", False),
+    ],
+)
+def test_user_endpoint_is_classified_as_network_or_serial(device: str, expected: bool) -> None:
+    """
+    The single endpoint rule distinguishes network links from serial devices.
+
+    GIVEN: A device string as a user, autodetection or the OS would provide it.
+    WHEN: It is classified.
+    THEN: MAVLink socket endpoints are distinguished from serial devices, even when a serial path contains colons.
+    """
+    assert is_network_endpoint(device) is expected
+
+
 def test_select_supported_autopilot_with_string_ids_does_not_raise() -> None:
     """
     Ensure that system/component IDs stored as strings do not cause logging to raise (previously %d was used).
@@ -3443,6 +3472,236 @@ def test_status_text_hook_captures_packets_discarded_by_type_filter_and_keeps_la
 
     assert master.recv_match(type="HEARTBEAT", blocking=False) is heartbeat
     assert connection.status_text_buffer == [f"status {index}" for index in range(1, 101)]
+
+
+NO_HEARTBEAT_ERROR = "No MAVLink heartbeat received, connection failed."
+
+
+class TestBootloaderOnlyConnection:
+    """Accept a serial port that answers only with the bootloader, for firmware upload only."""
+
+    @staticmethod
+    def _bootloader_answering(board_id: int) -> tuple[Mock, Mock]:
+        client = Mock()
+        client.identify.return_value = Mock(board_id=board_id)
+        return client, Mock(return_value=client)
+
+    @staticmethod
+    def _failing_mavlink_attempt(connection: FlightControllerConnection, error: str, *, heartbeat_missing: bool) -> Mock:
+        """Fake create_connection_with_retry reporting a failed attempt the way the real one does."""
+
+        def attempt(**_kwargs: object) -> str:
+            connection._heartbeat_missing = heartbeat_missing  # pylint: disable=protected-access
+            return error
+
+        return Mock(side_effect=attempt)
+
+    def test_bootloader_probe_sets_board_identity_without_mavlink_master(self) -> None:
+        """
+        A port answering with the bootloader is accepted without a MAVLink master.
+
+        GIVEN: A serial port whose bootloader reports board ID 9
+        WHEN: The bootloader probe runs on that port
+        THEN: The connection is bootloader-only, exposes board ID 9, and the probe transport is closed
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        client, client_factory = self._bootloader_answering(9)
+        with (
+            patch(
+                "ardupilot_methodic_configurator.backend_flightcontroller_connection.open_serial_transport"
+            ) as open_transport,
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.BootloaderClient", client_factory),
+        ):
+            accepted = connection._try_bootloader_connection(mavutil.SerialPort(device="/dev/ttyACM0", description="x"))
+
+        assert accepted
+        assert connection.bootloader_only
+        assert connection.master is None
+        assert connection.info.apj_board_id == "9"
+        assert connection.comport is not None
+        assert connection.comport.device == "/dev/ttyACM0"
+        open_transport.assert_called_once()
+        client.close.assert_called_once()
+
+    def test_port_without_bootloader_is_not_accepted(self) -> None:
+        """
+        A port with no bootloader answer does not become a connection.
+
+        GIVEN: A serial port that does not answer the bootloader protocol
+        WHEN: The bootloader probe runs on that port
+        THEN: The probe fails and the connection is not bootloader-only
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        client = Mock()
+        client.identify.side_effect = FirmwareUploadError("no answer")
+        with (
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.open_serial_transport"),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.BootloaderClient", return_value=client),
+        ):
+            accepted = connection._try_bootloader_connection(mavutil.SerialPort(device="/dev/ttyACM0", description="x"))
+
+        assert not accepted
+        assert not connection.bootloader_only
+        client.close.assert_called_once()
+
+    def test_explicit_device_accepts_bootloader_only_when_allowed(self) -> None:
+        """
+        An explicit port that fails MAVLink is accepted for firmware upload.
+
+        GIVEN: A MAVLink connection attempt that fails on an explicit device
+        WHEN: connect is called with allow_bootloader=True and the bootloader answers
+        THEN: connect succeeds and the connection is bootloader-only
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        _client, client_factory = self._bootloader_answering(9)
+        with (
+            patch.object(
+                connection,
+                "create_connection_with_retry",
+                self._failing_mavlink_attempt(connection, NO_HEARTBEAT_ERROR, heartbeat_missing=True),
+            ),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.open_serial_transport"),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.BootloaderClient", client_factory),
+        ):
+            error = connection.connect(device="/dev/ttyACM0", allow_bootloader=True)
+
+        assert error == ""
+        assert connection.bootloader_only
+
+    def test_explicit_device_rejects_bootloader_only_by_default(self) -> None:
+        """
+        The regular application connection keeps rejecting bootloader-only ports.
+
+        GIVEN: A MAVLink connection attempt that fails on an explicit device
+        WHEN: connect is called without allow_bootloader
+        THEN: The MAVLink error is returned, the bootloader is never probed, and the connection is not bootloader-only
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        with (
+            patch.object(
+                connection,
+                "create_connection_with_retry",
+                self._failing_mavlink_attempt(connection, NO_HEARTBEAT_ERROR, heartbeat_missing=True),
+            ),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.BootloaderClient") as client_factory,
+        ):
+            error = connection.connect(device="/dev/ttyACM0")
+
+        assert error == NO_HEARTBEAT_ERROR
+        client_factory.assert_not_called()
+        assert not connection.bootloader_only
+
+    def test_disconnect_clears_bootloader_only_state(self) -> None:
+        """
+        Disconnecting leaves no bootloader-only state behind.
+
+        GIVEN: A bootloader-only connection
+        WHEN: disconnect is called
+        THEN: The connection is no longer bootloader-only
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        connection.bootloader_only = True
+        connection.disconnect()
+        assert not connection.bootloader_only
+
+    @pytest.mark.parametrize(
+        "mavlink_error", ["No supported autopilots found", "[Errno 13] Permission denied: '/dev/ttyACM0'"]
+    )
+    def test_explicit_device_only_probes_bootloader_after_missing_heartbeat(self, mavlink_error: str) -> None:
+        """
+        A port that did answer MAVLink, or could not be opened, is never probed as a bootloader.
+
+        GIVEN: A MAVLink attempt that failed for a reason other than a missing heartbeat
+        WHEN: connect is called with allow_bootloader=True
+        THEN: The MAVLink error is returned and the bootloader protocol is not tried
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        with (
+            patch.object(
+                connection,
+                "create_connection_with_retry",
+                self._failing_mavlink_attempt(connection, mavlink_error, heartbeat_missing=False),
+            ),
+            patch.object(connection, "_try_bootloader_connection") as probe,
+        ):
+            error = connection.connect(device="/dev/ttyACM0", allow_bootloader=True)
+
+        assert error == mavlink_error
+        probe.assert_not_called()
+
+    def test_network_endpoint_is_never_probed_as_bootloader(self) -> None:
+        """
+        A network endpoint without heartbeat is not a serial bootloader.
+
+        GIVEN: A UDP endpoint that opened but sent no heartbeat
+        WHEN: connect is called with allow_bootloader=True
+        THEN: The MAVLink error is returned and the bootloader protocol is not tried
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        with (
+            patch.object(
+                connection,
+                "create_connection_with_retry",
+                self._failing_mavlink_attempt(connection, NO_HEARTBEAT_ERROR, heartbeat_missing=True),
+            ),
+            patch.object(connection, "_try_bootloader_connection") as probe,
+        ):
+            error = connection.connect(device="udp:127.0.0.1:14550", allow_bootloader=True)
+
+        assert error == NO_HEARTBEAT_ERROR
+        probe.assert_not_called()
+
+    def test_autodetect_only_probes_known_flight_controller_ports(self) -> None:
+        """
+        Bootloader probing never writes to unrelated serial devices.
+
+        GIVEN: Two failed autodetected ports, one with a known flight-controller USB ID and one unknown
+        WHEN: connect autodetects with allow_bootloader=True
+        THEN: Only the known flight-controller port is probed
+        """
+        known_vid, known_pid = next(iter(VID_PID_PRODUCT_DICT))
+        fc_port = ListPortInfo("/dev/ttyACM0", skip_link_detection=True)
+        fc_port.vid, fc_port.pid = known_vid, known_pid
+        other_port = ListPortInfo("/dev/ttyUSB9", skip_link_detection=True)
+        other_port.vid, other_port.pid = 0x1234, 0x5678
+        discovery = FakeSerialPortDiscovery()
+        discovery._ports = [fc_port, other_port]  # pylint: disable=protected-access
+        connection = FlightControllerConnection(info=FlightControllerInfo(), serial_port_discovery=discovery)
+        candidates = [
+            mavutil.SerialPort(device="/dev/ttyACM0", description="fc"),
+            mavutil.SerialPort(device="/dev/ttyUSB9", description="other"),
+        ]
+        with (
+            patch.object(connection, "_auto_detect_serial", return_value=candidates),
+            patch.object(connection, "_register_and_try_connect", return_value="failed"),
+            patch.object(connection, "get_network_ports", return_value=[]),
+            patch.object(connection, "_try_bootloader_connection", return_value=False) as probe,
+        ):
+            connection.connect(device="", allow_bootloader=True)
+
+        assert [c.args[0].device for c in probe.call_args_list] == ["/dev/ttyACM0"]
+
+    def test_failed_bootloader_probe_is_logged(self, caplog: pytest.LogCaptureFixture) -> None:
+        """
+        The reason a bootloader probe failed is available for diagnosis.
+
+        GIVEN: A serial port that cannot be opened for the bootloader probe
+        WHEN: The bootloader probe runs
+        THEN: The probe fails and a debug message names the port
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        with (
+            caplog.at_level("DEBUG"),
+            patch(
+                "ardupilot_methodic_configurator.backend_flightcontroller_connection.open_serial_transport",
+                side_effect=OSError("busy"),
+            ),
+        ):
+            accepted = connection._try_bootloader_connection(mavutil.SerialPort(device="/dev/ttyACM0", description="x"))
+
+        assert not accepted
+        assert "/dev/ttyACM0" in caplog.text
+        assert "busy" in caplog.text
 
 
 if __name__ == "__main__":

@@ -83,7 +83,7 @@ else:
     MavlinkConnection: TypeAlias = object
 
 
-class FlightControllerConnectionProtocol(Protocol):
+class FlightControllerConnectionProtocol(Protocol):  # pylint: disable=too-many-public-methods
     """
     Protocol for flight controller connection management.
 
@@ -125,6 +125,11 @@ class FlightControllerConnectionProtocol(Protocol):
         """Get the baud rate used for the current or most recent serial session."""
         ...
 
+    @property
+    def bootloader_only(self) -> bool:
+        """Return True when the last connection is a serial port answering only with the bootloader."""
+        ...
+
     def discover_connections(
         self,
         progress_callback: Callable[[int, int], None] | None = None,
@@ -137,7 +142,7 @@ class FlightControllerConnectionProtocol(Protocol):
 
     def add_connection(self, connection_string: str) -> bool: ...
 
-    def connect(
+    def connect(  # pylint: disable=too-many-arguments
         self,
         device: str,
         progress_callback: Callable[[int, int], None] | None,
@@ -145,6 +150,7 @@ class FlightControllerConnectionProtocol(Protocol):
         baudrate: int | None,
         *,
         timeout: int = 5,
+        allow_bootloader: bool = False,
     ) -> str: ...
 
     def create_connection_with_retry(  # pylint: disable=too-many-arguments, too-many-positional-arguments

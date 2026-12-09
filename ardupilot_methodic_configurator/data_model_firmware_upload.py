@@ -399,6 +399,15 @@ def check_compatibility(image: FirmwareImage, bootloader: BootloaderInfo) -> Non
         raise FirmwareCompatibilityError(msg)
 
 
+def parse_apj_board_id(board_id: object) -> int | None:
+    """Return a reported APJ board ID as a non-negative integer, or None when it is missing, malformed or negative."""
+    try:
+        parsed = int(board_id)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
 def verify_reconnected_firmware(image: FirmwareImage, *, board_id: str) -> None:
     """Require the MAVLink APJ board identity after reboot to match the selected image."""
     if not board_id:

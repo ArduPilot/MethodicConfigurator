@@ -41,6 +41,7 @@ from ardupilot_methodic_configurator.data_model_firmware_upload import (
     FirmwareConfirmationError,
     FirmwareConnectionError,
     FirmwareUploadCancelledError,
+    parse_apj_board_id,
 )
 
 MANIFEST_URL = "https://firmware.ardupilot.org/manifest.json.gz"
@@ -180,9 +181,9 @@ class FirmwareUploadService:
     @staticmethod
     def disconnect_if_serial_port_removed(flight_controller: FlightController) -> bool:
         """Release a stale serial connection without consuming MAVLink messages."""
-        device = flight_controller.comport_device
-        if flight_controller.master is None or not device or ":" in device:
+        if not flight_controller.can_flash_firmware:
             return False
+        device = flight_controller.comport_device
         try:
             # Unresolved filesystem aliases cannot establish that a board was removed.
             connected_device = _connection_device_key(device, raise_on_resolution_error=True)
@@ -201,13 +202,10 @@ class FirmwareUploadService:
     @staticmethod
     def connected_board_info(flight_controller: FlightController) -> FirmwareBoardInfo | None:
         """Return the connected board identity, or None when it is unavailable."""
-        if flight_controller.master is None:
+        if not flight_controller.has_firmware_link:
             return None
-        try:
-            board_id = int(flight_controller.info.apj_board_id)
-        except (TypeError, ValueError):
-            return None
-        if board_id < 0:
+        board_id = parse_apj_board_id(flight_controller.info.apj_board_id)
+        if board_id is None:
             return None
         recommended_type = {
             "ArduCopter": "Copter",
@@ -230,14 +228,7 @@ class FirmwareUploadService:
     @staticmethod
     def _board_ready_for_upload(flight_controller: FlightController, callbacks: FirmwareUploadCallbacks) -> FirmwareBoardInfo:
         """Require a directly connected board and an explicit flash confirmation callback."""
-        device = flight_controller.comport_device
-        network_prefixes = ("udp:", "udpin:", "udpout:", "tcp:", "tcpin:", "tcpout:", "ws:", "wss:")
-        if (
-            flight_controller.master is None
-            or flight_controller.comport is None
-            or not device
-            or device.lower().startswith(network_prefixes)
-        ):
+        if not flight_controller.can_flash_firmware:
             msg = _("Firmware upload requires a direct USB serial connection to the flight controller")
             raise FirmwareConnectionError(msg)
         if callbacks.confirmation_requested is None:

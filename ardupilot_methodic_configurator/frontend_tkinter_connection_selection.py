@@ -46,11 +46,13 @@ class ConnectionSelectionWidgets:  # pylint: disable=too-many-instance-attribute
         destroy_parent_on_connect: bool,
         download_params_on_connect: bool,
         default_baudrate: int = 115200,
+        allow_bootloader: bool = False,
     ) -> None:
         self.parent = parent
         self.flight_controller = flight_controller
         self.destroy_parent_on_connect = destroy_parent_on_connect
         self.download_params_on_connect = download_params_on_connect
+        self.allow_bootloader = allow_bootloader
         self.default_baudrate = default_baudrate
         self.previous_selection: str | None = (
             flight_controller.comport.device
@@ -288,7 +290,9 @@ class ConnectionSelectionWidgets:  # pylint: disable=too-many-instance-attribute
         connected = False
         try:
             error_message = progress_window.run_task(
-                lambda report: self.flight_controller.connect(selected_connection, report, baudrate=current_baudrate)
+                lambda report: self.flight_controller.connect(
+                    selected_connection, report, baudrate=current_baudrate, allow_bootloader=self.allow_bootloader
+                )
             )
             connected = not error_message
         finally:
@@ -298,8 +302,13 @@ class ConnectionSelectionWidgets:  # pylint: disable=too-many-instance-attribute
         if error_message:
             show_no_connection_error(error_message)
             return True
-        # Store the current connection as the previous selection
-        if self.flight_controller.comport and hasattr(self.flight_controller.comport, "device"):
+        # Store the current connection as the previous selection. A bootloader-only board is not a
+        # usable AMC connection, so it must not be remembered for the main application.
+        if (
+            self.flight_controller.master is not None
+            and self.flight_controller.comport
+            and hasattr(self.flight_controller.comport, "device")
+        ):
             device: str = self.flight_controller.comport.device
             # Prefer the user-selected connection string when available to avoid persisting
             # a possibly resolved and unstable device path (e.g. /dev/ttyACM0 instead of

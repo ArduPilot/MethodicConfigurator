@@ -89,6 +89,7 @@ class _FirmwareConnectionSelector(BaseWindow):
             destroy_parent_on_connect=True,
             download_params_on_connect=False,
             default_baudrate=flight_controller.baudrate,
+            allow_bootloader=True,
         )
         self.connection_selection_widgets.container_frame.pack(fill=tk.X, padx=8, pady=8)
         auto_connect = ttk.Button(self.main_frame, text=_("Auto-connect"), command=self.connection_selection_widgets.reconnect)
@@ -370,7 +371,7 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
             if not self.uploading and not self.connecting:
                 board_was_detected = self.board_id is not None
                 removed = self.service.disconnect_if_serial_port_removed(self.flight_controller)
-                if board_was_detected and (removed or self.flight_controller.master is None):
+                if board_was_detected and (removed or not self.flight_controller.has_firmware_link):
                     # Closing later exits AMC even if the board is reconnected in this window.
                     self.restart_required = True
                     self._refresh_board()
@@ -382,7 +383,7 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
         """Use the existing connection selector when no FC is connected."""
         if self.uploading or self.connecting:
             return
-        connection_was_active = self.flight_controller.master is not None
+        connection_was_active = self.flight_controller.has_firmware_link
         selector = _FirmwareConnectionSelector(self.root, self.flight_controller)
         previous_grab = self.root.grab_current()  # type: ignore[no-untyped-call] # Tk stubs omit this return type.
         self.connecting = True
@@ -397,7 +398,7 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
                     previous_grab.grab_set()
                 self.connect_button.configure(state="normal")
                 self._refresh_board()
-                if not connection_was_active and self.flight_controller.master is not None:
+                if not connection_was_active and self.flight_controller.has_firmware_link:
                     # Let normal startup download parameters and defaults before configuration.
                     self.restart_required = True
 

@@ -27,8 +27,10 @@ from serial.tools.list_ports_common import ListPortInfo
 from ardupilot_methodic_configurator import backend_flightcontroller_bootloader as bl
 from ardupilot_methodic_configurator import data_model_firmware_upload as fw
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
-from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
+from ardupilot_methodic_configurator.backend_flightcontroller import FlightController, _BootloaderOnlyRules
 from ardupilot_methodic_configurator.backend_flightcontroller_commands import FlightControllerCommands
+from ardupilot_methodic_configurator.backend_flightcontroller_connection import FlightControllerConnection
+from ardupilot_methodic_configurator.backend_flightcontroller_factory_serial import FakeSerialPortDiscovery
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 
 # pylint: disable=too-many-instance-attributes,too-few-public-methods,protected-access,too-many-lines
@@ -1523,6 +1525,7 @@ class _Master:
 class _Connection:
     def __init__(self, device: str = "COM7") -> None:
         self.master = _Master()
+        self.bootloader_only = False
         self.comport = object()
         self.comport_device = device
         self.baudrate = 115200
@@ -2337,6 +2340,79 @@ def test_backend_bootloader_discovery_uses_a_wall_clock_budget(caplog: pytest.Lo
     assert all(bl.CHIP_ERASE not in transport.commands and bl.PROG_MULTI not in transport.commands for transport in transports)
 
 
+class _FailedProgrammingTransport(FakeBootloaderTransport):
+    """Reject the first programming write, after the erase."""
+
+    def write(self, data: bytes) -> int:
+        if data[:1] == bl.PROG_MULTI:
+            self._reply.extend(bl.INSYNC + bl.FAILED)
+            return len(data)
+        return super().write(data)
+
+
+class _UnidentifiableTransport(FakeBootloaderTransport):
+    """Fail identification but still acknowledge the reboot request."""
+
+    def write(self, data: bytes) -> int:
+        if data[:1] == bl.GET_DEVICE:
+            self._reply.extend(bl.INSYNC + bl.FAILED)
+            return len(data)
+        return super().write(data)
+
+
+def _refuse_confirmation(*_args: object) -> bool:
+    return False
+
+
+def _fail_confirmation(*_args: object) -> bool:
+    msg = "confirmation UI failed"
+    raise RuntimeError(msg)
+
+
+@pytest.mark.parametrize(
+    ("transport", "confirmation", "failure", "rebooted"),
+    [
+        (FakeBootloaderTransport(), _refuse_confirmation, fw.FirmwareUploadCancelledError, True),
+        (FakeBootloaderTransport(), _fail_confirmation, RuntimeError, True),
+        (_UnidentifiableTransport(), lambda *_args: True, fw.BootloaderProtocolError, True),
+        (_FailedProgrammingTransport(), lambda *_args: True, fw.BootloaderProtocolError, False),
+    ],
+    ids=["declined", "confirmation-callback-error", "identification-failed", "failed-after-erase"],
+)
+def test_backend_reports_whether_a_failed_upload_rebooted_the_board_out_of_its_bootloader(
+    transport: FakeBootloaderTransport,
+    confirmation: Callable[..., bool],
+    failure: type[Exception],
+    rebooted: bool,
+) -> None:
+    """
+    The backend, not the exception, says whether the board left its bootloader without erasing.
+
+    GIVEN: An upload that fails at different stages
+    WHEN: The failure reaches the caller
+    THEN: The backend reports a reboot only when the abort happened before the erase
+    """
+    backend = bl.FlightControllerBootloaderBackend(
+        "COM7", 115200, serial_factory=lambda *_args: transport, open_retries=1, sleep=lambda _delay: None
+    )
+    assert not backend.bootloader_rebooted
+
+    with pytest.raises(failure):
+        backend.upload(fw.parse_apj(apj(b"abcd")), confirmation_requested=confirmation)
+
+    assert backend.bootloader_rebooted is rebooted
+    assert transport.rebooted is rebooted
+
+
+def test_backend_does_not_report_a_reboot_after_a_successful_upload() -> None:
+    transport = FakeBootloaderTransport()
+    backend = bl.FlightControllerBootloaderBackend("COM7", 115200, serial_factory=lambda *_args: transport)
+
+    backend.upload(fw.parse_apj(apj(b"abcd")), confirmation_requested=lambda *_args: True)
+
+    assert not backend.bootloader_rebooted
+
+
 def test_backend_retries_after_a_silent_port_until_the_bootloader_appears() -> None:
     """A silent serial port must not consume the entire discovery deadline."""
     now = 0.0
@@ -2405,6 +2481,8 @@ def test_backend_keeps_command_timeout_when_final_open_attempt_is_clamped(monkey
 
     class StubBootloaderClient:
         """Record discovery construction without requiring protocol traffic."""
+
+        rebooted_before_erase = False
 
         def __init__(self, _transport: object, *, timeout: float, **_kwargs: object) -> None:
             client_timeouts.append(timeout)
@@ -2605,6 +2683,248 @@ def test_facade_requires_explicit_confirmation(tmp_path: Path) -> None:
         controller.upload_apj_firmware(path)
 
 
+@pytest.mark.parametrize(
+    ("link_state", "device", "expected"),
+    [
+        ((True, False, True), "COM7", (True, True)),
+        ((False, True, True), "/dev/ttyACM0", (True, True)),
+        ((False, False, True), "COM7", (False, False)),
+        ((True, False, True), "UDP:127.0.0.1:14550", (True, False)),
+        ((True, False, True), "wss://host", (True, False)),
+        ((True, False, False), "COM7", (True, False)),
+        ((True, False, True), "", (True, False)),
+    ],
+)
+def test_firmware_link_rules_live_in_the_flight_controller(
+    link_state: tuple[bool, bool, bool], device: str, expected: tuple[bool, bool]
+) -> None:
+    """
+    The facade alone decides whether the link can be flashed.
+
+    GIVEN: A MAVLink, bootloader-only, absent, network or incomplete connection.
+    WHEN: The link queries are read.
+    THEN: Any link counts as present, but only a direct serial device can be flashed.
+    """
+    has_master, bootloader_only, has_comport = link_state
+    connection = _Connection(device)
+    connection.master = _Master() if has_master else None  # type: ignore[assignment]
+    connection.bootloader_only = bootloader_only
+    connection.comport = object() if has_comport else None  # type: ignore[assignment]
+    controller = FlightController(
+        connection_manager=connection,  # type: ignore[arg-type]
+        params_manager=_Params(),  # type: ignore[arg-type]
+        commands_manager=_Commands(),  # type: ignore[arg-type]
+        files_manager=object(),  # type: ignore[arg-type]
+    )
+
+    assert (controller.has_firmware_link, controller.can_flash_firmware) == expected
+
+
+def test_bootloader_only_cancellation_neither_reboots_via_mavlink_nor_reconnects(tmp_path: Path) -> None:
+    """
+    A board already in its bootloader is flashed without MAVLink reboot or recovery reconnect.
+
+    GIVEN: A bootloader-only connection without a MAVLink master
+    WHEN: The user declines final confirmation
+    THEN: The cancellation is reported, no MAVLink reboot command was sent and no reconnect was attempted
+    """
+    connection = _Connection()
+    connection.master = None  # type: ignore[assignment]
+    connection.bootloader_only = True
+    commands = _Commands()
+    controller = FlightController(
+        connection_manager=connection,  # type: ignore[arg-type]
+        params_manager=_Params(),  # type: ignore[arg-type]
+        commands_manager=commands,  # type: ignore[arg-type]
+        files_manager=object(),  # type: ignore[arg-type]
+    )
+    path = tmp_path / "firmware.apj"
+    path.write_bytes(apj(b"abcd"))
+
+    with pytest.raises(fw.FirmwareUploadCancelledError, match="not confirmed"):
+        controller.upload_apj_firmware(
+            path,
+            expected_firmware_sha256=trusted_digest(b"abcd"),
+            serial_factory=lambda *_args: FakeBootloaderTransport(),
+            confirmation_requested=lambda *_args: False,
+        )
+
+    assert not commands.calls
+    assert not connection.reconnected
+
+
+def test_bootloader_only_cancellation_releases_the_rebooted_board(tmp_path: Path) -> None:
+    """
+    A declined upload reboots the board out of its bootloader, so the stale connection is released.
+
+    GIVEN: A bootloader-only connection
+    WHEN: The user declines final confirmation and the bootloader reboots the board
+    THEN: The connection is disconnected so Upload cannot be offered for a board that left its bootloader
+    """
+    connection = _Connection()
+    connection.master = None  # type: ignore[assignment]
+    connection.bootloader_only = True
+    controller = FlightController(
+        connection_manager=connection,  # type: ignore[arg-type]
+        params_manager=_Params(),  # type: ignore[arg-type]
+        commands_manager=_Commands(),  # type: ignore[arg-type]
+        files_manager=object(),  # type: ignore[arg-type]
+    )
+    path = tmp_path / "firmware.apj"
+    path.write_bytes(apj(b"abcd"))
+    transport = FakeBootloaderTransport()
+
+    with pytest.raises(fw.FirmwareUploadCancelledError):
+        controller.upload_apj_firmware(
+            path,
+            expected_firmware_sha256=trusted_digest(b"abcd"),
+            serial_factory=lambda *_args: transport,
+            confirmation_requested=lambda *_args: False,
+        )
+
+    assert transport.rebooted
+    assert connection.disconnected
+
+
+def test_bootloader_only_pixhawk4_reconnects_to_application_with_changed_usb_serial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    The Pixhawk4 application has a different USB serial number than its PX4 bootloader.
+
+    GIVEN: Board ID 50 connected bootloader-only, so the captured USB serial is the bootloader's
+    WHEN: The firmware is flashed and the application re-enumerates on COM11 with its own serial
+    THEN: The reconnect finds COM11 by its USB location and the upload succeeds
+    """
+    bootloader_port = ListPortInfo("COM9")
+    bootloader_port.location = "1-3:x.0"
+    bootloader_port.serial_number = "PX4-serial"
+    bootloader_port.vid, bootloader_port.pid = bl.PX4_FMUV5_BOOTLOADER_USB_ID
+    firmware_port = ListPortInfo("COM11")
+    firmware_port.location = "1-3:x.0"
+    firmware_port.serial_number = "FC-serial"
+    ports = [bootloader_port]
+    monkeypatch.setattr(bl.serial.tools.list_ports, "comports", lambda: ports)
+    monkeypatch.setattr(
+        "ardupilot_methodic_configurator.backend_flightcontroller.capture_serial_device_identity",
+        lambda _d: bl.SerialDeviceIdentity(location="1-3:x.0", serial_number="PX4-serial"),
+    )
+
+    class ReenumeratingTransport(FakeBootloaderTransport):
+        """The application port replaces the bootloader port once the board reboots."""
+
+        def write(self, data: bytes) -> int:
+            written = super().write(data)
+            if data[:1] == bl.REBOOT:
+                ports[:] = [firmware_port]
+            return written
+
+    connection = _Connection(device="COM9")
+    connection.master = None  # type: ignore[assignment]
+    connection.bootloader_only = True
+    connection.info.apj_board_id = "50"
+    controller = FlightController(
+        connection_manager=connection,  # type: ignore[arg-type]
+        params_manager=_Params(),  # type: ignore[arg-type]
+        commands_manager=_Commands(),  # type: ignore[arg-type]
+        files_manager=object(),  # type: ignore[arg-type]
+        sleep=lambda _delay: None,
+    )
+    path = tmp_path / "firmware.apj"
+    path.write_bytes(apj(b"abcd", board_id=50))
+
+    controller.upload_apj_firmware(
+        path,
+        expected_firmware_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+        serial_factory=lambda *_args: ReenumeratingTransport(board_id=50),
+        confirmation_requested=lambda *_args: True,
+    )
+
+    assert connection.reconnect_device == "COM11"
+
+
+def test_reconnect_timeout_clears_rebooted_bootloader_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    An application port that never appears leaves no active firmware link after a successful flash.
+
+    GIVEN: A bootloader-only controller that can be flashed, with no resolvable application port after reboot.
+    WHEN: The upload succeeds but reconnect times out before it can open a port.
+    THEN: The reconnect error is reported and the old board is no longer shown as connected or flashable.
+    """
+    connection = FlightControllerConnection(info=FlightControllerInfo(), serial_port_discovery=FakeSerialPortDiscovery())
+    elapsed = 0.0
+
+    def advance_time(delay: float) -> None:
+        nonlocal elapsed
+        elapsed += delay
+
+    def missing_application_port(*_args: object) -> str:
+        msg = "application port did not appear"
+        raise OSError(msg)
+
+    monkeypatch.setattr(
+        "ardupilot_methodic_configurator.backend_flightcontroller.resolve_bootloader_device", missing_application_port
+    )
+    controller = FlightController(connection_manager=connection, clock=lambda: elapsed, sleep=advance_time)
+    connection.comport = ListPortInfo("COM7")
+    connection.bootloader_only = True
+    connection.info.apj_board_id = "9"
+    path = tmp_path / "firmware.apj"
+    path.write_bytes(apj(b"abcd"))
+    transport = FakeBootloaderTransport()
+
+    with pytest.raises(fw.FirmwareReconnectError, match="application port did not appear"):
+        controller.upload_apj_firmware(
+            path,
+            expected_firmware_sha256=trusted_digest(b"abcd"),
+            serial_factory=lambda *_args: transport,
+            confirmation_requested=lambda *_args: True,
+        )
+
+    assert transport.rebooted
+    assert not controller.has_firmware_link
+    assert not controller.can_flash_firmware
+    assert not controller.info.apj_board_id
+
+
+@pytest.mark.parametrize(
+    ("active", "board_id", "keeps_serial"),
+    [(True, 50, False), (True, 9, True), (False, 50, True)],
+)
+def test_only_a_bootloader_only_pixhawk4_drops_the_bootloader_usb_serial(
+    active: bool, board_id: int, keeps_serial: bool
+) -> None:
+    """
+    The USB serial exception is confined to bootloader-only FMUv5 boards.
+
+    GIVEN: A captured USB identity with a location and a serial number.
+    WHEN: The identity used to find the application after flashing is derived.
+    THEN: The serial number is dropped only for a bootloader-only board with ID 50.
+    """
+    identity = bl.SerialDeviceIdentity(location="1-3:x.0", serial_number="PX4-serial")
+
+    result = _BootloaderOnlyRules(active).application_identity(identity, board_id)
+
+    assert result is not None
+    assert bool(result.serial_number) is keeps_serial
+    assert result.location == "1-3:x.0"
+
+
+@pytest.mark.parametrize(
+    ("active", "rebooted", "released"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_only_a_rebooted_bootloader_only_board_releases_its_link(active: bool, rebooted: bool, released: bool) -> None:
+    """
+    A failed upload releases the link only when it rebooted a bootloader-only board.
+
+    GIVEN: A failed upload that may have rebooted the board.
+    WHEN: The rules decide whether the connection must be released.
+    THEN: Only a bootloader-only board that left its bootloader is released.
+    """
+    assert _BootloaderOnlyRules(active).releases_link(bootloader_rebooted=rebooted) is released
+
+
 def test_facade_recovers_connection_after_declined_confirmation(tmp_path: Path) -> None:
     """
     Safe cancellation preserves the existing configuration session.
@@ -2672,7 +2992,6 @@ def test_abort_recovery_requires_bootloader_entry_and_confirmed_safe_reboot(
         if recovery_failed
         else fw.FirmwareUploadCancelledError("cancelled")
     )
-    error.bootloader_rebooted = rebooted  # type: ignore[attr-defined]
     reconnect = MagicMock(return_value="")
     if not entered:
         recovery_controller.fc_parameters.update({"ROLL_P": 0.1})
@@ -2681,6 +3000,7 @@ def test_abort_recovery_requires_bootloader_entry_and_confirmed_safe_reboot(
     recovery_controller._recover_after_firmware_upload_abort(
         error,
         bootloader_entered=entered,
+        bootloader_rebooted=rebooted,
         reconnect=reconnect,
         connected_board_id=9,
         previous_parameters={"ROLL_P": 0.2},
@@ -2701,7 +3021,6 @@ def test_safe_cancel_recovery_restores_the_shared_parameter_cache_without_flashi
     THEN: The original parameters are restored in the existing shared dictionary.
     """
     error = fw.FirmwareUploadCancelledError("cancelled")
-    error.bootloader_rebooted = True  # type: ignore[attr-defined]
     shared_parameters = recovery_controller.fc_parameters
     previous_parameters = {"ROLL_P": 0.2}
     reconnect = MagicMock(return_value="")
@@ -2709,6 +3028,7 @@ def test_safe_cancel_recovery_restores_the_shared_parameter_cache_without_flashi
     recovery_controller._recover_after_firmware_upload_abort(
         error,
         bootloader_entered=True,
+        bootloader_rebooted=True,
         reconnect=reconnect,
         connected_board_id=9,
         previous_parameters=previous_parameters,
@@ -2732,7 +3052,6 @@ def test_cancel_recovery_reports_failure_without_reusing_parameters(
     THEN: A typed failure retains the cancellation cause and the cache remains empty.
     """
     error = fw.FirmwareUploadCancelledError("cancelled")
-    error.bootloader_rebooted = True  # type: ignore[attr-defined]
     recovery_controller.info.apj_board_id = board_id
     reconnect = MagicMock(return_value=reconnect_error)
     failure_type = fw.FirmwareConnectionError if reconnect_error else fw.FirmwareIdentityError
@@ -2741,6 +3060,7 @@ def test_cancel_recovery_reports_failure_without_reusing_parameters(
         recovery_controller._recover_after_firmware_upload_abort(
             error,
             bootloader_entered=True,
+            bootloader_rebooted=True,
             reconnect=reconnect,
             connected_board_id=9,
             previous_parameters={"ROLL_P": 0.2},
@@ -2763,12 +3083,12 @@ def test_non_cancellation_abort_reconnects_safely_without_restoring_cached_param
     THEN: The cache remains empty and the caller can re-raise the original upload failure.
     """
     error = fw.FirmwareCompatibilityError("wrong image")
-    error.bootloader_rebooted = True  # type: ignore[attr-defined]
     reconnect = MagicMock(return_value=reconnect_error)
 
     recovery_controller._recover_after_firmware_upload_abort(
         error,
         bootloader_entered=True,
+        bootloader_rebooted=True,
         reconnect=reconnect,
         connected_board_id=9,
         previous_parameters={"ROLL_P": 0.2},
