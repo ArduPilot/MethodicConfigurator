@@ -311,7 +311,7 @@ def test_separate_calibration_steps_preserve_the_existing_vehicle_settings(templ
 
     GIVEN: An independently captured historical template with measured calibration and output settings
     WHEN: The packaged template uses separate calibration, output and mode steps
-    THEN: Its final parameter values match history apart from corrected Rover battery failsafes
+    THEN: Its final parameter values match history apart from the OMP M4 GNSS port and Rover battery failsafes
     """
     fixture = Path(__file__).parent / "fixtures" / "vehicle_templates_v1.json"
     historical_files = json.loads(fixture.read_text(encoding="utf-8"))[template_id]["files"]
@@ -324,7 +324,10 @@ def test_separate_calibration_steps_preserve_the_existing_vehicle_settings(templ
                 name, _, value = line.partition(",")
                 expected[name] = float(value.partition("#")[0])
 
-    if template_id.startswith("Rover/"):
+    if template_id == "Heli/OMP_M4":
+        # The GNSS step now sets the GPS protocol explicitly for the receiver on SERIAL4.
+        expected["SERIAL4_PROTOCOL"] = 5.0
+    elif template_id.startswith("Rover/"):
         # The later battery fix intentionally replaces historical defaults with RTL then Hold.
         expected.update(
             BATT_FS_LOW_ACT=1.0,
