@@ -4901,7 +4901,7 @@ msgstr "Wie oben in den ESC-Spezifikationen definiert"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:394
 msgid "Defined in GNSS Receiver specifications above"
-msgstr ""
+msgstr "In den obigen GNSS-Empfängerspezifikationen definiert"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:395
 msgid "Derived from vehicle component editor propeller size"
@@ -7127,7 +7127,7 @@ msgstr "Plugin-Bedingung '%s' konnte nicht ausgewertet werden: %s"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:3200
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:3229
 msgid "Disable the previously selected serial connection"
-msgstr ""
+msgstr "Die zuvor ausgewählte serielle Verbindung deaktivieren"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:3495
 msgid ""
@@ -11022,24 +11022,24 @@ msgstr "Herunterladen der FC-Parameter"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2290
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2329
 msgid "Serial port in use"
-msgstr ""
+msgstr "Serielle Schnittstelle wird verwendet"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2291
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2330
 msgid ""
 "{port} is still used by {components}. Its protocol assignment will stay with "
 "those components."
-msgstr ""
+msgstr "{port} wird weiterhin von {components} verwendet. Die Protokollzuweisung bleibt für diese Komponenten bestehen."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2298
 msgid "Connection change unavailable"
-msgstr ""
+msgstr "Änderung der Verbindung nicht möglich"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2299
 msgid ""
 "The previous connection is not configured. Set it before changing the "
 "connection."
-msgstr ""
+msgstr "Die bisherige Verbindung ist nicht konfiguriert. Konfigurieren Sie sie, bevor Sie die Verbindung ändern."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2304
 msgid ""
@@ -11047,52 +11047,52 @@ msgid ""
 "connection:\n"
 "\n"
 "{details}"
-msgstr ""
+msgstr "Die Zielparameter sind bereits vorhanden. Beheben Sie diese Konflikte, bevor Sie die Verbindung ändern:\n\n{details}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2308
 msgid "Save the pending parameter deletions before changing the connection."
-msgstr ""
+msgstr "Speichern Sie die ausstehenden Parameterlöschungen, bevor Sie die Verbindung ändern."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2310
 msgid "Connection parameter conflict"
-msgstr ""
+msgstr "Konflikt bei Verbindungsparametern"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2315
 msgid "Change connection?"
-msgstr ""
+msgstr "Verbindung ändern?"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2316
 msgid ""
 "Change connection from {old} to {new} and rename its parameters?\n"
 "\n"
 "No cancels the connection change."
-msgstr ""
+msgstr "Verbindung von {old} auf {new} ändern und ihre Parameter umbenennen?\n\n„Nein“ bricht die Änderung der Verbindung ab."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2337
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2360
 msgid "Serial port unchanged"
-msgstr ""
+msgstr "Serielle Schnittstelle unverändert"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2338
 msgid ""
 "Cannot disable {port}_PROTOCOL: it is unavailable, read-only, or not "
 "verified."
-msgstr ""
+msgstr "{port}_PROTOCOL kann nicht deaktiviert werden: Der Parameter ist nicht verfügbar, schreibgeschützt oder nicht verifiziert."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2342
 msgid "Disable previous serial port?"
-msgstr ""
+msgstr "Bisherige serielle Schnittstelle deaktivieren?"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2343
 msgid ""
 "Set {port}_PROTOCOL to -1 (disabled)?\n"
 "\n"
 "Yes stages the change for upload. No keeps the existing assignment."
-msgstr ""
+msgstr "{port}_PROTOCOL auf -1 (deaktiviert) setzen?\n\n„Ja“ merkt die Änderung für das Hochladen vor. „Nein“ behält die bestehende Zuweisung bei."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2360
 msgid "Could not change {port}_PROTOCOL."
-msgstr ""
+msgstr "{port}_PROTOCOL konnte nicht geändert werden."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2512
 msgid "No flight controller parameters"
