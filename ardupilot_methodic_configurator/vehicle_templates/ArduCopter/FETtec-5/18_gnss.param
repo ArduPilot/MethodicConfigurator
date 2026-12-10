@@ -5,7 +5,7 @@ GPS_GNSS_MODE,7  # limit the constellations to ensure an update rate higher than
 GPS_POS1_X,0  # GNSS antenna pahse center location relative to CG
 GPS_POS1_Y,0  # GNSS antenna pahse center location relative to CG
 GPS_POS1_Z,0  # GNSS antenna pahse center location relative to CG
-GPS_TYPE,2  # Defined in component editor
+GPS_TYPE,2  # Defined in GNSS Receiver specifications above
 GPS_TYPE2,9
-SERIAL4_PROTOCOL,5  # 1st GPS is connected to SERIAL4
+SERIAL4_PROTOCOL,5  # Defined in GNSS Receiver specifications above
 WPNAV_RADIUS,1000  # RTK GPS should allow for precise flying

@@ -6,4 +6,5 @@ MAGH_LOG_ENABLE,1
 MAGH_MIN_SPEED,5
 MAGH_NUM_WP,18
 MAGH_USE_LOITER,1
+QWIK_ENABLE,0  # Quicktune is now completed. Disable it so that it can not be started by accident during the MagFit flight
 SCR_ENABLE,1  # Use lua scripting for MagFit flight path automation

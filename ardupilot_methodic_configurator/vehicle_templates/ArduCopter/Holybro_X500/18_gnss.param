@@ -7,8 +7,8 @@ GPS1_GNSS_MODE,7  # Limit the number of constellations, to make sure the update 
 GPS1_POS_X,0
 GPS1_POS_Y,0
 GPS1_POS_Z,0
-GPS1_TYPE,2  # Defined in component editor
+GPS1_TYPE,2  # Defined in GNSS Receiver specifications above
 NTF_LED_TYPES,123079
-SERIAL3_PROTOCOL,5
+SERIAL3_PROTOCOL,5  # Defined in GNSS Receiver specifications above
 SERIAL4_PROTOCOL,-1
 WP_RADIUS_M,2

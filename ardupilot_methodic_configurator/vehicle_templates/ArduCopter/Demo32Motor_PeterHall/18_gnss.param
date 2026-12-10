@@ -9,7 +9,7 @@ GPS1_GNSS_MODE,0
 GPS1_POS_X,0
 GPS1_POS_Y,0
 GPS1_POS_Z,0
-GPS1_TYPE,9  # Defined in component editor
+GPS1_TYPE,9  # Defined in GNSS Receiver specifications above
 NTF_LED_TYPES,647399
 SERIAL3_PROTOCOL,5
 SERIAL4_PROTOCOL,5

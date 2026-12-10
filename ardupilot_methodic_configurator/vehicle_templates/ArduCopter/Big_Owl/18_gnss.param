@@ -3,6 +3,6 @@ GPS_GNSS_MODE,7  # GPS and galileo
 GPS_POS1_X,0
 GPS_POS1_Y,0
 GPS_POS1_Z,0
-GPS_TYPE,2  # Defined in component editor
-SERIAL3_PROTOCOL,5  # GNSS receiver is connected to serial3
+GPS_TYPE,2  # Defined in GNSS Receiver specifications above
+SERIAL3_PROTOCOL,5  # Defined in GNSS Receiver specifications above
 WPNAV_RADIUS,200

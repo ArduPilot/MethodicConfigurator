@@ -6,4 +6,4 @@ GPS1_GNSS_MODE,0
 GPS1_POS1_X,0
 GPS1_POS1_Y,0
 GPS1_POS1_Z,0
-GPS1_TYPE,9  # Defined in component editor
+GPS1_TYPE,9  # Defined in GNSS Receiver specifications above
