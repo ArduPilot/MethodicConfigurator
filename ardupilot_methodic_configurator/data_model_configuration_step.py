@@ -163,6 +163,7 @@ class ConfigurationStepProcessor:
     # 9: Suppress CRSF mode/rate message for ELRS systems
     # 13: Use 420kbaud for ELRS protocol
     ELRS_RC_OPTIONS_BITS = (9, 13)
+    RANGEFINDER_PWM_TYPES = (5, 22)
 
     def __init__(self, local_filesystem: "LocalFilesystem") -> None:
         """
@@ -306,6 +307,10 @@ class ConfigurationStepProcessor:
                         )
                     )
 
+        rangefinder_warning = self._rangefinder_pwm_type_warning(current_step_parameters)
+        if rangefinder_warning:
+            ui_infos.append(rangefinder_warning)
+
         return (
             current_step_parameters,
             ui_errors,
@@ -314,6 +319,31 @@ class ConfigurationStepProcessor:
             renames_to_apply,
             derived_params_to_apply,
             autoimported_parameters,
+        )
+
+    def _rangefinder_pwm_type_warning(self, current_step_parameters: dict[str, ArduPilotParameter]) -> tuple[str, str] | None:
+        """
+        Warn when a PWM Rangefinder component meets an RNGFND1_TYPE that is not a PWM type.
+
+        PWM covers two RNGFND1_TYPE values, so the step cannot derive the type from the component
+        and keeps the value from the file, which may belong to another sensor.
+        """
+        rangefinder_type = current_step_parameters.get("RNGFND1_TYPE")
+        if rangefinder_type is None:
+            return None
+        components = self.variables.get("vehicle_components")
+        rangefinder = components.get("Rangefinder") if isinstance(components, dict) else None
+        connection = rangefinder.get("FC Connection") if isinstance(rangefinder, dict) else None
+        if not isinstance(connection, dict) or connection.get("Protocol") != "PWM":
+            return None
+        if rangefinder_type.get_new_value() in self.RANGEFINDER_PWM_TYPES:
+            return None
+        return (
+            _("Rangefinder Configuration Warning"),
+            _(
+                "The Rangefinder component uses a PWM connection, but RNGFND1_TYPE is not a PWM type.\n"
+                "Set RNGFND1_TYPE to 5 (PWM) or 22 (PWM) to match your sensor."
+            ),
         )
 
     def _apply_auto_imports(

@@ -324,6 +324,64 @@ def test_expresslrs_warning_respects_step_relevance_live_bits_and_missing_defaul
         assert infos == []
 
 
+@pytest.mark.parametrize(
+    ("connection", "rangefinder_type", "warning_expected"),
+    [
+        ({"Type": "PWM", "Protocol": "PWM"}, 35, True),
+        ({"Type": "PWM", "Protocol": "PWM"}, 0, True),
+        ({"Type": "PWM", "Protocol": "PWM"}, 5, False),
+        ({"Type": "PWM", "Protocol": "PWM"}, 22, False),
+        ({"Type": "SERIAL5", "Protocol": "Lightware-Serial"}, 8, False),
+        ({"Type": "None", "Protocol": "None"}, 35, False),
+        (None, 35, False),
+    ],
+)
+def test_pwm_rangefinder_warns_when_the_type_is_not_a_pwm_type(
+    processor: ConfigurationStepProcessor, connection: dict | None, rangefinder_type: int, warning_expected: bool
+) -> None:
+    """
+    A PWM Rangefinder warns when RNGFND1_TYPE does not match it.
+
+    GIVEN: A step with RNGFND1_TYPE and a Rangefinder component that may use PWM
+    WHEN: The step is processed
+    THEN: Only a PWM connection with a type other than 5 or 22 shows the Rangefinder warning
+    """
+    processor.variables["vehicle_components"] = {} if connection is None else {"Rangefinder": {"FC Connection": connection}}
+    processor.local_filesystem.file_parameters = {"test_file.param": ParDict({"RNGFND1_TYPE": Par(rangefinder_type)})}
+
+    _parameters, errors, infos, _duplicates, _renames, _derived, _imported = processor.process_configuration_step(
+        "test_file.param", {}
+    )
+
+    assert errors == []
+    if warning_expected:
+        assert len(infos) == 1
+        title, message = infos[0]
+        assert title == "Rangefinder Configuration Warning"
+        assert "RNGFND1_TYPE" in message
+    else:
+        assert infos == []
+
+
+def test_pwm_rangefinder_warning_needs_rangefinder_type_in_the_step(processor: ConfigurationStepProcessor) -> None:
+    """
+    Steps without RNGFND1_TYPE never show the Rangefinder warning.
+
+    GIVEN: A PWM Rangefinder component and a step that does not contain RNGFND1_TYPE
+    WHEN: The step is processed
+    THEN: No Rangefinder warning is shown
+    """
+    processor.variables["vehicle_components"] = {"Rangefinder": {"FC Connection": {"Type": "PWM", "Protocol": "PWM"}}}
+    processor.local_filesystem.file_parameters = {"test_file.param": ParDict({"SERIAL1_BAUD": Par(57)})}
+
+    _parameters, errors, infos, _duplicates, _renames, _derived, _imported = processor.process_configuration_step(
+        "test_file.param", {}
+    )
+
+    assert errors == []
+    assert infos == []
+
+
 @pytest.mark.parametrize("target_exists", [False, True])
 def test_connection_rename_conflicts_never_schedule_two_sources_for_one_destination(target_exists: bool) -> None:
     """

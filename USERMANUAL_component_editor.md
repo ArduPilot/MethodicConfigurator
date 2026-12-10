@@ -323,6 +323,9 @@ If you do not have a rangefinder, leave both fields at `None`.
 or remove serial port settings.
 To disable a rangefinder that is already configured, set `RNGFND1_TYPE` to `0` in that step.
 
+`PWM` covers two `RNGFND1_TYPE` values, so for a PWM rangefinder the step keeps the `RNGFND1_TYPE` value from the file.
+If that value is not a PWM type (`5` or `22`), the step shows a warning.
+
 Only the ArduPlane *range finder* configuration step uses this component at the moment.
 
 ### RC Controller
