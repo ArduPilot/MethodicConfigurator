@@ -305,6 +305,29 @@ def get_rangefinder_protocol_names(doc: dict[str, Any]) -> dict[str, str]:
     return names
 
 
+def migrate_renamed_rangefinder_protocol(components: dict[str, Any], names: Mapping[str, str]) -> None:
+    """
+    Give a Rangefinder sensor saved under another ArduPilot version's name the name in ``names``.
+
+    Args:
+        components: The "Components" part of the vehicle components data, changed in place
+        names: RNGFND1_TYPE values mapped to the sensor names of the loaded firmware
+
+    """
+    rangefinder = components.get("Rangefinder")
+    connection = rangefinder.get("FC Connection") if isinstance(rangefinder, dict) else None
+    if not isinstance(connection, dict):
+        return
+    protocol = connection.get("Protocol")
+    if not names or protocol in names.values():
+        return
+    for code, aliases in RANGEFINDER_RENAMED_PROTOCOLS.items():
+        if protocol in aliases and code in names:
+            logging_info(_("Rangefinder sensor %s is called %s in this firmware"), protocol, names[code])
+            connection["Protocol"] = names[code]
+            return
+
+
 # Key: tuple of possible ESC->FC telemetry connection types, or a sentinel such as
 # ("same_as_FC_to_ESC",); value: telemetry protocol string for that connection choice.
 EscToFcTelemetryDict = dict[tuple[str, ...], str]
@@ -1256,18 +1279,7 @@ class ComponentDataModelValidation(ComponentDataModelBase):
 
     def _migrate_renamed_rangefinder_protocol(self) -> None:
         """Use the loaded firmware's name for a Rangefinder sensor saved under another version's name."""
-        connection = self._data["Components"].get("Rangefinder", {}).get("FC Connection")
-        if not isinstance(connection, dict):
-            return
-        protocol = connection.get("Protocol")
-        names = self._rangefinder_protocol_names
-        if not names or protocol in names.values():
-            return
-        for code, aliases in RANGEFINDER_RENAMED_PROTOCOLS.items():
-            if protocol in aliases and code in names:
-                logging_info(_("Rangefinder sensor %s is called %s in this firmware"), protocol, names[code])
-                connection["Protocol"] = names[code]
-                return
+        migrate_renamed_rangefinder_protocol(self._data["Components"], self._rangefinder_protocol_names)
 
     def _correct_values_recursive(self, data: dict[str, Any], path: ComponentPath) -> None:
         """

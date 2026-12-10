@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 from jsonschema import validate
 
+from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import VehicleComponents
 from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
@@ -434,3 +435,56 @@ def test_saved_sensor_name_follows_the_loaded_firmware(saved: tuple[str, str], d
     model.correct_display_values_in_loaded_data()
 
     assert connection(model) == expected
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [
+        pytest.param("DTS6012M", "DTS6012M-Serial", id="4.7 name is renamed"),
+        pytest.param("DTS6012M-Serial", "DTS6012M-Serial", id="current name is kept"),
+    ],
+)
+def test_project_sensor_name_follows_the_firmware_without_the_component_editor(saved: str, expected: str) -> None:
+    """
+    Configuration steps see the loaded firmware's sensor name even if the component editor is never opened.
+
+    GIVEN: A project whose Rangefinder sensor was saved with the ArduPilot 4.7 name
+    WHEN: The parameter metadata of a firmware that renamed the sensor is loaded
+    THEN: The project's component data, which step 62 derives RNGFND1_TYPE from, uses the new name
+    """
+    filesystem = LocalFilesystem(None, "ArduPlane", "4.8.0", False, False)  # noqa: FBT003
+    filesystem.vehicle_components_fs.data = {
+        "Components": {"Rangefinder": {"FC Connection": {"Type": "SERIAL4", "Protocol": saved}}}
+    }
+    names = metadata_of_firmware(n46="BenewakeTFS20L-I2C", n47="DTS6012M-Serial")["RNGFND1_TYPE"]["values"]
+    metadata = {"RNGFND1_TYPE": {"humanName": "Rangefinder type", "documentation": [], "fields": {}, "values": names}}
+    with (
+        patch("ardupilot_methodic_configurator.backend_filesystem.download_file_from_url", return_value=True),
+        patch("ardupilot_methodic_configurator.backend_filesystem.parse_parameter_metadata", return_value=metadata),
+    ):
+        filesystem.load_parameter_metadata_for_flight_controller("ArduPlane", "4.8.0")
+
+    rangefinder = filesystem.get_eval_variables()["vehicle_components"]["Rangefinder"]
+    assert rangefinder["FC Connection"]["Protocol"] == expected
+
+
+def test_project_without_rangefinder_metadata_keeps_the_saved_name() -> None:
+    """
+    Without RNGFND1_TYPE metadata the saved sensor name is left alone.
+
+    GIVEN: A project with a Rangefinder saved under the ArduPilot 4.7 name
+    WHEN: Parameter metadata without RNGFND1_TYPE is loaded
+    THEN: The saved name is unchanged
+    """
+    filesystem = LocalFilesystem(None, "ArduPlane", "4.8.0", False, False)  # noqa: FBT003
+    filesystem.vehicle_components_fs.data = {
+        "Components": {"Rangefinder": {"FC Connection": {"Type": "SERIAL4", "Protocol": "DTS6012M"}}}
+    }
+    metadata = {"ROLL_P": {"humanName": "Roll P", "documentation": [], "fields": {}, "values": {}}}
+    with (
+        patch("ardupilot_methodic_configurator.backend_filesystem.download_file_from_url", return_value=True),
+        patch("ardupilot_methodic_configurator.backend_filesystem.parse_parameter_metadata", return_value=metadata),
+    ):
+        filesystem.load_parameter_metadata_for_flight_controller("ArduPlane", "4.8.0")
+
+    assert filesystem.vehicle_components_fs.data["Components"]["Rangefinder"]["FC Connection"]["Protocol"] == "DTS6012M"
