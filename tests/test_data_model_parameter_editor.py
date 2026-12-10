@@ -6738,16 +6738,13 @@ class TestPluginAvailability:
             ({}, 1.0, False, True),
             ({}, 0.0, False, False),
             ({}, None, False, False),
-        ],
-        ids=[
-            "conventional-plane",
-            "live-disabled-overrides-saved",
-            "quadplane",
-            "connected-missing-enable",
-            "frame-class-alone",
-            "offline-saved-quadplane",
-            "offline-saved-conventional",
-            "offline-unknown",
+            ({"Q_ENABLE": 2.0}, 0.0, True, True),
+            ({"Q_ENABLE": 1.0}, 0.0, True, True),
+            ({}, 1.0, True, False),
+            ({}, 2.0, True, False),
+            ({}, 2.0, False, True),
+            ({"Q_ENABLE": 1.0}, 0.0, False, False),
+            ({"Q_ENABLE": 0.0}, 2.0, False, True),
         ],
     )
     def test_plane_step_11_servo_assistant_requires_quadplane_enable(
@@ -6774,12 +6771,101 @@ class TestPluginAvailability:
         parameter_editor._flight_controller.fc_parameters = live_parameters
         parameter_editor._config_step_processor.variables = {}
 
-        plugin = parameter_editor.get_plugin("11_servo_outputs.param")
+        with patch("ardupilot_methodic_configurator.data_model_parameter_editor.logging_warning") as mock_warning:
+            plugin = parameter_editor.get_plugin("11_servo_outputs.param")
+        mock_warning.assert_not_called()
 
         assert (plugin == {"name": PLUGIN_SERVO_OUT, "placement": "left"}) is expected
         assert parameter_editor._local_filesystem.file_parameters["11_servo_outputs.param"] == saved_functions
         assert parameter_editor._flight_controller.fc_parameters == live_parameters
         parameter_editor._flight_controller.set_param.assert_not_called()
+
+    @pytest.mark.parametrize("filename", ["11_servo_outputs.param", "custom_outputs.param"])
+    def test_servo_condition_refreshes_sources_without_mutating_project(
+        self, parameter_editor: ParameterEditor, filename: str
+    ) -> None:
+        """
+        The JSON policy follows current connection and saved values, even on a renamed step.
+
+        GIVEN: A project with real compounding and a conditional servo plugin
+        WHEN: Live values, saved values and the link change repeatedly
+        THEN: Availability follows the selected source without writes or context mutation
+        """
+        _ = self
+        steps_file = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / "configuration_steps_ArduPlane.json"
+        plugin = json.loads(steps_file.read_text(encoding="utf-8"))["steps"]["11_servo_outputs.param"]["plugin"]
+        fs = parameter_editor._local_filesystem
+        fs.get_plugin.return_value = plugin
+        fs.compound_params.side_effect = lambda **kwargs: LocalFilesystem.compound_params(fs, **kwargs)
+        saved = ParDict({"SERVO1_FUNCTION": Par(70), "Q_FRAME_CLASS": Par(1)})
+        fs.file_parameters = {"00_default.param": ParDict({"Q_ENABLE": Par(2)}), filename: saved}
+        parameter_editor._config_step_processor.variables = {
+            "fc_parameters": {"Q_ENABLE": 2},
+            "saved_parameters": {"Q_ENABLE": 2},
+            "is_fc_link_connected": True,
+            "vehicle_components": {"Frame": {"Specifications": {"Frame class": "Quad"}}},
+        }
+        original_variables = parameter_editor._config_step_processor.variables.copy()
+        fc = parameter_editor._flight_controller
+        # link, live, explicitly saved, expected; None removes the saved key.
+        transitions = [
+            (False, {"Q_ENABLE": 1}, None, False),  # defaults and stale live values are not evidence
+            (False, {"Q_ENABLE": 0}, 2, True),
+            (True, {}, 2, False),
+            (True, {"Q_ENABLE": 0}, 2, False),
+            (True, {"Q_ENABLE": 2}, 0, True),
+            (False, {"Q_ENABLE": 2}, 0, False),
+            (False, {}, 1, True),
+            (True, {"Q_ENABLE": 1}, None, True),
+        ]
+        for connected, live, saved_enable, expected in transitions:
+            fc.master = object() if connected else None
+            fc.fc_parameters = live
+            saved.pop("Q_ENABLE", None)
+            if saved_enable is not None:
+                saved["Q_ENABLE"] = Par(saved_enable)
+            with patch("ardupilot_methodic_configurator.data_model_parameter_editor.logging_warning") as warning:
+                assert (parameter_editor.get_plugin(filename) is not None) is expected
+            warning.assert_not_called()
+            assert saved["SERVO1_FUNCTION"].value == 70
+            assert fs.file_parameters["00_default.param"]["Q_ENABLE"].value == 2
+            assert fc.fc_parameters == live
+            assert parameter_editor._config_step_processor.variables == original_variables
+        fc.set_param.assert_not_called()
+        assert plugin["if"]  # UI metadata removal must not mutate configuration JSON.
+
+    def test_unconditional_plugin_does_not_compound_saved_parameters(self, parameter_editor: ParameterEditor) -> None:
+        """
+        Unconditional plugins retain their inexpensive return path.
+
+        GIVEN: A plugin without an if expression
+        WHEN: Its metadata is requested
+        THEN: No saved-parameter compounding is performed
+        """
+        _ = self
+        parameter_editor._local_filesystem.get_plugin.return_value = {"name": PLUGIN_SERVO_OUT}
+        parameter_editor._local_filesystem.compound_params.reset_mock()
+        assert parameter_editor.get_plugin("custom.param") == {"name": PLUGIN_SERVO_OUT}
+        parameter_editor._local_filesystem.compound_params.assert_not_called()
+
+    def test_existing_rpm_plugin_keeps_its_json_condition(self, parameter_editor: ParameterEditor) -> None:
+        """
+        The additional contexts do not change existing component-based conditions.
+
+        GIVEN: The bundled ArduPlane RPM plugin and changing ESC component types
+        WHEN: Plugin availability is evaluated
+        THEN: The existing expression still determines availability
+        """
+        _ = self
+        steps_file = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / "configuration_steps_ArduPlane.json"
+        steps = json.loads(steps_file.read_text(encoding="utf-8"))["steps"]
+        plugin = next(step["plugin"] for step in steps.values() if step.get("plugin", {}).get("name") == PLUGIN_ESC_RPM_SCALE)
+        parameter_editor._local_filesystem.get_plugin.return_value = plugin
+        for protocol, expected in [("None", False), ("Scripting", True)]:
+            parameter_editor._config_step_processor.variables = {
+                "vehicle_components": {"ESC": {"ESC->FC Telemetry": {"Protocol": protocol}}}
+            }
+            assert (parameter_editor.get_plugin("rpm.param") is not None) is expected
 
     def test_copter_servo_assistant_remains_available(self, parameter_editor: ParameterEditor) -> None:
         """ArduCopter's Step 11 plugin remains available without Q_ENABLE."""
@@ -6844,13 +6930,13 @@ class TestPluginAvailability:
         assert variables is not None
         assert "fc_parameters" in variables
 
-    def test_conditional_plugin_evaluation_ignores_absent_fc_parameters(self, parameter_editor: ParameterEditor) -> None:
+    def test_conditional_plugin_evaluation_includes_empty_fc_parameters(self, parameter_editor: ParameterEditor) -> None:
         """
-        The plugin condition is evaluated without fc_parameters while the FC is disconnected.
+        The plugin condition is evaluated with empty fc_parameters while the FC is disconnected.
 
         GIVEN: A conditional plugin and a flight controller reporting no parameters
         WHEN: The plugin for that step is requested
-        THEN: The evaluation variables carry no fc_parameters entry
+        THEN: The evaluation variables carry an empty fc_parameters dictionary
         """
         parameter_editor._local_filesystem.get_plugin.return_value = {"name": PLUGIN_MOTOR_TEST, "if": "True"}
         parameter_editor._config_step_processor.variables = {"vehicle_components": {}}
@@ -6866,7 +6952,7 @@ class TestPluginAvailability:
         if variables is None and len(mock_eval.call_args.args) > 1:
             variables = mock_eval.call_args.args[1]
         assert variables is not None
-        assert "fc_parameters" not in variables
+        assert variables["fc_parameters"] == {}
 
     def test_user_sees_no_plugin_when_its_condition_does_not_hold(self, parameter_editor: ParameterEditor) -> None:
         """
