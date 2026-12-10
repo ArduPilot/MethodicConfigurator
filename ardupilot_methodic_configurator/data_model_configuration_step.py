@@ -307,10 +307,6 @@ class ConfigurationStepProcessor:
                         )
                     )
 
-        rangefinder_warning = self._rangefinder_pwm_type_warning(current_step_parameters)
-        if rangefinder_warning:
-            ui_infos.append(rangefinder_warning)
-
         return (
             current_step_parameters,
             ui_errors,
@@ -321,12 +317,13 @@ class ConfigurationStepProcessor:
             autoimported_parameters,
         )
 
-    def _rangefinder_pwm_type_warning(self, current_step_parameters: dict[str, ArduPilotParameter]) -> tuple[str, str] | None:
+    def rangefinder_pwm_type_warning(self, current_step_parameters: dict[str, ArduPilotParameter]) -> tuple[str, str] | None:
         """
         Warn when a PWM Rangefinder component meets an RNGFND1_TYPE that is not a PWM type.
 
         PWM covers two RNGFND1_TYPE values, so the step cannot derive the type from the component
         and keeps the value from the file, which may belong to another sensor.
+        Call it with the step's final rows, after unsaved edits are restored.
         """
         rangefinder_type = current_step_parameters.get("RNGFND1_TYPE")
         if rangefinder_type is None:

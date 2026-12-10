@@ -254,6 +254,44 @@ def test_rebuild_current_step_after_fc_parameter_update_reuses_step_processing(p
     rebuild.assert_called_once_with()
 
 
+@pytest.mark.parametrize(
+    ("file_type", "unsaved_type", "warning_expected"),
+    [
+        pytest.param(35.0, "5", False, id="unsaved PWM type clears the warning"),
+        pytest.param(5.0, "35", True, id="unsaved non-PWM type gives the warning"),
+    ],
+)
+def test_pwm_rangefinder_warning_uses_the_unsaved_rangefinder_type(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    file_type: float,
+    unsaved_type: str,
+    warning_expected: bool,
+) -> None:
+    """
+    The PWM Rangefinder warning checks the value the user sees, not the saved one.
+
+    GIVEN: A PWM Rangefinder and an unsaved edit of RNGFND1_TYPE in the current step
+    WHEN: The step is rebuilt after a component change
+    THEN: The warning follows the edited value
+    """
+    filename = "test_file.param"
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"RNGFND1_TYPE": Par(file_type)})
+    parameter_editor._config_step_processor.variables = {
+        "vehicle_components": {"Rangefinder": {"FC Connection": {"Type": "PWM", "Protocol": "PWM"}}}
+    }
+    parameter_editor.current_file = filename
+    parameter_editor.rebuild_current_step_parameters()
+    parameter_editor.current_step_parameters["RNGFND1_TYPE"].set_new_value(unsaved_type, ignore_out_of_range=True)
+    parameter_editor._step_ui_messages = (set(), set())  # report messages again, as if the step was just opened
+
+    _errors, infos = parameter_editor.rebuild_current_step_parameters()
+
+    assert parameter_editor.current_step_parameters["RNGFND1_TYPE"].get_new_value() == float(unsaved_type)
+    assert any(title == "Rangefinder Configuration Warning" for title, _message in infos) is warning_expected
+
+
 def test_hidden_file_parameter_is_probed_even_when_a_step_rule_deleted_its_row(
     parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
 ) -> None:
