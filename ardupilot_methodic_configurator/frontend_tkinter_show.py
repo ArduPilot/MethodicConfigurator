@@ -24,6 +24,7 @@ from ardupilot_methodic_configurator.macos_utilities import is_macos_sequoia_or_
 TOOLTIP_MAX_OFFSET = 100  # Maximum horizontal offset from widget edge
 TOOLTIP_VERTICAL_OFFSET = 10  # Vertical offset when positioning above widget
 TOOLTIP_SHOW_DELAY_MS = 250  # Delay before showing to avoid flicker while moving across dense UIs
+AQUA_TOOLTIP_PADDING = (10, 3)  # Keeps tooltip text clear of the rounded window corners on macOS
 
 
 class MonitorBounds(NamedTuple):
@@ -645,8 +646,16 @@ class Tooltip:
                 with contextlib.suppress(tk.TclError):
                     self.tooltip.wm_attributes("-alpha", 1.0)  # Ensure opacity
                     self.tooltip.wm_attributes("-topmost", True)  # Keep on top # noqa: FBT003
+        # macOS draws help-style windows with rounded corners that clip text at the edges, so add inner padding there
+        label_padding = AQUA_TOOLTIP_PADDING if self._is_aqua else 0
         tooltip_label = ttk.Label(
-            self.tooltip, text=self.text, background="#ffffe0", relief="solid", borderwidth=1, justify=tk.LEFT
+            self.tooltip,
+            text=self.text,
+            background="#ffffe0",
+            relief="solid",
+            borderwidth=1,
+            justify=tk.LEFT,
+            padding=label_padding,
         )
         tooltip_label.pack()
         if self._is_aqua:

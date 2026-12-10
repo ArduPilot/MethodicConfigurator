@@ -23,6 +23,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from ardupilot_methodic_configurator.frontend_tkinter_show import (
+    AQUA_TOOLTIP_PADDING,
     TOOLTIP_SHOW_DELAY_MS,
     MonitorBounds,
     Tooltip,
@@ -1224,6 +1225,56 @@ class TestTooltipFunctionality:  # pylint: disable=too-many-public-methods
             mock_widget.after_idle.call_args.args[0]()
 
             mock_toplevel.geometry.assert_called_once()
+            tooltip.force_hide()
+
+    def test_aqua_tooltip_text_is_padded_away_from_rounded_corners(
+        self, mock_widget: MagicMock, mock_toplevel: MagicMock
+    ) -> None:
+        """
+        Tooltip text on macOS is not clipped by the rounded window corners.
+
+        GIVEN: The Aqua windowing system, which draws tooltips with rounded corners
+        WHEN: A tooltip is shown
+        THEN: Its label gets inner padding so the first and last characters stay readable
+        """
+        with (
+            patch("tkinter.Toplevel", return_value=mock_toplevel),
+            patch("tkinter.ttk.Label") as mock_label,
+            patch(
+                "ardupilot_methodic_configurator.frontend_tkinter_show.get_monitor_bounds",
+                return_value=MonitorBounds(0, 0, 1920, 1080),
+            ),
+        ):
+            mock_widget.tk.call.return_value = "aqua"
+            mock_widget.winfo_containing.return_value = mock_widget
+            tooltip = Tooltip(mock_widget, "Reason why INS_TCAL1_ENABLE should change to 2.0")
+            tooltip.create_show()
+
+            assert mock_label.call_args.kwargs["padding"] == AQUA_TOOLTIP_PADDING
+            tooltip.force_hide()
+
+    def test_non_aqua_tooltip_keeps_its_compact_look(self, mock_widget: MagicMock, mock_toplevel: MagicMock) -> None:
+        """
+        Tooltips on Linux and Windows keep their existing compact layout.
+
+        GIVEN: A windowing system with square tooltip windows
+        WHEN: A tooltip is shown
+        THEN: Its label gets no extra inner padding
+        """
+        with (
+            patch("tkinter.Toplevel", return_value=mock_toplevel),
+            patch("tkinter.ttk.Label") as mock_label,
+            patch(
+                "ardupilot_methodic_configurator.frontend_tkinter_show.get_monitor_bounds",
+                return_value=MonitorBounds(0, 0, 1920, 1080),
+            ),
+        ):
+            mock_widget.tk.call.return_value = "x11"
+            mock_widget.winfo_containing.return_value = mock_widget
+            tooltip = Tooltip(mock_widget, "Test text")
+            tooltip.create_show()
+
+            assert mock_label.call_args.kwargs["padding"] == 0
             tooltip.force_hide()
 
     def test_tooltip_position_tooltip(self, mock_widget, mock_toplevel) -> None:
