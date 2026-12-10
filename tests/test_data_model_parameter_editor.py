@@ -911,6 +911,44 @@ class TestExternalParameterUploadWorkflow:
         parameter_editor._local_filesystem.write_param_default_values_to_file.assert_not_called()
         parameter_editor._local_filesystem.write_last_uploaded_filename.assert_not_called()
 
+    def test_quadplane_frame_class_upload_resets_without_reboot_metadata(self, parameter_editor, tmp_path) -> None:
+        """
+        Reboot the FC after uploading a new QuadPlane frame class.
+
+        GIVEN: A Q_FRAME_CLASS change whose metadata has no RebootRequired flag
+        WHEN: The parameter is uploaded
+        THEN: It is written before the reset
+        AND: The flight controller is reset, because ArduPlane builds the motor mixer only at boot.
+        """
+        # Arrange: The FC still uses the Quad frame class.
+        parameter_editor._local_filesystem.vehicle_dir = tmp_path
+        parameter_editor._flight_controller.fc_parameters = {"Q_FRAME_CLASS": 1.0}
+        parameter_editor._local_filesystem.doc_dict = {"Q_FRAME_CLASS": {"RebootRequired": False}}
+        parameter_editor._flight_controller.reset_and_reconnect.return_value = None
+
+        def accept_parameter(name: str, value: float) -> tuple[bool, str]:
+            parameter_editor._flight_controller.fc_parameters[name] = value
+            return True, ""
+
+        parameter_editor._flight_controller.set_param.side_effect = accept_parameter
+        parameter_editor._flight_controller.download_params.side_effect = lambda *_args, **_kwargs: (
+            dict(parameter_editor._flight_controller.fc_parameters),
+            ParDict({"Q_FRAME_CLASS": Par(1.0)}),
+        )
+
+        # Act: Upload the Hexa frame class.
+        result = parameter_editor.upload_external_params_workflow(
+            {"Q_FRAME_CLASS": Par(2.0)},
+            ask_confirmation=MagicMock(return_value=True),
+            ask_retry_cancel=MagicMock(return_value=False),
+            show_error=MagicMock(),
+        )
+
+        # Assert: The frame class was written and the FC was reset so it takes effect.
+        assert result is True
+        parameter_editor._flight_controller.set_param.assert_any_call("Q_FRAME_CLASS", 2.0)
+        parameter_editor._flight_controller.reset_and_reconnect.assert_called_once()
+
     def test_upload_stops_when_post_reset_parameter_download_fails(self, parameter_editor, tmp_path) -> None:
         """
         Do not send remaining parameters after a reset without a valid FC snapshot.

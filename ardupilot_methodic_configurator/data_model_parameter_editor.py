@@ -36,6 +36,7 @@ from ardupilot_methodic_configurator import _, data_model_parameter_export
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import PhaseData
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
+from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import parameter_requires_reboot
 from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile, LastLogDownloadResult
 from ardupilot_methodic_configurator.backend_internet import download_file_from_url, webbrowser_open_url
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import (
@@ -1069,8 +1070,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 fc_value = self.fc_parameters.get(param_name)
                 needs_upload = fc_value is None or not is_within_tolerance(fc_value, param.value)
                 if needs_upload:
-                    param_metadata = self._local_filesystem.doc_dict.get(param_name, None)
-                    if param_metadata and param_metadata.get("RebootRequired", False):
+                    if parameter_requires_reboot(param_name, self._local_filesystem.doc_dict):
                         success, error_msg = self._flight_controller.set_param(param_name, float(param.value))
                         if not success:
                             logging_error(_("Failed to set parameter %s: %s"), param_name, error_msg)

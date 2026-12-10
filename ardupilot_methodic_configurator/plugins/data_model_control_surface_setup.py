@@ -41,6 +41,7 @@ from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import (
     battery_status_millivolts,
     get_battery_parameter_prefix,
+    parameter_requires_reboot,
 )
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterValueUpdateStatus
 from ardupilot_methodic_configurator.plugins.backend_servo_telemetry import ServoTelemetryBackend
@@ -146,8 +147,6 @@ TILT_SETTING_PARAMETERS = ("Q_TILT_TYPE", "Q_TILT_YAW_ANGLE", "Q_TILT_FIX_ANGLE"
 Q_OPTIONS = "Q_OPTIONS"
 Q_OPTIONS_DISARMED_YAW_TILT_BIT = 10
 Q_OPTIONS_BIT_COUNT = 32  # Q_OPTIONS is a 32-bit parameter
-# Tiltrotor::setup() reads Q_TILT_TYPE only at boot, but the metadata has no RebootRequired flag.
-REBOOT_REQUIRED_PARAMETERS = frozenset({"Q_TILT_TYPE"})
 Q_OPTIONS_NAME_LENGTH = 40  # longer bit names are shortened; the tooltip shows the full text
 
 # Expected surface movements, after the four-channel plane guide
@@ -337,10 +336,7 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         return float(doc.get("min", default_min)), float(doc.get("max", default_max))
 
     def _requires_reboot(self, param_name: str) -> bool:
-        if param_name in REBOOT_REQUIRED_PARAMETERS:
-            return True
-        doc = getattr(self.filesystem, "doc_dict", {}).get(param_name, {})
-        return bool(doc.get("RebootRequired", False))
+        return parameter_requires_reboot(param_name, getattr(self.filesystem, "doc_dict", {}))
 
     def write_parameter(self, param_name: str, value: float) -> None:
         """
