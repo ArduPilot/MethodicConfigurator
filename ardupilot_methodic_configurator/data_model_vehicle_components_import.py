@@ -129,6 +129,9 @@ class ComponentDataModelImport(ComponentDataModelBase):
             # Rangefinder types 20 and 25 were renamed in ArduPilot 4.7
             or (code_protocol == "BenewakeTFmini-Serial" and doc_protocol == "Benewake-Serial")
             or (code_protocol == "BenewakeTFmini-I2C" and doc_protocol == "BenewakeTFminiPlus-I2C")
+            # Rangefinder types 46 and 47 were renamed after ArduPilot 4.7
+            or (code_protocol == "BenewakeTFS20L" and doc_protocol == "BenewakeTFS20L-I2C")
+            or (code_protocol == "DTS6012M" and doc_protocol == "DTS6012M-Serial")
         )
 
     def _verify_dict_is_uptodate(

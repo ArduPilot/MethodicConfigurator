@@ -344,6 +344,10 @@ def metadata_of_firmware(**renamed: str) -> dict[str, dict[str, dict[str, str]]]
             metadata_of_firmware(n20="Benewake-Serial", n25="BenewakeTFminiPlus-I2C", n100="SITL"),
             id="names before ArduPilot 4.7",
         ),
+        pytest.param(
+            metadata_of_firmware(n46="BenewakeTFS20L-I2C", n47="DTS6012M-Serial", n100="SITL"),
+            id="names after ArduPilot 4.7",
+        ),
     ],
 )
 def test_import_does_not_warn_about_known_sensors(
@@ -352,7 +356,7 @@ def test_import_does_not_warn_about_known_sensors(
     """
     A table that matches the firmware stays quiet.
 
-    GIVEN: Parameter metadata of ArduPilot 4.5, 4.6 or 4.7, which differ in two sensor names and all list SITL
+    GIVEN: Parameter metadata of ArduPilot 4.5/4.6, 4.7 or master, which differ in some sensor names and all list SITL
     WHEN: The rangefinder table is checked against the metadata during a flight controller import
     THEN: The table is accepted and no warning or error is logged
     """
