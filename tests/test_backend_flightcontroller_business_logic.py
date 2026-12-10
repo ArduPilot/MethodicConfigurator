@@ -23,6 +23,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_business_logic imp
     get_enabled_battery_ids,
     get_frame_info,
     is_battery_monitoring_enabled,
+    parameter_requires_reboot,
     validate_battery_voltage,
     validate_motor_test_duration,
     validate_throttle_percentage,
@@ -153,6 +154,35 @@ class TestVehicleParameterName:
         """
         assert vehicle_parameter_name("MOT_SPIN_ARM", vehicle_type) == "MOT_SPIN_ARM"
         assert vehicle_parameter_name("FRAME_CLASS", vehicle_type) == "FRAME_CLASS"
+
+
+class TestParameterRequiresReboot:
+    """Test which parameter changes only take effect after a reboot."""
+
+    @pytest.mark.parametrize("param_name", ["Q_FRAME_CLASS", "Q_FRAME_TYPE", "Q_TILT_TYPE"])
+    def test_boot_only_quadplane_parameters_require_reboot_without_metadata(self, param_name: str) -> None:
+        """
+        QuadPlane frame and tilt parameters require a reboot even without metadata.
+
+        GIVEN: A QuadPlane parameter that ArduPlane only reads at boot
+        WHEN: Its metadata has no RebootRequired flag
+        THEN: It still requires a reboot
+        """
+        assert parameter_requires_reboot(param_name, {param_name: {"RebootRequired": False}})
+        assert parameter_requires_reboot(param_name, {})
+
+    def test_metadata_flag_decides_for_other_parameters(self) -> None:
+        """
+        Other parameters follow their RebootRequired metadata.
+
+        GIVEN: Parameters with and without the RebootRequired flag
+        WHEN: Asking whether they require a reboot
+        THEN: Only the flagged one does
+        """
+        doc_dict = {"BATT_MONITOR": {"RebootRequired": True}, "BATT_CAPACITY": {"RebootRequired": False}}
+        assert parameter_requires_reboot("BATT_MONITOR", doc_dict)
+        assert not parameter_requires_reboot("BATT_CAPACITY", doc_dict)
+        assert not parameter_requires_reboot("UNKNOWN_PARAM", doc_dict)
 
 
 class TestBatteryMonitoring:

@@ -11,8 +11,40 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from math import nan
+from typing import Any
+
+# ArduPlane reads these only at boot (QuadPlane::setup() and Tiltrotor::setup()),
+# but the parameter metadata has no RebootRequired flag for them.
+REBOOT_REQUIRED_WITHOUT_METADATA: frozenset[str] = frozenset({"Q_FRAME_CLASS", "Q_FRAME_TYPE", "Q_TILT_TYPE"})
+
+
+def parameter_requires_reboot(param_name: str, doc_dict: Mapping[str, Mapping[str, Any]]) -> bool:
+    """
+    Tell whether a changed parameter only takes effect after a flight controller reboot.
+
+    Args:
+        param_name: ArduPilot parameter name
+        doc_dict: Parameter metadata, keyed by parameter name
+
+    Returns:
+        bool: True if the metadata flags it as RebootRequired, or it is known to be read only at boot
+
+    Examples:
+        >>> parameter_requires_reboot("Q_FRAME_CLASS", {})
+        True
+
+        >>> parameter_requires_reboot("BATT_MONITOR", {"BATT_MONITOR": {"RebootRequired": True}})
+        True
+
+        >>> parameter_requires_reboot("BATT_CAPACITY", {})
+        False
+
+    """
+    if param_name in REBOOT_REQUIRED_WITHOUT_METADATA:
+        return True
+    return bool(doc_dict.get(param_name, {}).get("RebootRequired", False))
 
 
 def vehicle_parameter_name(param_name: str, vehicle_type: str = "") -> str:
