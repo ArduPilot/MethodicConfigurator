@@ -4694,7 +4694,7 @@ msgstr "上記のESC仕様で定義されています"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:394
 msgid "Defined in GNSS Receiver specifications above"
-msgstr ""
+msgstr "上記のGNSS受信機の仕様で定義されています"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:395
 msgid "Derived from vehicle component editor propeller size"
@@ -6829,7 +6829,7 @@ msgstr "プラグイン条件 '%s' を評価できませんでした: %s"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:3200
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:3229
 msgid "Disable the previously selected serial connection"
-msgstr ""
+msgstr "以前選択したシリアル接続を無効にする"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_parameter_editor.py:3495
 msgid ""
@@ -10647,24 +10647,24 @@ msgstr "FCパラメータをダウンロード中"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2290
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2329
 msgid "Serial port in use"
-msgstr ""
+msgstr "シリアルポートは使用中です"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2291
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2330
 msgid ""
 "{port} is still used by {components}. Its protocol assignment will stay with "
 "those components."
-msgstr ""
+msgstr "{port}は引き続き{components}で使用されています。プロトコルの割り当てはこれらのコンポーネントに維持されます。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2298
 msgid "Connection change unavailable"
-msgstr ""
+msgstr "接続を変更できません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2299
 msgid ""
 "The previous connection is not configured. Set it before changing the "
 "connection."
-msgstr ""
+msgstr "以前の接続が設定されていません。接続を変更する前に設定してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2304
 msgid ""
@@ -10672,52 +10672,52 @@ msgid ""
 "connection:\n"
 "\n"
 "{details}"
-msgstr ""
+msgstr "変更先のパラメータが既に存在します。接続を変更する前に解決してください:\n\n{details}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2308
 msgid "Save the pending parameter deletions before changing the connection."
-msgstr ""
+msgstr "接続を変更する前に、保留中のパラメータの削除を保存してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2310
 msgid "Connection parameter conflict"
-msgstr ""
+msgstr "接続パラメータの競合"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2315
 msgid "Change connection?"
-msgstr ""
+msgstr "接続を変更しますか？"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2316
 msgid ""
 "Change connection from {old} to {new} and rename its parameters?\n"
 "\n"
 "No cancels the connection change."
-msgstr ""
+msgstr "接続を{old}から{new}に変更し、そのパラメータの名前を変更しますか？\n\n「いいえ」を選択すると接続の変更がキャンセルされます。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2337
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2360
 msgid "Serial port unchanged"
-msgstr ""
+msgstr "シリアルポートは変更されていません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2338
 msgid ""
 "Cannot disable {port}_PROTOCOL: it is unavailable, read-only, or not "
 "verified."
-msgstr ""
+msgstr "{port}_PROTOCOLを無効にできません。使用できないか、読み取り専用であるか、確認されていません。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2342
 msgid "Disable previous serial port?"
-msgstr ""
+msgstr "以前のシリアルポートを無効にしますか？"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2343
 msgid ""
 "Set {port}_PROTOCOL to -1 (disabled)?\n"
 "\n"
 "Yes stages the change for upload. No keeps the existing assignment."
-msgstr ""
+msgstr "{port}_PROTOCOLを-1（無効）に設定しますか？\n\n「はい」を選択すると変更がアップロード用に準備されます。「いいえ」を選択すると現在の割り当てが維持されます。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2360
 msgid "Could not change {port}_PROTOCOL."
-msgstr ""
+msgstr "{port}_PROTOCOLを変更できませんでした。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_parameter_editor.py:2512
 msgid "No flight controller parameters"
