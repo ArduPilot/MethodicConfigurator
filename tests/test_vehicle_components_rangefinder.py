@@ -494,3 +494,31 @@ def test_project_without_rangefinder_metadata_keeps_the_saved_name() -> None:
         filesystem.load_parameter_metadata_for_flight_controller("ArduPlane", "4.8.0")
 
     assert filesystem.vehicle_components_fs.data["Components"]["Rangefinder"]["FC Connection"]["Protocol"] == "DTS6012M"
+
+
+def test_reloaded_project_keeps_the_firmware_sensor_name(tmp_path: Path) -> None:
+    """
+    Reloading the project's component file keeps the loaded firmware's sensor name.
+
+    GIVEN: Parameter metadata of a firmware that renamed the sensor is already loaded
+    WHEN: vehicle_components.json, saved with the ArduPilot 4.7 name, is read again, as the component editor does
+    THEN: The reloaded data uses the new name, so step 62 derives the right RNGFND1_TYPE
+    AND: The rename alone does not count as an unsaved component edit
+    """
+    filesystem = LocalFilesystem(None, "ArduPlane", "4.8.0", False, False)  # noqa: FBT003
+    names = metadata_of_firmware(n46="BenewakeTFS20L-I2C", n47="DTS6012M-Serial")["RNGFND1_TYPE"]["values"]
+    metadata = {"RNGFND1_TYPE": {"humanName": "Rangefinder type", "documentation": [], "fields": {}, "values": names}}
+    with (
+        patch("ardupilot_methodic_configurator.backend_filesystem.download_file_from_url", return_value=True),
+        patch("ardupilot_methodic_configurator.backend_filesystem.parse_parameter_metadata", return_value=metadata),
+    ):
+        filesystem.load_parameter_metadata_for_flight_controller("ArduPlane", "4.8.0")
+    saved_data = {"Components": {"Rangefinder": {"FC Connection": {"Type": "SERIAL4", "Protocol": "DTS6012M"}}}}
+    (tmp_path / filesystem.vehicle_components_fs.json_filename).write_text(json.dumps(saved_data), encoding="utf-8")
+
+    reloaded = filesystem.load_vehicle_components_json_data(str(tmp_path))
+
+    assert reloaded["Components"]["Rangefinder"]["FC Connection"]["Protocol"] == "DTS6012M-Serial"
+    rangefinder = filesystem.get_eval_variables()["vehicle_components"]["Rangefinder"]
+    assert rangefinder["FC Connection"]["Protocol"] == "DTS6012M-Serial"
+    assert not filesystem.vehicle_components_fs.has_unsaved_changes(), "a rename alone must not ask to save"

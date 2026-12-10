@@ -253,6 +253,13 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         self.__extend_and_reformat_parameter_documentation_metadata()
         self._migrate_renamed_component_protocols()
 
+    def load_vehicle_components_json_data(self, vehicle_dir: str) -> dict[Any, Any]:
+        """Load vehicle_components.json and give its components the names the loaded parameter metadata uses."""
+        data = super().load_vehicle_components_json_data(vehicle_dir)
+        # The component editor reloads the file, so renaming only after a metadata load is not enough
+        self._migrate_renamed_component_protocols()
+        return data
+
     def _migrate_renamed_component_protocols(self) -> None:
         """
         Give saved components the names the loaded parameter metadata uses.
