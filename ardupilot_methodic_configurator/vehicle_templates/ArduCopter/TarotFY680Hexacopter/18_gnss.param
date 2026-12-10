@@ -5,7 +5,7 @@ GPS1_GNSS_MODE,0
 GPS1_POS_X,0
 GPS1_POS_Y,0
 GPS1_POS_Z,0
-GPS1_TYPE,2  # Defined in component editor
+GPS1_TYPE,2  # Defined in GNSS Receiver specifications above
 NTF_LED_TYPES,123079  # Enable DRONECAN LED
-SERIAL3_PROTOCOL,5  # GPS will be used.
+SERIAL3_PROTOCOL,5  # Defined in GNSS Receiver specifications above
 WPNAV_RADIUS,200  # The accuracy of the GPS is only 2.0m CEP, ranges 5 are maximum (1000 cm to waypoint)

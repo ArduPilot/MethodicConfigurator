@@ -6,5 +6,5 @@ GPS_GNSS_MODE,0  # limit the constellations to ensure an update rate higher than
 GPS_POS1_X,0
 GPS_POS1_Y,0
 GPS_POS1_Z,0
-GPS_TYPE,9  # Defined in component editor
+GPS_TYPE,9  # Defined in GNSS Receiver specifications above
 SERIAL3_PROTOCOL,-1  # GNSS receiver is connected to CAN1

@@ -5,7 +5,7 @@ GPS_GNSS_MODE,5  # limit the constellations to ensure an update rate higher than
 GPS_POS1_X,0.02  # Here3 GPS antenna is little bit forward.
 GPS_POS1_Y,-0.035  # Here3 GPS antenna is little bit in left.
 GPS_POS1_Z,-0.09  # Here3 GPS antenna is little bit higher.
-GPS_TYPE,9  # Defined in component editor
+GPS_TYPE,9  # Defined in GNSS Receiver specifications above
 NTF_LED_TYPES,231  # Enable DRONECAN LED
 SERIAL3_PROTOCOL,-1  # GNSS receiver is connected to CAN1
 SERIAL4_PROTOCOL,-1  # No GNSS connected to serial4, so disable it

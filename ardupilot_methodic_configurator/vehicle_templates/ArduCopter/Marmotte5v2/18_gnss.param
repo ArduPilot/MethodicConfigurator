@@ -3,5 +3,5 @@ GPS_GNSS_MODE,5  # limit the constellations to ensure an update rate higher than
 GPS_POS1_X,0  # GNSS antenna pahse center location relative to CG
 GPS_POS1_Y,0  # GNSS antenna pahse center location relative to CG
 GPS_POS1_Z,0  # GNSS antenna pahse center location relative to CG
-GPS_TYPE,2  # Defined in component editor
-SERIAL7_PROTOCOL,5  # GNSS receiver is connected to serial7
+GPS_TYPE,2  # Defined in GNSS Receiver specifications above
+SERIAL7_PROTOCOL,5  # Defined in GNSS Receiver specifications above
