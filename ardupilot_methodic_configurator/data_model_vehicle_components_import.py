@@ -32,6 +32,7 @@ from ardupilot_methodic_configurator.data_model_vehicle_components_validation im
     I2C_PORTS,
     PWM_OUT_PORTS,
     RANGEFINDER_CONNECTION,
+    RANGEFINDER_RENAMED_PROTOCOLS,
     RC_PROTOCOLS_DICT,
     SERIAL_PORTS,
     SERIAL_PROTOCOLS_DICT,
@@ -126,12 +127,7 @@ class ComponentDataModelImport(ComponentDataModelBase):
             or (code_protocol == "Septentrio-DualAntenna(SBF)" and doc_protocol == "SBF-DualAntenna")
             or (code_protocol == "Gimbal" and doc_protocol == "SToRM32 Gimbal Serial")
             or (code_protocol == "INA2XX" and doc_protocol == "INA2XX (INA226 INA228 INA238 INA231 INA260)")
-            # Rangefinder types 20 and 25 were renamed in ArduPilot 4.7
-            or (code_protocol == "BenewakeTFmini-Serial" and doc_protocol == "Benewake-Serial")
-            or (code_protocol == "BenewakeTFmini-I2C" and doc_protocol == "BenewakeTFminiPlus-I2C")
-            # Rangefinder types 46 and 47 were renamed after ArduPilot 4.7
-            or (code_protocol == "BenewakeTFS20L" and doc_protocol == "BenewakeTFS20L-I2C")
-            or (code_protocol == "DTS6012M" and doc_protocol == "DTS6012M-Serial")
+            or any(code_protocol in names and doc_protocol in names for names in RANGEFINDER_RENAMED_PROTOCOLS.values())
         )
 
     def _verify_dict_is_uptodate(

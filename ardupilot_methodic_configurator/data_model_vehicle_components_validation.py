@@ -13,6 +13,7 @@ import functools
 import operator
 from collections.abc import Mapping
 from logging import error as logging_error
+from logging import info as logging_info
 from types import MappingProxyType
 from typing import Any, Union, cast
 
@@ -279,6 +280,14 @@ RANGEFINDER_CONNECTION: dict[str, dict[str, tuple[str, ...] | str]] = {
     "47": {"type": SERIAL_PORTS, "protocol": "DTS6012M"},
     "48": {"type": I2C_PORTS, "protocol": "LightWare-GRF-I2C"},
     "100": {"type": OTHER_PORTS, "protocol": "SITL"},
+}
+
+# Rangefinder types whose sensor name differs between ArduPilot versions
+RANGEFINDER_RENAMED_PROTOCOLS: dict[str, tuple[str, ...]] = {
+    "20": ("BenewakeTFmini-Serial", "Benewake-Serial"),  # renamed in ArduPilot 4.7
+    "25": ("BenewakeTFmini-I2C", "BenewakeTFminiPlus-I2C"),  # renamed in ArduPilot 4.7
+    "46": ("BenewakeTFS20L", "BenewakeTFS20L-I2C"),  # renamed after ArduPilot 4.7
+    "47": ("DTS6012M", "DTS6012M-Serial"),  # renamed after ArduPilot 4.7
 }
 
 # Connection types that do not occupy an exclusive flight controller port
@@ -1243,6 +1252,22 @@ class ComponentDataModelValidation(ComponentDataModelBase):
         """
         for path in self._data["Components"]:
             self._correct_values_recursive(self._data["Components"][path], path)
+        self._migrate_renamed_rangefinder_protocol()
+
+    def _migrate_renamed_rangefinder_protocol(self) -> None:
+        """Use the loaded firmware's name for a Rangefinder sensor saved under another version's name."""
+        connection = self._data["Components"].get("Rangefinder", {}).get("FC Connection")
+        if not isinstance(connection, dict):
+            return
+        protocol = connection.get("Protocol")
+        names = self._rangefinder_protocol_names
+        if not names or protocol in names.values():
+            return
+        for code, aliases in RANGEFINDER_RENAMED_PROTOCOLS.items():
+            if protocol in aliases and code in names:
+                logging_info(_("Rangefinder sensor %s is called %s in this firmware"), protocol, names[code])
+                connection["Protocol"] = names[code]
+                return
 
     def _correct_values_recursive(self, data: dict[str, Any], path: ComponentPath) -> None:
         """

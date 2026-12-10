@@ -383,3 +383,54 @@ def test_simulated_rangefinder_is_imported_without_a_physical_connection() -> No
     model.process_fc_parameters({"RNGFND1_TYPE": 100}, type_doc(n100="SITL"))
 
     assert connection(model) == ("other", "SITL")
+
+
+@pytest.mark.parametrize(
+    ("saved", "doc", "expected"),
+    [
+        pytest.param(
+            ("I2C1", "BenewakeTFS20L"),
+            metadata_of_firmware(n46="BenewakeTFS20L-I2C", n47="DTS6012M-Serial"),
+            ("I2C1", "BenewakeTFS20L-I2C"),
+            id="4.7 name opened with master",
+        ),
+        pytest.param(
+            ("SERIAL4", "DTS6012M"),
+            metadata_of_firmware(n46="BenewakeTFS20L-I2C", n47="DTS6012M-Serial"),
+            ("SERIAL4", "DTS6012M-Serial"),
+            id="4.7 serial name opened with master",
+        ),
+        pytest.param(
+            ("SERIAL4", "DTS6012M-Serial"),
+            metadata_of_firmware(),
+            ("SERIAL4", "DTS6012M"),
+            id="master name opened with 4.7",
+        ),
+        pytest.param(
+            ("SERIAL4", "Benewake-Serial"),
+            metadata_of_firmware(),
+            ("SERIAL4", "BenewakeTFmini-Serial"),
+            id="4.6 name opened with 4.7",
+        ),
+        pytest.param(
+            ("SERIAL4", "DTS6012M"),
+            metadata_of_firmware(),
+            ("SERIAL4", "DTS6012M"),
+            id="name already matches",
+        ),
+        pytest.param(("SERIAL4", "DTS6012M"), {}, ("SERIAL4", "DTS6012M"), id="no metadata"),
+    ],
+)
+def test_saved_sensor_name_follows_the_loaded_firmware(saved: tuple[str, str], doc: dict, expected: tuple[str, str]) -> None:
+    """
+    A sensor saved under another firmware version's name gets the loaded firmware's name.
+
+    GIVEN: A project whose Rangefinder sensor was saved with the name another ArduPilot version uses
+    WHEN: The project is loaded with the parameter metadata of the current firmware
+    THEN: The sensor uses the current firmware's name for the same RNGFND1_TYPE, so step 62 derives the right type
+    """
+    model = component_model(saved, doc)
+
+    model.correct_display_values_in_loaded_data()
+
+    assert connection(model) == expected
