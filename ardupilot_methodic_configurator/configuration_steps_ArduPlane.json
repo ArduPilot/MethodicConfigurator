@@ -389,7 +389,7 @@
         },
         "12_motor.param": {
             "why": "To determine motor RPM the number of electrical poles must be known",
-            "why_now": "Needs to be done after setting ESC telemetry, but before testing the motor",
+            "why_now": "Needs to be done after setting ESC telemetry, but before testing the motor. Do not skip it on a QuadPlane: it also sets the VTOL frame class and ESC protocol used by the motor test",
             "blog_text": "Motor specifications",
             "blog_url": "https://ardupilot.github.io/MethodicConfigurator/TUNING_GUIDE_ArduCopter#6102-motor-thrust-scaling",
             "wiki_text": "",
@@ -918,6 +918,9 @@
             "autoimport_nondefault_regexp": ["QWIK_.*"],
             "forced_parameters": {
                 "QWIK_ENABLE": { "New Value": 1, "Change Reason": "Use the built-in VTOL Quicktune to estimate good PID starting values" }
+            },
+            "derived_parameters": {
+                "QUIK_ENABLE": { "if": "'QUIK_ENABLE' in fc_parameters", "New Value": "0", "Change Reason": "The VTOL-quicktune lua script is replaced by the built-in Quicktune. Disable it so that they do not both run during the Quicktune flight" }
             },
             "old_filenames": []
         },
