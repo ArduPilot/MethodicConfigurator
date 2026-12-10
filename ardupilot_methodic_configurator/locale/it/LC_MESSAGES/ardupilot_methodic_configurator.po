@@ -3156,7 +3156,7 @@ msgstr ""
 msgid ""
 "The built-in VTOL Quicktune can safely estimate good PID starting values for "
 "the vehicle."
-msgstr ""
+msgstr "Il Quicktune VTOL integrato può stimare in sicurezza buoni valori iniziali dei PID per il veicolo."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:72
 msgid ""
@@ -3627,7 +3627,7 @@ msgid ""
 "Needs to be done after setting ESC telemetry, but before testing the motor. "
 "Do not skip it on a QuadPlane: it also sets the VTOL frame class and ESC "
 "protocol used by the motor test"
-msgstr ""
+msgstr "Questa operazione deve essere eseguita dopo aver configurato la telemetria degli ESC, ma prima di testare il motore. Non saltarla su un QuadPlane: imposta anche la classe del telaio VTOL e il protocollo ESC utilizzati dal test del motore"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:141
 msgid "Needs to be done before compass calibration"
@@ -4231,7 +4231,7 @@ msgstr ""
 msgid ""
 "Results of the built-in in-flight VTOL Quicktune PIDs before the MAGFit "
 "flight."
-msgstr ""
+msgstr "Risultati dei PID ottenuti con il Quicktune VTOL integrato in volo prima del volo MAGFit."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:232
 msgid ""
@@ -4315,7 +4315,7 @@ msgstr ""
 msgid ""
 "Set up the built-in in-flight VTOL Quicktune to tune the PIDs before the "
 "MAGFit flight"
-msgstr ""
+msgstr "Configurare il Quicktune VTOL integrato in volo per regolare i PID prima del volo MAGFit"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:247
 msgid ""
@@ -4506,7 +4506,7 @@ msgstr "Test della modalità AltHold"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:289
 msgid "VTOL Quicktune - QWIK_* parameters"
-msgstr ""
+msgstr "Quicktune VTOL - parametri QWIK_*"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:290
 msgid "Wind speed estimation"
@@ -4638,7 +4638,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:325
 msgid "VTOL Quicktune"
-msgstr ""
+msgstr "Quicktune VTOL"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:329
 msgid ""
@@ -5253,13 +5253,13 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:456
 msgid "QuadPlane, a VTOL frame class is selected in the component editor"
-msgstr ""
+msgstr "QuadPlane, una classe di telaio VTOL è selezionata nell'editor dei componenti"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:457
 msgid ""
 "Quicktune is now completed. Disable it so that it can not be started by "
 "accident during the MagFit flight"
-msgstr ""
+msgstr "Quicktune è ora completato. Disabilitarlo affinché non possa essere avviato accidentalmente durante il volo MagFit"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:458
 msgid ""
@@ -5452,13 +5452,13 @@ msgstr ""
 msgid ""
 "The VTOL-quicktune lua script is replaced by the built-in Quicktune. Disable "
 "it so that it does not run alongside the MagFit scripts"
-msgstr ""
+msgstr "Lo script Lua VTOL-quicktune è sostituito dal Quicktune integrato. Disabilitare lo script affinché non venga eseguito insieme agli script MagFit"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:496
 msgid ""
 "The VTOL-quicktune lua script is replaced by the built-in Quicktune. Disable "
 "it so that they do not both run during the Quicktune flight"
-msgstr ""
+msgstr "Lo script Lua VTOL-quicktune è sostituito dal Quicktune integrato. Disabilitare lo script affinché non vengano eseguiti entrambi durante il volo Quicktune"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:497
 msgid "The default is 20Hz but that is too high in most situations"
@@ -5619,7 +5619,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:524
 msgid "Use the built-in VTOL Quicktune to estimate good PID starting values"
-msgstr ""
+msgstr "Utilizzare il Quicktune VTOL integrato per stimare buoni valori iniziali dei PID"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:525
 msgid ""

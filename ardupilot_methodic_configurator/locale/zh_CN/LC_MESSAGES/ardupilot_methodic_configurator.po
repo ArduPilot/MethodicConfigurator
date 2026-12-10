@@ -2808,7 +2808,7 @@ msgstr ""
 msgid ""
 "The built-in VTOL Quicktune can safely estimate good PID starting values for "
 "the vehicle."
-msgstr ""
+msgstr "内置的 VTOL Quicktune 可安全地为飞行器估算合适的 PID 初始值。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:72
 msgid ""
@@ -3186,7 +3186,7 @@ msgid ""
 "Needs to be done after setting ESC telemetry, but before testing the motor. "
 "Do not skip it on a QuadPlane: it also sets the VTOL frame class and ESC "
 "protocol used by the motor test"
-msgstr ""
+msgstr "必须在设置 ESC 遥测之后、电机测试之前完成。对于 QuadPlane，请勿跳过此步骤：它还会设置电机测试所用的 VTOL 机架类别和 ESC 协议"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:141
 msgid "Needs to be done before compass calibration"
@@ -3670,7 +3670,7 @@ msgstr "估算风速飞行后，将日志参数恢复为正常"
 msgid ""
 "Results of the built-in in-flight VTOL Quicktune PIDs before the MAGFit "
 "flight."
-msgstr ""
+msgstr "MAGFit 飞行之前，使用内置的飞行中 VTOL Quicktune 调整 PID 的结果。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:232
 msgid ""
@@ -3737,7 +3737,7 @@ msgstr "设置偏航速率自动调谐过程参数"
 msgid ""
 "Set up the built-in in-flight VTOL Quicktune to tune the PIDs before the "
 "MAGFit flight"
-msgstr ""
+msgstr "设置内置的飞行中 VTOL Quicktune，以便在 MAGFit 飞行之前调整 PID"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:247
 msgid ""
@@ -3912,7 +3912,7 @@ msgstr "测试定高模式"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:289
 msgid "VTOL Quicktune - QWIK_* parameters"
-msgstr ""
+msgstr "VTOL Quicktune - QWIK_* 参数"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:290
 msgid "Wind speed estimation"
@@ -4042,7 +4042,7 @@ msgstr "已使用 MAGFit 网页工具，并且您已将结果手动上传至飞�
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:325
 msgid "VTOL Quicktune"
-msgstr ""
+msgstr "VTOL Quicktune"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:329
 msgid ""
@@ -4582,13 +4582,13 @@ msgstr "电压低于此值时，QuadPlane 电机推力补偿不再增加缩放�
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:456
 msgid "QuadPlane, a VTOL frame class is selected in the component editor"
-msgstr ""
+msgstr "QuadPlane，已在组件编辑器中选择 VTOL 机架类别"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:457
 msgid ""
 "Quicktune is now completed. Disable it so that it can not be started by "
 "accident during the MagFit flight"
-msgstr ""
+msgstr "Quicktune 现已完成。请将其禁用，以免在 MagFit 飞行期间意外启动"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:458
 msgid ""
@@ -4756,13 +4756,13 @@ msgstr "在组件编辑器中定义的 SERIAL9 遥测协议"
 msgid ""
 "The VTOL-quicktune lua script is replaced by the built-in Quicktune. Disable "
 "it so that it does not run alongside the MagFit scripts"
-msgstr ""
+msgstr "VTOL-quicktune Lua 脚本已被内置的 Quicktune 取代。请禁用该脚本，以免它与 MagFit 脚本同时运行"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:496
 msgid ""
 "The VTOL-quicktune lua script is replaced by the built-in Quicktune. Disable "
 "it so that they do not both run during the Quicktune flight"
-msgstr ""
+msgstr "VTOL-quicktune Lua 脚本已被内置的 Quicktune 取代。请禁用该脚本，以免两者在 Quicktune 飞行期间同时运行"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:497
 msgid "The default is 20Hz but that is too high in most situations"
@@ -4895,7 +4895,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:524
 msgid "Use the built-in VTOL Quicktune to estimate good PID starting values"
-msgstr ""
+msgstr "使用内置的 VTOL Quicktune 估算合适的 PID 初始值"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:525
 msgid ""
