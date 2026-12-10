@@ -319,6 +319,10 @@ The protocol list only offers the sensors that can use the chosen connection typ
 The sensor names come from the ArduPilot parameter documentation of your firmware version.
 
 If you do not have a rangefinder, leave both fields at `None`.
+`None` leaves the *range finder* configuration step as it is: it does not change `RNGFND1_TYPE`
+or remove serial port settings.
+To disable a rangefinder that is already configured, set `RNGFND1_TYPE` to `0` in that step.
+
 Only the ArduPlane *range finder* configuration step uses this component at the moment.
 
 ### RC Controller
