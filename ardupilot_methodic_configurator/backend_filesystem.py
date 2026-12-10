@@ -262,16 +262,21 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         """
         if "RNGFND1_TYPE" not in self.doc_dict:
             return
-        components = (self.vehicle_components_fs.data or {}).get("Components")
-        if not isinstance(components, dict):
-            return
         # Local import to avoid a circular import dependency
         from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (  # pylint: disable=import-outside-toplevel, cyclic-import # noqa: PLC0415
             get_rangefinder_protocol_names,
             migrate_renamed_rangefinder_protocol,
         )
 
-        migrate_renamed_rangefinder_protocol(components, get_rangefinder_protocol_names(self.doc_dict))
+        names = get_rangefinder_protocol_names(self.doc_dict)
+
+        def migrate(data: dict[str, Any]) -> None:
+            components = data.get("Components")
+            if isinstance(components, dict):
+                migrate_renamed_rangefinder_protocol(components, names)
+
+        # Also rename in the snapshot of the file, so the rename alone is not an unsaved component edit
+        self.vehicle_components_fs.apply_load_migration(migrate)
 
     def load_parameter_metadata_for_flight_controller(self, vehicle_type: str, firmware_version: str) -> str:
         """Fetch metadata for the exact FC firmware and return its source URL."""

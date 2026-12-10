@@ -9,7 +9,9 @@ SPDX-FileCopyrightText: 2026 ArduPilot Methodic Configurator contributors
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import json
 import logging
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -444,18 +446,21 @@ def test_saved_sensor_name_follows_the_loaded_firmware(saved: tuple[str, str], d
         pytest.param("DTS6012M-Serial", "DTS6012M-Serial", id="current name is kept"),
     ],
 )
-def test_project_sensor_name_follows_the_firmware_without_the_component_editor(saved: str, expected: str) -> None:
+def test_project_sensor_name_follows_the_firmware_without_the_component_editor(
+    tmp_path: Path, saved: str, expected: str
+) -> None:
     """
     Configuration steps see the loaded firmware's sensor name even if the component editor is never opened.
 
     GIVEN: A project whose Rangefinder sensor was saved with the ArduPilot 4.7 name
     WHEN: The parameter metadata of a firmware that renamed the sensor is loaded
     THEN: The project's component data, which step 62 derives RNGFND1_TYPE from, uses the new name
+    AND: The rename alone does not count as an unsaved component edit
     """
     filesystem = LocalFilesystem(None, "ArduPlane", "4.8.0", False, False)  # noqa: FBT003
-    filesystem.vehicle_components_fs.data = {
-        "Components": {"Rangefinder": {"FC Connection": {"Type": "SERIAL4", "Protocol": saved}}}
-    }
+    saved_data = {"Components": {"Rangefinder": {"FC Connection": {"Type": "SERIAL4", "Protocol": saved}}}}
+    (tmp_path / filesystem.vehicle_components_fs.json_filename).write_text(json.dumps(saved_data), encoding="utf-8")
+    filesystem.vehicle_components_fs.load_json_data(str(tmp_path))
     names = metadata_of_firmware(n46="BenewakeTFS20L-I2C", n47="DTS6012M-Serial")["RNGFND1_TYPE"]["values"]
     metadata = {"RNGFND1_TYPE": {"humanName": "Rangefinder type", "documentation": [], "fields": {}, "values": names}}
     with (
@@ -466,6 +471,7 @@ def test_project_sensor_name_follows_the_firmware_without_the_component_editor(s
 
     rangefinder = filesystem.get_eval_variables()["vehicle_components"]["Rangefinder"]
     assert rangefinder["FC Connection"]["Protocol"] == expected
+    assert not filesystem.vehicle_components_fs.has_unsaved_changes(), "a rename alone must not ask to save"
 
 
 def test_project_without_rangefinder_metadata_keeps_the_saved_name() -> None:
