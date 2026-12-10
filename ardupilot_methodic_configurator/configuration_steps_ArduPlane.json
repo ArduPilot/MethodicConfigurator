@@ -367,7 +367,8 @@
             "component": "Frame",
             "plugin": {
                 "name": "servo_out",
-                "placement": "left"
+                "placement": "left",
+                "if": "fc_parameters.get('Q_ENABLE', 0) != 0 if is_fc_link_connected else saved_parameters.get('Q_ENABLE', 0) != 0"
             },
             "autoimport_nondefault_regexp": ["SERVO[0-9]+_FUNCTION"],
             "old_filenames": []

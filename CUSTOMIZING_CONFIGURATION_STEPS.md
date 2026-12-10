@@ -477,6 +477,31 @@ Empty arrays and malformed entries are rejected by schema validation.
   }
   ```
 
+Conditional plugins may add an `if` expression, evaluated by the existing safe expression evaluator.
+The condition follows the plugin registration even if the step file is renamed.
+For plugin conditions only, the evaluator refreshes these values on each request:
+
+- `fc_parameters`: a copy of current live FC values, including an empty dictionary when unavailable.
+  These values are never replaced with saved project values; after disconnect they may be stale.
+- `is_fc_link_connected`: whether a controller transport exists, independently of parameter download.
+- `saved_parameters`: numeric values from `compound_params(skip_default=True)`, excluding `00_default.param`.
+  Existing file ordering and override precedence are retained. This is a fresh value dictionary, not mutable `Par` objects.
+
+For example, ArduPlane's servo-output assistant explicitly selects the live source whenever a link exists:
+
+```json
+"plugin": {
+  "name": "servo_out",
+  "placement": "left",
+  "if": "fc_parameters.get('Q_ENABLE', 0) != 0 if is_fc_link_connected else saved_parameters.get('Q_ENABLE', 0) != 0"
+}
+```
+
+An empty connected parameter download does not select the saved source. Offline projects use only explicitly
+saved settings; frame labels and default-only values do not establish enablement. These contexts are local to
+plugin evaluation and do not alter forced or derived parameter evaluation. Unconditional plugins return
+without building this context or compounding parameters. Plugin evaluation performs no FC writes.
+
 **`instructions_popup`**: Displays a popup message when the user enters this step.
 
 - **Type**: Object
