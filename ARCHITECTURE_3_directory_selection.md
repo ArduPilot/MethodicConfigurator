@@ -206,7 +206,13 @@ firmware metadata and writes any remaining values to a numbered import file befo
   - Configuration file loading
   - Project state reconstruction
   - Error handling for corrupted projects
-- **Access**: Through VehicleProjectManager factory methods
+- **Access**: Startup opens existing projects directly through VehicleProjectOpener. Open Directory and Open Last
+  use the same opener through VehicleProjectManager, which records recent directories after a successful open.
+
+The opener validates component data, template permissions, and the connected firmware family before migration.
+Migration can restore missing step files. The opener activates the candidate only after loading a usable set of steps.
+A failed open leaves the active directory, steps, and parameters together.
+If the working directory has no project and no path was specified, startup opens the project chooser.
 
 #### Parameter Documentation
 
