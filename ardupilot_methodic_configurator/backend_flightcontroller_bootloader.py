@@ -168,29 +168,32 @@ class SerialDeviceIdentity:
     location: str = ""
     serial_number: str = ""
     interface: str = ""
+    usb_id: tuple[int | None, int | None] = (None, None)
 
 
 DeviceResolver = Callable[[str, SerialDeviceIdentity | None], str]
 
 
-def capture_serial_device_identity(device: str) -> SerialDeviceIdentity | None:
+def capture_serial_device_identity(device: str, ports: Sequence[ListPortInfo] | None = None) -> SerialDeviceIdentity | None:
     """Capture stable USB location/serial metadata for the active serial port."""
-    try:
-        resolved_device = Path(device).resolve(strict=True)
-    except OSError:
-        resolved_device = None
-    for port in serial.tools.list_ports.comports():
-        if port.device != device and (
-            resolved_device is None or not _serial_port_matches_device(port.device, resolved_device)
-        ):
-            continue
-        identity = SerialDeviceIdentity(
-            location=str(getattr(port, "location", "") or ""),
-            serial_number=str(getattr(port, "serial_number", "") or ""),
-            interface=str(getattr(port, "interface", "") or ""),
-        )
-        return identity if identity.location or identity.serial_number else None
-    return None
+    ports = serial.tools.list_ports.comports() if ports is None else ports
+    matches = [port for port in ports if port.device == device]
+    if not matches:
+        try:
+            resolved_device = Path(device).resolve(strict=True)
+        except OSError:
+            return None
+        matches = [port for port in ports if _serial_port_matches_device(port.device, resolved_device)]
+    if len(matches) != 1:
+        return None
+    port = matches[0]
+    identity = SerialDeviceIdentity(
+        location=str(getattr(port, "location", "") or ""),
+        serial_number=str(getattr(port, "serial_number", "") or ""),
+        interface=str(getattr(port, "interface", "") or ""),
+        usb_id=(getattr(port, "vid", None), getattr(port, "pid", None)),
+    )
+    return identity if identity.location or identity.serial_number else None
 
 
 def _serial_port_matches_device(port_device: str, resolved_device: Path) -> bool:
@@ -229,6 +232,19 @@ def resolve_bootloader_device(device: str, identity: SerialDeviceIdentity | None
         msg = _("cannot uniquely locate the bootloader USB device")
         raise OSError(msg)
     return _match_bootloader_device(identity, serial.tools.list_ports.comports())
+
+
+def resolve_probed_bootloader_device(
+    device: str, identity: SerialDeviceIdentity | None, ports: Sequence[ListPortInfo] | None = None
+) -> str:
+    """Find the probed board while it is still in its bootloader; never fall back to location alone."""
+    if identity is None or not identity.serial_number:
+        msg = _("the detected bootloader on {device} has no USB serial number").format(device=device)
+        raise OSError(msg)
+    ports = serial.tools.list_ports.comports() if ports is None else ports
+    if identity.usb_id != (None, None):
+        ports = [port for port in ports if (port.vid, port.pid) == identity.usb_id]
+    return _match_bootloader_device(identity, ports)
 
 
 def _match_bootloader_device(identity: SerialDeviceIdentity, ports: Sequence[ListPortInfo]) -> str:
@@ -433,6 +449,7 @@ class BootloaderClient:
         timeout: float = 2.0,
         clock: Callable[[], float] = monotonic,
         sleep: Callable[[float], None] = time_sleep,
+        on_reboot: Callable[[], None] | None = None,
     ) -> None:
         if timeout <= 0:
             msg = _("bootloader response timeout must be positive")
@@ -441,7 +458,7 @@ class BootloaderClient:
         self._timeout = timeout
         self._clock = clock
         self._sleep = sleep
-        self.rebooted_before_erase = False
+        self._on_reboot = on_reboot
 
     def close(self) -> None:
         # Cleanup must never replace the protocol error which caused the upload
@@ -459,15 +476,19 @@ class BootloaderClient:
         abort.
         """
         try:
-            if expect_ack:
-                self._command(encode_reboot(), deadline=deadline)
-            else:
-                self._write(encode_reboot())
+            self._reboot(expect_ack=expect_ack, deadline=deadline)
         except BootloaderProtocolError as exc:
             logging_debug("Bootloader recovery reboot failed: %s", exc)
             return False
-        self.rebooted_before_erase = True
         return True
+
+    def _reboot(self, *, expect_ack: bool, deadline: float | None = None) -> None:
+        if expect_ack:
+            self._command(encode_reboot(), deadline=deadline)
+        else:
+            self._write(encode_reboot())
+        if self._on_reboot is not None:
+            self._on_reboot()
 
     def _reset_input_buffer(self) -> None:
         try:
@@ -730,10 +751,7 @@ class BootloaderClient:
                 self._report(progress_callback, stage, verify_completed, verify_total)
             stage = UploadStage.REBOOTING
             self._report(progress_callback, stage, 0, 1)
-            if info.protocol_revision == 2:
-                self._write(encode_reboot())
-            else:
-                self._command(encode_reboot())
+            self._reboot(expect_ack=info.protocol_revision != 2)
             self._report(progress_callback, stage, 1, 1)
             return info
         except FirmwareUploadError as exc:
@@ -790,9 +808,11 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         *,
         timeout: float = 2.0,
         enter_bootloader: BootloaderEntry | None = None,
+        on_reboot: Callable[[], None] | None = None,
         serial_factory: SerialFactory = open_serial_transport,
         device_resolver: DeviceResolver = resolve_bootloader_device,
         device_identity: SerialDeviceIdentity | None = None,
+        verify_device_after_open: bool = False,
         open_retries: int = BOOTLOADER_OPEN_RETRIES,
         retry_delay: float = BOOTLOADER_RETRY_DELAY,
         sleep: Callable[[float], None] = time_sleep,
@@ -804,6 +824,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         self._device = device
         self._device_resolver = device_resolver
         self._device_identity = device_identity
+        self._verify_device_after_open = verify_device_after_open
         self._baudrate = baudrate
         self._timeout = timeout
         self._enter_bootloader = enter_bootloader
@@ -812,8 +833,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         self._retry_delay = retry_delay
         self._sleep = sleep
         self._clock = clock
-        # Set when a failed upload rebooted the board out of its bootloader before anything was erased.
-        self.bootloader_rebooted = False
+        self._on_reboot = on_reboot
 
     def inspect_firmware(self, path: Path) -> FirmwareImage:
         return load_apj(path)
@@ -845,18 +865,15 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
             self._enter_bootloader()
         client, info = self._wait_for_bootloader(cancellation_requested)
         # pylint: disable=duplicate-code
-        try:
-            return client.upload(
-                image,
-                full_erase=full_erase,
-                cancellation_requested=cancellation_requested,
-                confirmation_requested=confirmation_requested,
-                progress_callback=progress_callback,
-                bootloader=info,
-                connected_board_id=connected_board_id,
-            )
-        finally:
-            self.bootloader_rebooted = client.rebooted_before_erase
+        return client.upload(
+            image,
+            full_erase=full_erase,
+            cancellation_requested=cancellation_requested,
+            confirmation_requested=confirmation_requested,
+            progress_callback=progress_callback,
+            bootloader=info,
+            connected_board_id=connected_board_id,
+        )
         # pylint: enable=duplicate-code
 
     def _wait_for_bootloader(  # pylint: disable=too-many-locals
@@ -888,6 +905,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
                     timeout=self._timeout,
                     clock=self._clock,
                     sleep=self._sleep,
+                    on_reboot=self._on_reboot,
                 )
                 try:
                     # The global deadline controls how long discovery retries;
@@ -903,16 +921,19 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
                     retry_would_exhaust_budget = self._clock() + self._retry_delay >= deadline
                     if attempt + 1 == self._open_retries or retry_would_exhaust_budget:
                         abort_deadline = self._clock() + min(self._timeout, BOOTLOADER_ABORT_TIMEOUT)
-                        if not client.abort_before_erase(deadline=abort_deadline, expect_ack=True):
+                        try:
+                            rebooted = client.abort_before_erase(deadline=abort_deadline)
+                        finally:
                             client.close()
+                        if not rebooted:
                             msg = _(
                                 "could not confirm reboot of the held bootloader; "
                                 "power-cycle the flight controller before reconnecting. "
                                 "Bootloader identification failed: {error}"
                             ).format(error=exc)
                             raise FirmwareBootloaderRecoveryError(msg) from exc
-                        self.bootloader_rebooted = True
                         exc.stage = UploadStage.IDENTIFYING.value
+                        raise
                     client.close()
             else:
                 last_error = open_error
@@ -934,7 +955,17 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         try:
             device = self._device_resolver(self._device, self._device_identity)
             logging_debug("Opening bootloader serial port %s at %d baud", device, self._baudrate)
-            return self._serial_factory(device, self._baudrate, self._timeout if timeout is None else timeout), None
+            transport = self._serial_factory(device, self._baudrate, self._timeout if timeout is None else timeout)
+            if self._verify_device_after_open:
+                try:
+                    if self._device_resolver(self._device, self._device_identity) != device:
+                        msg = _("the detected bootloader serial port changed while opening it")
+                        raise OSError(msg)
+                except OSError:
+                    with suppress(Exception):
+                        transport.close()
+                    raise
+            return transport, None
         except (OSError, serial.SerialException) as exc:
             logging_debug("Unable to open bootloader serial port for %s: %s", self._device, exc)
             return None, exc

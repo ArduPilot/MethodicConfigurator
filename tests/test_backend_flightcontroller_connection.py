@@ -3481,6 +3481,15 @@ class TestBootloaderOnlyConnection:
     """Accept a serial port that answers only with the bootloader, for firmware upload only."""
 
     @staticmethod
+    def _connection_with_usb_port(*, serial_number: str | None = "bootloader-123") -> FlightControllerConnection:
+        discovery = FakeSerialPortDiscovery()
+        discovery.add_port("/dev/ttyACM0")
+        port = discovery.get_available_ports()[0]
+        port.serial_number = serial_number
+        port.location = "1-2.3"
+        return FlightControllerConnection(info=FlightControllerInfo(), serial_port_discovery=discovery)
+
+    @staticmethod
     def _bootloader_answering(board_id: int) -> tuple[Mock, Mock]:
         client = Mock()
         client.identify.return_value = Mock(board_id=board_id)
@@ -3504,7 +3513,7 @@ class TestBootloaderOnlyConnection:
         WHEN: The bootloader probe runs on that port
         THEN: The connection is bootloader-only, exposes board ID 9, and the probe transport is closed
         """
-        connection = FlightControllerConnection(info=FlightControllerInfo())
+        connection = self._connection_with_usb_port()
         client, client_factory = self._bootloader_answering(9)
         with (
             patch(
@@ -3516,6 +3525,8 @@ class TestBootloaderOnlyConnection:
 
         assert accepted
         assert connection.bootloader_only
+        assert connection.bootloader_identity is not None
+        assert connection.bootloader_identity.serial_number == "bootloader-123"
         assert connection.master is None
         assert connection.info.apj_board_id == "9"
         assert connection.comport is not None
@@ -3531,7 +3542,7 @@ class TestBootloaderOnlyConnection:
         WHEN: The bootloader probe runs on that port
         THEN: The probe fails and the connection is not bootloader-only
         """
-        connection = FlightControllerConnection(info=FlightControllerInfo())
+        connection = self._connection_with_usb_port()
         client = Mock()
         client.identify.side_effect = FirmwareUploadError("no answer")
         with (
@@ -3552,7 +3563,7 @@ class TestBootloaderOnlyConnection:
         WHEN: connect is called with allow_bootloader=True and the bootloader answers
         THEN: connect succeeds and the connection is bootloader-only
         """
-        connection = FlightControllerConnection(info=FlightControllerInfo())
+        connection = self._connection_with_usb_port()
         _client, client_factory = self._bootloader_answering(9)
         with (
             patch.object(
@@ -3599,10 +3610,57 @@ class TestBootloaderOnlyConnection:
         WHEN: disconnect is called
         THEN: The connection is no longer bootloader-only
         """
-        connection = FlightControllerConnection(info=FlightControllerInfo())
-        connection.bootloader_only = True
+        connection = self._connection_with_usb_port()
+        _client, client_factory = self._bootloader_answering(9)
+        with (
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.open_serial_transport"),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.BootloaderClient", client_factory),
+        ):
+            assert connection._try_bootloader_connection(mavutil.SerialPort(device="/dev/ttyACM0", description="x"))
         connection.disconnect()
         assert not connection.bootloader_only
+        assert connection.bootloader_identity is None
+
+    def test_location_alone_does_not_bind_a_bootloader(self) -> None:
+        """
+        A USB socket does not identify the controller plugged into it.
+
+        GIVEN: A listed serial device with a USB location but no serial number.
+        WHEN: The bootloader probe attempts to bind that device.
+        THEN: It refuses to establish a flashable connection.
+        """
+        connection = self._connection_with_usb_port(serial_number=None)
+        with patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.open_serial_transport") as open_port:
+            accepted = connection._try_bootloader_connection(mavutil.SerialPort(device="/dev/ttyACM0", description="x"))
+
+        assert not accepted
+        assert not connection.bootloader_only
+        open_port.assert_not_called()
+
+    def test_bootloader_probe_rejects_a_replacement_during_identification(self) -> None:
+        """
+        A probe cannot publish an identity if its USB port changes mid-probe.
+
+        GIVEN: The selected USB serial port points to a controller when probing starts.
+        WHEN: A different controller takes the same port before identification finishes.
+        THEN: The probe closes the transport and leaves no bootloader connection.
+        """
+        connection = self._connection_with_usb_port()
+        original = ListPortInfo("/dev/ttyACM0", skip_link_detection=True)
+        original.serial_number = "first"
+        replacement = ListPortInfo(original.device, skip_link_detection=True)
+        replacement.serial_number = "second"
+        client, client_factory = self._bootloader_answering(9)
+        with (
+            patch.object(connection._serial_port_discovery, "get_available_ports", side_effect=[[original], [replacement]]),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.open_serial_transport"),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.BootloaderClient", client_factory),
+        ):
+            accepted = connection._try_bootloader_connection(mavutil.SerialPort(device=original.device, description="x"))
+
+        assert not accepted
+        assert connection.bootloader_identity is None
+        client.close.assert_called_once()
 
     @pytest.mark.parametrize(
         "mavlink_error", ["No supported autopilots found", "[Errno 13] Permission denied: '/dev/ttyACM0'"]
@@ -3689,7 +3747,7 @@ class TestBootloaderOnlyConnection:
         WHEN: The bootloader probe runs
         THEN: The probe fails and a debug message names the port
         """
-        connection = FlightControllerConnection(info=FlightControllerInfo())
+        connection = self._connection_with_usb_port()
         with (
             caplog.at_level("DEBUG"),
             patch(
