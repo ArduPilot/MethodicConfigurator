@@ -167,6 +167,120 @@ def test_battery_monitor_step_copies_calibration_for_the_selected_connection(
     }
 
 
+@pytest.mark.parametrize(
+    ("vehicle_type", "step_file"),
+    [
+        ("ArduCopter", "14_esc.param"),
+        ("ArduPlane", "14_esc.param"),
+        ("Heli", "17_esc.param"),
+        ("Rover", "24_esc.param"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("protocol", "overrides", "expected"),
+    [
+        (
+            "DShot300",
+            {},
+            {
+                "SERVO_BLH_MASK": 0,
+                "SERVO_BLH_OTYPE": 0,
+                "SERVO_BLH_RVMASK": 2,
+                "SERVO_BLH_3DMASK": 4,
+                "SERVO_BLH_BDMASK": 6,
+                "SERVO_DSHOT_RATE": 3,
+                "SERVO_DSHOT_ESC": 1,
+            },
+        ),
+        ("FETtecOneWire", {}, {"SERVO_FTW_MASK": 0, "SERVO_FTW_RVMASK": 8}),
+        (
+            "Normal",
+            {"SERVO_BLH_MASK": 6, "SERVO_BLH_OTYPE": 5},
+            {
+                "SERVO_BLH_MASK": 6,
+                "SERVO_BLH_OTYPE": 5,
+                "SERVO_BLH_RVMASK": 2,
+                "SERVO_BLH_3DMASK": 4,
+                "SERVO_BLH_BDMASK": 6,
+                "SERVO_DSHOT_RATE": 3,
+                "SERVO_DSHOT_ESC": 1,
+            },
+        ),
+        (
+            "Normal",
+            {"SERVO_BLH_MASK": 6, "SERVO_BLH_OTYPE": 1},
+            {"SERVO_BLH_MASK": 6, "SERVO_BLH_OTYPE": 1},
+        ),
+        ("Normal", {"SERVO_FTW_MASK": 15}, {"SERVO_FTW_MASK": 15, "SERVO_FTW_RVMASK": 8}),
+        ("Normal", {}, {}),
+        ("DroneCAN", {}, {}),
+    ],
+)
+def test_esc_step_imports_controller_settings_for_active_protocols(
+    vehicle_type: str, step_file: str, protocol: str, overrides: dict[str, int], expected: dict[str, int]
+) -> None:
+    """
+    Preserve applicable ESC settings when importing a controller's parameters.
+
+    GIVEN: A controller reporting global output settings and a selected ESC protocol
+    WHEN: The built-in ESC step copies settings from the controller
+    THEN: It preserves settings for the selected protocol and any explicitly enabled ESC outputs.
+    """
+    path = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / f"configuration_steps_{vehicle_type}.json"
+    steps = json.loads(path.read_text(encoding="utf-8"))["steps"]
+    config_steps = ConfigurationSteps("vehicle_dir", vehicle_type)
+    fc_parameters = {
+        "SERVO_BLH_MASK": 0,
+        "SERVO_BLH_OTYPE": 0,
+        "SERVO_BLH_RVMASK": 2,
+        "SERVO_BLH_3DMASK": 4,
+        "SERVO_BLH_BDMASK": 6,
+        "SERVO_DSHOT_RATE": 3,
+        "SERVO_DSHOT_ESC": 1,
+        "SERVO_FTW_MASK": 0,
+        "SERVO_FTW_RVMASK": 8,
+        "SERVO_RATE": 100,
+    } | overrides
+    variables = {
+        "fc_parameters": fc_parameters,
+        "vehicle_components": {"ESC": {"FC->ESC Connection": {"Protocol": protocol}, "ESC->FC Telemetry": {"Type": "None"}}},
+    }
+
+    config_steps.compute_add_parameters(step_file, steps[step_file], variables)
+
+    imported = config_steps.add_parameters.get(step_file, ParDict())
+    assert {name: parameter.value for name, parameter in imported.items()} == expected
+
+
+@pytest.mark.parametrize("vehicle", ["ArduCopter", "ArduPlane", "Heli", "Rover"])
+def test_controller_servo_globals_are_autoimported_by_their_steps(vehicle: str) -> None:
+    """
+    Keep global servo output settings when the ESC and servo output steps import live parameters.
+
+    GIVEN: A controller with non-default global servo output settings, including the enable flag for outputs 17-32
+    WHEN: The ESC and servo output steps determine which parameters to auto-import
+    THEN: The servo output step imports all of the global settings, including the enable flag for outputs 17-32
+    """
+    configuration = ConfigurationSteps("", vehicle)
+    configuration.re_init("", vehicle)
+    steps = configuration.configuration_steps
+    esc_file = next(name for name in steps if name.endswith("_esc.param"))
+    servo_file = next(name for name in steps if name.endswith("_servo_outputs.param"))
+    live = {
+        "SERVO_32_ENABLE": 1,
+        "SERVO_AUTO_TRIM": 1,
+        "SERVO_BLH_PORT": 2,
+        "SERVO_GPIO_MASK": 3,
+        "SERVO_RC_FS_MSK": 2,
+        "SERVO_SBUS_RATE": 100,
+        "SERVO_VOLZ_BAUD": 5,
+    }
+    defaults = {name: Par(0) for name in live}
+
+    assert get_auto_importable_parameter_names(steps[esc_file], live, defaults) == set()
+    assert get_auto_importable_parameter_names(steps[servo_file], live, defaults) == set(live)
+
+
 def test_schema_validity() -> None:
     """Test that the schema itself is a valid JSON Schema document."""
     try:
