@@ -31,6 +31,7 @@ from ardupilot_methodic_configurator.data_model_firmware_upload import (
     FirmwareCompatibilityError,
     FirmwareImage,
     FirmwareImageMetadata,
+    FirmwareReconnectError,
     FirmwareUploadCancelledError,
     UploadStage,
 )
@@ -1581,6 +1582,36 @@ def test_injected_worker_relays_progress_status_and_typed_failure_without_touchi
 
     assert not window.uploading
     assert window.restart_required is not cancelled
+
+
+def test_application_reconnect_timeout_offers_connect_while_the_old_port_is_still_listed(
+    connected_firmware_window: firmware_upload.FirmwareUploadWindow,
+) -> None:
+    """
+    A completed reboot releases the old board even when its port name is still listed.
+
+    GIVEN: The firmware window is uploading to a controller detected in its bootloader.
+    WHEN: Reboot retires the link but the application cannot be reached.
+    THEN: The old board is cleared, Upload is disabled, and Connect is available.
+    """
+    window = connected_firmware_window
+    controller = cast("SimpleNamespace", window.flight_controller)
+    controller.bootloader_identity = object()
+    window.uploading = True
+    assert window.board_id == 9
+    assert str(window.connect_button.cget("state")) == "disabled"
+
+    controller.disconnect()
+    controller.bootloader_identity = None
+    controller.can_flash_firmware = False
+    controller.info.apj_board_id = ""
+    with patch.object(firmware_upload.messagebox, "showerror"):
+        window._handle_event(("error", FirmwareReconnectError("application port did not appear")))
+
+    assert controller.get_serial_ports()[0].device == "COM3"
+    assert window.board_id is None
+    assert str(window.upload_button.cget("state")) == "disabled"
+    assert str(window.connect_button.cget("state")) == "normal"
 
 
 def test_usb_removal_waits_for_window_close_before_exiting_amc(

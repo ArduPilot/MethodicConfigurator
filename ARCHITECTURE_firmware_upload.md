@@ -120,9 +120,10 @@ following implementation constraints:
   expose different serial numbers. The exception never applies when reopening the
   probed bootloader for flashing.
 - Cancellation is checked at safe boundaries and never interrupts a bootloader
-  packet. Before erase, the held bootloader is rebooted only after an explicit
-  successful reboot acknowledgement, except for protocol revision 2 which does
-  not send one; otherwise bootloader recovery fails.
+  packet. A bootloader reboot is considered successful after its acknowledgement,
+  or after sending the command for protocol revision 2, which has no acknowledgement.
+  At that point the upload clears any bootloader-only link and its board metadata,
+  even if the old port name is still listed or the application port never appears.
 - Bootloader discovery has a 15-second wall-clock budget. Serial response timeouts
   and retry delays are capped by the remaining budget, so a port that opens but
   does not answer cannot extend discovery indefinitely.
@@ -144,25 +145,27 @@ APJ, enters and discovers the held bootloader, and passes the image to
 `BootloaderClient`. The public facade performs trusted-digest and stable-USB-identity
 policy checks before invoking it. The client handles protocol synchronization, board
 and capacity checks, erase/program/verify, reboot, and transport cleanup; the backend
-owns serial-open retries and their wall-clock budget. Discovery resolves the captured
-USB identity before each open, fails closed on zero or multiple matches, and shares
-injected clock and sleep functions with the client for bounded, testable timing.
+owns serial-open retries and their wall-clock budget. The client notifies the upload
+lifecycle when reboot succeeds, both after verification and during a safe abort.
+Discovery resolves the captured USB identity before each open, fails closed on
+zero or multiple matches, and shares injected clock and sleep functions with the
+client for bounded, testable timing.
 
 ### `backend_flightcontroller.py`
 
 `FlightController.upload_apj_firmware()` validates the active connection, trusted
-digest, and pre-reboot board identity; delegates bootloader entry and post-reboot
-reconnection to dedicated collaborators; and verifies the returned
-`AUTOPILOT_VERSION` board ID.
-After cancellation before erase, a successful identity-bound reconnect and board-ID
-check restore the unchanged parameter cache in place, preserving shared references.
-Cancellation before bootloader entry leaves the existing connection and cache alone.
-Failed cancellation recovery is reported as an upload failure, requiring an AMC
-restart rather than returning to an invalid configuration session.
-`_recover_after_firmware_upload_abort()` isolates that recovery boundary, accepting
-the identity-bound reconnect callback and the pre-upload board ID and parameter
-snapshot. It refuses reconnection without bootloader entry and a confirmed safe
-reboot, and never restores parameters for a non-cancellation failure.
+digest, and pre-reboot board identity, then hands the upload to
+`_FirmwareUploadLifecycle`. The lifecycle retires the bootloader-only link on
+reboot and verifies the application board ID after reconnecting. It drops a
+connection that fails that check.
+
+For a session that started in MAVLink, the lifecycle attempts recovery after a
+safe abort reboot. If the abort was a cancellation and the original board returns,
+it restores the unchanged parameter cache in place, preserving shared references.
+Cancellation before bootloader entry leaves the existing connection and cache
+alone. Failed cancellation recovery requires an AMC restart. A declined upload
+that started in the bootloader leaves no active link after reboot, so the user
+can choose when to connect again.
 
 ## Domain and error model
 

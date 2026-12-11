@@ -449,6 +449,7 @@ class BootloaderClient:
         timeout: float = 2.0,
         clock: Callable[[], float] = monotonic,
         sleep: Callable[[float], None] = time_sleep,
+        on_reboot: Callable[[], None] | None = None,
     ) -> None:
         if timeout <= 0:
             msg = _("bootloader response timeout must be positive")
@@ -457,7 +458,7 @@ class BootloaderClient:
         self._timeout = timeout
         self._clock = clock
         self._sleep = sleep
-        self.rebooted_before_erase = False
+        self._on_reboot = on_reboot
 
     def close(self) -> None:
         # Cleanup must never replace the protocol error which caused the upload
@@ -475,15 +476,19 @@ class BootloaderClient:
         abort.
         """
         try:
-            if expect_ack:
-                self._command(encode_reboot(), deadline=deadline)
-            else:
-                self._write(encode_reboot())
+            self._reboot(expect_ack=expect_ack, deadline=deadline)
         except BootloaderProtocolError as exc:
             logging_debug("Bootloader recovery reboot failed: %s", exc)
             return False
-        self.rebooted_before_erase = True
         return True
+
+    def _reboot(self, *, expect_ack: bool, deadline: float | None = None) -> None:
+        if expect_ack:
+            self._command(encode_reboot(), deadline=deadline)
+        else:
+            self._write(encode_reboot())
+        if self._on_reboot is not None:
+            self._on_reboot()
 
     def _reset_input_buffer(self) -> None:
         try:
@@ -746,10 +751,7 @@ class BootloaderClient:
                 self._report(progress_callback, stage, verify_completed, verify_total)
             stage = UploadStage.REBOOTING
             self._report(progress_callback, stage, 0, 1)
-            if info.protocol_revision == 2:
-                self._write(encode_reboot())
-            else:
-                self._command(encode_reboot())
+            self._reboot(expect_ack=info.protocol_revision != 2)
             self._report(progress_callback, stage, 1, 1)
             return info
         except FirmwareUploadError as exc:
@@ -806,6 +808,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         *,
         timeout: float = 2.0,
         enter_bootloader: BootloaderEntry | None = None,
+        on_reboot: Callable[[], None] | None = None,
         serial_factory: SerialFactory = open_serial_transport,
         device_resolver: DeviceResolver = resolve_bootloader_device,
         device_identity: SerialDeviceIdentity | None = None,
@@ -830,8 +833,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         self._retry_delay = retry_delay
         self._sleep = sleep
         self._clock = clock
-        # Set when a failed upload rebooted the board out of its bootloader before anything was erased.
-        self.bootloader_rebooted = False
+        self._on_reboot = on_reboot
 
     def inspect_firmware(self, path: Path) -> FirmwareImage:
         return load_apj(path)
@@ -863,18 +865,15 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
             self._enter_bootloader()
         client, info = self._wait_for_bootloader(cancellation_requested)
         # pylint: disable=duplicate-code
-        try:
-            return client.upload(
-                image,
-                full_erase=full_erase,
-                cancellation_requested=cancellation_requested,
-                confirmation_requested=confirmation_requested,
-                progress_callback=progress_callback,
-                bootloader=info,
-                connected_board_id=connected_board_id,
-            )
-        finally:
-            self.bootloader_rebooted = client.rebooted_before_erase
+        return client.upload(
+            image,
+            full_erase=full_erase,
+            cancellation_requested=cancellation_requested,
+            confirmation_requested=confirmation_requested,
+            progress_callback=progress_callback,
+            bootloader=info,
+            connected_board_id=connected_board_id,
+        )
         # pylint: enable=duplicate-code
 
     def _wait_for_bootloader(  # pylint: disable=too-many-locals
@@ -906,6 +905,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
                     timeout=self._timeout,
                     clock=self._clock,
                     sleep=self._sleep,
+                    on_reboot=self._on_reboot,
                 )
                 try:
                     # The global deadline controls how long discovery retries;
@@ -921,16 +921,19 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
                     retry_would_exhaust_budget = self._clock() + self._retry_delay >= deadline
                     if attempt + 1 == self._open_retries or retry_would_exhaust_budget:
                         abort_deadline = self._clock() + min(self._timeout, BOOTLOADER_ABORT_TIMEOUT)
-                        if not client.abort_before_erase(deadline=abort_deadline, expect_ack=True):
+                        try:
+                            rebooted = client.abort_before_erase(deadline=abort_deadline)
+                        finally:
                             client.close()
+                        if not rebooted:
                             msg = _(
                                 "could not confirm reboot of the held bootloader; "
                                 "power-cycle the flight controller before reconnecting. "
                                 "Bootloader identification failed: {error}"
                             ).format(error=exc)
                             raise FirmwareBootloaderRecoveryError(msg) from exc
-                        self.bootloader_rebooted = True
                         exc.stage = UploadStage.IDENTIFYING.value
+                        raise
                     client.close()
             else:
                 last_error = open_error
