@@ -1762,7 +1762,20 @@ class TestWindowSizing:
                 )
             previous_heights = panel_heights
 
-    @pytest.mark.parametrize("defer_geometry", [False, True], ids=["immediate", "sequoia"])
+    @pytest.mark.parametrize(
+        "defer_geometry",
+        [
+            pytest.param(
+                False,
+                id="immediate",
+                marks=pytest.mark.skipif(
+                    parameter_editor_module.is_macos_sequoia_or_older(),
+                    reason="Synchronous Tk layout can hang on Sequoia and older; these hosts use deferred layout.",
+                ),
+            ),
+            pytest.param(True, id="sequoia"),
+        ],
+    )
     @pytest.mark.parametrize("field_count", [3, 40], ids=["fitting-fields", "scrolling-fields"])
     @pytest.mark.parametrize(
         ("width", "height", "dpi"),
@@ -1776,7 +1789,7 @@ class TestWindowSizing:
             pytest.param(1280, 636, 96, id="1280x720"),
         ],
     )
-    def test_real_component_fields_remain_accessible_after_rebuilding(  # noqa: PLR0915 # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
+    def test_real_component_fields_remain_accessible_after_rebuilding(  # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
         self,
         parameter_editor_window: ParameterEditorWindow,
         layout_root: tk.Tk,
@@ -1819,8 +1832,6 @@ class TestWindowSizing:
             def populate(_name: str) -> None:
                 for _ in range(field_count):
                     ttk.Entry(embedded_parent_frame, font=field_font).pack(side="top", fill="x")
-                if not defer_geometry:
-                    embedded_parent_frame.update_idletasks()
 
             return MagicMock(populate_single_component=MagicMock(side_effect=populate))
 
