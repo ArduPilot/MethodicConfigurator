@@ -35,7 +35,6 @@ from sys import exit as sys_exit
 from tkinter import Tk, ttk
 
 import argcomplete
-from packaging.version import InvalidVersion, Version
 
 from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.backend_bin_log_validation import validate_bin_log as _run_bin_log_validation
@@ -47,7 +46,6 @@ from ardupilot_methodic_configurator.backend_internet import verify_and_open_url
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
-from ardupilot_methodic_configurator.data_model_parameter_upgrade import upgrade_parameters_for_firmware_version
 from ardupilot_methodic_configurator.data_model_software_updates import UpdateManager, check_for_software_updates
 from ardupilot_methodic_configurator.data_model_vehicle_project import VehicleProjectManager
 from ardupilot_methodic_configurator.data_model_vehicle_project_creator import VehicleProjectCreationError
@@ -815,30 +813,6 @@ def _run_validation_command() -> bool:
     return False
 
 
-def upgrade_project_parameter_files(state: ApplicationState, parameter_files_version: str) -> set[str]:
-    """Return changed files to save and retain the source version until the files on disk need no changes."""
-    project_file_and_fc_firmware_info_available = (
-        state.flight_controller.fc_parameters
-        and state.flight_controller.info
-        and state.flight_controller.info.flight_sw_version
-    )
-    if not project_file_and_fc_firmware_info_available:
-        return set()
-    flight_controller_version = state.flight_controller.info.flight_sw_version.split(" ", maxsplit=1)[0]
-    upgraded_files = upgrade_parameters_for_firmware_version(
-        parameter_files_version, flight_controller_version, state.local_filesystem.file_parameters
-    )
-    if upgraded_files:
-        return upgraded_files  # Keep the source version to verify the files on reopening.
-    try:
-        upgrade_is_complete = Version(flight_controller_version) >= Version(parameter_files_version)
-    except InvalidVersion:
-        upgrade_is_complete = False
-    if upgrade_is_complete:
-        state.local_filesystem.clear_completed_parameter_upgrade()
-    return set()
-
-
 def check_parameter_metadata_compatibility(state: ApplicationState) -> None:
     """Warn about incompatible fallback metadata or stop when the cache needs to be removed."""
     if not state.flight_controller.fc_parameters or not is_incompatible_parameter_metadata(
@@ -929,11 +903,6 @@ def main() -> None:
     # Validate that all configured plugins are registered after the filesystem has loaded configuration steps.
     plugin_factory.validate_configuration_steps(state.local_filesystem.configuration_steps)
 
-    # Metadata refresh can already have saved the FC version in vehicle_components.json.
-    # Use the original parameter-file version, including for projects copied from a template.
-    parameter_files_version_str = state.local_filesystem.get_parameter_files_firmware_version()
-    logging_info(_("Parameter files firmware version from vehicle_components.json: %s"), parameter_files_version_str)
-
     check_parameter_metadata_compatibility(state)
 
     run_initial_component_editor(state)
@@ -946,9 +915,8 @@ def main() -> None:
     backup_fc_parameters(state)
 
     # Save all files changed by the firmware upgrade, including steps the user does not visit.
-    upgraded_files = upgrade_project_parameter_files(state, parameter_files_version_str)
-    if upgraded_files:
-        state.local_filesystem.save_vehicle_params_to_files(sorted(upgraded_files))
+    if state.flight_controller.fc_parameters and state.flight_controller.info:
+        state.local_filesystem.upgrade_project_parameter_files(state.flight_controller.info.flight_sw_version)
 
     # Start parameter editor
     parameter_editor_and_uploader(state)

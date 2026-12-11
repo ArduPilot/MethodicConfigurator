@@ -226,21 +226,26 @@ Vehicle families without snapshots skip that fallback, allowing primary download
 Project loading and log analysis can use snapshots or generic development metadata after a failed primary download;
 the standalone parameter editor requires exact-release metadata.
 
-When the connected FC's firmware version differs from the recorded version or the project has no recorded version,
+When the connected FC's firmware version differs from the cached XML version or the project has no cached XML,
 `LocalFilesystem.re_init()` refreshes project metadata before allowing the project to open. It downloads into a
 temporary directory inside the project using the usual fallback sources, then verifies that the metadata is nonempty
-and compatible before publishing the XML. Project loading only uses XML from the project or from a fresh download.
-After the metadata and parameter files load, the refresh saves the FC firmware version to `vehicle_components.json`.
-A failed refresh keeps the recorded version and uses the project's existing XML when it can be parsed and contains
-parameter definitions. Startup warns if that fallback XML is incompatible with the connected ArduPilot 4.6 firmware.
-Opening fails if no usable cached XML is available after a failed refresh, or if saving the refreshed firmware version
-to the component JSON fails.
+and compatible before publishing the XML. Development metadata downloaded as a fallback is used for the current
+session. The next open retries the versioned sources.
+The component firmware version follows the connected controller in memory so derived parameters use the correct rules.
+The separate `Parameter metadata firmware version` in `vehicle_components.json` advances after a successful refresh.
+Projects without that field use the original component firmware version for the cached XML. A failed refresh keeps
+this cache version and uses the project's existing XML if it contains usable definitions. The standalone component
+editor retains firmware tracking when it reloads component data, so reopening still retries after a save.
+Startup warns if the fallback XML is incompatible with connected ArduPilot 4.6 firmware.
+Opening fails when there is no usable fallback XML or saving the refreshed firmware metadata fails.
 The original parameter-file firmware version is retained in `vehicle_components.json` while upgrades are pending,
 including when a new project was copied from an older template.
-On reopening, AMC reuses the saved metadata and retries the parameter upgrades, including when only some parameter
-files were saved in the preceding session. The pending version is removed after the files loaded from disk no longer
-need conversion. Before opening a project, AMC rejects a vehicle-family mismatch with the connected controller;
-Copter and Heli are treated as the same firmware family. The ArduPlane firmware banner or the presence of the
+After backing up the connected controller's parameters, startup calls `LocalFilesystem.upgrade_project_parameter_files()`.
+It uses the pending version from project metadata, reads the step files from disk, and saves the files that need conversion.
+The pending version is kept after writing converted files. It is removed only when a later disk read includes all
+loaded step files and needs no conversion for a valid, equal or newer target. A missing step pauses the upgrade.
+Before opening a project, AMC rejects a vehicle-family mismatch with the connected controller; Copter and Heli are treated
+as the same firmware family. The ArduPlane firmware banner or the presence of the
 `Q_MAV_TYPE` parameter identifies Plane even if a QuadPlane advertises another vehicle type in its heartbeat.
 
 #### Configuration Steps Backend
