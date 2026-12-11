@@ -28,6 +28,7 @@ from pymavlink import mavutil
 from ardupilot_methodic_configurator import __version__, backend_bin_log
 from ardupilot_methodic_configurator.__main__ import create_and_configure_component_editor
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
+from ardupilot_methodic_configurator.backend_filesystem_parameter_metadata import MetadataResolution, ProjectParameterMetadata
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
 from ardupilot_methodic_configurator.backend_flightcontroller_connection import FlightControllerConnection
@@ -127,7 +128,7 @@ def _run_import_scenario(workspace: Path) -> None:
     gc.disable()
     with (
         patch.object(ProgramSettings, "_user_config_dir", return_value=str(settings_dir)),
-        patch("ardupilot_methodic_configurator.backend_filesystem.parse_parameter_metadata", return_value={}),
+        patch.object(ProjectParameterMetadata, "load", return_value=MetadataResolution({}, None)),
         patch.object(backend_bin_log, "open_log", side_effect=open_log_with_worker_collection),
     ):
         connection = FlightControllerConnection(

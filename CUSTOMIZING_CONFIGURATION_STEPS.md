@@ -82,18 +82,23 @@ development metadata. Snapshot families include Copter (also Heli), Plane, Rover
 SITL skips the snapshot fallback. Multi-digit components are preserved: for example, Plane `3.10.0` uses `Plane-3.10`.
 The standalone editor requires the exact release metadata and reports an error if it cannot be downloaded.
 
-When opening a project with a connected flight controller, a missing or different firmware version in
-`vehicle_components.json` triggers a refresh of `apm.pdef.xml`. This includes patch-version changes and the
-first connected open of a project created offline. Methodic Configurator downloads fresh metadata using the
-sources above (fallbacks are allowed), validates it, and saves it in the project. It then records the connected
-FC's firmware version. The stored version describes the FC even when a fallback provided the documentation.
-Reopening with the same FC version reuses the saved XML. If that file is missing, the project fetches metadata
-instead of using XML in the working directory.
-If the refresh fails, Methodic Configurator keeps the recorded firmware version and continues with any usable project XML.
-This includes failures to download or parse fresh metadata and rejection of empty or incompatible downloads.
-Startup warns when the fallback XML is incompatible with a connected ArduPilot 4.6 controller.
-Opening fails when a refresh fails and there is no usable cached XML, or when saving the refreshed firmware version
-to the component JSON fails. Offline projects keep their cached metadata and recorded version.
+Methodic Configurator records the cached XML's version in `Parameter metadata firmware version` in
+`vehicle_components.json`, separately from the controller firmware version. It reads a release tag in the XML when
+available. For untagged downloads, it records the release or major.minor snapshot identified by the download source.
+Older untagged project files use their recorded metadata version or, if absent, the saved component firmware version.
+If an XML download was saved before a JSON write failed, reopening reconciles the recorded metadata version from the XML.
+
+On a connected open, a missing or unusable XML file, a version mismatch, or a cache marked as development triggers a
+download. A snapshot with only a major.minor version matches controllers in that series. The application preserves
+usable cached XML when a connected refresh falls back to development metadata. If the project needs to save development
+XML, it marks the file for retry on the next connected open, including when the download happens without a controller.
+An untagged development download has an empty recorded metadata version.
+
+The project saves the connected controller's firmware version so derived parameters use its rules.
+If a refresh fails, Methodic Configurator can use the existing XML and keeps its metadata version for the next retry.
+Startup warns when fallback XML is incompatible with a connected ArduPilot 4.6 controller. Opening fails if the
+refresh and fallback sources yield no usable definitions or the application cannot save the component firmware data.
+Offline opens reuse cached metadata and can reconcile its recorded version.
 Bundled template metadata and component files are not updated when template editing is disabled.
 
 ## Intermediate Parameter Files

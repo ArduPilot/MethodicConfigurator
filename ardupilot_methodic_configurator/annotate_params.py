@@ -28,6 +28,7 @@ import argparse
 import glob
 import logging
 import re
+from collections.abc import Sequence
 from os import path as os_path
 from sys import exit as sys_exit
 from typing import Any
@@ -140,6 +141,18 @@ def parse_arguments() -> argparse.Namespace:
     return args
 
 
+def download_parameter_metadata(urls: Sequence[str], file_path: str) -> str:
+    """Download XML from the first available URL and return that URL."""
+    for url in urls:
+        logging.info("Attempting download from: %s", url)
+        if download_file_from_url(url, file_path):
+            return url
+
+    logging.critical("Unable to fetch online XML documentation from any source.")
+    msg = "Download failed."
+    raise SystemExit(msg)
+
+
 def get_xml_data(  # pylint: disable=too-many-arguments
     base_url: str,
     directory: str,
@@ -185,18 +198,7 @@ def get_xml_data(  # pylint: disable=too-many-arguments
         # 3. Dev URL (Master branch)
         urls_to_try.append(BASE_URL + vehicle_type + "/" + PARAM_DEFINITION_XML_FILE)
 
-        # Try to download from each URL until one works
-        success = False
-        for url in urls_to_try:
-            logging.info("Attempting download from: %s", url)
-            if download_file_from_url(url, file_path):
-                success = True
-                break
-
-        if not success:
-            logging.critical("Unable to fetch online XML documentation from any source.")
-            msg = "Download failed."
-            raise SystemExit(msg)
+        download_parameter_metadata(urls_to_try, file_path)
 
         try:
             # Write the content to a file is handled by download_file_from_url
