@@ -4579,7 +4579,7 @@ msgstr "Neues FFT-Filter-Setup und Bewertungs-Web-Tool"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:313
 msgid "OSD Parameter Screen Editor"
-msgstr ""
+msgstr "Editor für OSD-Parameteranzeigen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:314
 msgid "Rover Analytic Tune Tool"
@@ -5622,7 +5622,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:528
 msgid "VTOL needs at least 100 Hz for correct operation"
-msgstr ""
+msgstr "VTOL benötigt für den korrekten Betrieb mindestens 100 Hz"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:529
 msgid ""
