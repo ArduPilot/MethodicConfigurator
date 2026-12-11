@@ -1942,15 +1942,15 @@ msgstr "ネットワークポート %s を試行中"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:636
 msgid "Bootloader probe could not open %s: %s"
-msgstr ""
+msgstr "ブートローダーの検出時に %s を開けませんでした: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:642
 msgid "No bootloader answered on %s: %s"
-msgstr ""
+msgstr "%s でブートローダーからの応答がありませんでした: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:650
 msgid "Bootloader-only flight controller detected on %s"
-msgstr ""
+msgstr "%s でブートローダーのみのフライトコントローラーを検出しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:723
 msgid "Detected vehicle %u:%u (autopilot=%u, type=%u)"
@@ -5380,7 +5380,7 @@ msgstr "スロットルベースの動的ノッチフィルターを使用して
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:528
 msgid "VTOL needs at least 100 Hz for correct operation"
-msgstr ""
+msgstr "VTOL が正しく動作するには少なくとも 100 Hz が必要です"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:529
 msgid ""

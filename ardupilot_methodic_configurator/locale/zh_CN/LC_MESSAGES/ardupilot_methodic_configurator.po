@@ -1790,15 +1790,15 @@ msgstr "正在尝试网络端口 %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:636
 msgid "Bootloader probe could not open %s: %s"
-msgstr ""
+msgstr "引导加载程序探测无法打开 %s：%s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:642
 msgid "No bootloader answered on %s: %s"
-msgstr ""
+msgstr "%s 上没有引导加载程序响应：%s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:650
 msgid "Bootloader-only flight controller detected on %s"
-msgstr ""
+msgstr "在 %s 上检测到仅运行引导加载程序的飞行控制器"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:723
 msgid "Detected vehicle %u:%u (autopilot=%u, type=%u)"
@@ -4932,7 +4932,7 @@ msgstr "使用基于油门的动态陷波滤波器来降低螺旋桨噪声"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:528
 msgid "VTOL needs at least 100 Hz for correct operation"
-msgstr ""
+msgstr "VTOL 正常运行需要至少 100 Hz"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:529
 msgid ""

@@ -1996,15 +1996,15 @@ msgstr "Versuche Netzwerk-Port %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:636
 msgid "Bootloader probe could not open %s: %s"
-msgstr ""
+msgstr "Die Bootloader-Erkennung konnte %s nicht öffnen: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:642
 msgid "No bootloader answered on %s: %s"
-msgstr ""
+msgstr "Kein Bootloader hat auf %s geantwortet: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:650
 msgid "Bootloader-only flight controller detected on %s"
-msgstr ""
+msgstr "Flugsteuerung im reinen Bootloader-Modus auf %s erkannt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_flightcontroller_connection.py:723
 msgid "Detected vehicle %u:%u (autopilot=%u, type=%u)"
@@ -5635,7 +5635,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:528
 msgid "VTOL needs at least 100 Hz for correct operation"
-msgstr ""
+msgstr "VTOL benötigt für den korrekten Betrieb mindestens 100 Hz"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:529
 msgid ""
