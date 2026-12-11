@@ -724,6 +724,9 @@
             "external_tool_url": "https://firmware.ardupilot.org/Tools/WebTools/HardwareReport/",
             "mandatory_text": "100% mandatory (0% optional)",
             "auto_changed_by": "",
+            "derived_parameters": {
+                "SCHED_LOOP_RATE": { "if": "fc_parameters.get('Q_ENABLE', 0) != 0", "New Value": "300", "Change Reason": "VTOL needs at least 100 Hz for correct operation" }
+            },
             "delete_parameters": {
                 "ARMING_CHECK": {}
             },

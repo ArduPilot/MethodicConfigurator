@@ -687,6 +687,9 @@ Now do some general configuration
 1. Press `Upload selected params to FC, and advance to next file` button.
 1. Read the documentation links inside the `23_general_configuration.param documentation`
 1. Edit the parameters' `New Value` and `Change Reason` to suit your requirements
+   - `SCHED_LOOP_RATE` stays at the fixed-wing default of 50 Hz on a normal plane.
+     On a VTOL Plane (`Q_ENABLE` set) the software proposes 300 Hz, ArduPlane's own VTOL default.
+     ArduPlane refuses to arm a VTOL below 100 Hz, and the new rate only takes effect after a flight controller reboot.
 1. Press `Upload selected params to FC, and advance to next file` button.
 
 ### 6.9.1 Safety setup

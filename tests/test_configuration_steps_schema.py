@@ -389,6 +389,46 @@ def test_arduplane_throttle_controller_uses_quadplane_parameters(
     assert config_steps.derived_parameters[throttle_step_file]["Q_M_THST_HOVER"].value == 0.2
 
 
+@pytest.mark.parametrize(
+    ("fc_parameters", "expected_loop_rate"),
+    [
+        ({"Q_ENABLE": 1, "SCHED_LOOP_RATE": 50}, 300),
+        ({"Q_ENABLE": 0, "SCHED_LOOP_RATE": 50}, None),
+        ({"SCHED_LOOP_RATE": 50}, None),
+    ],
+)
+def test_arduplane_general_configuration_derives_quadplane_loop_rate(
+    fc_parameters: dict[str, int], expected_loop_rate: int | None
+) -> None:
+    """
+    A QuadPlane gets ArduPlane's 300 Hz QuadPlane loop rate in step 23, a fixed-wing Plane keeps the template's 50 Hz.
+
+    ArduPlane raises the SCHED_LOOP_RATE default to 300 Hz when Q_ENABLE is set and refuses to arm a QuadPlane
+    below 100 Hz, so the template's fixed-wing value must not reach a QuadPlane.
+    """
+    configuration_steps_file = (
+        Path(__file__).parent.parent / "ardupilot_methodic_configurator" / "configuration_steps_ArduPlane.json"
+    )
+    with open(configuration_steps_file, encoding="utf-8") as file:
+        config = json.load(file)
+
+    step_file = "23_general_configuration.param"
+    config_steps = ConfigurationSteps("vehicle_dir", "ArduPlane")
+    variables = {
+        "fc_parameters": fc_parameters,
+        "vehicle_components": {"Flight Controller": {"Firmware": {"Version": "4.7.0"}}},
+        "doc_dict": {},
+    }
+    error = config_steps.compute_parameters(step_file, config["steps"][step_file], "derived", variables)
+
+    assert error == ""
+    derived = config_steps.derived_parameters.get(step_file, ParDict())
+    if expected_loop_rate is None:
+        assert "SCHED_LOOP_RATE" not in derived
+    else:
+        assert derived["SCHED_LOOP_RATE"].value == expected_loop_rate
+
+
 def test_arduplane_quadplane_only_steps_skip_missing_hover_thrust_without_warnings() -> None:
     """QuadPlane-only steps must not warn while evaluating a fixed-wing Plane without Q_M_THST_HOVER."""
     configuration_steps_file = (
