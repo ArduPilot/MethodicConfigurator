@@ -140,6 +140,12 @@ def parse_arguments() -> argparse.Namespace:
     return args
 
 
+def download_parameter_metadata(url: str, file_path: str) -> bool:
+    """Try downloading parameter metadata from one source."""
+    logging.info("Attempting download from: %s", url)
+    return download_file_from_url(url, file_path)
+
+
 def get_xml_data(  # pylint: disable=too-many-arguments
     base_url: str,
     directory: str,
@@ -185,15 +191,7 @@ def get_xml_data(  # pylint: disable=too-many-arguments
         # 3. Dev URL (Master branch)
         urls_to_try.append(BASE_URL + vehicle_type + "/" + PARAM_DEFINITION_XML_FILE)
 
-        # Try to download from each URL until one works
-        success = False
-        for url in urls_to_try:
-            logging.info("Attempting download from: %s", url)
-            if download_file_from_url(url, file_path):
-                success = True
-                break
-
-        if not success:
+        if not any(download_parameter_metadata(url, file_path) for url in urls_to_try):
             logging.critical("Unable to fetch online XML documentation from any source.")
             msg = "Download failed."
             raise SystemExit(msg)
