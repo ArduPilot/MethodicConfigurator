@@ -79,11 +79,12 @@ adapter may close and recreate that connection, but does not keep a second long-
 connection state.
 
 Bootloader-only connections are opt-in. Only the firmware window passes
-`allow_bootloader=True` to `connect`. The connection manager then probes serial ports
-with the bootloader protocol after MAVLink attempts fail, and records the board ID with
-`bootloader_only` set and no MAVLink master. Other callers keep rejecting such ports.
-Upload then runs without a bootloader-entry command, since the controller is already in
-its bootloader. Bootloader-only connections are not saved as the last successful connection.
+`allow_bootloader=True` to `connect`. After MAVLink attempts fail, the connection
+manager binds a successful bootloader probe to the device's USB serial number and
+records its APJ board ID without keeping a serial handle or a MAVLink master.
+It checks the USB identity before the probe and again before releasing the probe
+transport. Other callers keep rejecting bootloader-only ports. Upload runs without
+a bootloader-entry command, and the connection is not saved as the last successful one.
 
 ## Upload invariants
 
@@ -101,15 +102,23 @@ following implementation constraints:
   board compatibility, trusted digest, and final confirmation remain required before erase.
 - Never erase or program before APJ validation, board matching, capacity checks,
   trusted-digest verification, and final confirmation pass.
+- The monitor and firmware upload use the USB identity captured by the bootloader
+  probe. A port name or physical USB location alone cannot identify a bootloader-only
+  controller. Matching also uses the captured location and USB vendor/product IDs
+  when available. An official release download keeps the same binding, and the
+  uploader checks it before and after opening the serial port for flashing.
 - Reconnection is bound to the captured USB serial number and/or physical location.
   Interface metadata is only a disambiguation hint and may differ because the
   application and bootloader can expose different CDC interfaces; interface suffixes
   such as Linux `1-2.3:1.2` are ignored for physical matching. Ambiguous matches fail
   closed.
-- During upload discovery only, an FMUv5 board ID 50 may use the legacy PX4 bootloader
-  USB ID `26ac:0032` at the captured physical location when its USB serial changes.
-  The location must have exactly one serial-port candidate. Bootloader board-ID checks
-  and final confirmation still apply; reconnection retains strict identity matching.
+- When entering the bootloader from MAVLink, an FMUv5 board ID 50 may use the legacy
+  PX4 bootloader USB ID `26ac:0032` at the captured physical location when its USB
+  serial changes. The location must have exactly one serial-port candidate. For a
+  controller initially probed in that legacy bootloader, application reconnection
+  after a successful flash may also use the captured location because the two modes
+  expose different serial numbers. The exception never applies when reopening the
+  probed bootloader for flashing.
 - Cancellation is checked at safe boundaries and never interrupts a bootloader
   packet. Before erase, the held bootloader is rebooted only after an explicit
   successful reboot acknowledgement, except for protocol revision 2 which does

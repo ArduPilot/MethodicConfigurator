@@ -168,29 +168,32 @@ class SerialDeviceIdentity:
     location: str = ""
     serial_number: str = ""
     interface: str = ""
+    usb_id: tuple[int | None, int | None] = (None, None)
 
 
 DeviceResolver = Callable[[str, SerialDeviceIdentity | None], str]
 
 
-def capture_serial_device_identity(device: str) -> SerialDeviceIdentity | None:
+def capture_serial_device_identity(device: str, ports: Sequence[ListPortInfo] | None = None) -> SerialDeviceIdentity | None:
     """Capture stable USB location/serial metadata for the active serial port."""
-    try:
-        resolved_device = Path(device).resolve(strict=True)
-    except OSError:
-        resolved_device = None
-    for port in serial.tools.list_ports.comports():
-        if port.device != device and (
-            resolved_device is None or not _serial_port_matches_device(port.device, resolved_device)
-        ):
-            continue
-        identity = SerialDeviceIdentity(
-            location=str(getattr(port, "location", "") or ""),
-            serial_number=str(getattr(port, "serial_number", "") or ""),
-            interface=str(getattr(port, "interface", "") or ""),
-        )
-        return identity if identity.location or identity.serial_number else None
-    return None
+    ports = serial.tools.list_ports.comports() if ports is None else ports
+    matches = [port for port in ports if port.device == device]
+    if not matches:
+        try:
+            resolved_device = Path(device).resolve(strict=True)
+        except OSError:
+            return None
+        matches = [port for port in ports if _serial_port_matches_device(port.device, resolved_device)]
+    if len(matches) != 1:
+        return None
+    port = matches[0]
+    identity = SerialDeviceIdentity(
+        location=str(getattr(port, "location", "") or ""),
+        serial_number=str(getattr(port, "serial_number", "") or ""),
+        interface=str(getattr(port, "interface", "") or ""),
+        usb_id=(getattr(port, "vid", None), getattr(port, "pid", None)),
+    )
+    return identity if identity.location or identity.serial_number else None
 
 
 def _serial_port_matches_device(port_device: str, resolved_device: Path) -> bool:
@@ -229,6 +232,19 @@ def resolve_bootloader_device(device: str, identity: SerialDeviceIdentity | None
         msg = _("cannot uniquely locate the bootloader USB device")
         raise OSError(msg)
     return _match_bootloader_device(identity, serial.tools.list_ports.comports())
+
+
+def resolve_probed_bootloader_device(
+    device: str, identity: SerialDeviceIdentity | None, ports: Sequence[ListPortInfo] | None = None
+) -> str:
+    """Find the probed board while it is still in its bootloader; never fall back to location alone."""
+    if identity is None or not identity.serial_number:
+        msg = _("the detected bootloader on {device} has no USB serial number").format(device=device)
+        raise OSError(msg)
+    ports = serial.tools.list_ports.comports() if ports is None else ports
+    if identity.usb_id != (None, None):
+        ports = [port for port in ports if (port.vid, port.pid) == identity.usb_id]
+    return _match_bootloader_device(identity, ports)
 
 
 def _match_bootloader_device(identity: SerialDeviceIdentity, ports: Sequence[ListPortInfo]) -> str:
@@ -793,6 +809,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         serial_factory: SerialFactory = open_serial_transport,
         device_resolver: DeviceResolver = resolve_bootloader_device,
         device_identity: SerialDeviceIdentity | None = None,
+        verify_device_after_open: bool = False,
         open_retries: int = BOOTLOADER_OPEN_RETRIES,
         retry_delay: float = BOOTLOADER_RETRY_DELAY,
         sleep: Callable[[float], None] = time_sleep,
@@ -804,6 +821,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         self._device = device
         self._device_resolver = device_resolver
         self._device_identity = device_identity
+        self._verify_device_after_open = verify_device_after_open
         self._baudrate = baudrate
         self._timeout = timeout
         self._enter_bootloader = enter_bootloader
@@ -934,7 +952,17 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         try:
             device = self._device_resolver(self._device, self._device_identity)
             logging_debug("Opening bootloader serial port %s at %d baud", device, self._baudrate)
-            return self._serial_factory(device, self._baudrate, self._timeout if timeout is None else timeout), None
+            transport = self._serial_factory(device, self._baudrate, self._timeout if timeout is None else timeout)
+            if self._verify_device_after_open:
+                try:
+                    if self._device_resolver(self._device, self._device_identity) != device:
+                        msg = _("the detected bootloader serial port changed while opening it")
+                        raise OSError(msg)
+                except OSError:
+                    with suppress(Exception):
+                        transport.close()
+                    raise
+            return transport, None
         except (OSError, serial.SerialException) as exc:
             logging_debug("Unable to open bootloader serial port for %s: %s", self._device, exc)
             return None, exc

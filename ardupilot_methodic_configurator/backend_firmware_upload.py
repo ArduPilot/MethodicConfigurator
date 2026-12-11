@@ -30,7 +30,9 @@ from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import 
     CancellationRequested,
     ConfirmationRequested,
     ProgressCallback,
+    SerialDeviceIdentity,
     load_apj,
+    resolve_probed_bootloader_device,
 )
 from ardupilot_methodic_configurator.backend_flightcontroller_connection import _connection_device_key
 from ardupilot_methodic_configurator.backend_internet import log_stale_ssl_cert_file_on_error
@@ -57,6 +59,7 @@ class FirmwareBoardInfo:
     board_name: str
     device: str
     recommended_vehicle_type: str
+    bootloader_identity: SerialDeviceIdentity | None = None
 
 
 @dataclass(frozen=True)
@@ -183,19 +186,30 @@ class FirmwareUploadService:
         """Release a stale serial connection without consuming MAVLink messages."""
         if not flight_controller.can_flash_firmware:
             return False
-        device = flight_controller.comport_device
         try:
-            # Unresolved filesystem aliases cannot establish that a board was removed.
-            connected_device = _connection_device_key(device, raise_on_resolution_error=True)
-            available_devices = {
-                _connection_device_key(port.device, raise_on_resolution_error=True)
-                for port in flight_controller.get_serial_ports()
-            }
+            ports = flight_controller.get_serial_ports()
         except OSError as exc:
             logging_debug("Could not check firmware upload connection: %s", exc)
             return False
-        if connected_device in available_devices:
-            return False
+        device = flight_controller.comport_device
+        identity = flight_controller.bootloader_identity
+        if identity is not None:
+            try:
+                resolve_probed_bootloader_device(device, identity, ports)
+            except OSError as exc:
+                logging_debug("Bootloader connection is no longer identifiable: %s", exc)
+            else:
+                return False
+        else:
+            try:
+                # Unresolved filesystem aliases cannot establish that a board was removed.
+                connected_device = _connection_device_key(device, raise_on_resolution_error=True)
+                available_devices = {_connection_device_key(port.device, raise_on_resolution_error=True) for port in ports}
+            except OSError as exc:
+                logging_debug("Could not check firmware upload connection: %s", exc)
+                return False
+            if connected_device in available_devices:
+                return False
         flight_controller.disconnect()
         return True
 
@@ -218,6 +232,7 @@ class FirmwareUploadService:
             board_name=flight_controller.info.firmware_type,
             device=flight_controller.comport_device,
             recommended_vehicle_type=recommended_type,
+            bootloader_identity=flight_controller.bootloader_identity,
         )
 
     @staticmethod
@@ -238,6 +253,8 @@ class FirmwareUploadService:
         if board_info is None:
             msg = _("Firmware upload requires the connected flight-controller board ID")
             raise FirmwareConnectionError(msg)
+        if board_info.bootloader_identity is not None:
+            flight_controller.require_probed_bootloader(board_info.bootloader_identity)
         return board_info
 
     @staticmethod
@@ -260,7 +277,11 @@ class FirmwareUploadService:
                 callbacks.status_callback(_("Downloading firmware…"))
             digest = download_firmware(release, apj_path, callbacks.cancellation_requested)
             current_board_info = FirmwareUploadService._board_ready_for_upload(flight_controller, callbacks)
-            if current_board_info.device != board_info.device or current_board_info.board_id != board_info.board_id:
+            if (current_board_info.device, current_board_info.board_id, current_board_info.bootloader_identity) != (
+                board_info.device,
+                board_info.board_id,
+                board_info.bootloader_identity,
+            ):
                 msg = _("The flight-controller connection changed while downloading firmware")
                 raise FirmwareConnectionError(msg)
             image = load_apj(apj_path)
@@ -276,6 +297,7 @@ class FirmwareUploadService:
             return flight_controller.upload_apj_firmware(
                 apj_path,
                 expected_firmware_sha256=digest,
+                expected_bootloader_identity=board_info.bootloader_identity,
                 cancellation_requested=callbacks.cancellation_requested,
                 confirmation_requested=callbacks.confirmation_requested,
                 progress_callback=callbacks.progress_callback,
@@ -300,6 +322,7 @@ class FirmwareUploadService:
         return flight_controller.upload_apj_firmware(
             path,
             expected_firmware_sha256=image.metadata.apj_sha256,
+            expected_bootloader_identity=board_info.bootloader_identity,
             cancellation_requested=callbacks.cancellation_requested,
             confirmation_requested=callbacks.confirmation_requested,
             progress_callback=callbacks.progress_callback,

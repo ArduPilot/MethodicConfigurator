@@ -1366,6 +1366,7 @@ def firmware_window_fixture(
     controller = SimpleNamespace(
         has_firmware_link=True,
         can_flash_firmware=True,
+        bootloader_identity=None,
         comport_device="COM3",
         info=SimpleNamespace(
             apj_board_id=9,

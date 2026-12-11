@@ -31,6 +31,7 @@ from ardupilot_methodic_configurator.argparse_check_range import CheckRange
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import (
     FMUV5_BOARD_ID,
+    PX4_FMUV5_BOOTLOADER_USB_ID,
     CancellationRequested,
     ConfirmationRequested,
     FlightControllerBootloaderBackend,
@@ -42,6 +43,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import 
     report_progress_safely,
     resolve_bootloader_device,
     resolve_bootloader_upload_device,
+    resolve_probed_bootloader_device,
 )
 from ardupilot_methodic_configurator.backend_flightcontroller_commands import (
     CompassCalibrationUpdate,
@@ -138,7 +140,13 @@ class _BootloaderOnlyRules:
 
     def application_identity(self, identity: SerialDeviceIdentity | None, board_id: int) -> SerialDeviceIdentity | None:
         """Return the USB identity that locates the application after flashing."""
-        if self.active and board_id == FMUV5_BOARD_ID and identity and identity.location:
+        if (
+            self.active
+            and board_id == FMUV5_BOARD_ID
+            and identity
+            and identity.location
+            and identity.usb_id == PX4_FMUV5_BOOTLOADER_USB_ID
+        ):
             # The captured serial number is the PX4 bootloader's, which the FMUv5 application does not share
             return SerialDeviceIdentity(location=identity.location, interface=identity.interface)
         return identity
@@ -377,6 +385,21 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         return self._connection_manager.bootloader_only
 
     @property
+    def bootloader_identity(self) -> SerialDeviceIdentity | None:
+        """Return the USB identity captured when the bootloader was detected."""
+        return self._connection_manager.bootloader_identity
+
+    def require_probed_bootloader(self, identity: SerialDeviceIdentity | None) -> None:
+        """Reject a bootloader connection that changed or no longer resolves to its probed device."""
+        msg = _("The detected bootloader connection changed. Reconnect the flight controller before uploading firmware.")
+        if identity != self.bootloader_identity:
+            raise FirmwareConnectionError(msg)
+        try:
+            resolve_probed_bootloader_device(self.comport_device, identity)
+        except OSError as exc:
+            raise FirmwareConnectionError(msg) from exc
+
+    @property
     def has_firmware_link(self) -> bool:
         """True for a MAVLink connection or a bootloader-only serial connection."""
         return self.master is not None or self.bootloader_only
@@ -508,7 +531,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         # Clear parameter cache via params manager
         self._params_manager.clear_parameters()
 
-    def upload_apj_firmware(  # pylint: disable=too-many-arguments,too-many-locals
+    def upload_apj_firmware(  # noqa: PLR0913 # pylint: disable=too-many-arguments,too-many-locals
         self,
         path: Path,
         *,
@@ -516,6 +539,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         bootloader_timeout: float = 2.0,
         full_erase: bool = False,
         expected_firmware_sha256: str | None = None,
+        expected_bootloader_identity: SerialDeviceIdentity | None = None,
         serial_factory: SerialFactory | None = None,
         cancellation_requested: CancellationRequested | None = None,
         confirmation_requested: ConfirmationRequested | None = None,
@@ -525,9 +549,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         Flash an APJ through the active direct serial connection and reconnect.
 
         This synchronous facade operation is intended for a worker thread.  It is
-        deliberately unavailable without the current MAVLink connection and its
-        directly-addressable serial device, so a UDP/TCP connection cannot be used
-        accidentally for bootloader flashing.
+        requires a directly-addressable serial connection. For bootloader-only
+        connections it uses the USB identity retained by the probe.
         """
         device = self.comport_device
         if not self.can_flash_firmware:
@@ -540,8 +563,14 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         if connected_board_id is None:
             msg = _("firmware upload requires the connected flight controller APJ board_id")
             raise FirmwareConnectionError(msg)
-        device_identity = capture_serial_device_identity(device)
         bootloader_only = _BootloaderOnlyRules(self.bootloader_only)
+        if bootloader_only.active or expected_bootloader_identity is not None:
+            device_identity = (
+                self.bootloader_identity if expected_bootloader_identity is None else expected_bootloader_identity
+            )
+            self.require_probed_bootloader(device_identity)
+        else:
+            device_identity = capture_serial_device_identity(device)
         # A bootloader-only board is already in the bootloader: rebooting it would only drop the serial link
         entry = (
             None
@@ -566,7 +595,12 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         backend_kwargs: dict[str, Any] = {
             "timeout": bootloader_timeout,
             "enter_bootloader": entry,
-            "device_resolver": partial(resolve_bootloader_upload_device, expected_board_id=connected_board_id),
+            "device_resolver": (
+                resolve_probed_bootloader_device
+                if bootloader_only.active
+                else partial(resolve_bootloader_upload_device, expected_board_id=connected_board_id)
+            ),
+            "verify_device_after_open": bootloader_only.active,
             "device_identity": device_identity,
             "sleep": self._sleep,
         }
