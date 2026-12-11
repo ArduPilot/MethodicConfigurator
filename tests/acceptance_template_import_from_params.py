@@ -137,6 +137,7 @@ import logging
 import os
 import re
 import shutil
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -160,7 +161,7 @@ from ardupilot_methodic_configurator.data_model_vehicle_project_creator import (
 
 # ruff: noqa: ANN201, ANN205, PLR0915, EM102
 
-# pylint: disable=too-many-lines,too-many-locals,too-many-branches,too-many-statements,redefined-outer-name,too-few-public-methods,unused-argument,broad-exception-caught
+# pylint: disable=too-many-lines,too-many-locals,too-many-branches,too-many-statements,redefined-outer-name,too-few-public-methods,broad-exception-caught
 
 logger = logging.getLogger(__name__)
 
@@ -518,7 +519,7 @@ def get_vehicle_template_directories() -> list[Path]:
     return vehicle_dirs
 
 
-def get_empty_template_dir(vehicle_type: str) -> Path:
+def get_empty_template_dir(vehicle_type: str, tmp_test_dir: Path) -> Path:
     """
     Get the corresponding empty template for the supported test firmware.
 
@@ -527,6 +528,7 @@ def get_empty_template_dir(vehicle_type: str) -> Path:
 
     Args:
         vehicle_type: Vehicle type (ArduCopter, ArduPlane, Heli, Rover)
+        tmp_test_dir: Workspace for editable template copies
 
     Returns:
         Path to the empty template directory
@@ -554,8 +556,13 @@ def get_empty_template_dir(vehicle_type: str) -> Path:
     if not templates_base.exists():
         raise FileNotFoundError(f"Template directory not found: {templates_base}")
 
-    _prepare_template_parameter_metadata(templates_base, vehicle_type)
-    return templates_base
+    template = tmp_test_dir / "templates" / vehicle_type / templates_base.name
+    if not template.exists():
+        shutil.copytree(templates_base, template, ignore=shutil.ignore_patterns("apm.pdef.xml"))
+        with suppress(FileNotFoundError, PermissionError):
+            shutil.copyfile(templates_base / "apm.pdef.xml", template / "apm.pdef.xml")
+    _prepare_template_parameter_metadata(template, vehicle_type)
+    return template
 
 
 @pytest.fixture(scope="module")
@@ -753,7 +760,7 @@ class TestTemplateImportWithComponentInference:
 
             # Get empty template directory
             try:
-                empty_template_dir = get_empty_template_dir(vehicle_type)
+                empty_template_dir = get_empty_template_dir(vehicle_type, tmp_test_dir)
             except FileNotFoundError:
                 pytest.skip(f"Empty template not found for vehicle type: {vehicle_type}")
 
@@ -875,7 +882,7 @@ class TestTemplateImportWithComponentInference:
                 assert vehicle_type in VehicleComponents.supported_vehicles(), f"Unknown vehicle type: {vehicle_type}"
 
                 try:
-                    empty_template_dir = get_empty_template_dir(vehicle_type)
+                    empty_template_dir = get_empty_template_dir(vehicle_type, tmp_test_dir)
                 except FileNotFoundError:
                     failed_creations.append((template_dir, "Empty template not found"))
                     continue
@@ -1111,7 +1118,7 @@ class TestComponentInferenceValidation:
             current = current[key]
         return current
 
-    def test_component_inference_from_params_file_matches_original(self, compounded_params_files):
+    def test_component_inference_from_params_file_matches_original(self, compounded_params_files, tmp_test_dir):
         """
         Component inference from params.param files matches original vehicle_components.json.
 
@@ -1151,7 +1158,7 @@ class TestComponentInferenceValidation:
             # empty template for this vehicle type.
             vehicle_type = template_dir.parts[-3] if "-params" in template_dir.name else template_dir.parts[-2]
             try:
-                empty_template_dir = get_empty_template_dir(vehicle_type)
+                empty_template_dir = get_empty_template_dir(vehicle_type, tmp_test_dir)
                 local_fs, schema = create_test_filesystem(empty_template_dir, vehicle_type)
             except Exception as e:
                 logger.debug("Failed to create filesystem for %s: %s", template_dir.name, e)
@@ -1243,7 +1250,7 @@ class TestComponentInferenceValidation:
         template_dir = next(iter(compounded_params_files.keys()))
         vehicle_type = template_dir.parts[-3] if "-params" in template_dir.name else template_dir.parts[-2]
         try:
-            empty_template_dir = get_empty_template_dir(vehicle_type)
+            empty_template_dir = get_empty_template_dir(vehicle_type, tmp_test_dir)
             _temp_filesystem, schema = create_test_filesystem(empty_template_dir, vehicle_type)
         except Exception as e:
             logger.error("Cannot load schema: %s", e)

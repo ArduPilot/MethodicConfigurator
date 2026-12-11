@@ -32,6 +32,7 @@ from shutil import copyfile, copyfileobj
 from stat import S_IMODE
 
 from ardupilot_methodic_configurator import _, __version__
+from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
 from ardupilot_methodic_configurator.data_model_vehicle_project_creator import (
     VehicleProjectCreationError,
     VehicleProjectCreator,
@@ -1346,7 +1347,7 @@ def migrate_vehicle_project_if_needed(vehicle_dir: str) -> bool:  # pylint: disa
         return False
 
     firmware = data.get("Components", {}).get("Flight Controller", {}).get("Firmware", {})
-    vehicle_type: str = firmware.get("Type", "")
+    vehicle_type = canonical_vehicle_type(firmware.get("Type", ""))
     firmware_version: str = firmware.get("Version", "")
 
     migrated = False
