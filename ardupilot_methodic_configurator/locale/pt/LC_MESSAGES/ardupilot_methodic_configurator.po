@@ -4540,7 +4540,7 @@ msgstr "Nova ferramenta web de configuração e revisão de filtro FFT"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:313
 msgid "OSD Parameter Screen Editor"
-msgstr ""
+msgstr "Editor do ecrã de parâmetros OSD"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:314
 msgid "Rover Analytic Tune Tool"
