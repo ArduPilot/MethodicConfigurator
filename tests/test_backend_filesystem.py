@@ -27,6 +27,7 @@ import pytest
 from pymavlink.dialects.v20 import ardupilotmega as mavlink
 
 from ardupilot_methodic_configurator import __main__ as app
+from ardupilot_methodic_configurator import data_model_vehicle_project_opener as opener_module
 from ardupilot_methodic_configurator.__main__ import initialize_filesystem, upgrade_project_parameter_files
 from ardupilot_methodic_configurator.annotate_params import get_xml_data, parse_parameter_metadata
 from ardupilot_methodic_configurator.backend_filesystem import (
@@ -207,7 +208,9 @@ def test_connected_controller_rejects_other_vehicle_family_before_project_change
     ):
         getattr(manager, method)(str(firmware_project))
     assert "ArduCopter" in error.value.message
-    assert error.value.title
+    assert error.value.title == "Incompatible vehicle project"
+    assert isinstance(error.value.__cause__, ValueError)
+    assert str(error.value.__cause__) == error.value.message
     assert (firmware_project / "vehicle_components.json").read_bytes() == original_components
     assert (firmware_project / "apm.pdef.xml").read_bytes() == original_xml
     metadata_download.assert_not_called()
@@ -325,14 +328,9 @@ def test_project_without_a_recorded_vehicle_type_remains_openable(firmware_proje
     assert validate_project_vehicle_type(str(firmware_project), "ArduCopter") == ""
 
 
-@pytest.mark.parametrize("contents", [None, "{invalid json"])
-def test_missing_or_invalid_component_file_is_left_to_project_loader(firmware_project: Path, contents: str | None) -> None:
-    """The family check leaves missing or malformed files to the normal project loader."""
-    components = firmware_project / "vehicle_components.json"
-    if contents is None:
-        components.unlink()
-    else:
-        components.write_text(contents, encoding="utf-8")
+def test_missing_component_file_does_not_invent_a_vehicle_family(firmware_project: Path) -> None:
+    """A missing component file leaves the project vehicle family unknown."""
+    (firmware_project / "vehicle_components.json").unlink()
     assert validate_project_vehicle_type(str(firmware_project), "ArduCopter") == ""
 
 
@@ -412,7 +410,7 @@ def test_pending_upgrade_is_not_removed_from_read_only_templates(firmware_projec
     assert filesystem.vehicle_components_fs.data is not None
     filesystem.vehicle_components_fs.data["Parameter files firmware version"] = "4.6.3"
     with (
-        patch.object(filesystem, "_is_read_only_template", return_value=True),
+        patch.object(filesystem, "is_read_only_template", return_value=True),
         patch.object(filesystem, "save_vehicle_components_json_data") as save,
     ):
         filesystem.clear_completed_parameter_upgrade()
@@ -428,8 +426,8 @@ def test_project_on_another_drive_is_not_treated_as_read_only_template(tmp_path:
     other_drive = "D:" if drive.casefold() != "d:" else "E:"
     filesystem = LocalFilesystem(None, "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
     with patch.object(app.ProgramSettings, "get_templates_base_dir", return_value=str(templates_dir)):
-        assert not filesystem._is_read_only_template(f"{other_drive}\\ArduCopter_project")
-        assert filesystem._is_read_only_template(str(templates_dir / "ArduCopter" / "empty_4.7.x"))
+        assert not filesystem.is_read_only_template(f"{other_drive}\\ArduCopter_project")
+        assert filesystem.is_read_only_template(str(templates_dir / "ArduCopter" / "empty_4.7.x"))
 
 
 def test_failed_pending_upgrade_save_keeps_state_for_retry(firmware_project: Path, metadata_download: MagicMock) -> None:
@@ -484,8 +482,8 @@ def test_direct_start_rejects_other_vehicle_family_before_migration(firmware_pro
     original_xml = (firmware_project / "apm.pdef.xml").read_bytes()
     with (
         patch("ardupilot_methodic_configurator.__main__.show_error_message") as show_error,
-        patch("ardupilot_methodic_configurator.__main__.migrate_vehicle_project_if_needed") as migrate,
-        pytest.raises(ValueError, match="ArduPlane"),
+        patch.object(opener_module, "migrate_vehicle_project_if_needed") as migrate,
+        pytest.raises(VehicleProjectOpenError, match="ArduPlane"),
     ):
         initialize_filesystem(state)
     migrate.assert_not_called()
@@ -496,23 +494,58 @@ def test_direct_start_rejects_other_vehicle_family_before_migration(firmware_pro
     assert (firmware_project / "apm.pdef.xml").read_bytes() == original_xml
 
 
+def test_explicit_copter_type_is_respected_for_an_untyped_coaxial_project(firmware_project: Path) -> None:
+    """
+    Use Copter steps when the user selects Copter for a coaxial controller.
+
+    GIVEN: The controller's coaxial heartbeat maps to Heli and the project has no saved Type.
+    WHEN: The user opens the project with -t ArduCopter.
+    THEN: The project loads Copter steps and metadata.
+    """
+    path = firmware_project / "vehicle_components.json"
+    components = json.loads(path.read_text(encoding="utf-8"))
+    del components["Components"]["Flight Controller"]["Firmware"]["Type"]
+    path.write_text(json.dumps(components), encoding="utf-8")
+    info = FlightControllerInfo()
+    info.set_type(mavlink.MAV_TYPE_COAXIAL)
+    info.flight_sw_version = "4.6.3"
+    state = app.ApplicationState(
+        Namespace(
+            vehicle_dir=str(firmware_project),
+            vehicle_dir_explicit=True,
+            vehicle_type="ArduCopter",
+            allow_editing_template_files=False,
+            save_component_to_system_templates=False,
+        )
+    )
+    state.flight_controller = MagicMock(master=object(), info=info, fc_parameters={})
+    state.vehicle_type = app.resolve_vehicle_type(state.args, state.flight_controller)
+
+    initialize_filesystem(state)
+
+    assert state.local_filesystem.configuration_steps_filename == "configuration_steps_ArduCopter.json"
+    assert "OLD_PARAM" in state.local_filesystem.doc_dict
+
+
 @pytest.mark.parametrize("connected", [True, False])
 def test_direct_start_uses_compatible_project_type(firmware_project: Path, connected: bool) -> None:
     """Use the selected project type, and ignore stale controller identity when offline."""
-    state = MagicMock()
-    state.args.bin_log = ""
-    state.args.vehicle_dir = str(firmware_project)
-    state.param_default_values = {}
+    state = app.ApplicationState(
+        Namespace(
+            vehicle_dir=str(firmware_project),
+            allow_editing_template_files=False,
+            save_component_to_system_templates=False,
+        ),
+    )
+    state.flight_controller = MagicMock()
     state.flight_controller.master = MagicMock() if connected else None
     state.flight_controller.info.vehicle_type = "ArduCopter" if connected else "ArduPlane"
+    state.flight_controller.info.flight_sw_version = "4.6.3" if connected else ""
     state.vehicle_type = "ArduPlane" if connected else "ArduCopter"
-    with (
-        patch("ardupilot_methodic_configurator.__main__.migrate_vehicle_project_if_needed"),
-        patch("ardupilot_methodic_configurator.__main__.LocalFilesystem") as filesystem_class,
-        patch("ardupilot_methodic_configurator.__main__.show_error_message") as show_error,
-    ):
+    with patch.object(app, "show_error_message") as show_error:
         initialize_filesystem(state)
-    assert filesystem_class.call_args.args[1] == "ArduCopter"
+    assert state.local_filesystem.vehicle_type == "ArduCopter"
+    assert "01_project.param" in state.local_filesystem.file_parameters
     show_error.assert_not_called()
 
 
@@ -545,10 +578,7 @@ def test_user_can_open_project_with_legacy_rover_type(
         state.args.vehicle_dir = str(tmp_path)
         state.args.allow_editing_template_files = False
         state.args.save_component_to_system_templates = False
-        with (
-            patch("ardupilot_methodic_configurator.__main__.migrate_vehicle_project_if_needed"),
-            patch("ardupilot_methodic_configurator.__main__.show_error_message"),
-        ):
+        with patch.object(app, "show_error_message"):
             initialize_filesystem(state)
         filesystem = state.local_filesystem
     else:
@@ -587,10 +617,10 @@ def test_user_sees_component_file_error_for_invalid_project_structure(tmp_path: 
     state.flight_controller.info.vehicle_type = "Rover"
 
     with (
-        patch("ardupilot_methodic_configurator.__main__.migrate_vehicle_project_if_needed") as migrate,
-        patch("ardupilot_methodic_configurator.__main__.LocalFilesystem") as load_project,
+        patch.object(opener_module, "migrate_vehicle_project_if_needed") as migrate,
+        patch.object(LocalFilesystem, "load_vehicle_project") as load_project,
         patch("ardupilot_methodic_configurator.__main__.show_error_message") as show_error,
-        pytest.raises(ValueError, match=r"vehicle_components\.json") as error,
+        pytest.raises(VehicleProjectOpenError, match=r"vehicle_components\.json") as error,
     ):
         initialize_filesystem(state)
 
