@@ -648,6 +648,7 @@ def test_rapid_collapse_changes_coalesce_and_close_cancels_pending_work(inspecto
     WHEN Close is clicked before the pending resize runs,
     THEN obsolete resizes are cancelled, the monitor stops, and later callbacks do nothing.
     """
+    inspector.message_contents.winfo_id()  # Receive the toggle event even with layout suspended.
     inspector.message_contents.set_expanded(False)
     first_resize = inspector._resize_timer_id
     inspector.message_contents.set_expanded(True)

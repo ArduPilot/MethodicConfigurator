@@ -17,7 +17,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import json
 import tempfile
 import tkinter as tk
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 from unittest.mock import patch
 
@@ -162,6 +162,7 @@ class TestESCConnectionCascadeBehavior:
     def test_user_selects_can1_fc_esc_type_cascades_to_dronecan(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -200,7 +201,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "CAN1",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert: FC->ESC Connection Protocol → "DroneCAN"
@@ -247,6 +248,7 @@ class TestESCConnectionCascadeBehavior:
     def test_user_switches_serial_port_keeps_same_port_protocol(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -278,7 +280,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "SERIAL5",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             # Select CoDevESC as the FC->ESC protocol (unlocks specific same-port mapping).
@@ -292,7 +294,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_protocol_path)],
                 "CoDevESC",
             )
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Verify pre-conditions for the main act
@@ -320,7 +322,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "SERIAL8",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert: no error dialog was triggered
@@ -343,9 +345,10 @@ class TestESCConnectionCascadeBehavior:
         assert str(telem_type_cb.cget("state")) == "disabled", "ESC->FC Telemetry Type should be disabled for SERIAL"
         assert str(telem_protocol_cb.cget("state")) == "disabled", "ESC->FC Telemetry Protocol should be disabled for SERIAL"
 
-    def test_user_selects_serial_telemetry_type_with_normal_pwm_excludes_esc_telemetry_protocol(
+    def test_user_selects_serial_telemetry_type_with_normal_pwm_excludes_esc_telemetry_protocol(  # pylint: disable=too-many-locals
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -376,7 +379,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         editor.data_model.set_component_value(fc_esc_protocol_path, "Normal")
@@ -402,7 +405,7 @@ class TestESCConnectionCascadeBehavior:
                 f"SERIAL1 should be available in ESC->FC Telemetry choices: {telem_type_choices}"
             )
             telem_type_cb.set_entries_tuple([(k, k) for k in telem_type_choices], "SERIAL1")
-            telem_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(telem_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert: no error dialog
@@ -419,9 +422,10 @@ class TestESCConnectionCascadeBehavior:
             f"'ESC Telemetry' must NOT be available for Normal/SERIAL1 (only DShot/OneShot), got: {available_protocols}"
         )
 
-    def test_user_selects_serial_telemetry_type_with_dshot_shows_esc_telemetry_not_scripting(
+    def test_user_selects_serial_telemetry_type_with_dshot_shows_esc_telemetry_not_scripting(  # pylint: disable=too-many-locals
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -451,7 +455,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         editor.data_model.set_component_value(fc_esc_protocol_path, "DShot600")
@@ -477,7 +481,7 @@ class TestESCConnectionCascadeBehavior:
                 f"SERIAL1 should be available in ESC->FC Telemetry choices: {telem_type_choices}"
             )
             telem_type_cb.set_entries_tuple([(k, k) for k in telem_type_choices], "SERIAL1")
-            telem_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(telem_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert: no error dialog
@@ -497,6 +501,7 @@ class TestESCConnectionCascadeBehavior:
     def test_user_changes_fc_esc_protocol_to_oneshot_autoselects_esc_telemetry_protocol(  # pylint: disable=too-many-locals
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -532,7 +537,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             # Step 2: set FC->ESC Protocol = "Normal" in the data model and widget.
@@ -542,7 +547,7 @@ class TestESCConnectionCascadeBehavior:
             # Step 3: switch ESC->FC Telemetry Type to SERIAL5.
             telem_type_choices = editor.data_model.get_combobox_values_for_path(telem_type_path)
             telem_type_cb.set_entries_tuple([(k, k) for k in telem_type_choices], "SERIAL5")
-            telem_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(telem_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             # Step 4: set ESC->FC Telemetry Protocol = "Scripting" (the only choice for Normal/SERIAL5).
@@ -569,7 +574,7 @@ class TestESCConnectionCascadeBehavior:
         ):
             editor.data_model.set_component_value(fc_esc_protocol_path, "OneShot")
             fc_esc_protocol_cb.set_entries_tuple([("OneShot", "OneShot")], "OneShot")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert: no error dialog — only one valid option, so it is auto-selected silently
@@ -596,6 +601,7 @@ class TestESCConnectionCascadeBehavior:
     def test_pwm_fc_esc_leaves_telemetry_comboboxes_enabled(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -621,7 +627,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert: both ESC->FC Telemetry comboboxes are editable
@@ -640,6 +646,7 @@ class TestESCConnectionCascadeBehavior:
     def test_serial_non_same_port_protocol_leaves_telemetry_comboboxes_enabled(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -668,7 +675,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "SERIAL5",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Set FC->ESC Protocol to "Normal" (not a same-port protocol)
@@ -677,7 +684,7 @@ class TestESCConnectionCascadeBehavior:
         fc_esc_protocol_cb = editor.entry_widgets[fc_esc_protocol_path]
         assert isinstance(fc_esc_protocol_cb, PairTupleCombobox)
         fc_esc_protocol_cb.set_entries_tuple([("Normal", "Normal")], "Normal")
-        fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+        generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
         editor.root.update_idletasks()
 
         # Assert: both ESC->FC Telemetry comboboxes are NOT disabled
@@ -696,6 +703,7 @@ class TestESCConnectionCascadeBehavior:
     def test_serial_same_port_protocol_disables_telemetry_comboboxes(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -725,12 +733,12 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "SERIAL5",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         editor.data_model.set_component_value(fc_esc_protocol_path, "FETtecOneWire")
         fc_esc_protocol_cb.set_entries_tuple([("FETtecOneWire", "FETtecOneWire")], "FETtecOneWire")
-        fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+        generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
         editor.root.update_idletasks()
 
         # Assert: both ESC->FC Telemetry comboboxes ARE disabled (mirrored)
@@ -749,6 +757,7 @@ class TestESCConnectionCascadeBehavior:
     def test_changing_fc_esc_protocol_to_brushed_resets_both_telemetry_type_and_protocol(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -788,18 +797,18 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "DShot150")
             fc_esc_protocol_cb.set_entries_tuple([("DShot150", "DShot150")], "DShot150")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             telem_type_choices = editor.data_model.get_combobox_values_for_path(telem_type_path)
             assert "SERIAL3" in telem_type_choices, f"SERIAL3 should be available for DShot150: {telem_type_choices}"
             telem_type_cb.set_entries_tuple([(k, k) for k in telem_type_choices], "SERIAL3")
-            telem_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(telem_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             telem_protocol_choices = editor.data_model.get_combobox_values_for_path(telem_protocol_path)
@@ -819,7 +828,7 @@ class TestESCConnectionCascadeBehavior:
         with patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor.show_error_message"):
             editor.data_model.set_component_value(fc_esc_protocol_path, "Brushed")
             fc_esc_protocol_cb.set_entries_tuple([("Brushed", "Brushed")], "Brushed")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert: ESC->FC Telemetry Type is reset to "None"
@@ -845,6 +854,7 @@ class TestESCConnectionCascadeBehavior:
     def test_changing_fc_esc_protocol_to_dshot_leaves_telemetry_type_editable(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -883,12 +893,12 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "Brushed")
             fc_esc_protocol_cb.set_entries_tuple([("Brushed", "Brushed")], "Brushed")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(telem_type_path, "None")
@@ -907,7 +917,7 @@ class TestESCConnectionCascadeBehavior:
         with patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor.show_error_message"):
             editor.data_model.set_component_value(fc_esc_protocol_path, "DShot150")
             fc_esc_protocol_cb.set_entries_tuple([("DShot150", "DShot150")], "DShot150")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert: ESC->FC Telemetry Type combobox IS enabled (not greyed out)
@@ -926,6 +936,7 @@ class TestESCConnectionCascadeBehavior:
     def test_fc_esc_protocol_change_takes_effect_immediately_not_on_next_selection(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -966,7 +977,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "Normal")
@@ -974,7 +985,7 @@ class TestESCConnectionCascadeBehavior:
 
             telem_type_choices = editor.data_model.get_combobox_values_for_path(telem_type_path)
             telem_type_cb.set_entries_tuple([(k, k) for k in telem_type_choices], "SERIAL5")
-            telem_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(telem_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(telem_protocol_path, "Scripting")
@@ -995,7 +1006,7 @@ class TestESCConnectionCascadeBehavior:
         assert editor.data_model.get_component_value(fc_esc_protocol_path) == "Normal", (
             "Pre-condition: data model must still hold 'Normal' to replicate the regression scenario"
         )
-        fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+        generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
         editor.root.update_idletasks()
 
         # Assert: ESC->FC Telemetry Protocol is immediately "ESC Telemetry" — no second selection needed.
@@ -1014,6 +1025,7 @@ class TestESCConnectionCascadeBehavior:
     def test_pwm_main_out_fc_esc_type_change_cascades_protocol_and_telemetry(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -1046,7 +1058,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "Normal")
@@ -1057,7 +1069,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "AIO",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert cascade results
@@ -1085,6 +1097,7 @@ class TestESCConnectionCascadeBehavior:
     def test_changing_fc_esc_protocol_from_brushed_to_dshot300_expands_telemetry_type_options(  # pylint: disable=too-many-locals
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -1125,12 +1138,12 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "Brushed")
             fc_esc_protocol_cb.set_entries_tuple([("Brushed", "Brushed")], "Brushed")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Verify pre-conditions
@@ -1160,7 +1173,7 @@ class TestESCConnectionCascadeBehavior:
         ):
             editor.data_model.set_component_value(fc_esc_protocol_path, "DShot300")
             fc_esc_protocol_cb.set_entries_tuple([("DShot300", "DShot300")], "DShot300")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert: no error dialog — current telemetry "None" is valid for DShot300
@@ -1210,6 +1223,7 @@ class TestESCConnectionCascadeBehavior:
     def test_pwm_main_out_fc_esc_protocol_change_cascades_to_telemetry_protocol(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """Changing FC->ESC Protocol on Main Out cascades to ESC->FC Telemetry Protocol."""
@@ -1231,7 +1245,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "Normal")
@@ -1241,7 +1255,7 @@ class TestESCConnectionCascadeBehavior:
             [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_protocol_path)],
             "DShot600",
         )
-        fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+        generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
         editor.root.update_idletasks()
 
         # Assert
@@ -1251,6 +1265,7 @@ class TestESCConnectionCascadeBehavior:
     def test_pwm_main_out_telem_type_change_cascades_to_telemetry_protocol(  # pylint: disable=too-many-locals
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -1285,7 +1300,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "DShot")
@@ -1307,7 +1322,7 @@ class TestESCConnectionCascadeBehavior:
             [(k, k) for k in editor.data_model.get_combobox_values_for_path(telem_type_path)],
             alt_port,
         )
-        telem_type_cb.event_generate("<<ComboboxSelected>>")
+        generate_event(telem_type_cb, "<<ComboboxSelected>>")
         editor.root.update_idletasks()
 
         # Assert: Telemetry Type changed
@@ -1331,6 +1346,7 @@ class TestESCConnectionCascadeBehavior:
     def test_cascade_1_fc_esc_type_change_from_can_to_pwm_updates_all_downstream_widget_entries(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -1367,7 +1383,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "CAN1",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Verify: CAN state (fully mirrored, disabled)
@@ -1385,7 +1401,7 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert cascade rule 1: FC->ESC Protocol widget entries updated
@@ -1420,6 +1436,7 @@ class TestESCConnectionCascadeBehavior:
     def test_cascade_2_fc_esc_protocol_change_to_dshot150_expands_telem_type_widget_entries(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -1458,12 +1475,12 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "Brushed")
             fc_esc_protocol_cb.set_entries_tuple([("Brushed", "Brushed")], "Brushed")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Verify pre-conditions
@@ -1486,7 +1503,7 @@ class TestESCConnectionCascadeBehavior:
         ):
             editor.data_model.set_component_value(fc_esc_protocol_path, "DShot150")
             fc_esc_protocol_cb.set_entries_tuple([("DShot150", "DShot150")], "DShot150")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert cascade rule 2: no error (current "None" telem type is still valid for DShot150)
@@ -1516,6 +1533,7 @@ class TestESCConnectionCascadeBehavior:
     def test_cascade_2_fc_esc_protocol_change_to_brushed_restricts_telem_type_widget_to_none(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -1553,12 +1571,12 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "DShot300")
             fc_esc_protocol_cb.set_entries_tuple([("DShot300", "DShot300")], "DShot300")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Verify pre-conditions: DShot300 should have expanded Telem Type options
@@ -1580,7 +1598,7 @@ class TestESCConnectionCascadeBehavior:
         ):
             editor.data_model.set_component_value(fc_esc_protocol_path, "Brushed")
             fc_esc_protocol_cb.set_entries_tuple([("Brushed", "Brushed")], "Brushed")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert cascade rule 2: no error (current "None" is still valid for Brushed)
@@ -1607,6 +1625,7 @@ class TestESCConnectionCascadeBehavior:
     def test_cascade_3_telem_type_change_from_none_to_main_out_shows_bdshot_protocol_in_widget(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -1644,12 +1663,12 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "DShot300")
             fc_esc_protocol_cb.set_entries_tuple([("DShot300", "DShot300")], "DShot300")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Verify pre-conditions: telem type widget must offer "Main Out" (DShot BDShot option)
@@ -1661,7 +1680,7 @@ class TestESCConnectionCascadeBehavior:
         # Act: change Telem Type to "Main Out" (BDShot back-channel)
         with patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor.show_error_message"):
             telem_type_cb.set_entries_tuple([(k, k) for k in telem_type_cb.list_keys], "Main Out")
-            telem_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(telem_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert cascade rule 3: Telem Protocol widget entries updated to BDShot only
@@ -1680,6 +1699,7 @@ class TestESCConnectionCascadeBehavior:
     def test_cascade_3_telem_type_change_from_none_to_serial_updates_protocol_widget(
         self,
         component_editor_window: ComponentEditorWindow,
+        generate_event: Callable[..., None],
         gui_test_environment,  # pylint: disable=unused-argument
     ) -> None:
         """
@@ -1719,12 +1739,12 @@ class TestESCConnectionCascadeBehavior:
                 [(k, k) for k in editor.data_model.get_combobox_values_for_path(fc_esc_type_path)],
                 "Main Out",
             )
-            fc_esc_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
             editor.data_model.set_component_value(fc_esc_protocol_path, "DShot150")
             fc_esc_protocol_cb.set_entries_tuple([("DShot150", "DShot150")], "DShot150")
-            fc_esc_protocol_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(fc_esc_protocol_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Verify pre-conditions
@@ -1736,7 +1756,7 @@ class TestESCConnectionCascadeBehavior:
         # Act: change Telem Type to SERIAL4
         with patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor.show_error_message"):
             telem_type_cb.set_entries_tuple([(k, k) for k in telem_type_cb.list_keys], "SERIAL4")
-            telem_type_cb.event_generate("<<ComboboxSelected>>")
+            generate_event(telem_type_cb, "<<ComboboxSelected>>")
             editor.root.update_idletasks()
 
         # Assert cascade rule 3: Telem Protocol widget entries updated

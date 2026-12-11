@@ -173,7 +173,7 @@ def test_status_messages_occupy_the_space_to_the_right_of_quarter_width_bars(rec
 
 @pytest.mark.parametrize("width", [0, 240, 600])
 def test_status_messages_wrap_with_their_column_and_stay_wrapped_after_telemetry(
-    receiver_view: RCReceiverView, width: int
+    receiver_view: RCReceiverView, generate_event: Callable[..., None], width: int
 ) -> None:
     """
     Preserve status text wrapping as the panel resizes and live telemetry arrives.
@@ -182,7 +182,7 @@ def test_status_messages_wrap_with_their_column_and_stay_wrapped_after_telemetry
     WHEN a configure event and then a telemetry refresh occur,
     THEN every status message retains wrapping within the column.
     """
-    receiver_view.input_status.master.event_generate("<Configure>", width=width, height=160)
+    generate_event(receiver_view.input_status.master, "<Configure>", width=width, height=160)
     receiver_view._show_state(RCReceiverState(connected=True, receiver_present=True, failsafe=False))
     for label in (
         receiver_view.input_status,

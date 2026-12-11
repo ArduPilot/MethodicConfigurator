@@ -104,6 +104,17 @@ class _BaseWindowShell(Protocol):  # pylint: disable=too-few-public-methods
 # ==================== SHARED TKINTER FIXTURES ====================
 
 
+@pytest.fixture
+def generate_event() -> Callable[..., None]:
+    """Return an event sender for Tk widgets, including those under withdrawn windows."""
+
+    def send(widget: tk.Misc, sequence: str, **options: int) -> None:
+        widget.winfo_id()  # Ensure the native event target exists before dispatch.
+        widget.event_generate(sequence, **options)
+
+    return send
+
+
 @pytest.fixture(autouse=True)
 def test_environment() -> Generator[None, None, None]:
     """Ensure consistent test environment for all Tkinter tests."""

@@ -10,7 +10,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import tkinter as tk
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from tkinter import ttk
 from types import SimpleNamespace
 from typing import Any, cast
@@ -269,6 +269,7 @@ class TestRCChannelBars:
         self,
         tk_root: tk.Tk,
         rc_staging_context: tuple[MagicMock, ParameterEditor],
+        generate_event: Callable[..., None],
         mapping: tuple[str, int, str],
     ) -> None:
         """
@@ -299,7 +300,7 @@ class TestRCChannelBars:
                 channel_bars._value_labels[original_channel],
             ]
             selector.set("300: QuickTune")
-            selector.event_generate("<<ComboboxSelected>>")
+            generate_event(selector, "<<ComboboxSelected>>")
             assert editor.current_step_parameters[f"RC{original_channel}_OPTION"].get_new_value() == 300
 
             editor.current_step_parameters[parameter_name].set_new_value(str(original_channel))
@@ -319,7 +320,7 @@ class TestRCChannelBars:
             channel_bars.destroy()
 
     def test_user_can_resume_editing_an_option_after_manual_override_is_enabled(
-        self, tk_root: tk.Tk, rc_staging_context: tuple[MagicMock, ParameterEditor]
+        self, tk_root: tk.Tk, generate_event: Callable[..., None], rc_staging_context: tuple[MagicMock, ParameterEditor]
     ) -> None:
         """
         Parameter edit locks are reconciled without rebuilding the monitor.
@@ -351,7 +352,7 @@ class TestRCChannelBars:
             assert str(selector.cget("state")) == "readonly"
             assert selector.get() == "300: QuickTune"
             selector.set("0: Disabled")
-            selector.event_generate("<<ComboboxSelected>>")
+            generate_event(selector, "<<ComboboxSelected>>")
             assert parameter.get_new_value() == 0
             assert parameter.change_reason_for_file.count("@manual_override") == 1
             controller.set_param.assert_not_called()
@@ -361,6 +362,7 @@ class TestRCChannelBars:
     def test_user_can_stage_auxiliary_option_without_writing_to_controller(
         self,
         tk_root: tk.Tk,
+        generate_event: Callable[..., None],
         rc_staging_context: tuple[MagicMock, ParameterEditor],
     ) -> None:
         """
@@ -377,7 +379,7 @@ class TestRCChannelBars:
         try:
             selector = channel_bars._option_selectors[6]
             selector.set("300: QuickTune")
-            selector.event_generate("<<ComboboxSelected>>")
+            generate_event(selector, "<<ComboboxSelected>>")
 
             assert editor.current_step_parameters["RC6_OPTION"].get_new_value() == 300
             assert "upload" in channel_bars._feedback_label.cget("text")
@@ -389,6 +391,7 @@ class TestRCChannelBars:
     def test_user_can_add_a_missing_option_parameter_to_the_current_step(
         self,
         tk_root: tk.Tk,
+        generate_event: Callable[..., None],
         rc_staging_context: tuple[MagicMock, ParameterEditor],
     ) -> None:
         """
@@ -405,7 +408,7 @@ class TestRCChannelBars:
             assert "RC11_OPTION" not in editor.current_step_parameters
             selector = channel_bars._option_selectors[11]
             selector.set("300: QuickTune")
-            selector.event_generate("<<ComboboxSelected>>")
+            generate_event(selector, "<<ComboboxSelected>>")
 
             assert editor.current_step_parameters["RC11_OPTION"].get_new_value() == 300
             controller.set_param.assert_not_called()
@@ -578,7 +581,9 @@ class TestRCStickPreview:
             assert circle[2] == pytest.approx(square[2])
             assert circle[1] == pytest.approx(square[1])
 
-    def test_changing_mode_remaps_the_last_live_sample_immediately(self, stick_preview: RCStickPreview) -> None:
+    def test_changing_mode_remaps_the_last_live_sample_immediately(
+        self, generate_event: Callable[..., None], stick_preview: RCStickPreview
+    ) -> None:
         """
         The selector remaps current sticks without waiting for another RC packet.
 
@@ -591,7 +596,7 @@ class TestRCStickPreview:
         before_left = left.coords(left.find_withtag("stick")[0])
         before_right = right.coords(right.find_withtag("stick")[0])
         stick_preview.mode_selector.set("1")
-        stick_preview.mode_selector.event_generate("<<ComboboxSelected>>")
+        generate_event(stick_preview.mode_selector, "<<ComboboxSelected>>")
         assert left.coords(left.find_withtag("stick")[0]) == before_right
         assert right.coords(right.find_withtag("stick")[0]) == before_left
 
@@ -802,7 +807,7 @@ def test_cancel_calibration_restores_configured_markers_immediately(tk_root: tk.
 
 
 def test_mode_combobox_stages_mapping_and_refreshes_new_values_without_upload(
-    tk_root: tk.Tk, rc_staging_context: tuple[MagicMock, ParameterEditor]
+    tk_root: tk.Tk, generate_event: Callable[..., None], rc_staging_context: tuple[MagicMock, ParameterEditor]
 ) -> None:
     """
     Mapping changes are visible edits, not silent FC writes.
@@ -830,7 +835,7 @@ def test_mode_combobox_stages_mapping_and_refreshes_new_values_without_upload(
             "Yaw",
         ]
         view.stick_preview.mode_selector.set("1")
-        view.stick_preview.mode_selector.event_generate("<<ComboboxSelected>>")
+        generate_event(view.stick_preview.mode_selector, "<<ComboboxSelected>>")
         assert editor.current_step_parameters["RCMAP_THROTTLE"].get_new_value() == 2
         assert editor.current_step_parameters["RCMAP_PITCH"].get_new_value() == 3
         assert view.stick_preview._axis_labels[0].cget("text") == "YAW ↔ / PITCH ↕"
@@ -844,7 +849,7 @@ def test_mode_combobox_stages_mapping_and_refreshes_new_values_without_upload(
         assert view.stick_preview._axes["pitch"] == 600
         assert view.stick_preview._axes["throttle"] == 0
         view.stick_preview.mode_selector.set("4")
-        view.stick_preview.mode_selector.event_generate("<<ComboboxSelected>>")
+        generate_event(view.stick_preview.mode_selector, "<<ComboboxSelected>>")
         assert editor.current_step_parameters["RCMAP_ROLL"].get_new_value() == 4
         assert editor.current_step_parameters["RCMAP_YAW"].get_new_value() == 1
         assert view.stick_preview._axis_labels[0].cget("text") == "ROLL ↔ / THROTTLE ↕"
@@ -1000,7 +1005,7 @@ def test_rc_startup_ui_failure_cancels_collection_and_allows_a_fresh_start(
 
 
 def test_custom_mapping_and_failed_mode_change_do_not_silently_replace_parameters(
-    tk_root: tk.Tk, rc_staging_context: tuple[MagicMock, ParameterEditor]
+    tk_root: tk.Tk, generate_event: Callable[..., None], rc_staging_context: tuple[MagicMock, ParameterEditor]
 ) -> None:
     """
     A custom or protected channel map is retained until a complete valid edit is possible.
@@ -1017,7 +1022,7 @@ def test_custom_mapping_and_failed_mode_change_do_not_silently_replace_parameter
     try:
         assert preview.mode_selector.get() == "Custom"
         preview.mode_selector.set("1")
-        preview.mode_selector.event_generate("<<ComboboxSelected>>")
+        generate_event(preview.mode_selector, "<<ComboboxSelected>>")
         assert preview.mode_selector.get() == "Custom"
         assert str(preview._mapping_status.cget("foreground")) == "red"
         assert parameter.get_new_value() == 5

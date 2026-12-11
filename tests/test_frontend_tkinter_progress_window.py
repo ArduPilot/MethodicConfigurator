@@ -384,8 +384,8 @@ class TestProgressWindowUserExperience:  # pylint: disable=redefined-outer-name,
         WHEN: Progress updates fail due to widget errors
         THEN: Errors are logged but no exceptions are raised
         """
-        # Mock progress_bar.update_idletasks to raise TclError
-        progress_window.progress_bar.update_idletasks = MagicMock(side_effect=tk.TclError("Widget destroyed"))
+        # Raise from a widget operation shared by both rendering paths.
+        progress_window.progress_label.config = MagicMock(side_effect=tk.TclError("Widget destroyed"))
 
         with patch("ardupilot_methodic_configurator.frontend_tkinter_progress_window.logging_error") as mock_logging:
             # This should not raise an exception
@@ -395,6 +395,7 @@ class TestProgressWindowUserExperience:  # pylint: disable=redefined-outer-name,
             mock_logging.assert_called_once()
             assert "Updating progress widgets" in mock_logging.call_args[0][0]
 
+    @patch("ardupilot_methodic_configurator.frontend_tkinter_progress_window.is_macos_sequoia_or_older", new=lambda: False)
     def test_progress_updates_do_not_pump_user_events(self, progress_window) -> None:
         """
         Progress updates must use update_idletasks(), not update().

@@ -1814,6 +1814,7 @@ class TestMotorTestConnectionOwnership:
         worker = mocker.patch("ardupilot_methodic_configurator.frontend_tkinter_connection_recovery.Thread")
         worker.return_value.is_alive.return_value = False
         progress_window = MagicMock()
+        progress_window.run_task.side_effect = lambda task, *, on_progress: task(on_progress)
         mocker.patch.object(motor_test_module, "ProgressWindow", return_value=progress_window)
         progress_window.update_progress_bar_with_message.side_effect = lambda *_args: recovery.check()
         ticks = iter([0.0, 2.0])
@@ -1874,7 +1875,8 @@ class TestMotorTestConnectionOwnership:
         fc.fetch_param.return_value = 0.0
         fc.reset_and_reconnect.return_value = ""
         fc.download_params.return_value = ({"BATT_MONITOR": 4.0}, MagicMock())
-        mocker.patch.object(motor_test_module, "ProgressWindow", return_value=MagicMock())
+        progress_window = mocker.patch.object(motor_test_module, "ProgressWindow").return_value
+        progress_window.run_task.side_effect = lambda task, *, on_progress: task(on_progress)
         original_buttons = list(view.motor_buttons)
         view.frame_type_combobox.current(0)
         assert view.frame_type_combobox.get_selected_key() == "0"
