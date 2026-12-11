@@ -58,19 +58,14 @@ class TestIsTemplateDirectory:
         """
         Handles path resolution errors conservatively.
 
-        GIVEN: A path that causes ValueError during commonpath check
+        GIVEN: A path that causes ValueError during resolution
         WHEN: _is_template_directory is called
         THEN: Should return True (conservative - don't migrate problematic paths)
         """
         with (
             patch.object(ProgramSettings, "get_templates_base_dir", return_value="/templates"),
-            patch("ardupilot_methodic_configurator.backend_filesystem_program_settings.os_path") as mock_os_path,
+            patch("ardupilot_methodic_configurator.backend_filesystem_program_settings.Path.resolve", side_effect=ValueError),
         ):
-            # Make commonpath() raise ValueError (different drives on Windows)
-            mock_os_path.normpath.side_effect = lambda x: x
-            mock_os_path.abspath.side_effect = lambda x: x
-            mock_os_path.commonpath.side_effect = ValueError("Paths on different drives")
-
             result = ProgramSettings._is_template_directory("/some/path")
             # Should return True conservatively (don't migrate paths that cause errors)
             assert result is True
@@ -85,13 +80,8 @@ class TestIsTemplateDirectory:
         """
         with (
             patch.object(ProgramSettings, "get_templates_base_dir", return_value="/templates"),
-            patch("ardupilot_methodic_configurator.backend_filesystem_program_settings.os_path") as mock_os_path,
+            patch("ardupilot_methodic_configurator.backend_filesystem_program_settings.Path.resolve", side_effect=OSError),
         ):
-            # Make commonpath() raise OSError
-            mock_os_path.normpath.side_effect = lambda x: x
-            mock_os_path.abspath.side_effect = lambda x: x
-            mock_os_path.commonpath.side_effect = OSError("Network error")
-
             result = ProgramSettings._is_template_directory("\\\\network\\share\\path")
             # Should return True conservatively
             assert result is True

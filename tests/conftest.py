@@ -330,29 +330,15 @@ def test_param_editor(tmp_path) -> ParameterEditor:
     (vehicle_dir / "00_default.param").write_text("# Test default parameters\n")
     (vehicle_dir / "04_board_orientation.param").write_text("# Test board orientation\n")
 
-    # Create minimal vehicle_components.json
-    vehicle_components_data = {
-        "Format version": 0,
-        "Components": {
-            "Flight Controller": {
-                "Product": {"Manufacturer": "", "Model": "", "URL": "", "Version": ""},
-                "Firmware": {"Type": "ArduCopter", "Version": "4.5.1"},
-                "Specifications": {"MCU Series": ""},
-                "Notes": "",
-            },
-            "Frame": {
-                "Product": {"Manufacturer": "", "Model": "", "URL": "", "Version": ""},
-                "Specifications": {"TOW min Kg": 0.1, "TOW max Kg": 0.1},
-                "Notes": "",
-            },
-            "Battery Monitor": {
-                "Product": {"Manufacturer": "", "Model": "", "URL": "", "Version": ""},
-                "Firmware": {"Type": "", "Version": ""},
-                "FC Connection": {"Type": "", "Protocol": ""},
-                "Notes": "",
-            },
-        },
-    }
+    template = (
+        Path(__file__).parents[1] / "ardupilot_methodic_configurator" / "vehicle_templates" / "ArduCopter" / "empty_4.6.x"
+    )
+    vehicle_components_data = json.loads((template / "vehicle_components.json").read_text(encoding="utf-8"))
+    vehicle_components_data["Components"]["Flight Controller"]["Firmware"]["Version"] = "4.5.1"
+    (vehicle_dir / "apm.pdef.xml").write_text(
+        '<paramfile><param name="ArduCopter:AHRS_ORIENTATION" humanName="Board orientation"/></paramfile>',
+        encoding="utf-8",
+    )
     (vehicle_dir / "vehicle_components.json").write_text(json.dumps(vehicle_components_data, indent=2))
 
     # Create mock FlightController
