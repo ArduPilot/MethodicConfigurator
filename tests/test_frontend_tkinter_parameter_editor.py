@@ -612,6 +612,7 @@ class TestParameterPresenceCheck:
         filesystem.doc_dict = {}
         filesystem.param_default_dict = {}
         filesystem.get_eval_variables.return_value = {}
+        filesystem.compound_params.return_value = (filesystem.file_parameters[filename], filename)
         filesystem.auto_changed_by.return_value = "Autotune"
         filesystem.get_instructions_popup.return_value = None
         filesystem.get_plugin.return_value = {
