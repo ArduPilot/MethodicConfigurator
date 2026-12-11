@@ -231,6 +231,17 @@
                 "SERIAL8_PROTOCOL": { "if": "vehicle_components['Telemetry']['FC Connection']['Type'] == 'SERIAL8'", "New Value": "vehicle_components['Telemetry']['FC Connection']['Protocol']", "Change Reason": "Telemetry on SERIAL8 protocol defined in component editor" },
                 "SERIAL9_PROTOCOL": { "if": "vehicle_components['Telemetry']['FC Connection']['Type'] == 'SERIAL9'", "New Value": "vehicle_components['Telemetry']['FC Connection']['Protocol']", "Change Reason": "Telemetry on SERIAL9 protocol defined in component editor" }
             },
+            "add_parameters": {
+                "SERIAL1_BAUD": { "if": "vehicle_components.get('Telemetry', {}).get('FC Connection', {}).get('Type') == 'SERIAL1' and 'SERIAL1_BAUD' in fc_parameters" },
+                "SERIAL2_BAUD": { "if": "vehicle_components.get('Telemetry', {}).get('FC Connection', {}).get('Type') == 'SERIAL2' and 'SERIAL2_BAUD' in fc_parameters" },
+                "SERIAL3_BAUD": { "if": "vehicle_components.get('Telemetry', {}).get('FC Connection', {}).get('Type') == 'SERIAL3' and 'SERIAL3_BAUD' in fc_parameters" },
+                "SERIAL4_BAUD": { "if": "vehicle_components.get('Telemetry', {}).get('FC Connection', {}).get('Type') == 'SERIAL4' and 'SERIAL4_BAUD' in fc_parameters" },
+                "SERIAL5_BAUD": { "if": "vehicle_components.get('Telemetry', {}).get('FC Connection', {}).get('Type') == 'SERIAL5' and 'SERIAL5_BAUD' in fc_parameters" },
+                "SERIAL6_BAUD": { "if": "vehicle_components.get('Telemetry', {}).get('FC Connection', {}).get('Type') == 'SERIAL6' and 'SERIAL6_BAUD' in fc_parameters" },
+                "SERIAL7_BAUD": { "if": "vehicle_components.get('Telemetry', {}).get('FC Connection', {}).get('Type') == 'SERIAL7' and 'SERIAL7_BAUD' in fc_parameters" },
+                "SERIAL8_BAUD": { "if": "vehicle_components.get('Telemetry', {}).get('FC Connection', {}).get('Type') == 'SERIAL8' and 'SERIAL8_BAUD' in fc_parameters" },
+                "SERIAL9_BAUD": { "if": "vehicle_components.get('Telemetry', {}).get('FC Connection', {}).get('Type') == 'SERIAL9' and 'SERIAL9_BAUD' in fc_parameters" }
+            },
             "rename_connection": "vehicle_components['Telemetry']['FC Connection']['Type']",
             "old_filenames": [],
             "plugin": {
