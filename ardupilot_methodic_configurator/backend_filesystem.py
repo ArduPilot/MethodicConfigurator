@@ -12,7 +12,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 # from sys import exit as sys_exit
 from argparse import Action, ArgumentParser, Namespace
 from collections.abc import Mapping, Sequence
-from copy import deepcopy
+from copy import copy, deepcopy
 from json import JSONDecodeError
 from json import load as json_load
 from logging import debug as logging_debug
@@ -68,36 +68,62 @@ from ardupilot_methodic_configurator.data_model_configuration_step import parame
 from ardupilot_methodic_configurator.data_model_par_dict import MANUAL_OVERRIDE_PREFIX, Par, ParDict, is_within_tolerance
 
 PARAMETER_FILE_REGEXP = r"^\d{2}_.*\.param$"
+_PARAMETER_FILE_PATTERN = re_compile(PARAMETER_FILE_REGEXP)
 TOOLTIP_MAX_LENGTH = 105
 PARAMETER_FILES_VERSION_KEY = "Parameter files firmware version"
 
 
+def is_configuration_step_filename(filename: str) -> bool:
+    """Distinguish project steps from numbered files used as loader inputs."""
+    return filename not in {"00_default.param", "01_ignore_readonly.param"} and bool(
+        _PARAMETER_FILE_PATTERN.fullmatch(filename)
+    )
+
+
 def validate_project_vehicle_type(vehicle_dir: str, connected_type: str) -> str:
-    """Return the compatible project type to load, or reject the project before changing it."""
-    if not vehicle_dir or not isinstance(connected_type, str) or not connected_type:
+    """Return the recorded project type and validate it against the controller when known."""
+    if not vehicle_dir:
         return ""
     try:
         with open(os_path.join(vehicle_dir, "vehicle_components.json"), encoding="utf-8-sig") as file:
             value: object = json_load(file)
-    except (FileNotFoundError, JSONDecodeError):
-        return ""  # The normal project loader handles missing files and JSON syntax errors.
-    for key in ("Components", "Flight Controller", "Firmware", "Type"):
-        if not isinstance(value, dict):
-            msg = _("Invalid vehicle_components.json: expected a JSON object containing '{key}'.").format(key=key)
-            raise ValueError(msg)
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except JSONDecodeError as error:
+        msg = _("Error decoding JSON data from file '%s'.") % "vehicle_components.json"
+        raise ValueError(msg) from error
+    if not isinstance(value, dict):
+        msg = _("Invalid vehicle_components.json: expected a JSON object containing '{key}'.").format(key="Components")
+        raise ValueError(msg)
+    format_version = value.get("Format version", 0)
+    if not isinstance(format_version, int) or isinstance(format_version, bool):
+        msg = _("Invalid vehicle_components.json: 'Format version' must be an integer.")
+        raise ValueError(msg)
+
+    for key in ("Components", "Flight Controller", "Firmware"):
         if key not in value:
             return ""
-        value = value[key]
-    if not isinstance(value, str):
+        nested = value[key]
+        if not isinstance(nested, dict):
+            msg = _("Invalid vehicle_components.json: '{key}' must be a JSON object.").format(key=key)
+            raise ValueError(msg)
+        value = nested
+    if not isinstance(value.get("Version", ""), str):
+        msg = _("Invalid vehicle_components.json: the firmware version must be a string.")
+        raise ValueError(msg)
+    firmware_type = value.get("Type", "")
+    if not isinstance(firmware_type, str):
         msg = _("Invalid vehicle_components.json: the firmware type must be a string.")
         raise ValueError(msg)
-    project_type = canonical_vehicle_type(value)
+    project_type = canonical_vehicle_type(firmware_type)
+    if not isinstance(connected_type, str) or not connected_type:
+        return project_type if project_type in VehicleComponents.supported_vehicles() else ""
     controller_type = canonical_vehicle_type(connected_type)
     # Heli and Copter controllers are compatible, but their project metadata and steps differ.
     families = {"Heli": "ArduCopter"}
     if project_type and families.get(project_type, project_type) != families.get(controller_type, controller_type):
         msg = _("Project vehicle type {project_type} does not match connected flight controller type {connected_type}.")
-        msg = msg.format(project_type=value, connected_type=connected_type)
+        msg = msg.format(project_type=firmware_type, connected_type=connected_type)
         raise ValueError(msg)
     return project_type
 
@@ -238,12 +264,26 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         filesystem.load_parameter_metadata_for_flight_controller(vehicle_type, firmware_version)
         return filesystem
 
+    def load_vehicle_project(self, vehicle_dir: str, vehicle_type: str) -> bool:
+        """Activate a project only after its files have loaded successfully."""
+        staged = copy(self)
+        # Loading replaces the project data, but mutates these two containers.
+        staged.vehicle_components_fs = copy(self.vehicle_components_fs)
+        staged._parameter_metadata_cache = self._parameter_metadata_cache.copy()  # noqa: SLF001 # pylint: disable=protected-access
+        staged.re_init(vehicle_dir, vehicle_type)
+        if not staged.file_parameters:
+            return False
+        vars(self).update(vars(staged))
+        return True
+
     def re_init(self, vehicle_dir: str, vehicle_type: str, blank_component_data: bool = False) -> None:
         self.vehicle_dir = vehicle_dir
         self.doc_dict = {}
         self.parameter_metadata_refresh_failed = False
+        self.file_parameters = {}
 
-        if not self.load_vehicle_components_json_data(vehicle_dir):
+        project_data = self.load_vehicle_components_json_data(vehicle_dir)
+        if not project_data:
             return
 
         project_fw_version = self.get_fc_fw_version_from_vehicle_components_json()
@@ -251,7 +291,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         refresh_metadata = bool(
             self._fw_version_is_explicit
             and not blank_component_data
-            and not self._is_read_only_template(vehicle_dir)
+            and not self.is_read_only_template(vehicle_dir)
             and fc_fw_version
             and not _firmware_versions_match(project_fw_version, fc_fw_version)
         )
@@ -267,6 +307,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
 
         if vehicle_type == "":
             vehicle_type = self.get_fc_fw_type_from_vehicle_components_json()
+        resolved_vehicle_type = vehicle_type
         if vehicle_type == "":
             vehicle_type = "ArduCopter"
             logging_warning(_("Could not detect vehicle type. Defaulting to %s."), vehicle_type)
@@ -297,8 +338,36 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
                 self.doc_dict.update(doc_dict)
 
         self.__extend_and_reformat_parameter_documentation_metadata()
-        if refresh_metadata and not self.parameter_metadata_refresh_failed:
-            self._save_refreshed_firmware_version(vehicle_dir)
+        if refresh_metadata:
+            if not self._project_components_match_disk(project_data):
+                msg = _("Vehicle components changed on disk while opening the project. Please reopen it before upgrading.")
+                raise OSError(msg)
+            if not self.parameter_metadata_refresh_failed:
+                self._save_refreshed_firmware_version(vehicle_dir)
+        elif not self._fw_version_is_explicit and not blank_component_data:
+            self._save_offline_project_type(project_data, resolved_vehicle_type)
+
+    def _save_offline_project_type(self, project_data: dict[Any, Any], vehicle_type: str) -> None:
+        """Remember a selected family for writable projects that have no recorded type."""
+        if vehicle_type not in self.supported_vehicles() or self._is_template_directory(self.vehicle_dir):
+            return
+        firmware = project_data.get("Components", {}).get("Flight Controller", {}).get("Firmware", {})
+        if firmware.get("Type") or not self._project_components_match_disk(project_data):
+            return
+
+        data = deepcopy(project_data)
+        controller = data.setdefault("Components", {}).setdefault("Flight Controller", {})
+        controller.setdefault("Firmware", {})["Type"] = vehicle_type
+        self.save_vehicle_components_json_data(data, self.vehicle_dir)
+
+    def _project_components_match_disk(self, data: dict[Any, Any]) -> bool:
+        """Check the component snapshot before updating its firmware bookkeeping."""
+        path = Path(self.vehicle_dir) / self.vehicle_components_fs.json_filename
+        try:
+            with path.open(encoding="utf-8-sig") as file:
+                return bool(json_load(file) == data)
+        except (OSError, ValueError):
+            return False
 
     def _load_project_parameter_metadata(self, vehicle_type: str, xml_dir: str, *, refresh: bool) -> dict[str, Any]:
         """Load project metadata and cache it when the requested firmware is available."""
@@ -332,7 +401,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
 
     def _save_refreshed_firmware_version(self, vehicle_dir: str) -> None:
         """Commit component firmware identity only after parameter metadata was loaded."""
-        if self._is_read_only_template(vehicle_dir):
+        if self.is_read_only_template(vehicle_dir):
             return
         data = deepcopy(self.vehicle_components_fs.data)
         if data is None:
@@ -351,23 +420,16 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
     def clear_completed_parameter_upgrade(self) -> None:
         """Clear pending upgrade state after all files on disk already match the target."""
         data = deepcopy(self.vehicle_components_fs.data)
-        if not data or PARAMETER_FILES_VERSION_KEY not in data or self._is_read_only_template(self.vehicle_dir):
+        if not data or PARAMETER_FILES_VERSION_KEY not in data or self.is_read_only_template(self.vehicle_dir):
             return
         del data[PARAMETER_FILES_VERSION_KEY]
         error_occurred, message = self.save_vehicle_components_json_data(data, self.vehicle_dir)
         if error_occurred:
             raise OSError(message)
 
-    def _is_read_only_template(self, vehicle_dir: str) -> bool:
-        """Keep template metadata unchanged unless template editing was explicitly enabled."""
-        if self.allow_editing_template_files:
-            return False
-        # Paths on different Windows drives cannot be inside the templates directory; commonpath raises for them
-        vehicle_drive = os_path.splitdrive(os_path.abspath(vehicle_dir))[0].casefold()
-        templates_drive = os_path.splitdrive(os_path.abspath(ProgramSettings.get_templates_base_dir()))[0].casefold()
-        if vehicle_drive != templates_drive:
-            return False
-        return self._is_template_directory(vehicle_dir)
+    def is_read_only_template(self, vehicle_dir: str) -> bool:
+        """Check whether the directory belongs to the protected template tree."""
+        return not self.allow_editing_template_files and self._is_template_directory(vehicle_dir)
 
     def _refresh_parameter_metadata(self, vehicle_type: str, fw_version: str, xml_dir: str) -> dict[str, Any]:
         """Download and parse fresh metadata, allowing fallback sources, before publishing it."""
@@ -450,17 +512,11 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         if not (vehicle_path.exists() and vehicle_path.is_dir()):
             return False
 
-        # Use generator expression for better memory efficiency
-        files = (f.name for f in vehicle_path.iterdir() if f.is_file())
-
-        if platform_system() == "Windows":
-            files = (f.lower() for f in files)
-
-        # Convert to set for O(1) lookup performance and compile pattern once
-        file_set = set(files)
-        pattern = re_compile(PARAMETER_FILE_REGEXP)
-
-        return self.vehicle_components_fs.json_filename in file_set and any(pattern.match(f) for f in file_set)
+        filenames = {path.name for path in vehicle_path.iterdir() if path.is_file()}
+        component_filenames = {name.lower() for name in filenames} if platform_system() == "Windows" else filenames
+        return self.vehicle_components_fs.json_filename in component_filenames and any(
+            is_configuration_step_filename(name) for name in filenames
+        )
 
     def rename_parameter_files(self) -> None:
         """Apply filename aliases to parameter files and their step-specific documentation."""
@@ -688,13 +744,8 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         """
         parameters: dict[str, ParDict] = {}
         if os_path.isdir(self.vehicle_dir):
-            # Regular expression pattern for filenames starting with two digits followed by an underscore and ending in .param
-            pattern = re_compile(PARAMETER_FILE_REGEXP)
-
             for filename in sorted(os_listdir(self.vehicle_dir)):
-                if pattern.match(filename):
-                    if filename in {"00_default.param", "01_ignore_readonly.param"}:
-                        continue
+                if is_configuration_step_filename(filename):
                     parameters[filename] = ParDict.from_file(os_path.join(self.vehicle_dir, filename))
         else:
             logging_error(_("Error: %s is not a directory."), self.vehicle_dir)

@@ -361,11 +361,16 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
         """Check if path is within templates directory (should not be migrated)."""
         try:
             templates_base = ProgramSettings.get_templates_base_dir()
-            normalized_dir = os_path.normpath(os_path.abspath(vehicle_dir))
-            normalized_templates = os_path.normpath(os_path.abspath(templates_base))
-            # Use commonpath to check if vehicle_dir is under templates_base
-            return os_path.commonpath([normalized_dir, normalized_templates]) == normalized_templates
-        except (ValueError, OSError):
+            project = Path(vehicle_dir).resolve()
+            if project.is_relative_to(Path(templates_base).resolve()):
+                return True
+            other = ProgramSettings.get_other_windows_templates_base_dir(templates_base)
+            return bool(
+                other
+                and (Path(other) / "system_vehicle_components_template.json").is_file()
+                and project.is_relative_to(Path(other).resolve())
+            )
+        except (ValueError, OSError, RuntimeError):
             # Can't determine - conservatively assume it's a template to be safe
             return True
 
