@@ -425,7 +425,8 @@
                 "placement": "left"
             },
             "autoimport_nondefault_regexp": [
-                "SERVO[0-9]+_.+"
+                "SERVO[0-9]+_.+",
+                "SERVO_(32_ENABLE|AUTO_TRIM|BLH_(DEBUG|PORT|TEST|TMOUT)|GPIO_MASK|RC_FS_MSK|ROB_.+|SBUS_RATE|VOLZ_.+)$"
             ],
             "derived_parameters": {
                 "FRAME_CLASS": { "New Value": "vehicle_components['Frame']['Specifications']['Frame class']", "Change Reason": "Selected in the component editor" }
@@ -511,7 +512,7 @@
             "external_tool_url": "https://firmware.ardupilot.org/Tools/WebTools/ThrustExpo/",
             "mandatory_text": "100% mandatory (0% optional)",
             "auto_changed_by": "",
-            "autoimport_nondefault_regexp": ["BRD_IO_DSHOT", "BRD_IO_ENABLE", "MOT_(PWM_(MAX|MIN)|SPIN_(ARM|MAX|MIN)|THST_EXPO)", "NTF_.*", "SERVO_.*"],
+            "autoimport_nondefault_regexp": ["BRD_IO_DSHOT", "BRD_IO_ENABLE", "MOT_(PWM_(MAX|MIN)|SPIN_(ARM|MAX|MIN)|THST_EXPO)", "NTF_.*", "SERVO_RATE"],
             "derived_parameters": {
                 "MOT_PWM_MAX": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] not in ['Normal', 'Brushed', 'PWMAngle', 'PWMRange']", "New Value": "2000", "Change Reason": "Digital ESC protocol maximum is per definition 2000" },
                 "MOT_PWM_MIN": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] not in ['Normal', 'Brushed', 'PWMAngle', 'PWMRange']", "New Value": "1000", "Change Reason": "Digital ESC protocol minimum is per definition 1000" }
@@ -619,10 +620,16 @@
                 "SERVO32_MIN": { "if": "fc_parameters.get('SERVO32_FUNCTION') in (33, 34, 35, 36, 37, 38, 39, 40, 73, 74, 81, 82, 83, 84, 85, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179)" },
                 "SERVO32_MAX": { "if": "fc_parameters.get('SERVO32_FUNCTION') in (33, 34, 35, 36, 37, 38, 39, 40, 73, 74, 81, 82, 83, 84, 85, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179)" },
                 "SERVO32_FUNCTION": { "if": "fc_parameters.get('SERVO32_FUNCTION') in (33, 34, 35, 36, 37, 38, 39, 40, 73, 74, 81, 82, 83, 84, 85, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179)" },
+                "SERVO_BLH_3DMASK": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200'] or (fc_parameters.get('SERVO_BLH_MASK', 0) > 0 and fc_parameters.get('SERVO_BLH_OTYPE') in (4, 5, 6, 7))" },
                 "SERVO_BLH_AUTO": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200']" },
-                "SERVO_BLH_BDMASK": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200'] and 'SERVO_BLH_BDMASK' in fc_parameters" },
-                "SERVO_DSHOT_ESC": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200']" },
-                "SERVO_DSHOT_RATE": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200']" },
+                "SERVO_BLH_BDMASK": { "if": "(vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200'] or (fc_parameters.get('SERVO_BLH_MASK', 0) > 0 and fc_parameters.get('SERVO_BLH_OTYPE') in (4, 5, 6, 7))) and 'SERVO_BLH_BDMASK' in fc_parameters" },
+                "SERVO_BLH_MASK": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200'] or fc_parameters.get('SERVO_BLH_MASK', 0) > 0" },
+                "SERVO_BLH_OTYPE": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200'] or fc_parameters.get('SERVO_BLH_MASK', 0) > 0" },
+                "SERVO_BLH_RVMASK": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200'] or (fc_parameters.get('SERVO_BLH_MASK', 0) > 0 and fc_parameters.get('SERVO_BLH_OTYPE') in (4, 5, 6, 7))" },
+                "SERVO_FTW_MASK": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] == 'FETtecOneWire' or fc_parameters.get('SERVO_FTW_MASK', 0) > 0" },
+                "SERVO_FTW_RVMASK": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] == 'FETtecOneWire' or fc_parameters.get('SERVO_FTW_MASK', 0) > 0" },
+                "SERVO_DSHOT_ESC": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200'] or (fc_parameters.get('SERVO_BLH_MASK', 0) > 0 and fc_parameters.get('SERVO_BLH_OTYPE') in (4, 5, 6, 7))" },
+                "SERVO_DSHOT_RATE": { "if": "vehicle_components['ESC']['FC->ESC Connection']['Protocol'] in ['DShot150', 'DShot300', 'DShot600', 'DShot1200'] or (fc_parameters.get('SERVO_BLH_MASK', 0) > 0 and fc_parameters.get('SERVO_BLH_OTYPE') in (4, 5, 6, 7))" },
                 "TKOFF_RPM_MIN": { "if": "vehicle_components['ESC']['ESC->FC Telemetry']['Type'] != 'None'", "Change Reason": "For safety reasons, only start takeoff if all motors spin above this RPM" }
             },
             "delete_parameters": {
