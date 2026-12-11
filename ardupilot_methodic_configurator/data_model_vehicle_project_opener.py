@@ -11,9 +11,17 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from pathlib import Path
+from typing import TYPE_CHECKING
+from xml.etree.ElementTree import ParseError
+
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
+from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem, validate_project_vehicle_type
 from ardupilot_methodic_configurator.backend_filesystem_migration import migrate_vehicle_project_if_needed
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import vehicle_type_for_project_validation
+
+if TYPE_CHECKING:
+    from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
 
 
 class VehicleProjectOpenError(Exception):
@@ -33,101 +41,67 @@ class VehicleProjectOpenError(Exception):
         self.message = message
 
 
+class VehicleProjectNotFoundError(VehicleProjectOpenError):
+    """The directory does not contain a vehicle project to open."""
+
+
 class VehicleProjectOpener:
-    """Manages vehicle project opening operations."""
+    """Validate, migrate, and load an existing project before making it active."""
 
-    def __init__(self, local_filesystem: LocalFilesystem) -> None:
-        """
-        Initialize the project opener.
-
-        Args:
-            local_filesystem: The filesystem interface for file operations
-
-        """
+    def __init__(self, local_filesystem: LocalFilesystem, flight_controller: "FlightController | None" = None) -> None:
         self.local_filesystem = local_filesystem
+        self._flight_controller = flight_controller
 
     def open_last_vehicle_directory(self, last_vehicle_dir: str) -> str:
-        """
-        Open the last used vehicle configuration directory.
-
-        Args:
-            last_vehicle_dir: Path to the last used vehicle directory
-
-        Returns:
-            The path to the opened vehicle directory
-
-        Raises:
-            VehicleProjectOpenError: If opening fails for any reason
-
-        """
+        """Open a recent project, or report that there is no recent directory."""
         if not last_vehicle_dir:
-            raise VehicleProjectOpenError(
+            raise VehicleProjectNotFoundError(
                 _("No Last Vehicle Directory Found"),
                 _("No last opened vehicle configuration directory was found.\nPlease select a directory manually."),
             )
+        return self.open_vehicle_directory(last_vehicle_dir)
 
-        # Update the filesystem with the vehicle directory
-        self.local_filesystem.vehicle_dir = last_vehicle_dir
-
-        # Migrate the vehicle project to the latest format version if needed.
-        # This must run before re_init() so that parameter files are in their new
-        # locations when rename_parameter_files() runs inside re_init().
-        migrate_vehicle_project_if_needed(last_vehicle_dir)
-
-        # Let the selected project's vehicle_components.json determine its vehicle
-        # type. Reusing the previous project's type would load the wrong metadata
-        # and configuration steps (for example, Copter choices for an ArduPlane).
+    def open_vehicle_directory(self, vehicle_dir: str, *, fallback_vehicle_type: str = "") -> str:
+        """Open a project without replacing the active state if loading fails."""
         try:
-            self.local_filesystem.re_init(last_vehicle_dir, "")
-        except (OSError, ValueError) as exp:
-            raise VehicleProjectOpenError(
-                _("Fatal error reading parameter files"), _("Fatal error reading parameter files: {exp}").format(exp=exp)
-            ) from exp
+            controller = self._flight_controller
+            connected_type = (
+                vehicle_type_for_project_validation(controller.info, controller.fc_parameters)
+                if controller is not None and controller.master is not None
+                else ""
+            )
+            project_type = validate_project_vehicle_type(vehicle_dir, connected_type)
+        except (OSError, ValueError) as error:
+            raise VehicleProjectOpenError(_("Incompatible vehicle project"), str(error)) from error
 
-        # Check if files were successfully loaded
-        if not self.local_filesystem.file_parameters:
+        try:
+            self._validate_directory(vehicle_dir)
+            # Project migration must precede parameter file renaming and metadata loading.
+            migrate_vehicle_project_if_needed(vehicle_dir)
+            loaded = self.local_filesystem.load_vehicle_project(vehicle_dir, project_type or fallback_vehicle_type)
+        except (OSError, ValueError, ParseError, SystemExit) as error:
             raise VehicleProjectOpenError(
+                _("Fatal error reading parameter files"), _("Fatal error reading parameter files: {exp}").format(exp=error)
+            ) from error
+        if not loaded:
+            raise VehicleProjectNotFoundError(
                 _("No parameter files found"),
-                _("No intermediate parameter files found in the selected directory: {last_vehicle_dir}").format(
-                    last_vehicle_dir=last_vehicle_dir
+                _("No intermediate parameter files found in the selected directory: {vehicle_dir}").format(
+                    vehicle_dir=vehicle_dir
                 ),
             )
+        return vehicle_dir
 
-        files = list(self.local_filesystem.file_parameters.keys())
-        if not files:
-            raise VehicleProjectOpenError(
-                _("No parameter files found"),
-                _("No intermediate parameter files found in the selected directory: {last_vehicle_dir}").format(
-                    last_vehicle_dir=last_vehicle_dir
-                ),
-            )
-
-        return last_vehicle_dir
-
-    def open_vehicle_directory(self, vehicle_dir: str) -> str:
-        """
-        Open an existing vehicle configuration directory.
-
-        Args:
-            vehicle_dir: Path to the vehicle directory to open
-
-        Returns:
-            The path to the opened vehicle directory
-
-        Raises:
-            VehicleProjectOpenError: If opening fails for any reason
-
-        """
-        # Validate directory contains required files
-        if not self.local_filesystem.vehicle_configuration_files_exist(vehicle_dir):
+    def _validate_directory(self, vehicle_dir: str) -> None:
+        """Reject incomplete directories and templates that may not be edited."""
+        if not vehicle_dir or not self.local_filesystem.vehicle_configuration_files_exist(vehicle_dir):
             filename = self.local_filesystem.vehicle_components_fs.json_filename
             error_msg = _("Selected directory must contain files matching \\d\\d_*\\.param and a {filename} file").format(
                 filename=filename
             )
-            raise VehicleProjectOpenError(_("Invalid Vehicle Directory Selected"), error_msg)
+            raise VehicleProjectNotFoundError(_("Invalid Vehicle Directory Selected"), error_msg)
 
-        # Check if it's a template directory (should not be edited)
-        if "vehicle_templates" in vehicle_dir and not self.local_filesystem.allow_editing_template_files:
+        if not self.local_filesystem.allow_editing_template_files and "vehicle_templates" in Path(vehicle_dir).resolve().parts:
             raise VehicleProjectOpenError(
                 _("Invalid Vehicle Directory Selected"),
                 _(
@@ -135,66 +109,3 @@ class VehicleProjectOpener:
                     "as those are used as a template for new vehicles"
                 ),
             )
-
-        # Update the filesystem with the vehicle directory
-        self.local_filesystem.vehicle_dir = vehicle_dir
-
-        # Migrate the vehicle project to the latest format version if needed.
-        # This must run before re_init() so that parameter files are in their new
-        # locations when rename_parameter_files() runs inside re_init().
-        migrate_vehicle_project_if_needed(vehicle_dir)
-
-        # Let the selected project's vehicle_components.json determine its vehicle
-        # type instead of carrying over the type of the previously opened project.
-        try:
-            self.local_filesystem.re_init(vehicle_dir, "")
-        except (OSError, ValueError) as exp:
-            raise VehicleProjectOpenError(
-                _("Fatal error reading parameter files"), _("Fatal error reading parameter files: {exp}").format(exp=exp)
-            ) from exp
-
-        # Check if files were successfully loaded
-        if not self.local_filesystem.file_parameters:
-            raise VehicleProjectOpenError(
-                _("No parameter files found"),
-                _("No intermediate parameter files found in the selected directory: {vehicle_dir}").format(
-                    vehicle_dir=vehicle_dir
-                ),
-            )
-
-        files = list(self.local_filesystem.file_parameters.keys())
-        if not files:
-            raise VehicleProjectOpenError(
-                _("No parameter files found"),
-                _("No intermediate parameter files found in the selected directory: {vehicle_dir}").format(
-                    vehicle_dir=vehicle_dir
-                ),
-            )
-
-        return vehicle_dir
-
-    def _validate_existing_directory(self, vehicle_dir: str) -> None:
-        """
-        Validate an existing vehicle directory.
-
-        Args:
-            vehicle_dir: Path to the vehicle directory to validate
-
-        Raises:
-            VehicleProjectOpenError: If validation fails
-
-        """
-        if not vehicle_dir:
-            raise VehicleProjectOpenError(_("Vehicle directory"), _("Vehicle directory must not be empty"))
-
-        if not LocalFilesystem.directory_exists(vehicle_dir):
-            raise VehicleProjectOpenError(
-                _("Vehicle directory"), _("Vehicle directory {vehicle_dir} does not exist").format(vehicle_dir=vehicle_dir)
-            )
-
-        if not self.local_filesystem.vehicle_configuration_files_exist(vehicle_dir):
-            filename = self.local_filesystem.vehicle_components_fs.json_filename
-            error_msg = _("Selected directory must contain files matching \\d\\d_*\\.param and a {filename} file").format(
-                filename=filename
-            )
-            raise VehicleProjectOpenError(_("Invalid Vehicle Directory"), error_msg)

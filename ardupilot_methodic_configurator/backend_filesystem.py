@@ -12,7 +12,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 # from sys import exit as sys_exit
 from argparse import Action, ArgumentParser, Namespace
 from collections.abc import Mapping, Sequence
-from copy import deepcopy
+from copy import copy, deepcopy
 from json import JSONDecodeError
 from json import load as json_load
 from logging import debug as logging_debug
@@ -74,13 +74,16 @@ PARAMETER_FILES_VERSION_KEY = "Parameter files firmware version"
 
 def validate_project_vehicle_type(vehicle_dir: str, connected_type: str) -> str:
     """Return the compatible project type to load, or reject the project before changing it."""
-    if not vehicle_dir or not isinstance(connected_type, str) or not connected_type:
+    if not vehicle_dir:
         return ""
     try:
         with open(os_path.join(vehicle_dir, "vehicle_components.json"), encoding="utf-8-sig") as file:
             value: object = json_load(file)
-    except (FileNotFoundError, JSONDecodeError):
-        return ""  # The normal project loader handles missing files and JSON syntax errors.
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except JSONDecodeError as error:
+        msg = _("Error decoding JSON data from file '%s'.") % "vehicle_components.json"
+        raise ValueError(msg) from error
     for key in ("Components", "Flight Controller", "Firmware", "Type"):
         if not isinstance(value, dict):
             msg = _("Invalid vehicle_components.json: expected a JSON object containing '{key}'.").format(key=key)
@@ -91,6 +94,8 @@ def validate_project_vehicle_type(vehicle_dir: str, connected_type: str) -> str:
     if not isinstance(value, str):
         msg = _("Invalid vehicle_components.json: the firmware type must be a string.")
         raise ValueError(msg)
+    if not isinstance(connected_type, str) or not connected_type:
+        return ""
     project_type = canonical_vehicle_type(value)
     controller_type = canonical_vehicle_type(connected_type)
     # Heli and Copter controllers are compatible, but their project metadata and steps differ.
@@ -238,10 +243,23 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         filesystem.load_parameter_metadata_for_flight_controller(vehicle_type, firmware_version)
         return filesystem
 
+    def load_vehicle_project(self, vehicle_dir: str, vehicle_type: str) -> bool:
+        """Activate a project only after its files have loaded successfully."""
+        staged = copy(self)
+        # Loading replaces the project data, but mutates these two containers.
+        staged.vehicle_components_fs = copy(self.vehicle_components_fs)
+        staged._parameter_metadata_cache = self._parameter_metadata_cache.copy()  # noqa: SLF001 # pylint: disable=protected-access
+        staged.re_init(vehicle_dir, vehicle_type)
+        if not staged.file_parameters:
+            return False
+        vars(self).update(vars(staged))
+        return True
+
     def re_init(self, vehicle_dir: str, vehicle_type: str, blank_component_data: bool = False) -> None:
         self.vehicle_dir = vehicle_dir
         self.doc_dict = {}
         self.parameter_metadata_refresh_failed = False
+        self.file_parameters = {}
 
         if not self.load_vehicle_components_json_data(vehicle_dir):
             return

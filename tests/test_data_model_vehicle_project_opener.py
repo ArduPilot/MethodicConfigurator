@@ -13,489 +13,129 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from unittest.mock import MagicMock, patch
+import json
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
-from ardupilot_methodic_configurator.data_model_par_dict import ParamFileError
-from ardupilot_methodic_configurator.data_model_vehicle_project_opener import (
-    VehicleProjectOpener,
-    VehicleProjectOpenError,
+from ardupilot_methodic_configurator.data_model_vehicle_project import VehicleProjectManager
+from ardupilot_methodic_configurator.data_model_vehicle_project_opener import VehicleProjectOpenError
+
+_TEMPLATE_COMPONENTS = (
+    Path(__file__).parents[1]
+    / "ardupilot_methodic_configurator"
+    / "vehicle_templates"
+    / "ArduCopter"
+    / "empty_4.6.x"
+    / "vehicle_components.json"
 )
 
-# pylint: disable=redefined-outer-name,unused-argument,protected-access
 
-# ==================== FIXTURES ====================
-
-
-@pytest.fixture
-def mock_local_filesystem() -> MagicMock:
-    """Fixture providing a mock LocalFilesystem with realistic test data."""
-    filesystem = MagicMock(spec=LocalFilesystem)
-
-    # Configure realistic file parameters dictionary
-    filesystem.file_parameters = {
-        "00_default.param": {"PARAM1": MagicMock(), "PARAM2": MagicMock()},
-        "01_vehicle_setup.param": {"PARAM3": MagicMock(), "PARAM4": MagicMock()},
-    }
-    filesystem.vehicle_type = "ArduCopter"
-    filesystem.allow_editing_template_files = False
-
-    # Configure vehicle components filesystem
-    filesystem.vehicle_components_fs = MagicMock()
-    filesystem.vehicle_components_fs.json_filename = "vehicle_components.json"
-
-    # Configure successful filesystem operations by default
-    filesystem.vehicle_configuration_files_exist.return_value = True
-    filesystem.re_init.return_value = None
-
-    return filesystem
-
-
-@pytest.fixture
-def project_opener(mock_local_filesystem) -> VehicleProjectOpener:
-    """Fixture providing a configured VehicleProjectOpener for behavior testing."""
-    return VehicleProjectOpener(mock_local_filesystem)
-
-
-# ==================== TEST CLASSES ====================
-
-
-class TestVehicleProjectOpenErrorException:
-    """Test the custom exception behavior."""
-
-    def test_exception_stores_title_and_message_correctly(self) -> None:
-        """
-        Exception correctly stores title and message for user feedback.
-
-        GIVEN: A vehicle project opening operation fails
-        WHEN: A VehicleProjectOpenError is raised with title and message
-        THEN: The exception should store both values for display to user
-        """
-        # Arrange: Error details
-        title = "Invalid Directory"
-        message = "The selected directory does not contain required files"
-
-        # Act: Create exception
-        error = VehicleProjectOpenError(title, message)
-
-        # Assert: Exception stores values correctly
-        assert error.title == title
-        assert error.message == message
-        assert str(error) == message
-
-
-class TestLastVehicleDirectoryOpening:
-    """Test opening the last used vehicle directory."""
-
-    def test_user_can_open_last_vehicle_directory_successfully(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User can successfully open the last used vehicle directory.
-
-        GIVEN: A user has a valid last vehicle directory path
-        WHEN: They attempt to open the last vehicle directory
-        THEN: The directory should be opened and filesystem initialized
-        AND: The vehicle directory path should be returned
-        """
-        # Arrange: Valid last vehicle directory
-        last_vehicle_dir = "/path/to/last/vehicle"
-
-        # Act: Open last vehicle directory
-        result = project_opener.open_last_vehicle_directory(last_vehicle_dir)
-
-        # Assert: Directory opened successfully
-        assert result == last_vehicle_dir
-        assert mock_local_filesystem.vehicle_dir == last_vehicle_dir
-        mock_local_filesystem.re_init.assert_called_once_with(last_vehicle_dir, "")
-
-    def test_user_sees_error_when_no_last_directory_provided(self, project_opener) -> None:
-        """
-        User receives error when no last vehicle directory is available.
-
-        GIVEN: A user attempts to open the last vehicle directory
-        WHEN: No last vehicle directory path is available (empty string)
-        THEN: They should receive a specific error about no directory found
-        """
-        # Arrange: Empty last vehicle directory
-        last_vehicle_dir = ""
-
-        # Act & Assert: Should raise error about no directory found
-        with pytest.raises(VehicleProjectOpenError) as exc_info:
-            project_opener.open_last_vehicle_directory(last_vehicle_dir)
-
-        assert "No Last Vehicle Directory Found" in exc_info.value.title
-        assert "No last opened vehicle configuration directory was found" in exc_info.value.message
-
-    def test_user_sees_error_when_filesystem_initialization_fails(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User receives error when filesystem initialization fails for last directory.
-
-        GIVEN: A user attempts to open the last vehicle directory
-        WHEN: The filesystem re-initialization raises SystemExit
-        THEN: They should receive a specific error about parameter file reading
-        """
-        # Arrange: Valid directory but filesystem initialization failure
-        last_vehicle_dir = "/path/to/last/vehicle"
-        mock_local_filesystem.re_init.side_effect = ParamFileError("Critical filesystem error")
-
-        # Act & Assert: Should raise error about parameter file reading
-        with pytest.raises(VehicleProjectOpenError) as exc_info:
-            project_opener.open_last_vehicle_directory(last_vehicle_dir)
-
-        assert "Fatal error reading parameter files" in exc_info.value.title
-        assert "Critical filesystem error" in exc_info.value.message
-
-    def test_user_sees_error_when_no_parameter_files_found_in_last_directory(
-        self, project_opener, mock_local_filesystem
-    ) -> None:
-        """
-        User receives error when no parameter files found in last vehicle directory.
-
-        GIVEN: A user attempts to open the last vehicle directory
-        WHEN: The directory contains no parameter files
-        THEN: They should receive a specific error about missing parameter files
-        """
-        # Arrange: Valid directory but no parameter files
-        last_vehicle_dir = "/path/to/last/vehicle"
-        mock_local_filesystem.file_parameters = {}
-
-        # Act & Assert: Should raise error about missing parameter files
-        with pytest.raises(VehicleProjectOpenError) as exc_info:
-            project_opener.open_last_vehicle_directory(last_vehicle_dir)
-
-        assert "No parameter files found" in exc_info.value.title
-        assert last_vehicle_dir in exc_info.value.message
-        assert "No intermediate parameter files found" in exc_info.value.message
-
-    def test_user_sees_error_when_parameter_files_dict_is_none(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User receives error when parameter files dictionary is None.
-
-        GIVEN: A user attempts to open the last vehicle directory
-        WHEN: The filesystem returns None for file_parameters
-        THEN: They should receive a specific error about missing parameter files
-        """
-        # Arrange: Valid directory but None parameter files
-        last_vehicle_dir = "/path/to/last/vehicle"
-        mock_local_filesystem.file_parameters = None
-
-        # Act & Assert: Should raise error about missing parameter files
-        with pytest.raises(VehicleProjectOpenError) as exc_info:
-            project_opener.open_last_vehicle_directory(last_vehicle_dir)
-
-        assert "No parameter files found" in exc_info.value.title
-        assert last_vehicle_dir in exc_info.value.message
-
-
-class TestVehicleDirectoryOpening:
-    """Test opening specific vehicle directories."""
-
-    def test_user_can_open_existing_vehicle_directory_successfully(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User can successfully open an existing vehicle directory.
-
-        GIVEN: A user selects a valid vehicle directory
-        WHEN: They attempt to open the directory
-        THEN: The directory should be opened and filesystem initialized
-        AND: The directory should be stored as recently used
-        AND: The vehicle directory path should be returned
-        """
-        # Arrange: Valid vehicle directory
-        vehicle_dir = "C:\\path\\to\\vehicle\\directory"
-
-        # Act: Open vehicle directory
-        result = project_opener.open_vehicle_directory(vehicle_dir)
-
-        # Assert: Directory opened successfully and filesystem initialized
-        assert result == vehicle_dir
-        assert mock_local_filesystem.vehicle_dir == vehicle_dir
-        mock_local_filesystem.re_init.assert_called_once_with(vehicle_dir, "")
-
-    def test_user_cannot_open_directory_without_required_files(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User receives error when directory doesn't contain required files.
-
-        GIVEN: A user selects a directory that doesn't contain vehicle configuration files
-        WHEN: They attempt to open the directory
-        THEN: They should receive a specific error about missing required files
-        """
-        # Arrange: Directory without required files
-        vehicle_dir = "/path/to/invalid/directory"
-        mock_local_filesystem.vehicle_configuration_files_exist.return_value = False
-
-        # Act & Assert: Should raise error about missing required files
-        with pytest.raises(VehicleProjectOpenError) as exc_info:
-            project_opener.open_vehicle_directory(vehicle_dir)
-
-        assert "Invalid Vehicle Directory Selected" in exc_info.value.title
-        assert "vehicle_components.json" in exc_info.value.message
-        assert "\\d\\d_*\\.param" in exc_info.value.message
-
-    def test_user_cannot_edit_template_directory_when_editing_disabled(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User receives error when attempting to edit template directory with editing disabled.
-
-        GIVEN: A user selects a directory in the vehicle_templates folder
-        WHEN: Template editing is disabled and they attempt to open it
-        THEN: They should receive a warning about not editing template files
-        """
-        # Arrange: Template directory with editing disabled
-        vehicle_dir = "/path/to/vehicle_templates/ArduCopter/template"
-        mock_local_filesystem.allow_editing_template_files = False
-
-        # Act & Assert: Should raise error about template editing
-        with pytest.raises(VehicleProjectOpenError) as exc_info:
-            project_opener.open_vehicle_directory(vehicle_dir)
-
-        assert "Invalid Vehicle Directory Selected" in exc_info.value.title
-        assert "Please do not edit the files provided 'vehicle_templates' directory" in exc_info.value.message
-
-    def test_user_can_edit_template_directory_when_editing_enabled(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User can open template directory when template editing is enabled.
-
-        GIVEN: A user selects a directory in the vehicle_templates folder
-        WHEN: Template editing is enabled and they attempt to open it
-        THEN: The directory should open successfully
-        """
-        # Arrange: Template directory with editing enabled
-        vehicle_dir = "C:\\path\\to\\vehicle_templates\\ArduCopter\\template"
-        mock_local_filesystem.allow_editing_template_files = True
-
-        # Act: Open template directory
-        result = project_opener.open_vehicle_directory(vehicle_dir)
-
-        # Assert: Directory opened successfully
-        assert result == vehicle_dir
-        assert mock_local_filesystem.vehicle_dir == vehicle_dir
-
-    def test_user_sees_error_when_filesystem_initialization_fails_for_directory(
-        self, project_opener, mock_local_filesystem
-    ) -> None:
-        """
-        User receives error when filesystem initialization fails for selected directory.
-
-        GIVEN: A user selects a valid vehicle directory
-        WHEN: The filesystem re-initialization raises SystemExit
-        THEN: They should receive a specific error about parameter file reading
-        """
-        # Arrange: Valid directory but filesystem initialization failure
-        vehicle_dir = "/path/to/vehicle/directory"
-        mock_local_filesystem.re_init.side_effect = ParamFileError("Critical initialization error")
-
-        # Act & Assert: Should raise error about parameter file reading
-        with pytest.raises(VehicleProjectOpenError) as exc_info:
-            project_opener.open_vehicle_directory(vehicle_dir)
-
-        assert "Fatal error reading parameter files" in exc_info.value.title
-        assert "Critical initialization error" in exc_info.value.message
-
-    def test_user_sees_error_when_no_parameter_files_found_in_directory(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User receives error when no parameter files found in selected directory.
-
-        GIVEN: A user selects a valid vehicle directory
-        WHEN: The directory contains no parameter files after initialization
-        THEN: They should receive a specific error about missing parameter files
-        """
-        # Arrange: Valid directory but no parameter files after initialization
-        vehicle_dir = "/path/to/vehicle/directory"
-        mock_local_filesystem.file_parameters = {}
-
-        # Act & Assert: Should raise error about missing parameter files
-        with pytest.raises(VehicleProjectOpenError) as exc_info:
-            project_opener.open_vehicle_directory(vehicle_dir)
-
-        assert "No parameter files found" in exc_info.value.title
-        assert vehicle_dir in exc_info.value.message
-        assert "No intermediate parameter files found" in exc_info.value.message
-
-
-class TestVehicleDirectoryValidation:
-    """Test vehicle directory validation behavior."""
-
-    def test_validation_passes_for_valid_directory(self, project_opener, mock_local_filesystem) -> None:
-        """
-        Validation passes for a valid vehicle directory.
-
-        GIVEN: A user provides a valid vehicle directory path
-        WHEN: The directory validation is performed
-        THEN: No exception should be raised
-        """
-        # Arrange: Valid directory setup
-        vehicle_dir = "/path/to/valid/vehicle"
-
-        with patch.object(LocalFilesystem, "directory_exists", return_value=True):
-            # Act & Assert: Validation should pass without exception
-            project_opener._validate_existing_directory(vehicle_dir)
-
-    def test_validation_fails_for_empty_directory_path(self, project_opener) -> None:
-        """
-        Validation fails when directory path is empty.
-
-        GIVEN: A user provides an empty directory path
-        WHEN: The directory validation is performed
-        THEN: They should receive a specific error about empty directory
-        """
-        # Arrange: Empty directory path
-        vehicle_dir = ""
-
-        # Act & Assert: Should raise error about empty directory
-        with pytest.raises(VehicleProjectOpenError) as exc_info:
-            project_opener._validate_existing_directory(vehicle_dir)
-
-        assert "Vehicle directory" in exc_info.value.title
-        assert "must not be empty" in exc_info.value.message
-
-    def test_validation_fails_for_nonexistent_directory(self, project_opener, mock_local_filesystem) -> None:
-        """
-        Validation fails when directory does not exist.
-
-        GIVEN: A user provides a path to a non-existent directory
-        WHEN: The directory validation is performed
-        THEN: They should receive a specific error about directory not existing
-        """
-        # Arrange: Non-existent directory
-        vehicle_dir = "/path/to/nonexistent/directory"
-
-        with patch.object(LocalFilesystem, "directory_exists", return_value=False):
-            # Act & Assert: Should raise error about directory not existing
-            with pytest.raises(VehicleProjectOpenError) as exc_info:
-                project_opener._validate_existing_directory(vehicle_dir)
-
-            assert "Vehicle directory" in exc_info.value.title
-            assert "does not exist" in exc_info.value.message
-            assert vehicle_dir in exc_info.value.message
-
-    def test_validation_fails_for_directory_without_configuration_files(self, project_opener, mock_local_filesystem) -> None:
-        """
-        Validation fails when directory lacks required configuration files.
-
-        GIVEN: A user provides a path to a directory without vehicle configuration files
-        WHEN: The directory validation is performed
-        THEN: They should receive a specific error about missing configuration files
-        """
-        # Arrange: Directory without configuration files
-        vehicle_dir = "/path/to/incomplete/directory"
-        mock_local_filesystem.vehicle_configuration_files_exist.return_value = False
-
-        with patch.object(LocalFilesystem, "directory_exists", return_value=True):
-            # Act & Assert: Should raise error about missing configuration files
-            with pytest.raises(VehicleProjectOpenError) as exc_info:
-                project_opener._validate_existing_directory(vehicle_dir)
-
-            assert "Invalid Vehicle Directory" in exc_info.value.title
-            assert "vehicle_components.json" in exc_info.value.message
-            assert "\\d\\d_*\\.param" in exc_info.value.message
-
-
-class TestVehicleProjectOpenerIntegration:
-    """Test integrated vehicle project opening workflows."""
-
-    def test_user_can_open_different_types_of_vehicle_directories(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User can open different types of vehicle directories successfully.
-
-        GIVEN: A user has different types of vehicle directories available
-        WHEN: They open each type of directory
-        THEN: All should open successfully with proper configuration
-        """
-        # Arrange: Different vehicle directory types
-        directories = [
-            "C:\\vehicles\\my_quadcopter",
-            "C:\\projects\\custom_plane",
-            "C:\\configs\\racing_drone",
-        ]
-
-        for vehicle_dir in directories:
-            # Act: Open each directory
-            result = project_opener.open_vehicle_directory(vehicle_dir)
-
-            # Assert: Each directory opens successfully
-            assert result == vehicle_dir
-            assert mock_local_filesystem.vehicle_dir == vehicle_dir
-
-    def test_user_workflow_from_last_directory_to_new_directory(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User can successfully transition from opening last directory to opening new directory.
-
-        GIVEN: A user first opens their last used directory
-        WHEN: They then decide to open a different directory
-        THEN: Both operations should succeed and update the filesystem accordingly
-        """
-        # Arrange: Last directory and new directory
-        last_dir = "C:\\vehicles\\last_used"
-        new_dir = "C:\\vehicles\\different_project"
-
-        # Act: Open last directory first
-        result1 = project_opener.open_last_vehicle_directory(last_dir)
-        assert result1 == last_dir
-
-        # Reset mock to track new calls
-        mock_local_filesystem.re_init.reset_mock()
-
-        # Act: Open new directory
-        result2 = project_opener.open_vehicle_directory(new_dir)
-
-        # Assert: New directory opened (history handled higher up)
-        assert result2 == new_dir
-        assert mock_local_filesystem.vehicle_dir == new_dir
-
-    def test_error_recovery_workflow_after_failed_directory_opening(self, project_opener, mock_local_filesystem) -> None:
-        """
-        User can recover from failed directory opening and try again.
-
-        GIVEN: A user attempts to open an invalid directory and gets an error
-        WHEN: They then attempt to open a valid directory
-        THEN: The second attempt should succeed despite the previous failure
-        """
-        # Arrange: Invalid directory followed by valid directory
-        invalid_dir = "C:\\path\\to\\invalid"
-        valid_dir = "C:\\path\\to\\valid"
-
-        # First attempt should fail
-        mock_local_filesystem.vehicle_configuration_files_exist.return_value = False
-
-        with pytest.raises(VehicleProjectOpenError):
-            project_opener.open_vehicle_directory(invalid_dir)
-
-        # Second attempt should succeed
-        mock_local_filesystem.vehicle_configuration_files_exist.return_value = True
-
-        result = project_opener.open_vehicle_directory(valid_dir)
-
-        # Assert: Valid directory opened successfully
-        assert result == valid_dir
-        assert mock_local_filesystem.vehicle_dir == valid_dir
-
-    def test_filesystem_state_consistency_across_multiple_operations(self, project_opener, mock_local_filesystem) -> None:
-        """
-        Filesystem state remains consistent across multiple directory operations.
-
-        GIVEN: A user performs multiple directory opening operations
-        WHEN: Each operation completes
-        THEN: The filesystem state should be consistent and up-to-date
-        """
-        # Arrange: Multiple directories to open
-        directories = [
-            "C:\\vehicles\\project1",
-            "C:\\vehicles\\project2",
-            "C:\\vehicles\\project3",
-        ]
-
-        for i, vehicle_dir in enumerate(directories):
-            # Act: Open directory
-            result = project_opener.open_vehicle_directory(vehicle_dir)
-
-            # Assert: Filesystem state is correct for current directory
-            assert result == vehicle_dir
-            assert mock_local_filesystem.vehicle_dir == vehicle_dir
-
-            # Verify re_init was called with correct parameters
-            expected_calls = i + 1
-            assert mock_local_filesystem.re_init.call_count == expected_calls
-
-            # Check the most recent call was with correct parameters
-            last_call = mock_local_filesystem.re_init.call_args_list[-1]
-            assert last_call[0] == (vehicle_dir, "")
+def _write_project(directory: Path, vehicle_type: str, parameter: str) -> None:
+    """Write a real project whose metadata can be loaded without a network connection."""
+    directory.mkdir(parents=True, exist_ok=True)
+    components = json.loads(_TEMPLATE_COMPONENTS.read_text(encoding="utf-8"))
+    components["Components"]["Flight Controller"]["Firmware"]["Type"] = vehicle_type
+    (directory / "vehicle_components.json").write_text(json.dumps(components), encoding="utf-8")
+    (directory / "01_project.param").write_text(f"{parameter},1\n", encoding="utf-8")
+    (directory / "apm.pdef.xml").write_text(
+        f'<paramfile><param name="{vehicle_type}:{parameter}" humanName="{parameter}"/></paramfile>',
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("open_last", [False, True], ids=["directory", "history"])
+@pytest.mark.parametrize(
+    ("damage", "feedback"),
+    [
+        ("missing-files", "vehicle_components.json"),
+        ("invalid-components", "vehicle_components.json"),
+        ("invalid-xml", "Fatal error reading parameter files"),
+    ],
+)
+def test_failed_open_preserves_the_active_project_and_can_be_retried(
+    tmp_path: Path, open_last: bool, damage: str, feedback: str
+) -> None:
+    """
+    Keep the last successful project until the next one loads.
+
+    GIVEN: A Copter project is open and the selected Plane project cannot load.
+    WHEN: The user opens the Plane project, repairs it, and tries again.
+    THEN: The first attempt keeps the Copter active; only the successful attempt updates history and loads Plane data.
+    """
+    current_dir = tmp_path / "current"
+    target_dir = tmp_path / "target"
+    _write_project(current_dir, "ArduCopter", "CURRENT_PARAM")
+    _write_project(target_dir, "ArduPlane", "TARGET_PARAM")
+    filesystem = LocalFilesystem(str(current_dir), "ArduCopter", "", False, False)  # noqa: FBT003
+    manager = VehicleProjectManager(filesystem)
+    open_project = manager.open_last_vehicle_directory if open_last else manager.open_vehicle_directory
+    if damage == "missing-files":
+        (target_dir / "vehicle_components.json").unlink()
+        (target_dir / "01_project.param").unlink()
+    elif damage == "invalid-components":
+        (target_dir / "vehicle_components.json").write_text("{invalid", encoding="utf-8")
+    else:
+        (target_dir / "apm.pdef.xml").write_text("<invalid", encoding="utf-8")
+
+    with patch.object(manager, "store_recently_used_vehicle_dir") as store_recent:
+        with pytest.raises(VehicleProjectOpenError) as result:
+            open_project(str(target_dir))
+        assert feedback in f"{result.value.title}: {result.value.message}"
+        assert manager.get_vehicle_directory() == str(current_dir)
+        assert filesystem.vehicle_type == "ArduCopter"
+        assert filesystem.configuration_steps_filename == "configuration_steps_ArduCopter.json"
+        assert "CURRENT_PARAM" in filesystem.file_parameters["01_project.param"]
+        assert "CURRENT_PARAM" in filesystem.doc_dict
+        assert filesystem.get_fc_fw_type_from_vehicle_components_json() == "ArduCopter"
+        store_recent.assert_not_called()
+
+        _write_project(target_dir, "ArduPlane", "TARGET_PARAM")
+        assert open_project(str(target_dir)) == str(target_dir)
+        assert manager.get_vehicle_directory() == str(target_dir)
+        assert filesystem.vehicle_type == "ArduPlane"
+        assert "TARGET_PARAM" in filesystem.file_parameters["01_project.param"]
+        assert "CURRENT_PARAM" not in filesystem.doc_dict
+        store_recent.assert_called_once_with(str(target_dir))
+
+
+@pytest.mark.parametrize("open_last", [False, True], ids=["directory", "history"])
+def test_template_requires_permission_regardless_of_how_it_is_opened(tmp_path: Path, open_last: bool) -> None:
+    """
+    Respect the template editing option for both project chooser actions.
+
+    GIVEN: A valid bundled template and editing is disabled.
+    WHEN: The user selects the template directly or from history.
+    THEN: The opener refuses it until editing is enabled.
+    """
+    target_dir = tmp_path / "vehicle_templates" / "project"
+    _write_project(target_dir, "ArduCopter", "TEMPLATE_PARAM")
+    filesystem = LocalFilesystem(str(tmp_path), "ArduCopter", "", False, False, load_project=False)  # noqa: FBT003
+    manager = VehicleProjectManager(filesystem)
+    open_project = manager.open_last_vehicle_directory if open_last else manager.open_vehicle_directory
+
+    with patch.object(manager, "store_recently_used_vehicle_dir"):
+        with pytest.raises(VehicleProjectOpenError, match="Please do not edit"):
+            open_project(str(target_dir))
+        assert manager.get_vehicle_directory() == str(tmp_path)
+
+        filesystem.allow_editing_template_files = True
+        assert open_project(str(target_dir)) == str(target_dir)
+        assert "TEMPLATE_PARAM" in filesystem.file_parameters["01_project.param"]
+
+
+def test_open_last_reports_when_no_project_has_been_opened(tmp_path: Path) -> None:
+    """
+    Explain why Open Last cannot proceed without history.
+
+    GIVEN: The user has no previous project.
+    WHEN: They try to open the last project.
+    THEN: They are asked to select a directory.
+    """
+    filesystem = LocalFilesystem(str(tmp_path), "", "", False, False, load_project=False)  # noqa: FBT003
+    manager = VehicleProjectManager(filesystem)
+
+    with pytest.raises(VehicleProjectOpenError, match="Please select a directory manually"):
+        manager.open_last_vehicle_directory("")
