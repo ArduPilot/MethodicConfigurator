@@ -74,6 +74,7 @@ def translatable_descriptions() -> None:  # noqa: PLR0915 # pylint: disable=too-
     _vehicle_components_descriptions = _("Basic information about a product including manufacturer and model")
     _vehicle_components_descriptions = _("Battery capacity in milliampere-hours")
     _vehicle_components_descriptions = _("Battery chemistry type (e.g., LiPo, Li-Ion, LiFe)")
+    _vehicle_components_descriptions = _("Cached apm.pdef.xml firmware release or major.minor snapshot. Empty if unknown.")
     _vehicle_components_descriptions = _("Collection of all components that make up the vehicle system")
     _vehicle_components_descriptions = _("Communication protocol used (e.g., SBUS, MAVLink)")
     _vehicle_components_descriptions = _("Company or brand that manufactures the component")

@@ -343,20 +343,25 @@ def test_empty_component_data_without_steps_is_left_untouched(tmp_path: Path, da
     assert path.read_text(encoding="utf-8") == original
 
 
-def test_connected_plane_restores_steps_for_an_untyped_legacy_project(tmp_path: Path) -> None:
+@pytest.mark.parametrize("step_files_missing", [False, True], ids=["with-steps", "without-steps"])
+def test_connected_plane_identifies_an_untyped_project_for_future_offline_opens(
+    tmp_path: Path, step_files_missing: bool
+) -> None:
     """
-    Restore missing steps using the connected vehicle family.
+    Restore Plane steps and remember the vehicle type even at the existing firmware version.
 
-    GIVEN: A legacy project has component data but no Type or step files.
-    WHEN: The user tries offline, then opens it with a Plane controller.
-    THEN: The offline attempt leaves migration pending and the connected open restores Plane steps.
+    GIVEN: A Plane project records its firmware version but has no Type.
+    WHEN: The user opens it with a Plane controller and then reopens offline.
+    THEN: Both sessions use Plane steps and the cached Plane metadata.
     """
     _write_project(tmp_path, "ArduPlane", "PLANE_PARAM")
     component_path = tmp_path / "vehicle_components.json"
     components = json.loads(component_path.read_text(encoding="utf-8"))
     components["Components"]["Flight Controller"]["Firmware"] = {"Version": "4.7.2"}
-    components["Format version"] = 1
-    (tmp_path / "01_project.param").unlink()
+    components["Parameter metadata firmware version"] = "4.7.2"
+    if step_files_missing:
+        components["Format version"] = 1
+        (tmp_path / "01_project.param").unlink()
     component_path.write_text(json.dumps(components), encoding="utf-8")
     xml_path = tmp_path / "apm.pdef.xml"
     original_xml = xml_path.read_bytes()
@@ -370,18 +375,23 @@ def test_connected_plane_restores_steps_for_an_untyped_legacy_project(tmp_path: 
         patch.object(ProgramSettings, "get_templates_base_dir", return_value=str(_TEMPLATE_COMPONENTS.parents[2])),
         patch("ardupilot_methodic_configurator.annotate_params.download_file_from_url") as download,
     ):
-        with pytest.raises(VehicleProjectNotFoundError):
-            VehicleProjectOpener(offline).open_vehicle_directory(str(tmp_path))
-        assert json.loads(component_path.read_text(encoding="utf-8"))["Format version"] == 1
+        if step_files_missing:
+            with pytest.raises(VehicleProjectNotFoundError):
+                VehicleProjectOpener(offline).open_vehicle_directory(str(tmp_path))
+            assert json.loads(component_path.read_text(encoding="utf-8"))["Format version"] == 1
 
         VehicleProjectOpener(connected, controller).open_vehicle_directory(str(tmp_path))
+        VehicleProjectOpener(offline).open_vehicle_directory(str(tmp_path))
 
     saved = json.loads(component_path.read_text(encoding="utf-8"))
     assert saved["Format version"] == 2
-    assert connected.vehicle_type == "ArduPlane"
-    assert connected.configuration_steps_filename == "configuration_steps_ArduPlane.json"
-    assert connected.file_parameters
-    assert "PLANE_PARAM" in connected.doc_dict
+    assert saved["Components"]["Flight Controller"]["Firmware"] == {"Type": "ArduPlane", "Version": "4.7.2"}
+    assert "Parameter files firmware version" not in saved
+    for filesystem in (connected, offline):
+        assert filesystem.vehicle_type == "ArduPlane"
+        assert filesystem.configuration_steps_filename == "configuration_steps_ArduPlane.json"
+        assert filesystem.file_parameters
+        assert "PLANE_PARAM" in filesystem.doc_dict
     assert xml_path.read_bytes() == original_xml
     download.assert_not_called()
 
