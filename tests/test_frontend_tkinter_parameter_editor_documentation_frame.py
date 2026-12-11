@@ -14,7 +14,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import tkinter as tk
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from tkinter import ttk
 from unittest.mock import MagicMock, patch
 
@@ -152,7 +152,9 @@ class TestDocumentationInteractionBehavior:
     """Test user interactions with documentation elements."""
 
     @patch("ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_documentation_frame.webbrowser_open_url")
-    def test_user_can_click_documentation_links_to_open_in_browser(self, mock_webbrowser_open, documentation_frame) -> None:
+    def test_user_can_click_documentation_links_to_open_in_browser(
+        self, mock_webbrowser_open, generate_event: Callable[..., None], documentation_frame
+    ) -> None:
         """
         User can click on documentation links to open them in web browser.
 
@@ -164,10 +166,10 @@ class TestDocumentationInteractionBehavior:
 
         # Simulate clicking on documentation links
         blog_label = documentation_frame.documentation_labels[documentation_frame.BLOG_LABEL]
-        blog_label.event_generate("<Button-1>")
+        generate_event(blog_label, "<Button-1>")
 
         wiki_label = documentation_frame.documentation_labels[documentation_frame.WIKI_LABEL]
-        wiki_label.event_generate("<Button-1>")
+        generate_event(wiki_label, "<Button-1>")
 
         mock_webbrowser_open.assert_any_call("https://discuss.ardupilot.org/t/methodic-configurator/")
         mock_webbrowser_open.assert_any_call("https://ardupilot.org/copter/docs/configuring-hardware.html")
@@ -194,7 +196,7 @@ class TestDocumentationUpdateBehavior:
 
     @patch("ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_documentation_frame.webbrowser_open_url")
     def test_user_can_keep_documentation_collapsed_while_changing_steps(
-        self, mock_webbrowser_open, documentation_frame, mock_parameter_editor
+        self, mock_webbrowser_open, documentation_frame, generate_event: Callable[..., None], mock_parameter_editor
     ) -> None:
         """
         Hidden documentation refreshes without reopening or losing user preferences.
@@ -208,7 +210,7 @@ class TestDocumentationUpdateBehavior:
         section.update_idletasks()
         blog_label = documentation_frame.documentation_labels[documentation_frame.BLOG_LABEL]
         documentation_frame.auto_open_var.set(True)
-        section.header_label.event_generate("<Button-1>")
+        generate_event(section.header_label, "<Button-1>")
         mock_parameter_editor.get_documentation_frame_title.return_value = "Next step Documentation"
         mock_parameter_editor.get_documentation_text_and_url.side_effect = lambda key: (
             ("100", "") if key == "mandatory" else ("Next step guide", "https://ardupilot.org/next-step")
@@ -221,9 +223,9 @@ class TestDocumentationUpdateBehavior:
         assert section.header_label.cget("text") == "▶ Next step Documentation"
         assert not blog_label.winfo_ismapped()
         assert documentation_frame.get_auto_open_documentation_in_browser()
-        section.header_label.event_generate("<Button-1>")
+        generate_event(section.header_label, "<Button-1>")
         section.update_idletasks()
-        blog_label.event_generate("<Button-1>")
+        generate_event(blog_label, "<Button-1>")
 
         assert documentation_frame.documentation_labels[documentation_frame.BLOG_LABEL] is blog_label
         assert blog_label.winfo_ismapped()

@@ -71,8 +71,24 @@ def _download_popup(tk_root, monkeypatch) -> Iterator[tuple[ProgressWindow, list
     clock = [0.0]
     window = ProgressWindow(tk_root, "Downloading", clock=lambda: clock[0])
     scheduler = ManualScheduler()
-    monkeypatch.setattr(window.progress_window, "after", scheduler.schedule)
-    monkeypatch.setattr(window.progress_window, "after_cancel", scheduler.cancel)
+    # Tk implements after_idle via after("idle", ...). Keep geometry callbacks on Tk.
+    tk_after = window.progress_window.after
+
+    def schedule(delay: int | str, callback: Callable[[], None]) -> str:
+        if delay == "idle":
+            return tk_after(delay, callback)
+        return scheduler.schedule(int(delay), callback)
+
+    monkeypatch.setattr(window.progress_window, "after", schedule)
+    tk_cancel = window.progress_window.after_cancel
+
+    def cancel(identifier: str) -> None:
+        if identifier.startswith("timer-"):
+            scheduler.cancel(identifier)
+        else:
+            tk_cancel(identifier)
+
+    monkeypatch.setattr(window.progress_window, "after_cancel", cancel)
     window.enable_transfer_progress()
     yield window, clock, scheduler
     window.destroy()

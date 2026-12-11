@@ -609,6 +609,7 @@ class TestCompassCalibrationPopupInternals:  # pylint: disable=too-many-public-m
         popup._parent.winfo_width.return_value = 800
         popup._parent.winfo_height.return_value = 600
 
+        root.after_idle.side_effect = lambda callback: callback()
         popup._resize_and_center()
 
         root.minsize.assert_called_once_with(560, 320)
