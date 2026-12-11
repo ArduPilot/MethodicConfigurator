@@ -1,4 +1,5 @@
 BATT_MONITOR,10  # Selected in component editor window
+BATT_SUM_MASK,60
 BATT2_CURR_PIN,15
 BATT2_MONITOR,4
 BATT2_VOLT_PIN,14

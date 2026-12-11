@@ -24,7 +24,8 @@ import pytest
 from jsonschema import ValidationError, exceptions, validate, validators
 
 from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import ConfigurationSteps
-from ardupilot_methodic_configurator.data_model_par_dict import ParDict
+from ardupilot_methodic_configurator.data_model_configuration_step import get_auto_importable_parameter_names
+from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.data_model_safe_evaluator import safe_evaluate
 
 # Path to the schema file
@@ -62,6 +63,108 @@ def test_gnss_only_derives_gps_serial_protocol_on_the_selected_direct_port(vehic
             if name.startswith("SERIAL") and name.endswith("_PROTOCOL") and safe_evaluate(rule["if"], variables)
         }
         assert serial_protocols == ({f"{port}_PROTOCOL": 5} if protocol == "uBlox" else {})
+
+
+@pytest.mark.parametrize(
+    ("vehicle", "voltage_parameter"),
+    [("ArduCopter", "MOT_BAT_VOLT_MIN"), ("ArduPlane", "Q_M_BAT_VOLT_MIN"), ("Heli", "H_DDFP_BAT_V_MIN"), ("Rover", None)],
+)
+def test_battery_steps_separate_monitor_hardware_from_battery_settings(vehicle: str, voltage_parameter: str | None) -> None:
+    """
+    The battery monitor setup owns the connected monitor's hardware settings.
+
+    GIVEN: A vehicle with nondefault settings for several battery monitors
+    WHEN: The battery monitor and battery steps import flight controller parameters
+    THEN: The monitor step receives hardware settings and sum masks; the battery step receives thresholds and compensation.
+    """
+    configuration = ConfigurationSteps("", vehicle)
+    configuration.re_init("", vehicle)
+    monitor = next(step for name, step in configuration.configuration_steps.items() if name.endswith("_battery_monitor.param"))
+    battery_file = next(name for name in configuration.configuration_steps if name.endswith("_battery.param"))
+    battery = configuration.configuration_steps[battery_file]
+    monitor_values = {
+        "BATT_VOLT_PIN": 13,
+        "BATT2_I2C_BUS": 1,
+        "BATT3_MONITOR": 8,
+        "BATT3_SUM_MASK": 3,
+        "BATT3_VOLT_MULT": 18.45,
+        "BATT9_CURR_PIN": 12,
+    }
+    battery_values = {"BATT_ARM_VOLT": 14.4, "BATT2_CAPACITY": 3000, "BATT3_FS_LOW_ACT": 2}
+    if voltage_parameter is not None:
+        battery_values[voltage_parameter] = 12.0
+    live = monitor_values | battery_values
+    defaults = {name: Par(0) for name in live}
+
+    assert get_auto_importable_parameter_names(monitor, live, defaults) == set(monitor_values)
+    assert get_auto_importable_parameter_names(battery, live, defaults) == set(battery_values)
+    removed_from_battery = configuration.compute_deletions(battery_file, battery, {"fc_parameters": live})
+    assert {"BATT_VOLT_PIN", "BATT2_I2C_BUS"} <= removed_from_battery
+    assert not removed_from_battery.intersection(battery_values)
+
+
+@pytest.mark.parametrize("vehicle", ["ArduCopter", "ArduPlane", "Heli", "Rover"])
+def test_monitor_settings_are_imported_only_by_monitor_step_and_removed_from_battery_step(vehicle: str) -> None:
+    """
+    Previously saved monitor settings are cleaned up even with no controller connected.
+
+    GIVEN: Monitor type, options, and sum masks for any supported battery instance
+    WHEN: The application imports live parameters or cleans up an existing battery step
+    THEN: Only the monitor step imports those parameters and the battery step removes any saved copies.
+    """
+    configuration = ConfigurationSteps("", vehicle)
+    configuration.re_init("", vehicle)
+    steps = configuration.configuration_steps
+    monitor_file = next(name for name in steps if name.endswith("_battery_monitor.param"))
+    battery_file = next(name for name in steps if name.endswith("_battery.param"))
+    prefixes = ("BATT", *(f"BATT{index}" for index in range(2, 10)))
+    monitor_values = {f"{prefix}_{suffix}": 1 for prefix in prefixes for suffix in ("MONITOR", "OPTIONS", "SUM_MASK")}
+    defaults = {name: Par(0) for name in monitor_values}
+
+    for filename, step in steps.items():
+        imported = get_auto_importable_parameter_names(step, monitor_values, defaults)
+        assert imported == (set(monitor_values) if filename == monitor_file else set()), filename
+
+    removed = configuration.compute_deletions(battery_file, steps[battery_file], {"fc_parameters": {}})
+    assert monitor_values.keys() <= removed
+    assert not {"BATT_FS_LOW_ACT", "BATT2_CAPACITY", "BATT9_LOW_VOLT"} & removed
+
+
+@pytest.mark.parametrize("vehicle", ["ArduPlane", "Heli", "Rover"])
+@pytest.mark.parametrize(
+    ("connection", "protocol", "expected"),
+    [
+        ("Analog", "Analog Voltage and Current", {"BATT_AMP_PERVLT", "BATT_CURR_PIN", "BATT_VOLT_MULT", "BATT_VOLT_PIN"}),
+        ("Analog", "Analog Voltage Only", {"BATT_VOLT_MULT", "BATT_VOLT_PIN"}),
+        ("I2C1", "SMBus-Generic", set()),
+    ],
+)
+def test_battery_monitor_step_copies_calibration_for_the_selected_connection(
+    vehicle: str, connection: str, protocol: str, expected: set[str]
+) -> None:
+    """
+    Required analog calibration values are brought into the monitor step even at firmware defaults.
+
+    GIVEN: The flight controller reports calibration and pin values
+    WHEN: The user selects an analog or digital monitor connection
+    THEN: Only the relevant analog calibration and pin values are brought into the monitor step.
+    """
+    configuration = ConfigurationSteps("", vehicle)
+    configuration.re_init("", vehicle)
+    name = next(name for name in configuration.configuration_steps if name.endswith("_battery_monitor.param"))
+    step = configuration.configuration_steps[name]
+    live = {"BATT_AMP_PERVLT": 36.36, "BATT_CURR_PIN": 12, "BATT_VOLT_MULT": 18.45, "BATT_VOLT_PIN": 13}
+    variables = {
+        "vehicle_components": {"Battery Monitor": {"FC Connection": {"Type": connection, "Protocol": protocol}}},
+        "fc_parameters": live,
+    }
+
+    deletions = configuration.compute_deletions(name, step, variables)
+    configuration.compute_add_parameters(name, step, variables, parameters_to_delete=deletions)
+
+    assert {key: value.value for key, value in configuration.add_parameters.get(name, {}).items()} == {
+        key: live[key] for key in expected
+    }
 
 
 def test_schema_validity() -> None:
