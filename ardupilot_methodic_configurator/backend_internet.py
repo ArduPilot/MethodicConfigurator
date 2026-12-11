@@ -405,10 +405,15 @@ def _create_installer_batch_file(temp_dir: str, installer_path: str) -> str:
 
 def _launch_installer_and_exit(batch_file_path: str, progress_callback: Callable[[float, str], None] | None = None) -> None:
     """Launch the installer batch file and exit the current process."""
+    no_window = getattr(subprocess, "CREATE_NO_WINDOW", None)
+    detached = getattr(subprocess, "DETACHED_PROCESS", None)
+    if no_window is None or detached is None:
+        message = "Launching the Windows installer requires Windows process creation flags."
+        raise OSError(message)
     with subprocess.Popen(  # noqa: S602
         [batch_file_path],
         shell=True,
-        creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS,
+        creationflags=no_window | detached,
     ) as _result:
         pass  # We don't need to do anything with the process object
 

@@ -6467,6 +6467,23 @@ class TestConfigurationStepNumbering:
 class TestStepMetadataAccessors:
     """Test the step and parameter metadata accessors used by callers outside the data model."""
 
+    def test_user_sees_the_phase_whose_step_range_contains_the_step(self, parameter_editor) -> None:
+        """
+        A step is reported under the phase whose step range contains its number.
+
+        GIVEN: A project with a Setup phase (steps 0-9) and a Tune phase (steps 10-29)
+        WHEN: The phase of step 12 is requested
+        THEN: The Tune phase is returned
+        """
+        parameter_editor._local_filesystem.configuration_phases = {"Tune": MagicMock()}
+        parameter_editor._local_filesystem.file_parameters = {"24_last.param": {}}
+        parameter_editor._local_filesystem.get_sorted_phases_with_end_and_weight.return_value = {
+            "Setup": {"start": 0, "end": 10, "weight": 1},
+            "Tune": {"start": 10, "end": 30, "weight": 1},
+        }
+
+        assert parameter_editor.get_phase_for_step("12_tune.param") == "Tune"
+
     @staticmethod
     def _use_real_phase_arithmetic(parameter_editor, tmp_path, phases: dict, file_parameters: dict) -> None:
         """Feed the real phase-range computation of ConfigurationSteps into the editor's filesystem mock."""
@@ -6476,7 +6493,7 @@ class TestStepMetadataAccessors:
         parameter_editor._local_filesystem.file_parameters = file_parameters
         parameter_editor._local_filesystem.get_sorted_phases_with_end_and_weight = steps.get_sorted_phases_with_end_and_weight
 
-    def test_user_sees_the_phase_whose_step_range_contains_the_step(self, parameter_editor, tmp_path) -> None:
+    def test_phase_boundary_uses_real_project_ranges(self, parameter_editor, tmp_path) -> None:
         """
         A step is reported under the phase whose step range contains its number.
 

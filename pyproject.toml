@@ -45,6 +45,8 @@ classifiers = [
 dependencies = [
     "argcomplete==3.8.0",
     "defusedxml==0.7.1",
+    "mcp==2.3.0",
+    "uvicorn==0.55.0",
     "httpx2[socks]==2.16.2",
     "jinja2==3.1.6",
     "jsonschema==4.26.0",
@@ -136,7 +138,8 @@ linux_dist = [
 ]
 
 [project.scripts]
-ardupilot_methodic_configurator = "ardupilot_methodic_configurator.__main__:main"
+amc_mcp_proxy = "ardupilot_methodic_configurator.backend_mcp_stdio_proxy:main"
+ardupilot_methodic_configurator = "ardupilot_methodic_configurator.entrypoint:main"
 extract_param_defaults = "ardupilot_methodic_configurator.extract_param_defaults:main"
 annotate_params = "ardupilot_methodic_configurator.annotate_params:main"
 param_pid_adjustment_update = "ardupilot_methodic_configurator.param_pid_adjustment_update:main"
@@ -148,6 +151,7 @@ amc_mavlink_inspector = "ardupilot_methodic_configurator.frontend_tkinter_mavlin
 amc_firmware_upload = "ardupilot_methodic_configurator.frontend_tkinter_firmware_upload:main"
 
 [project.entry-points."argcomplete.completers"]
+amc_mcp_proxy = "ardupilot_methodic_configurator.backend_mcp_stdio_proxy:create_argument_parser"
 ardupilot_methodic_configurator = "ardupilot_methodic_configurator.__main__:create_argument_parser"
 extract_param_defaults = "ardupilot_methodic_configurator.extract_param_defaults:create_argument_parser"
 annotate_params = "ardupilot_methodic_configurator.annotate_params:create_argument_parser"

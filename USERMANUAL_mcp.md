@@ -1,0 +1,104 @@
+# Connecting an AI assistant to the parameter editor
+
+Start AMC with the MCP server enabled, open your vehicle project, and select **MCP: listening** in the parameter editor.
+The button opens the connection settings and shows which tool the assistant most recently used.
+
+```sh
+ardupilot_methodic_configurator --mcp-server
+```
+
+AMC listens on the local computer at port 8735. Use `--mcp-port 8736` to choose another port.
+For a persistent setting, set `mcp_server_enabled` to `true` and `mcp_server_port` to the desired port in AMC's `settings.json`.
+
+## Connect a client
+
+**VS Code** users can copy the HTTP configuration from AMC into their workspace's `.vscode/mcp.json`.
+Keep the bearer token private. Use a user-level configuration when the workspace is shared.
+
+```json
+{
+  "servers": {
+    "amc": {
+      "type": "http",
+      "url": "http://127.0.0.1:8735/mcp",
+      "headers": {"Authorization": "Bearer <token copied from AMC>"}
+    }
+  }
+}
+```
+
+**Claude Desktop** and other stdio clients can launch the proxy. The proxy reads the current user's AMC settings.
+Keep the AMC window open while using it.
+
+```json
+{
+  "mcpServers": {
+    "amc": {"command": "amc_mcp_proxy"}
+  }
+}
+```
+
+For a packaged installation, set `command` to the absolute path of the AMC executable and
+`args` to `["--mcp-stdio-proxy"]`. For macOS, use the executable under `Contents/MacOS` inside the application bundle.
+If you chose a different port on the command line, pass the same `--mcp-port` to the proxy.
+
+**Codex** can also use the stdio proxy. The Windows installer provides proxy mode through
+`ardupilot_methodic_configurator.exe`. After installing AMC, register it from PowerShell:
+
+```powershell
+$amcExe = Join-Path $env:LOCALAPPDATA 'Programs\ardupilot_methodic_configurator\ardupilot_methodic_configurator.exe'
+codex mcp add amc -- "$amcExe" --mcp-stdio-proxy
+```
+
+This uses the default per-user installation path. If you installed AMC elsewhere, set `$amcExe` to the full
+executable path shown in the AMC shortcut's **Properties** under **Target**, without any arguments.
+The proxy reads the token from the current user's AMC settings;
+the VS Code `.vscode/mcp.json` configuration is separate.
+Check the registration with `codex mcp list` and start a new Codex session.
+
+On managed installations, `codex mcp list` may report that AMC is disabled by a requirements file.
+For example, an administrator can add the following to `C:\ProgramData\OpenAI\Codex\requirements.toml`:
+
+```toml
+[mcp_servers.amc.identity.command]
+executable = 'C:\Users\YourName\AppData\Local\Programs\ardupilot_methodic_configurator\ardupilot_methodic_configurator.exe'
+args = ["--mcp-stdio-proxy"]
+```
+
+Replace the example executable path with the full path used in the Codex registration.
+The executable path and arguments must match the registration.
+Restart Codex after the policy change and run `codex mcp list` again to check that AMC is enabled.
+
+## Working in the editor
+
+Try asking “Why is this step here?” or “Which parameters differ from the controller, and which steps set them?”
+The assistant can read documentation, inspect components, check the current step, and prepare edits and change reasons.
+Review those edits in AMC. You decide when to save the step and press **Upload** to send the selected values.
+In simple mode the GUI uploads the whole step. Downloaded controller values reflect the last read.
+Ask for a live read to refresh them.
+
+The assistant can also navigate steps, transfer controller files using MAVFTP, analyze local binary flight logs,
+and propose hardware component edits. Component changes can affect derived values across the project.
+Watch AMC for confirmation dialogs showing the requested operation.
+MAVFTP uploads and deletions act on the controller when confirmed.
+Local downloads default to the project's `logs` subdirectory. Add trusted absolute directories to
+`mcp_allowed_log_dirs` in settings to allow access to logs elsewhere. The default maximum log size is 2 GiB.
+Set `mcp_max_log_size_bytes` to change it. Navigation waits up to 600 seconds for you to answer workflow dialogs.
+Set `mcp_navigation_timeout_s` to change that duration.
+
+The local connection gives your chosen client access to the data returned by each tool.
+The client may send parameter values, hardware information and flight-log findings to its LLM provider.
+
+## Connection problems
+
+| Symptom | Action |
+| --- | --- |
+| Port in use | Choose a free port in AMC and update the client's configuration. |
+| HTTP 401 | Copy the current token or configuration from the MCP button. Restart a stdio proxy after rotating the token. |
+| `NO_ACTIVE_EDITOR` | Open the parameter editor. The component editor and project selector have their own windows. |
+| `EDITOR_CHANGED` | Ask the assistant to inspect the new editor and review the intended edit before retrying. |
+| `STEP_CHANGED` | Ask the assistant to read the current step before retrying an edit. |
+| `BUSY` | Finish the operation or close the controller file browser in AMC, then retry. |
+| Proxy reports AMC unavailable | Start AMC with MCP enabled and check that both processes use the same local port. |
+
+Use **Regenerate token** to invalidate the previous credential or **Stop MCP server** to end access for this run.

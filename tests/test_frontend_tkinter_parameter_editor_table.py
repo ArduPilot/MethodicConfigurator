@@ -492,6 +492,18 @@ def test_repopulate_empty_parameters(parameter_editor_table: ParameterEditorTabl
     parameter_editor_table.add_parameter_row.assert_not_called()
 
 
+def test_repopulate_resets_upload_selection_when_file_changes(parameter_editor_table: ParameterEditorTable) -> None:
+    """Selections from one file must not become defaults for the next file."""
+    selection = parameter_editor_table.parameter_editor.upload_selection
+    selection.set("PARAM", selected=False)
+    parameter_editor_table._render_table = MagicMock()
+    parameter_editor_table.repopulate_table(show_only_differences=False, gui_complexity="simple")
+    assert not selection.get("PARAM", None, True)
+
+    selection.reset()
+    assert selection.get("PARAM", None, True)
+
+
 @pytest.mark.parametrize("initial_selection", [(True, True), (True, False), (False, False)])
 @pytest.mark.parametrize("external_table", [False, True])
 def test_user_can_toggle_all_upload_checkboxes_by_clicking_header(
@@ -3297,8 +3309,8 @@ class TestManualUploadSelection:
         }
         table = configured_parameter_editor_table
         assert table.parameters is not None
-        table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
         table.upload_selection.set_all(table.parameters, selected=False)
+        table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
         table.upload_selection.set("SELECTED", selected=True)
 
         result = configured_parameter_editor_table.get_unselected_manually_edited_different_parameter_names()

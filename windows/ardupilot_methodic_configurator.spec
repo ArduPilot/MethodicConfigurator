@@ -8,6 +8,8 @@ import importlib.util
 import json
 import os
 import re
+import sys
+import sysconfig
 import tomllib
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -24,6 +26,13 @@ _helpers_spec.loader.exec_module(spec_helpers)
 
 # Let PyInstaller's tkinter hook discover external or embedded Tcl/Tk data.
 datas = []
+
+# PyInstaller 6.22.3 misses the stable ABI DLL used by extensions such as cryptography's _rust
+# when the standard Windows Python installer puts it in abi3t-compat (PyInstaller issue #9562).
+binaries = []
+abi3t_compat_dll = os.path.join(sys.base_prefix, "abi3t-compat", "python3t.dll")
+if not sysconfig.get_config_var("Py_GIL_DISABLED") and os.path.isfile(abi3t_compat_dll):
+    binaries.append((abi3t_compat_dll, "."))
 
 # Generate command launchers from the same metadata used by Python package installs.
 with open(os.path.join(PROJECT_ROOT, "pyproject.toml"), "rb") as project_file:
@@ -75,6 +84,8 @@ unused_mavlink_dialects = [name for name in collect_submodules("pymavlink.dialec
 
 hiddenimports = (
     ["packaging", "packaging.version", "packaging.specifiers", "pywintypes", "win32clipboard"]
+    + collect_submodules("mcp")
+    + collect_submodules("uvicorn")
     + collect_submodules("ardupilot_methodic_configurator.plugins")
     + collect_submodules("pymavlink", filter=lambda name: not spec_helpers.is_unused_mavlink_dialect(name))
     + [entry.split(":", 1)[0] for entry in project_scripts.values()]
@@ -83,6 +94,7 @@ hiddenimports = (
 analysis = Analysis(
     [os.path.join(PROJECT_ROOT, "windows", "frozen_entrypoint.py")],
     pathex=[PACKAGE_ROOT, PROJECT_ROOT],
+    binaries=binaries,
     hiddenimports=hiddenimports,
     # lxml is only needed by pymavlink's dialect generator and optional log-metadata parser, which the app never uses.
     excludes=["lxml", *unused_mavlink_dialects],

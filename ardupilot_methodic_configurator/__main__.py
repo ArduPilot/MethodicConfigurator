@@ -20,6 +20,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import argparse
+import atexit
 import importlib
 import os
 import sys
@@ -32,13 +33,23 @@ from logging import info as logging_info
 from logging import warning as logging_warning
 from pathlib import Path
 from sys import exit as sys_exit
-from tkinter import Tk, ttk
 
 import argcomplete
+from packaging.version import InvalidVersion, Version
+
+from ardupilot_methodic_configurator.stdio_proxy_entrypoint import run_stdio_proxy_if_requested
+
+# The stdio proxy must start before importing the Tk frontend.
+if __name__ == "__main__" and run_stdio_proxy_if_requested():
+    raise SystemExit(0)
 
 from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.backend_bin_log_validation import validate_bin_log as _run_bin_log_validation
-from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
+from ardupilot_methodic_configurator.backend_filesystem import (
+    LocalFilesystem,
+    is_incompatible_parameter_metadata,
+    validate_project_vehicle_type,
+)
 from ardupilot_methodic_configurator.backend_filesystem_freedesktop import FreeDesktop
 from ardupilot_methodic_configurator.backend_filesystem_migration import (
     VEHICLE_COMPONENTS_FORMAT_VERSION,
@@ -47,8 +58,10 @@ from ardupilot_methodic_configurator.backend_filesystem_migration import (
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller import DEVICE_FC_PARAM_FROM_FILE, FlightController
 from ardupilot_methodic_configurator.backend_internet import verify_and_open_url, webbrowser_open_url
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer, validate_mcp_runtime
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
-from ardupilot_methodic_configurator.data_model_par_dict import ParamFileError, ParDict
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import vehicle_type_for_project_validation
+from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 from ardupilot_methodic_configurator.data_model_parameter_upgrade import upgrade_parameters_for_firmware_version
 from ardupilot_methodic_configurator.data_model_software_updates import UpdateManager, check_for_software_updates
@@ -65,6 +78,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_connectio
     FlightControllerConnectionProgress,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_info import FlightControllerInfoWindow
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorAction, ParameterEditorWindow
 from ardupilot_methodic_configurator.frontend_tkinter_project_opener import VehicleProjectOpenerWindow
 from ardupilot_methodic_configurator.frontend_tkinter_show import (
@@ -75,6 +89,8 @@ from ardupilot_methodic_configurator.frontend_tkinter_usage_popup_window import 
 from ardupilot_methodic_configurator.frontend_tkinter_usage_popup_windows import display_workflow_explanation
 from ardupilot_methodic_configurator.plugins import plugin_constants
 from ardupilot_methodic_configurator.plugins.plugin_factory import plugin_factory
+
+# pylint: disable=too-many-lines
 
 
 def register_plugins() -> None:
@@ -111,6 +127,7 @@ def register_plugins() -> None:
         ("frontend_tkinter_rc_calibration", "register_rc_calibration_plugin"),
         ("frontend_tkinter_rc_receiver", "register_rc_receiver_plugin"),
         ("frontend_tkinter_servo_out", "register_servo_out_plugin"),
+        # Add more plugin registrations here in the future
     )
     for module_name, registration_name in registrations:
         module_path = f"ardupilot_methodic_configurator.plugins.{module_name}"
@@ -119,8 +136,6 @@ def register_plugins() -> None:
             getattr(plugin_module, registration_name)()
         except Exception as error:  # pylint: disable=broad-exception-caught
             logging_error("Failed to register plugin %s: %s", module_name, error)
-
-    # Add more plugin registrations here in the future
 
 
 def validate_plugin_registration() -> None:
@@ -138,6 +153,8 @@ def validate_plugin_registration() -> None:
 
 def validate_tkinter_runtime() -> None:
     """Verify Tcl, Tk, and ttk initialize using the runtime's bundled library data."""
+    from tkinter import Tk, ttk  # pylint: disable=import-outside-toplevel  # noqa: PLC0415
+
     root = Tk()
     try:
         root.withdraw()
@@ -191,6 +208,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
     parser = LocalFilesystem.add_argparse_arguments(parser)
     parser = ComponentEditorWindow.add_argparse_arguments(parser)
     parser = ParameterEditorWindow.add_argparse_arguments(parser)
+    parser = AmcMcpServer.add_argparse_arguments(parser)
     parser = add_common_arguments(parser)
 
     argcomplete.autocomplete(parser)
@@ -436,6 +454,18 @@ def initialize_filesystem(state: ApplicationState) -> None:
         )
         return
 
+    # Check the controller's firmware family before migration or cache deletion.
+    project_type = ""
+    try:
+        if state.flight_controller.master is not None:
+            connected_type = vehicle_type_for_project_validation(
+                state.flight_controller.info, state.flight_controller.fc_parameters
+            )
+            project_type = validate_project_vehicle_type(state.args.vehicle_dir, connected_type)
+    except (OSError, ValueError) as exp:
+        show_error_message(_("Incompatible vehicle project"), str(exp))
+        raise
+
     # Migrate the vehicle project to the latest format version if needed.
     # This must run before LocalFilesystem is created so that parameter files are
     # in their new locations when rename_parameter_files() runs inside re_init().
@@ -446,12 +476,12 @@ def initialize_filesystem(state: ApplicationState) -> None:
     try:
         state.local_filesystem = LocalFilesystem(
             state.args.vehicle_dir,
-            state.vehicle_type,
+            project_type or state.vehicle_type,
             state.flight_controller.info.flight_sw_version,
             state.args.allow_editing_template_files,
             state.args.save_component_to_system_templates,
         )
-    except ParamFileError as exp:
+    except (OSError, ValueError) as exp:
         show_error_message(_("Fatal error reading parameter files"), f"{exp}")
         raise
 
@@ -775,12 +805,13 @@ def backup_fc_parameters(state: ApplicationState) -> None:
             logging_error(_("Unexpected error creating backup files: %s"), str(e))
 
 
-def parameter_editor_and_uploader(state: ApplicationState) -> None:
+def parameter_editor_and_uploader(state: ApplicationState, mcp_bridge: TkMcpBridge | None = None) -> None:
     """
     Start the parameter editor with the appropriate starting file.
 
     Args:
         state: Application state containing all necessary objects
+        mcp_bridge: Optional bridge for forwarding MCP requests to the editor
 
     """
     imu_tcal_available = (
@@ -800,7 +831,14 @@ def parameter_editor_and_uploader(state: ApplicationState) -> None:
             export_fc_params_missing_or_different=state.args.export_fc_params_missing_or_different,
         )
         window = ParameterEditorWindow(parameter_editor)
-        if window.run() is ParameterEditorAction.FINISHED:
+        if mcp_bridge:
+            mcp_bridge.bind(window)
+        try:
+            action = window.run()
+        finally:
+            if mcp_bridge:
+                mcp_bridge.unbind(window)
+        if action is ParameterEditorAction.FINISHED:
             return
 
         current_file = parameter_editor.current_file
@@ -809,6 +847,9 @@ def parameter_editor_and_uploader(state: ApplicationState) -> None:
 
 def _run_validation_command() -> bool:
     """Handle packaging validation modes before normal application startup."""
+    if sys.argv[1:] == ["--validate-mcp"]:
+        validate_mcp_runtime(TkMcpBridge())
+        return True
     if sys.argv[1:] == ["--validate-tkinter"]:
         validate_tkinter_runtime()
         return True
@@ -821,45 +862,66 @@ def _run_validation_command() -> bool:
     return False
 
 
-def sync_project_firmware_metadata(state: ApplicationState, save: bool) -> None:
-    """
-    Keep an existing project's firmware metadata aligned with the connected FC.
-
-    A missing project manager means the project was opened directly. The previous version must be read
-    before the first call, because the parameter-file upgrade compares against it.
-    """
-    project_manager = state.vehicle_project_manager
-    fc_info = state.flight_controller.info
-    if (
-        (project_manager is None or not project_manager.is_new_project)
-        and fc_info is not None
-        and fc_info.flight_sw_version
-        and state.local_filesystem.vehicle_type
-    ):
-        state.local_filesystem.set_fc_fw_version_and_type_in_components_json(
-            fc_info.flight_sw_version,
-            state.local_filesystem.vehicle_type,
-            state.local_filesystem.vehicle_dir,
-            save=save,
-        )
-
-
-def upgrade_and_save_parameter_files(state: ApplicationState, parameter_files_version_str: str) -> None:
-    """Upgrade the parameter files to the connected FC firmware and persist the changed ones to disk."""
+def upgrade_project_parameter_files(state: ApplicationState, parameter_files_version: str) -> set[str]:
+    """Return changed files to save and retain the source version until the files on disk need no changes."""
     project_file_and_fc_firmware_info_available = (
         state.flight_controller.fc_parameters
         and state.flight_controller.info
         and state.flight_controller.info.flight_sw_version
     )
     if not project_file_and_fc_firmware_info_available:
-        return
-    flight_controller_version_str = state.flight_controller.info.flight_sw_version.split(" ", maxsplit=1)[0]
+        return set()
+    flight_controller_version = state.flight_controller.info.flight_sw_version.split(" ", maxsplit=1)[0]
     upgraded_files = upgrade_parameters_for_firmware_version(
-        parameter_files_version_str, flight_controller_version_str, state.local_filesystem.file_parameters
+        parameter_files_version, flight_controller_version, state.local_filesystem.file_parameters
     )
-    # The project's firmware version was already updated on disk, so the upgrade would not run again
-    # on the next start. Save every upgraded file now, not only those the user visits.
-    state.local_filesystem.save_vehicle_params_to_files(sorted(upgraded_files))
+    if upgraded_files:
+        return upgraded_files  # Keep the source version to verify the files on reopening.
+    try:
+        upgrade_is_complete = Version(flight_controller_version) >= Version(parameter_files_version)
+    except InvalidVersion:
+        upgrade_is_complete = False
+    if upgrade_is_complete:
+        state.local_filesystem.clear_completed_parameter_upgrade()
+    return set()
+
+
+def start_mcp_server(state: ApplicationState) -> TkMcpBridge | None:
+    """Start the optional loopback listener for this application session."""
+    args = state.args
+    if getattr(args, "mcp_server", False) is True or ProgramSettings.get_setting("mcp_server_enabled") is True:
+        try:
+            port = args.mcp_port if args.mcp_port is not None else int(str(ProgramSettings.get_setting("mcp_server_port")))
+            bridge = TkMcpBridge()
+            server = AmcMcpServer(bridge, port)
+            server.start()
+            bridge.server = server
+            atexit.register(server.stop)
+            return bridge
+        except (OSError, ValueError, OverflowError) as exc:
+            logging_error("Cannot start MCP server: %s", exc)
+            show_warning_message(_("MCP server"), str(exc))
+    return None
+
+
+def reject_incompatible_parameter_definition(state: ApplicationState) -> None:
+    """Remove a master-branch parameter definition file when connected to ArduPilot 4.6.x."""
+    if state.flight_controller.fc_parameters and is_incompatible_parameter_metadata(
+        state.flight_controller.info.flight_sw_version, state.local_filesystem.doc_dict
+    ):
+        show_error_message(
+            _("Incompatible parameter definition file detected"),
+            _(
+                "The parameter definition file 'apm.pdef.xml' is incompatible with ArduPilot 4.6.x firmware. "
+                "It appears to be from the master branch. The file will be deleted. "
+                "Please restart the ArduPilot Methodic Configurator."
+            ),
+        )
+        # delete apm.pdef.xml file as it is from master and not from 4.6.x
+        file_path = os.path.join(state.local_filesystem.vehicle_dir, "apm.pdef.xml")
+        if os.path.exists(file_path):
+            os.remove(file_path)
+        sys_exit(1)
 
 
 def main() -> None:
@@ -869,7 +931,7 @@ def main() -> None:
     Orchestrates the entire application startup process by calling specialized functions
     for each major step.
     """
-    if _run_validation_command():
+    if run_stdio_proxy_if_requested() or _run_validation_command():
         return
 
     parser = create_argument_parser()
@@ -888,6 +950,8 @@ def main() -> None:
 
     # Migrate settings to latest format version (backward compatibility)
     ProgramSettings.migrate_settings_to_latest_version()
+
+    mcp_bridge = start_mcp_server(state)
 
     # Check for software updates
     if check_updates(state):
@@ -919,34 +983,12 @@ def main() -> None:
     # Validate that all configured plugins are registered after the filesystem has loaded configuration steps.
     plugin_factory.validate_configuration_steps(state.local_filesystem.configuration_steps)
 
-    # Extract parameter files version from vehicle_components.json (set when files were created)
-    # must be done before the component editor workflow updates the file with information from the connected FC
-    parameter_files_version_str = state.local_filesystem.get_fc_fw_version_from_vehicle_components_json()
+    # Metadata refresh can already have saved the FC version in vehicle_components.json.
+    # Use the original parameter-file version, including for projects copied from a template.
+    parameter_files_version_str = state.local_filesystem.get_parameter_files_firmware_version()
     logging_info(_("Parameter files firmware version from vehicle_components.json: %s"), parameter_files_version_str)
 
-    # Derived parameters and the upgrade need the connected firmware version in memory. It is saved to disk only
-    # after the upgraded parameter files are, so an interrupted start retries the upgrade on the next one.
-    sync_project_firmware_metadata(state, save=False)
-
-    if (
-        state.flight_controller.fc_parameters
-        and state.flight_controller.info.flight_sw_version.startswith("4.6.")
-        and state.local_filesystem.doc_dict
-        and "FSTRATE_ENABLE" in state.local_filesystem.doc_dict
-    ):
-        show_error_message(
-            _("Incompatible parameter definition file detected"),
-            _(
-                "The parameter definition file 'apm.pdef.xml' is incompatible with ArduPilot 4.6.x firmware. "
-                "It appears to be from the master branch. The file will be deleted. "
-                "Please restart the ArduPilot Methodic Configurator."
-            ),
-        )
-        # delete apm.pdef.xml file as it is from master and not from 4.6.x
-        file_path = os.path.join(state.local_filesystem.vehicle_dir, "apm.pdef.xml")
-        if os.path.exists(file_path):
-            os.remove(file_path)
-        sys_exit(1)
+    reject_incompatible_parameter_definition(state)
 
     run_initial_component_editor(state)
 
@@ -957,16 +999,18 @@ def main() -> None:
     # Create parameter backups
     backup_fc_parameters(state)
 
-    # upgrade the parameter files if the connected FC is running a newer firmware version than
-    #  the one used when the parameter files were created.
-    upgrade_and_save_parameter_files(state, parameter_files_version_str)
-    sync_project_firmware_metadata(state, save=True)
+    # Save all files changed by the firmware upgrade, including steps the user does not visit.
+    upgraded_files = upgrade_project_parameter_files(state, parameter_files_version_str)
+    if upgraded_files:
+        state.local_filesystem.save_vehicle_params_to_files(sorted(upgraded_files))
 
     # Start parameter editor
-    parameter_editor_and_uploader(state)
-
-    # Clean up and exit
-    state.flight_controller.disconnect()
+    try:
+        parameter_editor_and_uploader(state, mcp_bridge)
+    finally:
+        if mcp_bridge and mcp_bridge.server:
+            mcp_bridge.server.stop()
+        state.flight_controller.disconnect()
     sys_exit(0)
 
 

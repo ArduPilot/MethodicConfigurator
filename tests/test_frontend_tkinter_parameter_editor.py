@@ -448,8 +448,8 @@ def parameter_editor() -> MagicMock:
                 callback(50, 100)
 
     manager.download_flight_controller_parameters = MagicMock(side_effect=_download_fc_parameters)
-    manager.upload_selected_params_workflow = MagicMock()
     manager.upload_selection = UploadSelection()
+    manager.upload_selected_params_workflow = MagicMock()
     manager.write_summary_files_workflow = MagicMock()
     manager.last_upload_progress_callback = None
     manager.get_log_analysis_context_inputs = MagicMock(
@@ -549,6 +549,41 @@ def synchronous_mock_editor(monkeypatch: pytest.MonkeyPatch) -> None:
 def parameter_editor_window(parameter_editor: MagicMock, _synchronous_mock_editor: None) -> ParameterEditorWindow:
     """Create a headless parameter editor instance."""
     return _create_editor(parameter_editor)
+
+
+def test_closing_waits_for_mcp_to_release_the_controller(parameter_editor_window: ParameterEditorWindow) -> None:
+    """
+    Keep the plugin active while an MCP worker owns the controller.
+
+    GIVEN: An MCP operation has paused the plugin and is using the controller.
+    WHEN: The user closes the editor during the operation's Tk wait loop.
+    THEN: Saving, plugin deactivation and quitting happen once, after the operation ends.
+    """
+    window = parameter_editor_window
+    plugin = MagicMock()
+    window.current_plugin_view = plugin
+
+    with patch.object(window, "_commit_focused_edit_and_offer_save") as save:
+        with window.mcp_operation(uses_controller=True):
+            window.close_connection_and_quit()
+            window.close_connection_and_quit()
+
+            save.assert_not_called()
+            plugin.on_deactivate.assert_not_called()
+            window.root.quit.assert_not_called()
+            window.root.after.assert_called_once()
+
+            # Tk can also run a scheduled shutdown retry inside the worker's wait loop.
+            window.root.after.call_args.args[1]()
+            plugin.on_deactivate.assert_not_called()
+            window.root.quit.assert_not_called()
+
+        assert not window.navigation_lock.locked
+        window.root.after.call_args.args[1]()
+
+    save.assert_called_once_with()
+    plugin.on_deactivate.assert_called_once_with()
+    window.root.quit.assert_called_once_with()
 
 
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
@@ -5614,7 +5649,7 @@ class TestSkipButtonWorkflows:
             current_file="02_current.param", gui_complexity=parameter_editor_window.gui_complexity
         )
         combobox_mock.set.assert_called_once_with("01_first.param")
-        mock_change.assert_called_once_with(None)
+        mock_change.assert_called_once_with(None, before_switch=None)
 
     def test_previous_button_disabled_for_first_file(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """
@@ -5666,7 +5701,7 @@ class TestSkipButtonWorkflows:
         )
         mock_write.assert_called_once()
         combobox_mock.set.assert_called_once_with("01_required.param")
-        mock_change.assert_called_once_with(None)
+        mock_change.assert_called_once_with(None, before_switch=None)
 
 
 class TestExportFcParamsShortcut:

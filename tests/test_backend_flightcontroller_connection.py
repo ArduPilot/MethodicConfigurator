@@ -1697,7 +1697,14 @@ class TestFlightControllerConnectionProcessAutopilotVersion:
         assert result != ""
         assert "AUTOPILOT_VERSION" in result or "4.3.8" in result
 
-    def test_process_autopilot_version_firmware_mismatch_uses_banner_value(self) -> None:
+    @pytest.mark.parametrize(
+        "banner_msgs",
+        [
+            ["ChibiOS: abc1234", "ArduPlane V4.5.0 (dev)"],
+            ["ArduPlane V4.5.0 (dev)", "ChibiOS: abc1234", "CubeOrange 12345678 12345678 12345678"],
+        ],
+    )
+    def test_process_autopilot_version_firmware_mismatch_uses_banner_value(self, banner_msgs: list[str]) -> None:
         """
         _process_autopilot_version uses banner firmware type when it differs from AUTOPILOT_VERSION.
 
@@ -1717,10 +1724,6 @@ class TestFlightControllerConnectionProcessAutopilotVersion:
         mock_m.board_version = 0
         mock_m.flight_custom_version = [0] * 8
         mock_m.os_custom_version = [0] * 8
-
-        # After _populate_flight_controller_info, firmware_type will be set by set_board_version
-        # We need banner to have a different firmware type
-        banner_msgs = ["ChibiOS: abc1234", "ArduPlane V4.5.0 (dev)"]
 
         with patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.logging_debug") as mock_debug:
             result = connection._process_autopilot_version(mock_m, banner_msgs)

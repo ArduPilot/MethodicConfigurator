@@ -82,6 +82,18 @@ development metadata. Snapshot families include Copter (also Heli), Plane, Rover
 SITL skips the snapshot fallback. Multi-digit components are preserved: for example, Plane `3.10.0` uses `Plane-3.10`.
 The standalone editor requires the exact release metadata and reports an error if it cannot be downloaded.
 
+When opening a project with a connected flight controller, a missing or different firmware version in
+`vehicle_components.json` triggers a refresh of `apm.pdef.xml`. This includes patch-version changes and the
+first connected open of a project created offline. Methodic Configurator downloads fresh metadata using the
+sources above (fallbacks are allowed), validates it, and saves it in the project. It then records the connected
+FC's firmware version. The stored version describes the FC even when a fallback provided the documentation.
+Reopening with the same FC version reuses the saved XML. If that file is missing, the project fetches metadata
+instead of using XML in the working directory.
+If deletion, download, parsing, or saving the component JSON fails, project opening stops and the recorded firmware
+version remains unchanged so the operation can be retried. Empty metadata and development metadata incompatible
+with 4.6 firmware are also rejected. Offline projects keep their cached metadata and recorded version.
+Bundled template metadata and component files are not updated when template editing is disabled.
+
 ## Intermediate Parameter Files
 
 Each intermediate parameter file is a plain text file, editable with ArduPilot Methodic Configurator or any common text editor like
