@@ -143,9 +143,9 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
-import ardupilot_methodic_configurator.backend_filesystem as filesystem_module
 from ardupilot_methodic_configurator.annotate_params import get_xml_url
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
+from ardupilot_methodic_configurator.backend_filesystem_parameter_metadata import ProjectParameterMetadata
 from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import VehicleComponents
 from ardupilot_methodic_configurator.backend_flightcontroller import DEVICE_FC_PARAM_FROM_FILE, FlightController
 from ardupilot_methodic_configurator.backend_internet import download_file_from_url
@@ -186,7 +186,7 @@ def test_user_can_compound_uncached_templates_offline(
     def reject_metadata_load(*_args, **_kwargs) -> dict:
         pytest.fail("Compounding template parameters must not load firmware metadata")
 
-    monkeypatch.setattr(filesystem_module, "parse_parameter_metadata", reject_metadata_load)
+    monkeypatch.setattr(ProjectParameterMetadata, "load", reject_metadata_load)
 
     parameters = _compound_template_parameters(tmp_path, vehicle_type)
 

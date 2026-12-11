@@ -22,6 +22,7 @@ import pytest
 
 from ardupilot_methodic_configurator import backend_bin_log
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
+from ardupilot_methodic_configurator.backend_filesystem_parameter_metadata import MetadataResolution, ProjectParameterMetadata
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.data_model_vehicle_project import VehicleProjectManager, _types_match
@@ -566,7 +567,9 @@ class TestVehicleProjectCreation:
         mock_write.assert_called_once_with(fc_defaults)
         mock_export.assert_not_called()
 
-    def test_real_filesystem_fc_defaults_are_preserved_across_project_creation(self, tmp_path) -> None:
+    def test_real_filesystem_fc_defaults_are_preserved_across_project_creation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """
         A real destination re_init preserves defaults and keeps the import file complete.
 
@@ -580,6 +583,7 @@ class TestVehicleProjectCreation:
         template_dir = (
             Path(__file__).parents[1] / "ardupilot_methodic_configurator" / "vehicle_templates" / "ArduCopter" / "empty_4.6.x"
         )
+        monkeypatch.setenv("AMC_COMPONENT_TEMPLATES_DIR_TEST", str(template_dir.parent.parent))
         local_filesystem = LocalFilesystem(
             str(template_dir),
             "ArduCopter",
@@ -612,11 +616,12 @@ class TestVehicleProjectCreation:
         saved_components = json.loads((project_dir / "vehicle_components.json").read_text(encoding="utf-8"))["Components"]
         assert saved_components["Battery Monitor"]["FC Connection"]["Protocol"] == "Analog Voltage and Current"
 
-    def test_template_project_with_fc_params_uses_fc_defaults(self, tmp_path) -> None:
+    def test_template_project_with_fc_params_uses_fc_defaults(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Creating from a template writes FC defaults when FC values are selected."""
         template_dir = (
             Path(__file__).parents[1] / "ardupilot_methodic_configurator" / "vehicle_templates" / "ArduCopter" / "empty_4.6.x"
         )
+        monkeypatch.setenv("AMC_COMPONENT_TEMPLATES_DIR_TEST", str(template_dir.parent.parent))
         local_filesystem = LocalFilesystem(
             str(template_dir),
             "ArduCopter",
@@ -1625,7 +1630,7 @@ class TestCreateNewVehicleFromBinLog:  # pylint: disable=too-many-public-methods
 
         with (
             patch.object(ProgramSettings, "_user_config_dir", return_value=str(settings_dir)),
-            patch("ardupilot_methodic_configurator.backend_filesystem.parse_parameter_metadata", return_value={}),
+            patch.object(ProjectParameterMetadata, "load", return_value=MetadataResolution({}, None)),
             patch.object(backend_bin_log, "extract_log_first_pass", return_value=log_data),
         ):
             filesystem = LocalFilesystem(

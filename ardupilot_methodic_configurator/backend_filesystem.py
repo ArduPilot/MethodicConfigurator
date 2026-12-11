@@ -26,7 +26,6 @@ from os import listdir as os_listdir
 from os import path as os_path
 from os import remove as os_remove
 from os import rename as os_rename
-from os import replace as os_replace
 from os import rmdir as os_rmdir
 from pathlib import Path
 from platform import system as platform_system
@@ -39,16 +38,15 @@ from shutil import which as shutil_which
 from subprocess import SubprocessError, run
 from tempfile import TemporaryDirectory
 from typing import Any, cast
-from xml.etree.ElementTree import ParseError
 from zipfile import ZipFile
 
 from argcomplete.completers import DirectoriesCompleter, FilesCompleter
+from packaging.version import InvalidVersion, Version
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.annotate_params import (
     PARAM_DEFINITION_XML_FILE,
     format_columns,
-    get_fallback_xml_url,
     get_xml_dir,
     get_xml_url,
     load_default_param_file,
@@ -61,11 +59,19 @@ from ardupilot_methodic_configurator.backend_filesystem_configuration_steps impo
     DownloadFileConfig,
     UploadFileConfig,
 )
+from ardupilot_methodic_configurator.backend_filesystem_parameter_metadata import (
+    PARAMETER_METADATA_VERSION_KEY,
+    MetadataCompatibility,
+    MetadataOpenMode,
+    ProjectParameterMetadata,
+    process_numeric_fields,
+)
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import VehicleComponents, canonical_vehicle_type
 from ardupilot_methodic_configurator.backend_internet import download_file_from_url
 from ardupilot_methodic_configurator.data_model_configuration_step import parameter_without_serial_metadata
 from ardupilot_methodic_configurator.data_model_par_dict import MANUAL_OVERRIDE_PREFIX, Par, ParDict, is_within_tolerance
+from ardupilot_methodic_configurator.data_model_parameter_upgrade import upgrade_parameters_for_firmware_version
 
 PARAMETER_FILE_REGEXP = r"^\d{2}_.*\.param$"
 TOOLTIP_MAX_LENGTH = 105
@@ -174,11 +180,6 @@ def _firmware_versions_match(left: str, right: str) -> bool:
     return tuple(left.split(".")) == tuple(right.split("."))
 
 
-def is_incompatible_parameter_metadata(firmware_version: str, metadata: Mapping[str, Any]) -> bool:
-    """Detect development metadata that cannot be used with 4.6 firmware."""
-    return firmware_version.startswith("4.6.") and "FSTRATE_ENABLE" in metadata
-
-
 class _VehicleDirAction(Action):
     """Store ``--vehicle-dir`` and remember whether it was explicitly supplied."""
 
@@ -231,7 +232,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         self.vehicle_dir = vehicle_dir
         self.doc_dict: dict[str, Any] = {}
         self.parameter_metadata_refresh_failed = False
-        self._parameter_metadata_cache: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self._project_parameter_metadata = ProjectParameterMetadata(TOOLTIP_MAX_LENGTH)
         if load_project and vehicle_dir is not None:
             self.re_init(vehicle_dir, vehicle_type)
 
@@ -261,7 +262,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         staged = copy(self)
         # Loading replaces the project data, but mutates these two containers.
         staged.vehicle_components_fs = copy(self.vehicle_components_fs)
-        staged._parameter_metadata_cache = self._parameter_metadata_cache.copy()  # noqa: SLF001 # pylint: disable=protected-access
+        staged._project_parameter_metadata = copy(self._project_parameter_metadata)  # noqa: SLF001 # pylint: disable=protected-access
         staged.re_init(vehicle_dir, vehicle_type)
         if not staged.file_parameters:
             return False
@@ -274,17 +275,16 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         self.parameter_metadata_refresh_failed = False
         self.file_parameters = {}
 
-        if not self.load_vehicle_components_json_data(vehicle_dir):
+        project_data = self.load_vehicle_components_json_data(vehicle_dir)
+        if not project_data:
             return
 
         project_fw_version = self.get_fc_fw_version_from_vehicle_components_json()
+        cached_fw_version = str(project_data.get(PARAMETER_METADATA_VERSION_KEY, project_fw_version))
         fc_fw_version = re_compile(r"[ _-]").split(self.fw_version, 1)[0]
-        refresh_metadata = bool(
-            self._fw_version_is_explicit
-            and not blank_component_data
-            and not self.is_read_only_template(vehicle_dir)
-            and fc_fw_version
-            and not _firmware_versions_match(project_fw_version, fc_fw_version)
+        read_only_template = self.is_read_only_template(vehicle_dir)
+        use_connected_firmware = bool(
+            self._fw_version_is_explicit and not blank_component_data and not read_only_template and fc_fw_version
         )
         if blank_component_data:
             self.wipe_component_info()
@@ -315,7 +315,9 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
 
         # Read ArduPilot parameter documentation
         xml_dir = get_xml_dir(vehicle_dir)
-        self.doc_dict = deepcopy(self._load_project_parameter_metadata(vehicle_type, xml_dir, refresh=refresh_metadata))
+        metadata_version = self._load_project_parameter_metadata(
+            xml_dir, cached_fw_version, connected=use_connected_firmware, read_only=read_only_template
+        )
         self.param_default_dict = load_default_param_file(vehicle_dir)
 
         # Extend parameter documentation metadata if <parameter_file>.pdef.xml exists
@@ -328,120 +330,74 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
                 self.doc_dict.update(doc_dict)
 
         self.__extend_and_reformat_parameter_documentation_metadata()
-        if refresh_metadata and not self.parameter_metadata_refresh_failed:
-            self._save_refreshed_firmware_version(vehicle_dir)
-
-    def _load_project_parameter_metadata(self, vehicle_type: str, xml_dir: str, *, refresh: bool) -> dict[str, Any]:
-        """Load project metadata and cache it when the requested firmware is available."""
-        fw_version = re_compile(r"[ _-]").split(self.fw_version, 1)[0]
-        cache_key = (vehicle_type, fw_version, xml_dir)
-        if refresh:
-            metadata = self._refresh_or_load_cached_parameter_metadata(vehicle_type, fw_version, xml_dir)
-            if not self.parameter_metadata_refresh_failed:
-                self._parameter_metadata_cache[cache_key] = metadata
-            return metadata
-
-        if cache_key not in self._parameter_metadata_cache:
-            self._parameter_metadata_cache[cache_key] = parse_parameter_metadata(
-                get_xml_url(vehicle_type, fw_version),
-                xml_dir,
-                PARAM_DEFINITION_XML_FILE,
-                vehicle_type,
-                TOOLTIP_MAX_LENGTH,
-                get_fallback_xml_url(vehicle_type, fw_version),
-                use_current_directory_cache=False,
+        if not read_only_template and not blank_component_data:
+            self._sync_project_firmware(
+                project_data, project_fw_version, fc_fw_version if use_connected_firmware else "", metadata_version
             )
-        return self._parameter_metadata_cache[cache_key]
 
-    def get_parameter_files_firmware_version(self) -> str:
-        """Return the project's version before metadata refresh, for parameter-file upgrades."""
-        data = self.vehicle_components_fs.data or {}
-        pending_version = data.get(PARAMETER_FILES_VERSION_KEY, "")
-        if pending_version:
-            return str(pending_version)
-        return self.get_fc_fw_version_from_vehicle_components_json()
+    def _load_project_parameter_metadata(
+        self, xml_dir: str, cached_fw_version: str, *, connected: bool, read_only: bool
+    ) -> str | None:
+        """Load the session definitions and return the version known for the cached file."""
+        mode = MetadataOpenMode.OFFLINE
+        if connected:
+            mode = MetadataOpenMode.CONNECTED
+        elif read_only:
+            mode = MetadataOpenMode.READ_ONLY
+        firmware_version = re_compile(r"[ _-]").split(self.fw_version, 1)[0]
+        metadata = self._project_parameter_metadata.load(xml_dir, self.vehicle_type, firmware_version, cached_fw_version, mode)
+        self.parameter_metadata_refresh_failed = metadata.refresh_failed
+        self.doc_dict = deepcopy(metadata.definitions)
+        return metadata.cached_version
 
-    def _save_refreshed_firmware_version(self, vehicle_dir: str) -> None:
-        """Commit component firmware identity only after parameter metadata was loaded."""
-        if self.is_read_only_template(vehicle_dir):
+    def _sync_project_firmware(
+        self, project_data: dict[Any, Any], project_fw_version: str, connected_version: str, metadata_version: str | None
+    ) -> None:
+        """Save known XML provenance and connected firmware without conflating their versions."""
+        firmware_changed = bool(connected_version) and not _firmware_versions_match(project_fw_version, connected_version)
+        metadata_changed = metadata_version is not None and metadata_version != project_data.get(
+            PARAMETER_METADATA_VERSION_KEY
+        )
+        if not firmware_changed and (not metadata_changed or self._is_template_directory(self.vehicle_dir)):
             return
-        data = deepcopy(self.vehicle_components_fs.data)
-        if data is None:
-            return
-        components = data.setdefault("Components", {})
-        firmware = components.setdefault("Flight Controller", {}).setdefault("Firmware", {})
-        source_version = self.get_parameter_files_firmware_version()
-        if source_version:
-            data.setdefault(PARAMETER_FILES_VERSION_KEY, source_version)
-        firmware["Version"] = self.fw_version
-        firmware["Type"] = self.vehicle_type
-        error_occurred, message = self.save_vehicle_components_json_data(data, vehicle_dir)
-        if error_occurred:
-            raise OSError(message)
 
-    def clear_completed_parameter_upgrade(self) -> None:
-        """Clear pending upgrade state after all files on disk already match the target."""
-        data = deepcopy(self.vehicle_components_fs.data)
-        if not data or PARAMETER_FILES_VERSION_KEY not in data or self.is_read_only_template(self.vehicle_dir):
-            return
-        del data[PARAMETER_FILES_VERSION_KEY]
+        # A slow metadata refresh may have left our snapshot behind another instance's save.
+        if not connected_version:
+            try:
+                with (Path(self.vehicle_dir) / self.vehicle_components_fs.json_filename).open(encoding="utf-8-sig") as file:
+                    if json_load(file) != project_data:
+                        return
+            except (OSError, ValueError):
+                return
+
+        data = deepcopy(project_data)
+        if metadata_changed:
+            data[PARAMETER_METADATA_VERSION_KEY] = metadata_version
+        if firmware_changed:
+            # Preserve the association of legacy XML before changing the recorded FC firmware.
+            data.setdefault(PARAMETER_METADATA_VERSION_KEY, project_fw_version)
+            if project_fw_version:
+                data.setdefault(PARAMETER_FILES_VERSION_KEY, project_fw_version)
+            components = data.setdefault("Components", {})
+            firmware = components.setdefault("Flight Controller", {}).setdefault("Firmware", {})
+            firmware["Version"] = self.fw_version
+            firmware["Type"] = self.vehicle_type
         error_occurred, message = self.save_vehicle_components_json_data(data, self.vehicle_dir)
-        if error_occurred:
+        if error_occurred and firmware_changed:
             raise OSError(message)
+
+    def check_parameter_metadata_compatibility(self, firmware_version: str) -> MetadataCompatibility:
+        """Check the session metadata and let its owner retire an incompatible cache."""
+        return self._project_parameter_metadata.check_compatibility(
+            self.vehicle_dir,
+            firmware_version,
+            self.doc_dict,
+            keep_cached=self.parameter_metadata_refresh_failed or self.is_read_only_template(self.vehicle_dir),
+        )
 
     def is_read_only_template(self, vehicle_dir: str) -> bool:
         """Check whether the directory belongs to the protected template tree."""
         return not self.allow_editing_template_files and self._is_template_directory(vehicle_dir)
-
-    def _refresh_parameter_metadata(self, vehicle_type: str, fw_version: str, xml_dir: str) -> dict[str, Any]:
-        """Download and parse fresh metadata, allowing fallback sources, before publishing it."""
-        xml_url = get_xml_url(vehicle_type, fw_version)
-        fallback_xml_url = get_fallback_xml_url(vehicle_type, fw_version)
-        with TemporaryDirectory(dir=xml_dir) as staging_dir:
-            try:
-                metadata = parse_parameter_metadata(
-                    xml_url,
-                    staging_dir,
-                    PARAM_DEFINITION_XML_FILE,
-                    vehicle_type,
-                    TOOLTIP_MAX_LENGTH,
-                    fallback_xml_url,
-                    use_current_directory_cache=False,
-                )
-            except (ParseError, SystemExit) as error:
-                msg = _("Could not load parameter metadata for firmware {version}.").format(version=fw_version)
-                raise ValueError(msg) from error
-            if not metadata:
-                msg = _("Parameter metadata for firmware {version} contains no parameter definitions.").format(
-                    version=fw_version
-                )
-                raise ValueError(msg)
-            if is_incompatible_parameter_metadata(fw_version, metadata):
-                msg = _("The downloaded parameter metadata is incompatible with firmware {version}.").format(
-                    version=fw_version
-                )
-                raise ValueError(msg)
-            os_replace(os_path.join(staging_dir, PARAM_DEFINITION_XML_FILE), os_path.join(xml_dir, PARAM_DEFINITION_XML_FILE))
-        return metadata
-
-    def _refresh_or_load_cached_parameter_metadata(self, vehicle_type: str, fw_version: str, xml_dir: str) -> dict[str, Any]:
-        """Keep using the project's existing XML when a refresh fails."""
-        try:
-            return self._refresh_parameter_metadata(vehicle_type, fw_version, xml_dir)
-        except (OSError, ValueError) as error:
-            if not os_path.isfile(os_path.join(xml_dir, PARAM_DEFINITION_XML_FILE)):
-                raise
-            try:
-                metadata = parse_parameter_metadata(
-                    "", xml_dir, PARAM_DEFINITION_XML_FILE, vehicle_type, TOOLTIP_MAX_LENGTH, use_current_directory_cache=False
-                )
-            except (ParseError, SystemExit) as cache_error:
-                raise ValueError(str(error)) from cache_error
-            if not metadata:
-                raise
-            self.parameter_metadata_refresh_failed = True
-            logging_warning(_("Using cached parameter metadata after firmware refresh failed: %s"), error)
-            return metadata
 
     def load_parameter_metadata_for_flight_controller(self, vehicle_type: str, firmware_version: str) -> str:
         """Fetch metadata for the exact FC firmware and return its source URL."""
@@ -629,12 +585,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
             if len(units_list) > 1:
                 param_info["unit_tooltip"] = units_list[1].strip(")").strip()
 
-        # Process Range
-        if "Range" in param_fields:
-            range_parts = param_fields["Range"].split(" ")
-            if len(range_parts) >= 2:
-                param_info["min"] = float(range_parts[0].strip())
-                param_info["max"] = float(range_parts[1].strip())
+        process_numeric_fields(param_info)
 
         # Process boolean fields using dict comprehension for better performance
         boolean_fields = ["Calibration", "ReadOnly", "RebootRequired"]
@@ -645,13 +596,6 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
                 if field_name in param_fields
             }
         )
-
-        # Process Bitmask using dict comprehension for better performance
-        if "Bitmask" in param_fields:
-            bitmask_items = param_fields["Bitmask"].split(",")
-            param_info["Bitmask"] = {
-                int(key.strip()): value.strip() for item in bitmask_items if ":" in item for key, value in [item.split(":", 1)]
-            }
 
     def _process_parameter_values(self, param_name: str, param_info: dict[str, Any]) -> None:
         """Process and convert parameter values to appropriate numeric types."""
@@ -1321,6 +1265,46 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
 
         return computed_changes
 
+    def upgrade_project_parameter_files(self, flight_controller_version: str) -> None:
+        """Save pending firmware conversions, clearing the source only on a later clean disk read."""
+        if not flight_controller_version or not self.vehicle_dir or self.is_read_only_template(self.vehicle_dir):
+            return
+        data = self.vehicle_components_fs.data or {}
+        pending = PARAMETER_FILES_VERSION_KEY in data
+        source_version = str(data.get(PARAMETER_FILES_VERSION_KEY) or self.get_fc_fw_version_from_vehicle_components_json())
+        target_version = flight_controller_version.split(" ", maxsplit=1)[0]
+        if source_version == target_version and not pending:
+            return
+        logging_info(_("Parameter files firmware version from vehicle_components.json: %s"), source_version)
+
+        # Reconcile from disk so an interrupted write cannot be mistaken for a completed conversion.
+        parameters = self.read_params_from_files()
+        missing_steps = self.file_parameters.keys() - parameters.keys()
+        if not parameters or missing_steps:
+            if missing_steps:
+                logging_warning(
+                    _("Pausing the parameter file upgrade because these loaded steps are missing: %s"),
+                    ", ".join(sorted(missing_steps)),
+                )
+            return
+        changed_files = upgrade_parameters_for_firmware_version(source_version, target_version, parameters)
+        if changed_files:
+            self._write_vehicle_parameter_files(parameters, sorted(changed_files))
+        elif pending:
+            try:
+                if Version(target_version) < Version(source_version):
+                    return
+            except InvalidVersion:
+                return
+            updated_data = deepcopy(data)
+            del updated_data[PARAMETER_FILES_VERSION_KEY]
+            error_occurred, message = self.save_vehicle_components_json_data(updated_data, self.vehicle_dir)
+            if error_occurred:
+                raise OSError(message)
+        else:
+            return
+        self.file_parameters = parameters
+
     def save_vehicle_params_to_files(self, filenames: list[str]) -> None:
         """
         Write the current in-memory parameter values for the given files to disk.
@@ -1329,9 +1313,12 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
             filenames: List of parameter filenames (keys of :attr:`file_parameters`) to save.
 
         """
+        self._write_vehicle_parameter_files(self.file_parameters, filenames)
+
+    def _write_vehicle_parameter_files(self, parameters: Mapping[str, ParDict], filenames: Sequence[str]) -> None:
         annotate_docs = bool(ProgramSettings.get_setting("annotate_docs_into_param_files"))
         for filename in filenames:
-            self.export_to_param(self.file_parameters[filename], filename, annotate_doc=annotate_docs)
+            self.export_to_param(parameters[filename], filename, annotate_doc=annotate_docs)
 
     def apply_computed_changes(self, computed_changes: dict[str, ParDict]) -> None:
         """
