@@ -32,6 +32,8 @@ from shutil import copyfile, copyfileobj
 from stat import S_IMODE
 
 from ardupilot_methodic_configurator import _, __version__
+from ardupilot_methodic_configurator.backend_filesystem import is_configuration_step_filename
+from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
 from ardupilot_methodic_configurator.data_model_vehicle_project_creator import (
     VehicleProjectCreationError,
     VehicleProjectCreator,
@@ -1303,12 +1305,24 @@ def _migrate_v1_to_v2(  # noqa: PLR0915  # pylint: disable=too-many-locals, too-
     return deleted_filenames
 
 
+def _leave_migration_pending_without_steps(vehicle_path: Path, provenance_path: Path, *, provenance_preexists: bool) -> bool:
+    """Leave a project without steps pending and discard any newly created inventory."""
+    if any(path.is_file() and is_configuration_step_filename(path.name) for path in vehicle_path.iterdir()):
+        return False
+    if not provenance_preexists:
+        # The user may restore original steps before retrying. Inventory those files then.
+        provenance_path.unlink(missing_ok=True)
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
 
-def migrate_vehicle_project_if_needed(vehicle_dir: str) -> bool:  # pylint: disable=too-many-locals
+def migrate_vehicle_project_if_needed(  # pylint: disable=too-many-locals
+    vehicle_dir: str, *, fallback_vehicle_type: str = "", require_step_files: bool = False
+) -> bool:
     """
     Migrate the vehicle project in *vehicle_dir* to the latest supported version.
 
@@ -1320,6 +1334,9 @@ def migrate_vehicle_project_if_needed(vehicle_dir: str) -> bool:  # pylint: disa
     File renames are *not* performed here; they are handled by the
     ``old_filenames`` entries in ``ardupilot_methodic_configurator/configuration_steps_*.json`` via
     :meth:`LocalFilesystem.rename_parameter_files`.
+
+    ``fallback_vehicle_type`` supplies the layout for projects without a recorded type.
+    When ``require_step_files`` is set, leave the final migration pending if no steps can be restored.
 
     Returns ``True`` if a migration was performed, ``False`` otherwise.
     """
@@ -1346,12 +1363,14 @@ def migrate_vehicle_project_if_needed(vehicle_dir: str) -> bool:  # pylint: disa
         return False
 
     firmware = data.get("Components", {}).get("Flight Controller", {}).get("Firmware", {})
-    vehicle_type: str = firmware.get("Type", "")
+    vehicle_type = canonical_vehicle_type(firmware.get("Type") or fallback_vehicle_type)
     firmware_version: str = firmware.get("Version", "")
 
     migrated = False
+    provenance_path = vehicle_path / _V1_TO_V2_PROVENANCE_FILENAME
+    provenance_preexists = provenance_path.exists()
     deleted_filenames_to_skip_restore: set[str] = set()
-    while format_version < VEHICLE_COMPONENTS_FORMAT_VERSION:
+    while format_version < VEHICLE_COMPONENTS_FORMAT_VERSION and (vehicle_type or not require_step_files):
         next_format_version = format_version + 1
         logging.info(
             _("Migrating %s vehicle project in '%s' from format version %d to %d"),
@@ -1391,18 +1410,20 @@ def migrate_vehicle_project_if_needed(vehicle_dir: str) -> bool:  # pylint: disa
             _restore_missing_configuration_step_files(
                 vehicle_path, vehicle_type, firmware_version, deleted_filenames_to_skip_restore
             )
+            if require_step_files and _leave_migration_pending_without_steps(
+                vehicle_path, provenance_path, provenance_preexists=provenance_preexists
+            ):
+                break
 
         # Persist every stage before running the next one. If the process stops
         # here, the next open resumes from this version instead of replaying v0→v1.
         data["Format version"] = next_format_version
         data["Program version"] = __version__
-        json_str = json_dumps(data, indent=4)
-        content = json_str.rstrip("\n") + "\n"
-        _write_migration_file_lines(json_path, [content])
+        _write_migration_file_lines(json_path, [json_dumps(data, indent=4) + "\n"])
 
         if next_format_version == 2:
             with suppress(OSError):
-                (vehicle_path / _V1_TO_V2_PROVENANCE_FILENAME).unlink(missing_ok=True)
+                provenance_path.unlink(missing_ok=True)
 
         format_version = next_format_version
         migrated = True
