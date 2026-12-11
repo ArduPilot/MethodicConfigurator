@@ -2701,7 +2701,6 @@ class TestEditorBackupAndMainOrchestration:
             ) as mock_create,
             patch("ardupilot_methodic_configurator.__main__.process_component_editor_results") as mock_process,
             patch("ardupilot_methodic_configurator.__main__.backup_fc_parameters"),
-            patch("ardupilot_methodic_configurator.__main__.upgrade_parameters_for_firmware_version"),
             patch(
                 "ardupilot_methodic_configurator.__main__.parameter_editor_and_uploader",
                 side_effect=lambda _state: events.append("parameter_editor"),
@@ -2729,13 +2728,13 @@ class TestEditorBackupAndMainOrchestration:
         assert events == ["run_initial_component_editor", "process_components", "parameter_editor"]
         local_filesystem.set_fc_fw_version_and_type_in_components_json.assert_not_called()
 
-    def test_main_uses_original_project_version_after_metadata_refresh(self) -> None:
+    def test_main_backs_up_before_upgrading_project_parameters(self) -> None:
         """
-        Parameter upgrades use the old version after metadata refresh saves the FC version.
+        Startup saves the flight controller backup before upgrading project step files.
 
         GIVEN: An existing project is selected directly with --vehicle-dir
-        WHEN: main starts with newer firmware connected
-        THEN: Upgrades use the previously stored version without rewriting firmware metadata
+        WHEN: Startup runs with a flight controller connected
+        THEN: The backup precedes the firmware upgrade and parameter editing follows it
         """
         # Arrange
         fc_mock = MagicMock()
@@ -2744,6 +2743,8 @@ class TestEditorBackupAndMainOrchestration:
         fc_mock.info.vehicle_type = "Heli"  # A coax frame can be detected as Heli.
         local_filesystem = MagicMock()
         local_filesystem.vehicle_type = "ArduCopter"  # Preserve the user's -t choice.
+        events: list[str] = []
+        local_filesystem.upgrade_project_parameter_files.side_effect = lambda _version: events.append("upgrade")
 
         def _init_fs(state: object) -> None:
             state.flight_controller = fc_mock  # type: ignore[union-attr]
@@ -2751,8 +2752,6 @@ class TestEditorBackupAndMainOrchestration:
             state.local_filesystem.file_parameters = {"01.param": {}}
             state.local_filesystem.doc_dict = {}
             state.local_filesystem.vehicle_dir = "/fake"
-            state.local_filesystem.get_fc_fw_version_from_vehicle_components_json.return_value = "4.7.1"
-            state.local_filesystem.get_parameter_files_firmware_version.return_value = "4.6.0"
             state.param_default_values_dirty = False  # type: ignore[union-attr]
 
         with (
@@ -2779,12 +2778,16 @@ class TestEditorBackupAndMainOrchestration:
             patch(
                 "ardupilot_methodic_configurator.__main__.process_component_editor_results"
             ) as mock_process_component_results,
-            patch("ardupilot_methodic_configurator.__main__.backup_fc_parameters"),
-            patch("ardupilot_methodic_configurator.__main__.upgrade_parameters_for_firmware_version") as mock_upgrade,
-            patch("ardupilot_methodic_configurator.__main__.parameter_editor_and_uploader"),
+            patch(
+                "ardupilot_methodic_configurator.__main__.backup_fc_parameters",
+                side_effect=lambda _state: events.append("backup"),
+            ),
+            patch(
+                "ardupilot_methodic_configurator.__main__.parameter_editor_and_uploader",
+                side_effect=lambda _state: events.append("parameter_editor"),
+            ),
             patch("ardupilot_methodic_configurator.__main__.sys_exit") as mock_exit,
         ):
-            mock_upgrade.return_value = {"02.param", "01.param"}
             mock_parser.return_value.parse_args.return_value = argparse.Namespace(
                 loglevel="INFO",
                 skip_check_for_updates=False,
@@ -2806,11 +2809,7 @@ class TestEditorBackupAndMainOrchestration:
         fc_mock.disconnect.assert_called_once()
         mock_exit.assert_called_with(0)
         local_filesystem.set_fc_fw_version_and_type_in_components_json.assert_not_called()
-        # The loaded component JSON already records the new version; upgrades use the old snapshot.
-        assert mock_upgrade.call_args.args[0] == "4.6.0"
-        assert mock_upgrade.call_args.args[1] == "4.7.1"
-        # Save every changed file now, and keep the source version for verification on reopening.
-        local_filesystem.save_vehicle_params_to_files.assert_called_once_with(["01.param", "02.param"])
-        local_filesystem.clear_completed_parameter_upgrade.assert_not_called()
+        local_filesystem.upgrade_project_parameter_files.assert_called_once_with("4.7.1")
+        assert events == ["backup", "upgrade", "parameter_editor"]
         mock_component_editor.assert_not_called()
         mock_process_component_results.assert_called_once_with(fc_mock, local_filesystem)

@@ -28,7 +28,7 @@ from pymavlink.dialects.v20 import ardupilotmega as mavlink
 
 from ardupilot_methodic_configurator import __main__ as app
 from ardupilot_methodic_configurator import data_model_vehicle_project_opener as opener_module
-from ardupilot_methodic_configurator.__main__ import initialize_filesystem, upgrade_project_parameter_files
+from ardupilot_methodic_configurator.__main__ import initialize_filesystem
 from ardupilot_methodic_configurator.annotate_params import get_xml_data, parse_parameter_metadata
 from ardupilot_methodic_configurator.backend_filesystem import (
     LocalFilesystem,
@@ -38,7 +38,8 @@ from ardupilot_methodic_configurator.backend_filesystem import (
 from ardupilot_methodic_configurator.data_model_configuration_step import SerialDetour, mark_serial_protocol_disabled
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
-from ardupilot_methodic_configurator.data_model_parameter_upgrade import upgrade_parameters_for_firmware_version
+from ardupilot_methodic_configurator.data_model_vehicle_components_base import ComponentDataModelBase
+from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
 from ardupilot_methodic_configurator.data_model_vehicle_project import VehicleProjectManager
 from ardupilot_methodic_configurator.data_model_vehicle_project_creator import NewVehicleProjectSettings
 from ardupilot_methodic_configurator.data_model_vehicle_project_opener import VehicleProjectOpener, VehicleProjectOpenError
@@ -50,6 +51,12 @@ REFRESHED_METADATA = (
     '<paramfile><param name="ArduCopter:NEW_PARAM" humanName="New parameter" documentation="New firmware metadata">'
     '<field name="RebootRequired">True</field></param></paramfile>'
 )
+
+
+def _read_pending_parameter_version(project: Path) -> str | None:
+    data = json.loads((project / "vehicle_components.json").read_text(encoding="utf-8"))
+    version = data.get("Parameter files firmware version")
+    return version if isinstance(version, str) else None
 
 
 @pytest.fixture(name="firmware_project")
@@ -65,6 +72,17 @@ def fixture_firmware_project(tmp_path: Path) -> Path:
         '<paramfile><param name="ArduCopter:OLD_PARAM" humanName="Old parameter"/></paramfile>', encoding="utf-8"
     )
     return tmp_path
+
+
+@pytest.fixture(name="project_with_pending_version")
+def fixture_project_with_pending_version(firmware_project: Path) -> Path:
+    """Provide a project whose component metadata and parameter files record different firmware versions."""
+    components_path = firmware_project / "vehicle_components.json"
+    components = json.loads(components_path.read_text(encoding="utf-8"))
+    components["Parameter files firmware version"] = "4.6.3"
+    components["Components"]["Flight Controller"]["Firmware"]["Version"] = "4.7.2"
+    components_path.write_text(json.dumps(components), encoding="utf-8")
+    return firmware_project
 
 
 @pytest.fixture(name="metadata_download")
@@ -139,13 +157,13 @@ def test_opening_project_refreshes_metadata_and_persists_firmware_once(
     assert metadata_download.call_args_list[0].args[0] == (
         "https://firmware.ardupilot.org/Copter/stable-4.7.2/__METADATA__/apm.pdef.xml"
     )
-    assert filesystem.get_parameter_files_firmware_version() == "4.6.3"
+    assert _read_pending_parameter_version(firmware_project) == "4.6.3"
 
     # Repeat in the same process, then simulate restarting the application.
     VehicleProjectOpener(filesystem).open_vehicle_directory(str(firmware_project))
-    assert filesystem.get_parameter_files_firmware_version() == "4.6.3"
+    assert _read_pending_parameter_version(firmware_project) == "4.6.3"
     reopened = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
-    assert reopened.get_parameter_files_firmware_version() == "4.6.3"
+    assert _read_pending_parameter_version(firmware_project) == "4.6.3"
     assert reopened.doc_dict["NEW_PARAM"]["RebootRequired"] is True
     assert metadata_download.call_count == (2 if use_fallback else 1)
     if use_fallback:
@@ -154,39 +172,49 @@ def test_opening_project_refreshes_metadata_and_persists_firmware_once(
         )
 
 
-def test_parameter_upgrade_survives_restart_and_partial_saves(firmware_project: Path, metadata_download: MagicMock) -> None:
-    """Retain the source version until every parameter file is saved in the new form."""
-    (firmware_project / "01_project.param").write_text("ANGLE_MAX,4500\n", encoding="utf-8")
-    (firmware_project / "02_other.param").write_text("ANGLE_MAX,3000\n", encoding="utf-8")
-    first = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
-    assert first.get_parameter_files_firmware_version() == "4.6.3"
+@pytest.mark.parametrize("restart", [False, True], ids=["same-session", "restart"])
+def test_parameter_upgrade_retries_only_the_unsaved_files(
+    firmware_project: Path, metadata_download: MagicMock, restart: bool
+) -> None:
+    """
+    Retain the source version until every parameter file is saved in the new form.
 
-    # Restart before conversion, then save only one of the two converted files.
-    second = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
-    state = MagicMock()
-    state.local_filesystem = second
-    state.flight_controller.info.flight_sw_version = "4.7.2"
-    upgrade_project_parameter_files(state, second.get_parameter_files_firmware_version())
-    assert second.get_parameter_files_firmware_version() == "4.6.3"
-    assert "ANGLE_MAX" not in second.file_parameters["01_project.param"]
-    (firmware_project / "01_project.param").write_text("ATC_ANGLE_MAX,45\n", encoding="utf-8")
+    GIVEN: A project with two legacy step files and refreshed controller metadata
+    WHEN: Writing the second converted file fails and the upgrade is retried
+    THEN: Only the unfinished file is converted and a later disk read clears the pending version
+    """
+    first_file = firmware_project / "01_project.param"
+    second_file = firmware_project / "02_other.param"
+    first_file.write_text("ANGLE_MAX,4500\n", encoding="utf-8")
+    second_file.write_text("ANGLE_MAX,3000\n", encoding="utf-8")
+    filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
+    export = filesystem.export_to_param
 
-    third = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
-    assert third.get_parameter_files_firmware_version() == "4.6.3"
-    upgrade_parameters_for_firmware_version(third.get_parameter_files_firmware_version(), "4.7.2", third.file_parameters)
-    assert third.file_parameters["01_project.param"]["ATC_ANGLE_MAX"].value == 45
-    assert third.file_parameters["02_other.param"]["ATC_ANGLE_MAX"].value == 30
+    def fail_second_write(params: ParDict, filename_out: str, annotate_doc: bool) -> None:
+        if filename_out == second_file.name:
+            msg = "disk full"
+            raise OSError(msg)
+        export(params, filename_out, annotate_doc=annotate_doc)
+
+    with patch.object(filesystem, "export_to_param", side_effect=fail_second_write), pytest.raises(OSError, match="disk full"):
+        filesystem.upgrade_project_parameter_files("4.7.2 official release")
+    assert _read_pending_parameter_version(firmware_project) == "4.6.3"
+    assert ParDict.from_file(str(first_file))["ATC_ANGLE_MAX"].value == 45
+    assert ParDict.from_file(str(second_file))["ANGLE_MAX"].value == 3000
+
+    if restart:
+        filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
+    with patch.object(filesystem, "export_to_param", wraps=filesystem.export_to_param) as save:
+        filesystem.upgrade_project_parameter_files("4.7.2")
+    assert [call.args[1] for call in save.call_args_list] == [second_file.name]
+    assert ParDict.from_file(str(second_file))["ATC_ANGLE_MAX"].value == 30
+    assert filesystem.file_parameters[first_file.name]["ATC_ANGLE_MAX"].value == 45
+    assert filesystem.file_parameters[second_file.name]["ATC_ANGLE_MAX"].value == 30
+    assert _read_pending_parameter_version(firmware_project) == "4.6.3"
     assert metadata_download.call_count == 1
 
-    # Once both files on disk are upgraded, a later startup clears the marker.
-    (firmware_project / "02_other.param").write_text("ATC_ANGLE_MAX,30\n", encoding="utf-8")
-    fourth = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
-    state.local_filesystem = fourth
-    upgrade_project_parameter_files(state, fourth.get_parameter_files_firmware_version())
-    assert fourth.get_parameter_files_firmware_version() == "4.7.2"
-    assert "Parameter files firmware version" not in json.loads(
-        (firmware_project / "vehicle_components.json").read_text(encoding="utf-8")
-    )
+    filesystem.upgrade_project_parameter_files("4.7.2")
+    assert _read_pending_parameter_version(firmware_project) is None
 
 
 @pytest.mark.parametrize("method", ["open_vehicle_directory", "open_last_vehicle_directory"])
@@ -356,64 +384,46 @@ def test_xml_loader_reuses_current_directory_cache_by_default(tmp_path: Path, mo
 @pytest.mark.parametrize(
     ("source_version", "target_version"), [("4.7.2", "invalid"), ("invalid", "4.7.2"), ("4.7.2", "4.6.3")]
 )
-def test_pending_upgrade_is_not_cleared_for_invalid_or_older_firmware(source_version: str, target_version: str) -> None:
+def test_pending_upgrade_is_not_cleared_for_invalid_or_older_firmware(
+    project_with_pending_version: Path, source_version: str, target_version: str
+) -> None:
     """Unknown versions and a downgrade do not prove that upgrades were saved."""
-    state = MagicMock()
-    state.local_filesystem.file_parameters = {"01_first.param": ParDict({"TEST": Par(1)})}
-    state.flight_controller.info.flight_sw_version = target_version
-    clear_pending = MagicMock()
-    state.local_filesystem.clear_completed_parameter_upgrade = clear_pending
-    upgrade_project_parameter_files(state, source_version)
-    clear_pending.assert_not_called()
+    project = project_with_pending_version
+    components_path = project / "vehicle_components.json"
+    components = json.loads(components_path.read_text(encoding="utf-8"))
+    components["Parameter files firmware version"] = source_version
+    components_path.write_text(json.dumps(components), encoding="utf-8")
+    filesystem = LocalFilesystem(str(project), "ArduCopter", "", False, False)  # noqa: FBT003
+    filesystem.upgrade_project_parameter_files(target_version)
+    assert _read_pending_parameter_version(project) == source_version
 
 
-def test_pending_upgrade_can_be_cleared_when_firmware_versions_are_equal() -> None:
+def test_pending_upgrade_can_be_cleared_when_firmware_versions_are_equal(project_with_pending_version: Path) -> None:
     """Equal valid versions with unchanged files are safe to mark complete."""
-    state = MagicMock()
-    state.local_filesystem.file_parameters = {"01_first.param": ParDict({"TEST": Par(1)})}
-    state.flight_controller.info.flight_sw_version = "4.7.2"
-    clear_pending = MagicMock()
-    state.local_filesystem.clear_completed_parameter_upgrade = clear_pending
-    upgrade_project_parameter_files(state, "4.7.2")
-    clear_pending.assert_called_once_with()
-
-
-def test_parameter_upgrade_accepts_firmware_version_with_release_description() -> None:
-    """Release descriptions must not suppress conversions required by the FC version."""
-    state = MagicMock()
-    state.local_filesystem.file_parameters = {"01_first.param": ParDict({"ANGLE_MAX": Par(4500)})}
-    state.flight_controller.info.flight_sw_version = "4.7.2 official release"
-    clear_pending = MagicMock()
-    state.local_filesystem.clear_completed_parameter_upgrade = clear_pending
-    upgrade_project_parameter_files(state, "4.6.3")
-    assert state.local_filesystem.file_parameters["01_first.param"]["ATC_ANGLE_MAX"].value == 45
-    clear_pending.assert_not_called()
+    project = project_with_pending_version
+    filesystem = LocalFilesystem(str(project), "ArduCopter", "", False, False)  # noqa: FBT003
+    filesystem.upgrade_project_parameter_files("4.6.3")
+    assert _read_pending_parameter_version(project) is None
 
 
 def test_clearing_absent_pending_upgrade_is_a_noop(firmware_project: Path) -> None:
     """Projects without pending upgrades are not rewritten."""
-    filesystem = LocalFilesystem(None, "ArduCopter", "", False, False)  # noqa: FBT003
-    filesystem.vehicle_dir = str(firmware_project)
-    filesystem.load_vehicle_components_json_data(str(firmware_project))
+    filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", "", False, False)  # noqa: FBT003
     original = (firmware_project / "vehicle_components.json").read_bytes()
-    filesystem.clear_completed_parameter_upgrade()
+    filesystem.upgrade_project_parameter_files("4.6.3")
     assert (firmware_project / "vehicle_components.json").read_bytes() == original
 
 
-def test_pending_upgrade_is_not_removed_from_read_only_templates(firmware_project: Path) -> None:
-    """Read-only templates retain their pending state without a filesystem write."""
-    filesystem = LocalFilesystem(None, "ArduCopter", "", False, False)  # noqa: FBT003
-    filesystem.vehicle_dir = str(firmware_project)
-    filesystem.load_vehicle_components_json_data(str(firmware_project))
-    assert filesystem.vehicle_components_fs.data is not None
-    filesystem.vehicle_components_fs.data["Parameter files firmware version"] = "4.6.3"
-    with (
-        patch.object(filesystem, "_is_read_only_template", return_value=True),
-        patch.object(filesystem, "save_vehicle_components_json_data") as save,
-    ):
-        filesystem.clear_completed_parameter_upgrade()
-    save.assert_not_called()
-    assert filesystem.get_parameter_files_firmware_version() == "4.6.3"
+def test_pending_upgrade_leaves_read_only_templates_untouched(project_with_pending_version: Path) -> None:
+    """Read-only templates retain both their files and the pending version."""
+    project = project_with_pending_version
+    step_file = project / "01_project.param"
+    step_file.write_text("ANGLE_MAX,4500\n", encoding="utf-8")
+    with patch.dict("os.environ", {"AMC_COMPONENT_TEMPLATES_DIR_TEST": str(project.parent)}):
+        filesystem = LocalFilesystem(str(project), "ArduCopter", "", False, False)  # noqa: FBT003
+        filesystem.upgrade_project_parameter_files("4.7.2")
+    assert step_file.read_text(encoding="utf-8") == "ANGLE_MAX,4500\n"
+    assert _read_pending_parameter_version(project) == "4.6.3"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Drive letters exist only on Windows")
@@ -428,16 +438,29 @@ def test_project_on_another_drive_is_not_treated_as_read_only_template(tmp_path:
         assert filesystem._is_read_only_template(str(templates_dir / "ArduCopter" / "empty_4.7.x"))
 
 
-def test_failed_pending_upgrade_save_keeps_state_for_retry(firmware_project: Path, metadata_download: MagicMock) -> None:
+def test_failed_pending_upgrade_save_keeps_state_for_retry(project_with_pending_version: Path) -> None:
     """A failed component JSON write must not forget the pending source version."""
-    filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
+    project = project_with_pending_version
+    filesystem = LocalFilesystem(str(project), "ArduCopter", "", False, False)  # noqa: FBT003
     with (
         patch.object(filesystem, "save_vehicle_components_json_data", return_value=(True, "disk full")),
         pytest.raises(OSError, match="disk full"),
     ):
-        filesystem.clear_completed_parameter_upgrade()
-    assert filesystem.get_parameter_files_firmware_version() == "4.6.3"
-    assert metadata_download.call_count == 1
+        filesystem.upgrade_project_parameter_files("4.7.2")
+    assert _read_pending_parameter_version(project) == "4.6.3"
+    filesystem.upgrade_project_parameter_files("4.7.2")
+    assert _read_pending_parameter_version(project) is None
+
+
+def test_pending_upgrade_is_kept_when_step_files_are_missing(project_with_pending_version: Path) -> None:
+    """A loaded project cannot confirm a pending upgrade if its step files disappear from disk."""
+    project = project_with_pending_version
+    filesystem = LocalFilesystem(str(project), "ArduCopter", "", False, False)  # noqa: FBT003
+    (project / "01_project.param").unlink()
+
+    filesystem.upgrade_project_parameter_files("4.7.2")
+
+    assert _read_pending_parameter_version(project) == "4.6.3"
 
 
 def test_pending_parameter_version_survives_a_second_firmware_change(
@@ -453,7 +476,7 @@ def test_pending_parameter_version_survives_a_second_firmware_change(
     metadata_download.side_effect = download
     filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", "4.8.0", False, False)  # noqa: FBT003
     assert filesystem.get_fc_fw_version_from_vehicle_components_json() == "4.8.0"
-    assert filesystem.get_parameter_files_firmware_version() == "4.6.3"
+    assert _read_pending_parameter_version(firmware_project) == "4.6.3"
 
 
 def test_download_is_staged_on_the_same_filesystem_as_the_project(
@@ -647,6 +670,78 @@ def test_failed_firmware_refresh_preserves_recorded_version_and_can_be_retried(
     assert filesystem.doc_dict["NEW_PARAM"]["RebootRequired"] is True
 
 
+def test_saving_components_after_failed_refresh_still_retries_on_reopen(
+    firmware_project: Path, metadata_download: MagicMock
+) -> None:
+    """
+    Retry stale parameter metadata after a component save records the connected firmware.
+
+    GIVEN: A project uses cached metadata after a refresh fails.
+    WHEN: The user saves components with the connected firmware and reopens after file upgrades are verified.
+    THEN: The application retries the download and records the new metadata version on success.
+    """
+
+    def download(_url: str, destination: str) -> bool:
+        Path(destination).write_text(REFRESHED_METADATA, encoding="utf-8")
+        return True
+
+    metadata_download.side_effect = lambda _url, _destination: False
+    version = "4.7.2"
+    filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", version, False, False)  # noqa: FBT003
+    assert filesystem.parameter_metadata_refresh_failed
+    assert "OLD_PARAM" in filesystem.doc_dict
+
+    model = ComponentDataModelBase(
+        filesystem.vehicle_components_fs.data or {}, {}, VehicleComponentsJsonSchema(filesystem.load_schema())
+    )
+    model.set_component_value(("Flight Controller", "Firmware", "Version"), version)
+    assert not model.save_to_filesystem(filesystem)[0]
+    filesystem.upgrade_project_parameter_files(version)
+
+    components_path = firmware_project / "vehicle_components.json"
+    saved = json.loads(components_path.read_text(encoding="utf-8"))
+    assert saved["Components"]["Flight Controller"]["Firmware"]["Version"] == version
+    assert _read_pending_parameter_version(firmware_project) is None
+
+    metadata_download.reset_mock(side_effect=True)
+    metadata_download.side_effect = download
+    reopened = LocalFilesystem(str(firmware_project), "ArduCopter", version, False, False)  # noqa: FBT003
+
+    metadata_download.assert_called_once()
+    assert "NEW_PARAM" in reopened.doc_dict
+    assert "OLD_PARAM" not in reopened.doc_dict
+    assert saved["Parameter metadata firmware version"] == "4.6.3"
+    assert json.loads(components_path.read_text(encoding="utf-8"))["Parameter metadata firmware version"] == version
+
+
+def test_throttle_controller_uses_connected_firmware_after_failed_metadata_refresh(
+    firmware_project: Path, metadata_download: MagicMock
+) -> None:
+    """
+    Recompute Copter throttle gains for the connected controller while cached XML is in use.
+
+    GIVEN: A Copter 4.6 project and a 4.7 controller whose parameter metadata download fails.
+    WHEN: Startup upgrades the step files and evaluates the throttle-controller step.
+    THEN: The 4.7 rules update the renamed gains using the controller's learned hover throttle.
+    """
+    step = firmware_project / "28_throttle_controller.param"
+    step.write_text("ATC_THR_MIX_MAN,0.5\nMOT_THST_HOVER,0.3\nPSC_ACCZ_I,3\nPSC_ACCZ_P,2\n", encoding="utf-8")
+    (firmware_project / "01_project.param").unlink()
+    metadata_download.side_effect = lambda _url, _destination: False
+    fc_parameters = {"MOT_THST_HOVER": 0.3, "MOT_BAT_VOLT_MAX": 0.0, "PSC_D_ACC_I": 0.3, "PSC_D_ACC_P": 0.2}
+    filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
+    assert filesystem.parameter_metadata_refresh_failed
+
+    filesystem.upgrade_project_parameter_files("4.7.2")
+    upgraded = ParDict.from_file(str(step))
+    assert upgraded["PSC_D_ACC_I"].value == pytest.approx(0.3)
+    assert upgraded["PSC_D_ACC_P"].value == pytest.approx(0.2)
+    changes = filesystem.calculate_derived_and_forced_param_changes(list(fc_parameters), fc_parameters)
+
+    assert changes[step.name]["PSC_D_ACC_I"].value == pytest.approx(0.06)
+    assert changes[step.name]["PSC_D_ACC_P"].value == pytest.approx(0.03)
+
+
 @pytest.mark.parametrize("cached_xml", [None, "<paramfile>"])
 def test_failed_firmware_refresh_requires_usable_cached_xml(
     firmware_project: Path, metadata_download: MagicMock, cached_xml: str | None
@@ -823,7 +918,7 @@ def test_startup_upgrades_parameters_in_new_project_from_older_template(
     assert {name: par.value for name, par in saved_params.items()} == pytest.approx(
         {"ATC_ACC_P_MAX": 10.0, "PSC_D_ACC_I": 0.2, "ATC_ANGLE_MAX": 45.0, "LAND_SPD_MS": 0.5}
     )
-    assert filesystem.get_parameter_files_firmware_version() == "4.6.3"
+    assert _read_pending_parameter_version(Path(filesystem.vehicle_dir)) == "4.6.3"
 
 
 @pytest.mark.parametrize("has_firmware_block", [False, True], ids=["missing-firmware", "empty-version"])
@@ -1366,7 +1461,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
         )
 
         with (
-            patch.object(filesystem, "load_vehicle_components_json_data", return_value=True),
+            patch.object(filesystem, "load_vehicle_components_json_data", return_value={"Components": {}}),
             patch.object(filesystem, "get_fc_fw_version_from_vehicle_components_json", return_value="4.3.0"),
             patch.object(filesystem, "get_fc_fw_type_from_vehicle_components_json", return_value="ArduCopter"),
             patch.object(filesystem, "rename_parameter_files"),
@@ -1387,7 +1482,7 @@ class TestLocalFilesystem(unittest.TestCase):  # pylint: disable=too-many-public
         )
 
         with (
-            patch.object(filesystem, "load_vehicle_components_json_data", return_value=True),
+            patch.object(filesystem, "load_vehicle_components_json_data", return_value={"Components": {}}),
             patch.object(filesystem, "get_fc_fw_version_from_vehicle_components_json", side_effect=["4.7.0", "4.6.3"]),
             patch.object(filesystem, "get_fc_fw_type_from_vehicle_components_json", return_value="ArduCopter"),
             patch.object(filesystem, "rename_parameter_files"),

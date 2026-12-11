@@ -363,8 +363,8 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
             templates_base = ProgramSettings.get_templates_base_dir()
             normalized_dir = os_path.normpath(os_path.abspath(vehicle_dir))
             normalized_templates = os_path.normpath(os_path.abspath(templates_base))
-            # Use commonpath to check if vehicle_dir is under templates_base
-            return os_path.commonpath([normalized_dir, normalized_templates]) == normalized_templates
+            # A project on a different Windows drive is outside the template directory.
+            return Path(normalized_dir).is_relative_to(normalized_templates)
         except (ValueError, OSError):
             # Can't determine - conservatively assume it's a template to be safe
             return True
