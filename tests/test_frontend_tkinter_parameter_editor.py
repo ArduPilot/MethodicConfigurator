@@ -1687,7 +1687,8 @@ class TestWindowSizing:
         WHEN: The window is narrowed in single jumps and Tk processes idle layout
         THEN: The button row stays fully visible and the table gives space to wrapping
         """
-        root = layout_root
+        root = tk.Toplevel(layout_root)
+        root.geometry("1031x600")
         editor = parameter_editor_window
         editor.root = root
         editor.main_frame = ttk.Frame(root)
@@ -1715,7 +1716,7 @@ class TestWindowSizing:
                 )
             assert stage_bar.winfo_reqheight() > initial_header_height
         finally:
-            editor.main_frame.destroy()
+            root.destroy()
 
     @staticmethod
     def _assert_real_component_fields_visible(editor: ParameterEditorWindow, field_count: int) -> int:

@@ -1095,7 +1095,9 @@ def test_craft_preview_shows_sticks_around_a_cropped_drone_on_the_frame_backgrou
     WHEN: The preview opens or receives live axis input
     THEN: Mapping and upper-right status sit above closely spaced gimbals and a cropped drone within the original width
     """
-    preview = RCCraftPreview(tk_root)
+    window = tk.Toplevel(tk_root)
+    window.geometry("600x400")
+    preview = RCCraftPreview(window)
     preview.place(x=0, y=0, width=600)
     try:
         preview.update_telemetry(telemetry)
@@ -1128,7 +1130,7 @@ def test_craft_preview_shows_sticks_around_a_cropped_drone_on_the_frame_backgrou
         )
         assert ImageChops.difference(image, full_image.crop((36, 20, 324, 180))).getbbox() is None
     finally:
-        preview.destroy()
+        window.destroy()
 
 
 def test_craft_preview_is_rendered_before_telemetry_without_inventing_live_status(tk_root: tk.Tk) -> None:
