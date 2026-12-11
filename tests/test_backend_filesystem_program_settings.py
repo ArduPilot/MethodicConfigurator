@@ -26,6 +26,15 @@ from ardupilot_methodic_configurator.backend_filesystem_vehicle_components impor
 # pylint: disable=too-many-lines,protected-access,redefined-outer-name,too-few-public-methods
 
 
+@pytest.mark.skipif(platform.system() != "Windows", reason="Requires Windows drive paths")
+def test_project_on_another_drive_is_not_classified_as_a_template(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A project on another drive can be edited even when templates are protected."""
+    monkeypatch.setenv("AMC_COMPONENT_TEMPLATES_DIR_TEST", r"C:\Templates")
+
+    assert not ProgramSettings._is_template_directory(r"D:\Vehicles\Project")
+    assert ProgramSettings._is_template_directory(r"C:\Templates\ArduCopter")
+
+
 @pytest.fixture
 def mock_file_operations() -> MagicMock:
     """Fixture providing mocked filesystem operations for path testing."""

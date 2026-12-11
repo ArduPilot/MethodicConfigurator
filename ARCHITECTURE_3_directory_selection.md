@@ -226,21 +226,28 @@ Vehicle families without snapshots skip that fallback, allowing primary download
 Project loading and log analysis can use snapshots or generic development metadata after a failed primary download;
 the standalone parameter editor requires exact-release metadata.
 
-When the connected FC's firmware version differs from the recorded version or the project has no recorded version,
-`LocalFilesystem.re_init()` refreshes project metadata before allowing the project to open. It downloads into a
-temporary directory inside the project using the usual fallback sources, then verifies that the metadata is nonempty
-and compatible before publishing the XML. Project loading only uses XML from the project or from a fresh download.
-After the metadata and parameter files load, the refresh saves the FC firmware version to `vehicle_components.json`.
-A failed refresh keeps the recorded version and uses the project's existing XML when it can be parsed and contains
-parameter definitions. Startup warns if that fallback XML is incompatible with the connected ArduPilot 4.6 firmware.
-Opening fails if no usable cached XML is available after a failed refresh, or if saving the refreshed firmware version
-to the component JSON fails.
+The `ProjectParameterMetadata` module reads the XML, selects download sources, and owns cache publication and removal.
+On a connected open it refreshes a missing or unusable cache, a development cache, or a firmware version mismatch.
+The download is staged inside the project, checked for usable definitions and compatibility, then published atomically.
+The module uses the XML's release tag when available and stores the source release or major.minor snapshot in the XML
+when the download lacks a tag. Untagged legacy cache files use the recorded metadata version or the original component
+firmware version. Newly cached development metadata is marked for retry and an untagged development cache has an
+empty version. When a connected refresh falls back to development metadata, the session uses the downloaded definitions
+and keeps usable project XML for offline opens. If downloads fail, the session can use existing definitions.
+
+`LocalFilesystem` saves the cached XML's version in `Parameter metadata firmware version` in
+`vehicle_components.json`. The connected controller's firmware version is saved separately for derived parameters,
+even when the XML refresh fails. An open can repair the cached XML's recorded version from the file after an
+interrupted save. Startup presents feedback when cached XML is incompatible with connected ArduPilot 4.6 firmware.
+Opening fails when there is no usable fallback XML or saving the component firmware data fails.
 The original parameter-file firmware version is retained in `vehicle_components.json` while upgrades are pending,
 including when a new project was copied from an older template.
-On reopening, AMC reuses the saved metadata and retries the parameter upgrades, including when only some parameter
-files were saved in the preceding session. The pending version is removed after the files loaded from disk no longer
-need conversion. Before opening a project, AMC rejects a vehicle-family mismatch with the connected controller;
-Copter and Heli are treated as the same firmware family. The ArduPlane firmware banner or the presence of the
+After backing up the connected controller's parameters, startup calls `LocalFilesystem.upgrade_project_parameter_files()`.
+It uses the pending version from project metadata, reads the step files from disk, and saves the files that need conversion.
+The pending version is kept after writing converted files. It is removed only when a later disk read includes all
+loaded step files and needs no conversion for a valid, equal or newer target. A missing step pauses the upgrade.
+Before opening a project, AMC rejects a vehicle-family mismatch with the connected controller; Copter and Heli are treated
+as the same firmware family. The ArduPlane firmware banner or the presence of the
 `Q_MAV_TYPE` parameter identifies Plane even if a QuadPlane advertises another vehicle type in its heartbeat.
 
 #### Configuration Steps Backend
