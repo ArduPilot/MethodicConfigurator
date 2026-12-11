@@ -58,6 +58,7 @@ from ardupilot_methodic_configurator.data_model_parameter_editor import Paramete
 from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
 from ardupilot_methodic_configurator.data_model_vehicle_project_creator import VehicleProjectCreationError
+from ardupilot_methodic_configurator.data_model_vehicle_project_opener import VehicleProjectOpenError
 from ardupilot_methodic_configurator.frontend_tkinter_component_editor_base import (
     ComponentEditorCloseAction,
     ComponentEditorCloseResult,
@@ -434,7 +435,9 @@ class TestFlightControllerConnection:
             assert call_args[0] is mock_fc
             assert isinstance(call_args[1], Path)
 
-    def test_user_receives_clear_error_when_configuration_invalid(self, application_state: ApplicationState) -> None:
+    def test_user_receives_clear_error_when_configuration_invalid(
+        self, application_state: ApplicationState, tmp_path: Path
+    ) -> None:
         """
         User receives clear error message when configuration is invalid.
 
@@ -442,18 +445,16 @@ class TestFlightControllerConnection:
         WHEN: Filesystem initialization fails
         THEN: A clear, actionable error message should be displayed
         """
-        # Arrange: Mock configuration failure
-        mock_fc = MagicMock()
-        application_state.flight_controller = mock_fc  # set by initialize_flight_controller
+        application_state.flight_controller = MagicMock()
+        application_state.args.vehicle_dir = str(tmp_path)
+        (tmp_path / "vehicle_components.json").write_text("{}", encoding="utf-8")
+        (tmp_path / "01_config.param").write_text("TEST_PARAM,1\n", encoding="utf-8")
         with (
-            patch(
-                "ardupilot_methodic_configurator.__main__.LocalFilesystem",
-                side_effect=ParamFileError("Configuration error"),
-            ),
+            patch.object(LocalFilesystem, "load_vehicle_project", side_effect=ParamFileError("Configuration error")),
             patch("ardupilot_methodic_configurator.__main__.show_error_message") as mock_error,
         ):
             # Act & Assert: Configuration error should be handled gracefully
-            with pytest.raises(ParamFileError):
+            with pytest.raises(VehicleProjectOpenError, match="Configuration error"):
                 initialize_filesystem(application_state)
 
             # Assert: Clear error message displayed
@@ -873,12 +874,12 @@ class TestBinLogProjectCreation:
         state.flight_controller.info.flight_sw_version = "4.6.3"
 
         with (
-            patch("ardupilot_methodic_configurator.__main__.migrate_vehicle_project_if_needed") as migrate,
+            patch.object(amc_main, "VehicleProjectOpener") as opener,
             patch("ardupilot_methodic_configurator.__main__.LocalFilesystem") as filesystem_class,
         ):
             initialize_filesystem(state)
 
-        migrate.assert_not_called()
+        opener.assert_not_called()
         filesystem_class.assert_called_once()
         assert filesystem_class.call_args.args == (None, "", "4.6.3", False, False)
 
@@ -1125,7 +1126,7 @@ class TestBinLogProjectCreation:
             patch(
                 "ardupilot_methodic_configurator.__main__.LocalFilesystem", return_value=local_filesystem
             ) as filesystem_class,
-            patch("ardupilot_methodic_configurator.__main__.migrate_vehicle_project_if_needed") as migrate,
+            patch.object(amc_main, "VehicleProjectOpener") as opener,
             patch("ardupilot_methodic_configurator.__main__.create_vehicle_project_from_bin_log") as create_project,
             patch("ardupilot_methodic_configurator.__main__.vehicle_directory_selection") as select_directory,
             patch("ardupilot_methodic_configurator.__main__.plugin_factory.validate_configuration_steps"),
@@ -1141,7 +1142,7 @@ class TestBinLogProjectCreation:
 
         create_project.assert_called_once()
         select_directory.assert_not_called()
-        migrate.assert_not_called()
+        opener.assert_not_called()
         filesystem_class.assert_called_once()
         assert filesystem_class.call_args.args == (
             None,
@@ -2337,38 +2338,39 @@ class TestConnectionAndFilesystemBranches:
         assert warn_kwargs["old_dir"] == preferred
         assert warn_kwargs["new_dir"] == fallback
 
-    def test_initialize_filesystem_shows_error_and_re_raises_on_system_exit(self) -> None:
+    @pytest.mark.parametrize("explicit_path", [False, True], ids=["working-directory", "specified-path"])
+    def test_startup_distinguishes_an_empty_working_directory_from_an_explicit_path(
+        self, tmp_path: Path, explicit_path: bool
+    ) -> None:
         """
-        initialize_filesystem shows an error message then re-raises SystemExit.
+        Start with an empty filesystem only when there is no project and no requested path.
 
-        GIVEN: LocalFilesystem constructor raises SystemExit
-        WHEN: initialize_filesystem is called
-        THEN: show_error_message is called with a title containing 'fatal'
-        AND: SystemExit propagates to the caller
+        GIVEN: A directory contains no project.
+        WHEN: The user starts the app from it or selects it explicitly with --vehicle-dir.
+        THEN: The app can offer the chooser for the working directory and reports an error for the explicit path.
         """
-        # Arrange
         state = ApplicationState(
             argparse.Namespace(
-                vehicle_dir=None,
+                vehicle_dir=str(tmp_path),
+                vehicle_dir_explicit=explicit_path,
                 allow_editing_template_files=False,
                 save_component_to_system_templates=False,
             )
         )
         state.flight_controller = MagicMock()
-        state.param_default_values = {}
+        state.flight_controller.master = None
+        state.flight_controller.info.flight_sw_version = ""
 
-        with (
-            patch(
-                "ardupilot_methodic_configurator.__main__.LocalFilesystem",
-                side_effect=ParamFileError("bad files"),
-            ),
-            patch("ardupilot_methodic_configurator.__main__.show_error_message") as mock_err,
-        ):
-            # Act + Assert
-            with pytest.raises(ParamFileError):
+        with patch.object(amc_main, "show_error_message") as show_error:
+            if explicit_path:
+                with pytest.raises(VehicleProjectOpenError, match=r"vehicle_components\.json"):
+                    initialize_filesystem(state)
+                show_error.assert_called_once()
+            else:
                 initialize_filesystem(state)
-            mock_err.assert_called_once()
-            assert "fatal" in mock_err.call_args[0][0].lower()
+                assert state.local_filesystem.vehicle_dir == str(tmp_path)
+                assert not state.local_filesystem.file_parameters
+                show_error.assert_not_called()
 
     def test_vehicle_directory_selection_resets_fc_when_flag_is_set(self) -> None:
         """
