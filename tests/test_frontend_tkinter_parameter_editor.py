@@ -606,6 +606,7 @@ class TestParameterPresenceCheck:
         filename = "01_initial.param"
         filesystem = MagicMock()
         filesystem.file_parameters = {filename: ParDict({"KNOWN_GAIN": Par(1.0), "HIDDEN_GAIN": Par(2.0)})}
+        filesystem.compound_params.return_value = (filesystem.file_parameters[filename], filename)
         filesystem.configuration_steps = {}
         filesystem.forced_parameters = {}
         filesystem.derived_parameters = {}
