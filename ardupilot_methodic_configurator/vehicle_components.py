@@ -88,6 +88,7 @@ def translatable_descriptions() -> None:  # noqa: PLR0915 # pylint: disable=too-
     _vehicle_components_descriptions = _("ESC firmware information")
     _vehicle_components_descriptions = _("Electronic Speed Controller component with (optional) telemetry")
     _vehicle_components_descriptions = _("Electronic Speed Controller for the motors")
+    _vehicle_components_descriptions = _("Firmware version associated with the project's cached apm.pdef.xml")
     _vehicle_components_descriptions = _("Flight controller component that runs the ArduPilot firmware")
     _vehicle_components_descriptions = _("Flight controller firmware information")
     _vehicle_components_descriptions = _("Flight controller that runs ArduPilot firmware")
