@@ -13,10 +13,9 @@ from copy import deepcopy
 from logging import error as logging_error
 from logging import warning as logging_warning
 from math import isnan, nan
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ardupilot_methodic_configurator import _, __version__
-from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.battery_cell_voltages import (
     BATTERY_CELL_VOLTAGE_TYPES,
     BATTERY_DEFAULT_CHEMISTRY,
@@ -24,6 +23,9 @@ from ardupilot_methodic_configurator.battery_cell_voltages import (
 )
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
+
+if TYPE_CHECKING:
+    from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 
 # Type aliases to improve code readability
 ComponentPath = tuple[str, ...]
@@ -208,7 +210,7 @@ class ComponentDataModelBase:
         """Check if there are any components in the data."""
         return len(self.get_all_components()) >= 1
 
-    def save_to_filesystem(self, filesystem: LocalFilesystem) -> tuple[bool, str]:
+    def save_to_filesystem(self, filesystem: "LocalFilesystem") -> tuple[bool, str]:
         """Save component data to filesystem - centralizes save logic."""
         return filesystem.save_vehicle_components_json_data(self.get_component_data(), filesystem.vehicle_dir)
 

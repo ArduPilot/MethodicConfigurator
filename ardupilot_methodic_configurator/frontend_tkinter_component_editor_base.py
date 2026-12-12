@@ -212,7 +212,9 @@ class ComponentEditorWindowBase(BaseWindow):  # pylint: disable=too-many-instanc
             # which would overwrite vehicle_components_fs.data and lose unsaved changes.
             raw_data = self.local_filesystem.vehicle_components_fs.data or {}
         else:
-            raw_data = self.local_filesystem.load_vehicle_components_json_data(self.local_filesystem.vehicle_dir)
+            raw_data = self.local_filesystem.load_vehicle_components_json_data(
+                self.local_filesystem.vehicle_dir, preserve_firmware_state=True
+            )
         return ComponentDataModel(raw_data, component_datatypes, schema)
 
     def _initialize_ui(self) -> None:
