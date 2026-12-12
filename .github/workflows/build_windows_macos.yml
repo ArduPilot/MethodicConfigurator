@@ -57,8 +57,24 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv pip install .[win_dist]
+          uv lock
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to generate uv.lock.' }
+          uv sync --locked --no-dev --extra win_dist
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to install locked dependencies.' }
           python -c "from pymavlink.dfindexer import available; assert available, 'pymavlink fast indexer is missing'"
+
+      - name: Generate source SBOM
+        run: python -m scripts.update_sbom_spdx
+
+      - name: Upload source SBOM and archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-sbom
+          path: |
+            sbom/*-sbom.spdx.json
+            sbom/*-src.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Restore Inno Setup installer from cache
         id: cache-innosetup
@@ -564,6 +580,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-appimage
+          path: release-artifacts
+
+      - name: Download source SBOM and archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source-sbom
           path: release-artifacts
 
       - name: Rename installer for pre-release
