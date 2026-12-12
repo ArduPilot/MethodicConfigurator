@@ -8,6 +8,10 @@
       "type": "string",
       "description": "Original parameter file version while firmware upgrades remain to be saved"
     },
+    "Parameter metadata firmware version": {
+      "type": "string",
+      "description": "Firmware version associated with the project's cached apm.pdef.xml"
+    },
     "Format version": {
       "type": "integer",
       "description": "Schema format version"
