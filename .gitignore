@@ -12,6 +12,7 @@ ardupilot_methodic_configurator_*_macos_setup.dmg
 ardupilot_methodic_configurator_*_windows_setup.exe
 build/
 dist/
+/sbom/
 git_hash.txt
 macos/*.icns
 macos/*.iconset
