@@ -240,6 +240,7 @@ def test_plugin_validation_registers_expected_plugins_without_creating_windows()
             "gnss",
             "level_calibration",
             "motor_test",
+            "plane_servo_setup",
             "rc_calibration",
             "rc_receiver",
             "servo_out",

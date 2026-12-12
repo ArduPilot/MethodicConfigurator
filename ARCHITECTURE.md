@@ -178,6 +178,7 @@ Plugins marked "none" currently have no standalone entry point and are exercised
 - [Level calibration](ARCHITECTURE_level_calibration.md) - none
 - [Motor test](ARCHITECTURE_motor_test.md) - motor testing with a visual diagram -
   [`frontend_tkinter_motor_test.py`](ardupilot_methodic_configurator/plugins/frontend_tkinter_motor_test.py)
+- [Plane servo output setup](ARCHITECTURE_plane_servo_setup.md) - none
 - [RC calibration](ARCHITECTURE_rc_calibration.md) -
   [`frontend_tkinter_rc_calibration.py`](ardupilot_methodic_configurator/plugins/frontend_tkinter_rc_calibration.py)
 - [RC receiver](ARCHITECTURE_rc_receiver.md) - none
