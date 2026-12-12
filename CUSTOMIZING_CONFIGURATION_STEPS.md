@@ -520,7 +520,7 @@ For plugin conditions only, the evaluator refreshes these values on each request
 - `saved_parameters`: numeric values from `compound_params(skip_default=True)`, excluding `00_default.param`.
   Existing file ordering and override precedence are retained. This is a fresh value dictionary, not mutable `Par` objects.
 
-For example, ArduPlane's servo-output assistant explicitly selects the live source whenever a link exists:
+For example, a servo-output assistant shown only on QuadPlanes can explicitly select the live source whenever a link exists:
 
 ```json
 "plugin": {

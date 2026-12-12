@@ -44,10 +44,18 @@ from ardupilot_methodic_configurator.plugins.plugin_constants import (
     PLUGIN_COMPASS_CALIBRATION,
     PLUGIN_ESC_RPM_SCALE,
     PLUGIN_MOTOR_TEST,
+    PLUGIN_PLANE_SERVO_SETUP,
     PLUGIN_SERVO_OUT,
 )
 
 # pylint: disable=redefined-outer-name, too-many-lines, protected-access
+
+# A plugin entry gated on QuadPlane enable, written the way configuration step files express it.
+QUADPLANE_GATED_SERVO_OUT_PLUGIN = {
+    "name": PLUGIN_SERVO_OUT,
+    "placement": "left",
+    "if": "fc_parameters.get('Q_ENABLE', 0) != 0 if is_fc_link_connected else saved_parameters.get('Q_ENABLE', 0) != 0",
+}
 
 
 @pytest.fixture
@@ -6747,7 +6755,7 @@ class TestPluginAvailability:
             ({"Q_ENABLE": 0.0}, 2.0, False, True),
         ],
     )
-    def test_plane_step_11_servo_assistant_requires_quadplane_enable(
+    def test_quadplane_gated_servo_assistant_requires_quadplane_enable(
         self,
         parameter_editor: ParameterEditor,
         live_parameters: dict[str, float],
@@ -6755,12 +6763,10 @@ class TestPluginAvailability:
         connected: bool,
         expected: bool,
     ) -> None:
-        """The real Step 11 plugin path uses live Q_ENABLE or explicit saved offline evidence."""
+        """A Q_ENABLE plugin condition uses live Q_ENABLE or explicit saved offline evidence."""
         _ = self
-        steps_file = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / "configuration_steps_ArduPlane.json"
-        step = json.loads(steps_file.read_text(encoding="utf-8"))["steps"]["11_servo_outputs.param"]
         saved_functions = ParDict({"SERVO1_FUNCTION": Par(70), "SERVO2_FUNCTION": Par(4)})
-        parameter_editor._local_filesystem.get_plugin.return_value = step["plugin"]
+        parameter_editor._local_filesystem.get_plugin.return_value = dict(QUADPLANE_GATED_SERVO_OUT_PLUGIN)
         parameter_editor._local_filesystem.vehicle_type = "ArduPlane"
         parameter_editor._local_filesystem.file_parameters = {"11_servo_outputs.param": saved_functions}
         if saved_enable is not None:
@@ -6792,8 +6798,7 @@ class TestPluginAvailability:
         THEN: Availability follows the selected source without writes or context mutation
         """
         _ = self
-        steps_file = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / "configuration_steps_ArduPlane.json"
-        plugin = json.loads(steps_file.read_text(encoding="utf-8"))["steps"]["11_servo_outputs.param"]["plugin"]
+        plugin = dict(QUADPLANE_GATED_SERVO_OUT_PLUGIN)
         fs = parameter_editor._local_filesystem
         fs.get_plugin.return_value = plugin
         fs.compound_params.side_effect = lambda **kwargs: LocalFilesystem.compound_params(fs, **kwargs)
@@ -6833,6 +6838,26 @@ class TestPluginAvailability:
             assert parameter_editor._config_step_processor.variables == original_variables
         fc.set_param.assert_not_called()
         assert plugin["if"]  # UI metadata removal must not mutate configuration JSON.
+
+    def test_plane_step_11_offers_the_plane_servo_setup_to_every_plane(self, parameter_editor: ParameterEditor) -> None:
+        """
+        ArduPlane Step 11 offers the plane servo setup with or without QuadPlane enabled.
+
+        GIVEN: The bundled ArduPlane Step 11 plugin and a plain plane with Q_ENABLE 0
+        WHEN: Its availability is evaluated
+        THEN: The plane servo setup is offered, because it also sets up plain planes
+        """
+        _ = self
+        steps_file = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / "configuration_steps_ArduPlane.json"
+        step = json.loads(steps_file.read_text(encoding="utf-8"))["steps"]["11_servo_outputs.param"]
+        parameter_editor._local_filesystem.get_plugin.return_value = step["plugin"]
+        parameter_editor._local_filesystem.vehicle_type = "ArduPlane"
+        parameter_editor._flight_controller.fc_parameters = {"Q_ENABLE": 0.0}
+
+        assert parameter_editor.get_plugin("11_servo_outputs.param") == {
+            "name": PLUGIN_PLANE_SERVO_SETUP,
+            "placement": "left",
+        }
 
     def test_unconditional_plugin_does_not_compound_saved_parameters(self, parameter_editor: ParameterEditor) -> None:
         """

@@ -12,6 +12,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import tkinter as tk
 from collections.abc import Callable, Generator
 from os import getenv
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
@@ -19,7 +20,7 @@ import pytest
 
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 from ardupilot_methodic_configurator.data_model_par_dict import Par
-from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
+from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor, ParameterValueUpdateStatus
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorWindow
 from ardupilot_methodic_configurator.plugins.frontend_tkinter_battery_monitor import BatteryMonitorView
 
@@ -146,3 +147,44 @@ def rc_staging_context(rc_controller: MagicMock) -> tuple[MagicMock, ParameterEd
         if name != "RC11_OPTION"
     }
     return controller, editor
+
+
+class StagedParameter:  # pylint: disable=too-few-public-methods
+    """A parameter in the configuration step being edited, as plugins see it."""
+
+    def __init__(self, value: float, change_reason: str = "") -> None:
+        self.value = value
+        self.change_reason = change_reason
+
+    def get_new_value(self) -> float:
+        return self.value
+
+
+@pytest.fixture
+def staging_editor_factory() -> Callable[..., SimpleNamespace]:
+    """Build a parameter editor stand-in that stages values like the real editor."""
+
+    def create(*, fc_parameters: dict[str, float] | None = None, staged: dict[str, float] | None = None) -> SimpleNamespace:
+        current_step = {name: StagedParameter(value) for name, value in (staged or {}).items()}
+
+        def add_parameter(name: str) -> bool:
+            current_step[name] = StagedParameter(0)
+            return True
+
+        def update_value(name: str, value: str) -> SimpleNamespace:
+            current_step[name].value = float(value)
+            return SimpleNamespace(status=ParameterValueUpdateStatus.UPDATED)
+
+        def set_reason(name: str, reason: str) -> bool:
+            current_step[name].change_reason = reason
+            return True
+
+        return SimpleNamespace(
+            fc_parameters=fc_parameters or {},
+            current_step_parameters=current_step,
+            add_parameter_to_current_file=MagicMock(side_effect=add_parameter),
+            update_parameter_value=MagicMock(side_effect=update_value),
+            set_change_reason=MagicMock(side_effect=set_reason),
+        )
+
+    return create
