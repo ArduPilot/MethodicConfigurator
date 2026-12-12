@@ -220,7 +220,7 @@ msgid ""
 "Could not refresh parameter definitions for ArduPilot 4.6.x. The cached 'apm."
 "pdef.xml' is incompatible with the connected firmware and will be used for "
 "this session. Parameter descriptions and limits may be incorrect."
-msgstr ""
+msgstr "Não foi possível atualizar as definições dos parâmetros para o ArduPilot 4.6.x. O ficheiro 'apm.pdef.xml' em cache é incompatível com o firmware ligado e será utilizado nesta sessão. As descrições e os limites dos parâmetros podem estar incorretos."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/__main__.py:888
 msgid ""
@@ -16889,125 +16889,125 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:83
 msgid "Aileron"
-msgstr ""
+msgstr "Aileron"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:84
 msgid "Elevator"
-msgstr ""
+msgstr "Profundor"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:85
 msgid "Rudder"
-msgstr ""
+msgstr "Leme de direção"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:86
 msgid "Flap"
-msgstr ""
+msgstr "Flap"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:87
 msgid "Flap auto"
-msgstr ""
+msgstr "Flap automático"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:88
 msgid "Flaperon left"
-msgstr ""
+msgstr "Flaperon esquerdo"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:89
 msgid "Flaperon right"
-msgstr ""
+msgstr "Flaperon direito"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:90
 msgid "Elevon left"
-msgstr ""
+msgstr "Elevon esquerdo"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:91
 msgid "Elevon right"
-msgstr ""
+msgstr "Elevon direito"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:92
 msgid "V-tail left"
-msgstr ""
+msgstr "Cauda em V esquerda"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:93
 msgid "V-tail right"
-msgstr ""
+msgstr "Cauda em V direita"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:99
 msgid "Throttle"
-msgstr ""
+msgstr "Acelerador"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:100
 msgid "Throttle left"
-msgstr ""
+msgstr "Acelerador esquerdo"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:101
 msgid "Throttle right"
-msgstr ""
+msgstr "Acelerador direito"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:107
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:268
 msgid "Motor %(number)d"
-msgstr ""
+msgstr "Motor %(number)d"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:116
 msgid "Tilt motors front"
-msgstr ""
+msgstr "Inclinação dos motores dianteiros"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:117
 msgid "Tilt motor front left"
-msgstr ""
+msgstr "Inclinação do motor dianteiro esquerdo"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:118
 msgid "Tilt motor front right"
-msgstr ""
+msgstr "Inclinação do motor dianteiro direito"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:119
 msgid "Tilt motor rear"
-msgstr ""
+msgstr "Inclinação do motor traseiro"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:120
 msgid "Tilt motor rear left"
-msgstr ""
+msgstr "Inclinação do motor traseiro esquerdo"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:121
 msgid "Tilt motor rear right"
-msgstr ""
+msgstr "Inclinação do motor traseiro direito"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:233
 msgid "Nothing to change: the outputs already match this setup."
-msgstr ""
+msgstr "Nada a alterar: as saídas já correspondem a esta configuração."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:235
 msgid "No servo output parameters could be set."
-msgstr ""
+msgstr "Não foi possível definir quaisquer parâmetros de saída dos servos."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:237
 msgid ""
 "Set %(count)d servo output parameter(s) in the parameter table. Upload them "
 "to the flight controller to apply the setup."
-msgstr ""
+msgstr "Foram definidos %(count)d parâmetro(s) de saída dos servos na tabela de parâmetros. Envie-os para o controlador de voo para aplicar a configuração."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:242
 msgid "Could not set: %(parameters)s."
-msgstr ""
+msgstr "Não foi possível definir: %(parameters)s."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:272
 msgid "The flight controller reports %(count)d servo outputs."
-msgstr ""
+msgstr "O controlador de voo indica %(count)d saídas de servo."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:274
 msgid ""
 "The flight controller did not report its servo outputs, so %(count)d are "
 "shown. Only assign outputs your flight controller has."
-msgstr ""
+msgstr "O controlador de voo não indicou as suas saídas de servo, pelo que são apresentadas %(count)d. Atribua apenas saídas existentes no controlador de voo."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:284
 msgid ""
 "Outputs up to SERVO%(last)d are shown because they already have a function."
-msgstr ""
+msgstr "São apresentadas as saídas até SERVO%(last)d porque já têm uma função atribuída."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:348
 msgid "Single/Dual frame chosen as a tailsitter"
-msgstr ""
+msgstr "Estrutura Single/Dual escolhida como tailsitter"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:400
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_battery_monitor.py:141
@@ -17024,85 +17024,85 @@ msgstr "Função"
 msgid ""
 "A tilt servo is assigned on a Single/Dual frame. Choose tailsitter or "
 "bicopter in section 4."
-msgstr ""
+msgstr "Está atribuído um servo de inclinação numa estrutura Single/Dual. Escolha tailsitter ou bicóptero na secção 4."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:562
 msgid "A tilt servo is assigned. Tick the motors that tilt in section 4."
-msgstr ""
+msgstr "Está atribuído um servo de inclinação. Assinale os motores que inclinam na secção 4."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:575
 msgid "%(function)s is assigned to more than one output: %(outputs)s."
-msgstr ""
+msgstr "%(function)s está atribuída a mais de uma saída: %(outputs)s."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:587
 msgid "Travel limits must be between %(low)d and %(high)d µs."
-msgstr ""
+msgstr "Os limites de curso têm de estar entre %(low)d e %(high)d µs."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:589
 msgid "Travel limits need minimum < trim < maximum."
-msgstr ""
+msgstr "Os limites de curso têm de cumprir mínimo < trim < máximo."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:602
 msgid "Assigned in the servo output setup"
-msgstr ""
+msgstr "Atribuído na configuração das saídas de servo"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:605
 msgid "Full ESC range for motors and throttles"
-msgstr ""
+msgstr "Gama completa do ESC para motores e aceleradores"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:609
 msgid ""
 "Tri tail yaw servo (Motor 7): servo travel, centred on trim. Trims and "
 "travel are set later"
-msgstr ""
+msgstr "Servo de guinada da cauda do tricóptero (Motor 7): curso do servo, centrado no trim. Os trims e os cursos são definidos mais tarde"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:611
 msgid ""
 "Safe travel so servos are not over-driven when first powered. Trims and "
 "travel are set later"
-msgstr ""
+msgstr "Curso seguro para que os servos não sejam forçados quando ligados pela primeira vez. Os trims e os cursos são definidos mais tarde"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:613
 msgid "ArduPilot default travel. Trims and travel are set later"
-msgstr ""
+msgstr "Curso predefinido do ArduPilot. Os trims e os cursos são definidos mais tarde"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:622
 msgid "Normal direction for the first power-up. Servo directions are set later"
-msgstr ""
+msgstr "Sentido normal para a primeira ligação. Os sentidos dos servos são definidos mais tarde"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:637
 msgid "Tailsitters vector thrust with the tilt servos, not tiltrotor"
-msgstr ""
+msgstr "Os tailsitters vetorizam a impulsão com os servos de inclinação, não com tiltrotor"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:643
 msgid "A vectored tailsitter is not a bicopter tiltrotor"
-msgstr ""
+msgstr "Um tailsitter de impulsão vetorizada não é um bicóptero de rotores basculantes"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:646
 msgid "No tilt servo is assigned to an output"
-msgstr ""
+msgstr "Não está atribuído nenhum servo de inclinação a uma saída"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:650
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:664
 msgid "Single/Dual frame chosen as a bicopter tiltrotor"
-msgstr ""
+msgstr "Estrutura Single/Dual escolhida como bicóptero de rotores basculantes"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:651
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:665
 msgid "A bicopter tiltrotor is not a tailsitter"
-msgstr ""
+msgstr "Um bicóptero de rotores basculantes não é um tailsitter"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:653
 msgid "The Single/Dual tailsitter choice does not apply to this frame class"
-msgstr ""
+msgstr "A escolha de tailsitter Single/Dual não se aplica a esta classe de estrutura"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:657
 msgid "A tilt servo is assigned to an output"
-msgstr ""
+msgstr "Está atribuído um servo de inclinação a uma saída"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:660
 msgid "Tilting motors: %(motors)s"
-msgstr ""
+msgstr "Motores inclináveis: %(motors)s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:660
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/plugin_factory.py:162
@@ -17111,11 +17111,11 @@ msgstr "nenhum"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:669
 msgid "A tiltrotor is not a tailsitter; ArduPlane will not boot with both"
-msgstr ""
+msgstr "Uma aeronave de rotores basculantes não é um tailsitter; o ArduPlane não arranca com ambos"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_plane_servo_setup.py:671
 msgid "Bicopter tilt is only for Single/Dual frames"
-msgstr ""
+msgstr "A inclinação de bicóptero destina-se apenas a estruturas Single/Dual"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/data_model_rc_calibration.py:95
 msgid "Select an RC mapping mode from 1 to 4."
@@ -18865,41 +18865,41 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:39
 msgid "Primary controls"
-msgstr ""
+msgstr "Controlos principais"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:40
 msgid "Propulsion"
-msgstr ""
+msgstr "Propulsão"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:41
 msgid "Everything else"
-msgstr ""
+msgstr "Tudo o resto"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:98
 msgid "Accept servo setup"
-msgstr ""
+msgstr "Aceitar configuração dos servos"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:102
 msgid ""
 "Put these functions, travel limits and tilt settings in the parameter table. "
 "Upload them to write them to the flight controller."
-msgstr ""
+msgstr "Colocar estas funções, limites de curso e definições de inclinação na tabela de parâmetros. Carregue-os para os escrever no controlador de voo."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:156
 msgid "1. Tick the functions this plane needs"
-msgstr ""
+msgstr "1. Assinale as funções necessárias para este avião"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:174
 msgid "2. Assign a function to each servo output"
-msgstr ""
+msgstr "2. Atribua uma função a cada saída de servo"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:181
 msgid "Safe travel"
-msgstr ""
+msgstr "Curso seguro"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:194
 msgid "Function for output %(output)d. Only ticked functions are offered."
-msgstr ""
+msgstr "Função para a saída %(output)d. Apenas são apresentadas as funções assinaladas."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:201
 msgid ""
@@ -18908,11 +18908,11 @@ msgid ""
 "the default. That travel is kept while the box stays ticked and the function "
 "is unchanged, unless you edit the safe travel values: then every ticked "
 "servo gets them."
-msgstr ""
+msgstr "Usar os limites de curso seguro neste servo. Não disponível para motores e controlos de aceleração. A opção aparece assinalada quando o curso do servo já é mais limitado do que o predefinido. Esse curso é mantido enquanto a caixa permanecer assinalada e a função não for alterada, a menos que edite os valores de curso seguro: nesse caso, estes são aplicados a todos os servos assinalados."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:214
 msgid "3. Servo travel limits"
-msgstr ""
+msgstr "3. Limites de curso dos servos"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:219
 msgid ""
@@ -18922,45 +18922,45 @@ msgid ""
 "%(motor_min)d/%(motor_max)d µs. Every used output is set to normal direction "
 "(not reversed). Servo trims, travel and directions are adjusted in a later "
 "step."
-msgstr ""
+msgstr "O curso seguro impede que os servos e as superfícies de controlo ultrapassem os seus limites quando são configurados e ligados pela primeira vez. Aos servos não assinalados são atribuídos os valores predefinidos do ArduPilot (%(min)d/%(trim)d/%(max)d µs). Aos motores e controlos de aceleração são sempre atribuídos %(motor_min)d/%(motor_max)d µs. Todas as saídas utilizadas são definidas para o sentido normal (não invertido). Os centros, cursos e sentidos dos servos são ajustados numa etapa posterior."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:236
 msgid "Safe maximum"
-msgstr ""
+msgstr "Máximo seguro"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:236
 msgid "Safe minimum"
-msgstr ""
+msgstr "Mínimo seguro"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:236
 msgid "Safe trim"
-msgstr ""
+msgstr "Centro seguro"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:240
 msgid "Safe travel limit in microseconds"
-msgstr ""
+msgstr "Limite de curso seguro em microssegundos"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:243
 msgid "Use safe travel on all servos"
-msgstr ""
+msgstr "Usar o curso seguro em todos os servos"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:245
 msgid ""
 "Tick safe travel on every servo output. Motors and throttles are skipped."
-msgstr ""
+msgstr "Assinalar o curso seguro em todas as saídas de servo. Os motores e controlos de aceleração são ignorados."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:247
 msgid "Use default travel on all servos"
-msgstr ""
+msgstr "Usar o curso predefinido em todos os servos"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:250
 msgid ""
 "Untick safe travel on every output so servos get the ArduPilot defaults."
-msgstr ""
+msgstr "Desassinalar o curso seguro em todas as saídas para que os servos usem os valores predefinidos do ArduPilot."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:253
 msgid "4. Tilt rotors and tailsitters"
-msgstr ""
+msgstr "4. Rotores basculantes e aeronaves de cauda pousada"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:257
 msgid ""
@@ -18968,58 +18968,58 @@ msgid ""
 "Q_TILT_MASK lists the motors ticked here. Only motors that have an output "
 "can be ticked. Without a tilt servo, and on a tailsitter (whose tilt servos "
 "vector the thrust), Q_TILT_ENABLE is set to 0."
-msgstr ""
+msgstr "Numa aeronave de rotores basculantes, atribuir um servo de inclinação define Q_TILT_ENABLE como 1 e Q_TILT_MASK enumera os motores aqui assinalados. Só é possível assinalar motores que tenham uma saída. Sem um servo de inclinação, e numa aeronave de cauda pousada (cujos servos de inclinação orientam o impulso), Q_TILT_ENABLE é definido como 0."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:270
 msgid "Tick if this motor tilts with the tilt servos"
-msgstr ""
+msgstr "Assinale se este motor se inclina com os servos de inclinação"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:280
 msgid "This Single/Dual frame is a:"
-msgstr ""
+msgstr "Esta estrutura Single/Dual é uma:"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:284
 msgid "Vectored tailsitter"
-msgstr ""
+msgstr "Tailsitter de impulso vetorado"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:285
 msgid ""
 "Tilt servos vector the thrust. Sets Q_TAILSIT_ENABLE 1 and Q_TILT_ENABLE 0."
-msgstr ""
+msgstr "Os servos de inclinação vetoram o impulso. Define Q_TAILSIT_ENABLE como 1 e Q_TILT_ENABLE como 0."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:289
 msgid "Bicopter tiltrotor"
-msgstr ""
+msgstr "Bicóptero de rotores basculantes"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:290
 msgid ""
 "Tilt servos tilt the motors. Sets Q_TILT_ENABLE 1, Q_TILT_TYPE 3 (Bicopter) "
 "and Q_TAILSIT_ENABLE 0. Throttle left and right are Motors 1 and 2."
-msgstr ""
+msgstr "Os servos de inclinação inclinam os motores. Define Q_TILT_ENABLE como 1, Q_TILT_TYPE como 3 (bicóptero) e Q_TAILSIT_ENABLE como 0. O acelerador esquerdo e o direito correspondem aos motores 1 e 2."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:397
 msgid ""
 "Tailsitter: its tilt servos vector the thrust, so Q_TILT_ENABLE will be set "
 "to 0."
-msgstr ""
+msgstr "Tailsitter: os seus servos de inclinação vetoram o impulso, pelo que Q_TILT_ENABLE será definido como 0."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:402
 msgid ""
 "Choose whether this Single/Dual frame is a vectored tailsitter or a bicopter "
 "tiltrotor."
-msgstr ""
+msgstr "Escolha se esta estrutura Single/Dual é um tailsitter de impulso vetorado ou um bicóptero de rotores basculantes."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:408
 msgid "A tilt servo is assigned: Q_TILT_ENABLE will be set to 1."
-msgstr ""
+msgstr "Está atribuído um servo de inclinação: Q_TILT_ENABLE será definido como 1."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:410
 msgid "No tilt servo is assigned: Q_TILT_ENABLE will be set to 0."
-msgstr ""
+msgstr "Não está atribuído nenhum servo de inclinação: Q_TILT_ENABLE será definido como 0."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:434
 msgid "Safe travel limits must be whole numbers."
-msgstr ""
+msgstr "Os limites seguros de curso têm de ser números inteiros."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:434
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:438
@@ -19029,17 +19029,17 @@ msgstr ""
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:468
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:470
 msgid "Servo output setup"
-msgstr ""
+msgstr "Configuração das saídas dos servos"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:446
 msgid ""
 "The frame class changed, so the servo output setup was updated. Check it, "
 "then accept again."
-msgstr ""
+msgstr "A classe da estrutura foi alterada, pelo que a configuração das saídas dos servos foi atualizada. Verifique-a e aceite novamente."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_plane_servo_setup.py:463
 msgid "A motor on more than one output is usually a mistake. Continue anyway?"
-msgstr ""
+msgstr "Um motor em mais do que uma saída é normalmente um erro. Continuar mesmo assim?"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/plugins/frontend_tkinter_rc_calibration.py:62
 msgid "Remote controller stick and vehicle attitude preview"
@@ -19651,7 +19651,7 @@ msgstr "Número de pares de polos magnéticos no motor (afeta o cálculo de RPM)
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:108
 msgid ""
 "Original parameter file version while firmware upgrades remain to be saved"
-msgstr ""
+msgstr "Versão original do ficheiro de parâmetros enquanto as atualizações do firmware não forem guardadas"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:109
 msgid "Physical frame and structure of the vehicle"
