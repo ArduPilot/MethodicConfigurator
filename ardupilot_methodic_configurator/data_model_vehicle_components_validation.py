@@ -11,7 +11,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 # from logging import debug as logging_debug
 import functools
 import operator
+from collections.abc import Mapping
 from logging import error as logging_error
+from logging import info as logging_info
 from types import MappingProxyType
 from typing import Any, Union, cast
 
@@ -92,6 +94,7 @@ FC_CONNECTION_TYPE_PATHS: list[ComponentPath] = [
     ("ESC", "FC->ESC Connection", "Type"),
     ("ESC", "ESC->FC Telemetry", "Type"),
     ("GNSS Receiver", "FC Connection", "Type"),
+    ("Rangefinder", "FC Connection", "Type"),
 ]
 
 BATTERY_CELL_VOLTAGE_PATHS: list[ComponentPath] = [
@@ -223,6 +226,107 @@ GNSS_RECEIVER_CONNECTION: dict[str, dict[str, tuple[str, ...] | str]] = {
     "25": {"type": SERIAL_PORTS, "protocol": "UnicoreMovingBaselineNMEA"},
     "26": {"type": SERIAL_PORTS, "protocol": "Septentrio-DualAntenna(SBF)"},
 }
+
+# RNGFND1_TYPE values. The connection type follows RangeFinder::detect_instance() in ArduPilot.
+# Protocol names are those of ArduPilot 4.7; the names in the loaded parameter metadata take precedence
+# because some changed between releases.
+RANGEFINDER_CONNECTION: dict[str, dict[str, tuple[str, ...] | str]] = {
+    "0": {"type": ("None",), "protocol": "None"},
+    "1": {"type": ANALOG_PORTS, "protocol": "Analog"},
+    "2": {"type": I2C_PORTS, "protocol": "MaxbotixI2C"},
+    "3": {"type": I2C_PORTS, "protocol": "LidarLite-I2C"},
+    "5": {"type": PWM_IN_PORTS, "protocol": "PWM"},
+    "6": {"type": OTHER_PORTS, "protocol": "BBB-PRU"},
+    "7": {"type": I2C_PORTS, "protocol": "LightWareI2C"},
+    "8": {"type": SERIAL_PORTS, "protocol": "LightWareSerial"},
+    "9": {"type": OTHER_PORTS, "protocol": "Bebop"},
+    "10": {"type": OTHER_PORTS, "protocol": "MAVLink"},
+    "11": {"type": SERIAL_PORTS, "protocol": "USD1_Serial"},
+    "12": {"type": SERIAL_PORTS, "protocol": "LeddarOne"},
+    "13": {"type": SERIAL_PORTS, "protocol": "MaxbotixSerial"},
+    "14": {"type": I2C_PORTS, "protocol": "TeraRangerI2C"},
+    "15": {"type": I2C_PORTS, "protocol": "LidarLiteV3-I2C"},
+    "16": {"type": I2C_PORTS, "protocol": "VL53L0X or VL53L1X"},
+    "17": {"type": SERIAL_PORTS, "protocol": "NMEA"},
+    "18": {"type": SERIAL_PORTS, "protocol": "WASP-LRF"},
+    "19": {"type": SERIAL_PORTS, "protocol": "BenewakeTF02"},
+    "20": {"type": SERIAL_PORTS, "protocol": "BenewakeTFmini-Serial"},
+    "21": {"type": I2C_PORTS, "protocol": "LidarLightV3HP"},
+    "22": {"type": PWM_IN_PORTS, "protocol": "PWM"},
+    "23": {"type": SERIAL_PORTS, "protocol": "BlueRoboticsPing"},
+    "24": {"type": CAN_PORTS, "protocol": "DroneCAN"},
+    "25": {"type": I2C_PORTS, "protocol": "BenewakeTFmini-I2C"},
+    "26": {"type": SERIAL_PORTS, "protocol": "LanbaoPSK-CM8JL65-CC5"},
+    "27": {"type": SERIAL_PORTS, "protocol": "BenewakeTF03"},
+    "28": {"type": I2C_PORTS, "protocol": "VL53L1X-ShortRange"},
+    "29": {"type": SERIAL_PORTS, "protocol": "LeddarVu8-Serial"},
+    "30": {"type": OTHER_PORTS, "protocol": "HC-SR04"},
+    "31": {"type": SERIAL_PORTS, "protocol": "GYUS42v2"},
+    "32": {"type": OTHER_PORTS, "protocol": "MSP"},
+    "33": {"type": CAN_PORTS, "protocol": "USD1_CAN"},
+    "34": {"type": CAN_PORTS, "protocol": "Benewake_CAN"},
+    "35": {"type": SERIAL_PORTS, "protocol": "TeraRangerSerial"},
+    "36": {"type": OTHER_PORTS, "protocol": "Lua_Scripting"},
+    "37": {"type": SERIAL_PORTS, "protocol": "NoopLoop_TOFSense"},
+    "38": {"type": CAN_PORTS, "protocol": "NoopLoop_TOFSense_CAN"},
+    "39": {"type": CAN_PORTS, "protocol": "NRA24_CAN"},
+    "40": {"type": I2C_PORTS, "protocol": "NoopLoop_TOFSenseF_I2C"},
+    "41": {"type": SERIAL_PORTS, "protocol": "JRE_Serial"},
+    "42": {"type": SERIAL_PORTS, "protocol": "Ainstein_LR_D1"},
+    "43": {"type": SERIAL_PORTS, "protocol": "RDS02UF"},
+    "44": {"type": CAN_PORTS, "protocol": "HexsoonRadar"},
+    "45": {"type": SERIAL_PORTS, "protocol": "LightWare-GRF"},
+    "46": {"type": I2C_PORTS, "protocol": "BenewakeTFS20L"},
+    "47": {"type": SERIAL_PORTS, "protocol": "DTS6012M"},
+    "48": {"type": I2C_PORTS, "protocol": "LightWare-GRF-I2C"},
+    "100": {"type": OTHER_PORTS, "protocol": "SITL"},
+}
+
+# Rangefinder types whose sensor name differs between ArduPilot versions
+RANGEFINDER_RENAMED_PROTOCOLS: dict[str, tuple[str, ...]] = {
+    "20": ("BenewakeTFmini-Serial", "Benewake-Serial"),  # renamed in ArduPilot 4.7
+    "25": ("BenewakeTFmini-I2C", "BenewakeTFminiPlus-I2C"),  # renamed in ArduPilot 4.7
+    "46": ("BenewakeTFS20L", "BenewakeTFS20L-I2C"),  # renamed after ArduPilot 4.7
+    "47": ("DTS6012M", "DTS6012M-Serial"),  # renamed after ArduPilot 4.7
+}
+
+# Connection types that do not occupy an exclusive flight controller port
+SHARED_RANGEFINDER_PORTS: tuple[str, ...] = ANALOG_PORTS + PWM_IN_PORTS + OTHER_PORTS
+
+
+def get_rangefinder_protocol_names(doc: dict[str, Any]) -> dict[str, str]:
+    """Map RNGFND1_TYPE values to protocol names, preferring the names in the parameter metadata."""
+    names = {code: str(entry["protocol"]) for code, entry in RANGEFINDER_CONNECTION.items()}
+    doc_values = (doc.get("RNGFND1_TYPE") or {}).get("values") or {}
+    if doc_values:
+        # Only offer the types this firmware knows about
+        known = {str(code): str(name) for code, name in doc_values.items()}
+        names = {code: known[code] for code in names if code in known}
+    return names
+
+
+def migrate_renamed_rangefinder_protocol(components: dict[str, Any], names: Mapping[str, str]) -> None:
+    """
+    Give a Rangefinder sensor saved under another ArduPilot version's name the name in ``names``.
+
+    Args:
+        components: The "Components" part of the vehicle components data, changed in place
+        names: RNGFND1_TYPE values mapped to the sensor names of the loaded firmware
+
+    """
+    rangefinder = components.get("Rangefinder")
+    connection = rangefinder.get("FC Connection") if isinstance(rangefinder, dict) else None
+    if not isinstance(connection, dict):
+        return
+    protocol = connection.get("Protocol")
+    if not names or protocol in names.values():
+        return
+    for code, aliases in RANGEFINDER_RENAMED_PROTOCOLS.items():
+        if protocol in aliases and code in names:
+            logging_info(_("Rangefinder sensor %s is called %s in this firmware"), protocol, names[code])
+            connection["Protocol"] = names[code]
+            return
+
 
 # Key: tuple of possible ESC->FC telemetry connection types, or a sentinel such as
 # ("same_as_FC_to_ESC",); value: telemetry protocol string for that connection choice.
@@ -437,6 +541,9 @@ class ComponentDataModelValidation(ComponentDataModelBase):
     This improves testability by isolating data operations.
     """
 
+    # RNGFND1_TYPE value to protocol name, as given by the loaded parameter metadata
+    _rangefinder_protocol_names: Mapping[str, str] = MappingProxyType({})
+
     # Class attribute for validation rules - use immutable mapping
     VALIDATION_RULES: MappingProxyType[ComponentPath, tuple[type, tuple[float, float], str]] = MappingProxyType(
         {
@@ -601,6 +708,8 @@ class ComponentDataModelValidation(ComponentDataModelBase):
         if not frame_class_choices:
             frame_class_choices = get_frame_class_valid_tuple(fw_type)
 
+        self._rangefinder_protocol_names = get_rangefinder_protocol_names(doc_dict)
+
         self._possible_choices = {
             ("Flight Controller", "Firmware", "Type"): VehicleComponents.supported_vehicles(),
             ("RC Receiver", "FC Connection", "Type"): get_connection_types(RC_PROTOCOLS_DICT),
@@ -625,10 +734,12 @@ class ComponentDataModelValidation(ComponentDataModelBase):
             ),
             ("GNSS Receiver", "FC Connection", "Type"): ("None", *SERIAL_PORTS, *CAN_PORTS),
             ("GNSS Receiver", "FC Connection", "Protocol"): get_all_protocols(GNSS_RECEIVER_CONNECTION),
+            ("Rangefinder", "FC Connection", "Type"): get_connection_types(RANGEFINDER_CONNECTION),
+            ("Rangefinder", "FC Connection", "Protocol"): tuple(dict.fromkeys(self._rangefinder_protocol_names.values())),
             ("Battery", "Specifications", "Chemistry"): BatteryCell.chemistries(),
             ("Frame", "Specifications", "Frame class"): frame_class_choices,
         }
-        for component in ["RC Receiver", "Telemetry", "Battery Monitor", "ESC", "GNSS Receiver"]:
+        for component in ["RC Receiver", "Telemetry", "Battery Monitor", "ESC", "GNSS Receiver", "Rangefinder"]:
             if component not in self._data.get("Components", {}):
                 continue
 
@@ -870,6 +981,17 @@ class ComponentDataModelValidation(ComponentDataModelBase):
         ]
         self._possible_choices[protocol_path] = tuple(gnss_available_protocols) if gnss_available_protocols else ("None",)
 
+    def _update_rangefinder_protocol_choices(self, value: str, protocol_path: ComponentPath) -> None:
+        """Update Rangefinder protocol choices based on the selected connection type."""
+        if value == "None":
+            self._possible_choices[protocol_path] = ("None",)
+            return
+        names = self._rangefinder_protocol_names or get_rangefinder_protocol_names({})
+        available = dict.fromkeys(
+            name for code, name in names.items() if value in cast("tuple[str, ...]", RANGEFINDER_CONNECTION[code]["type"])
+        )
+        self._possible_choices[protocol_path] = tuple(available) or ("None",)
+
     def _update_possible_choices_for_path(self, path: ComponentPath, value: ComponentData | ComponentValue | None) -> None:
         """Update _possible_choices when connection type values that affect protocol choices are changed."""
         if len(path) < 3 or not isinstance(value, str):
@@ -900,6 +1022,7 @@ class ComponentDataModelValidation(ComponentDataModelBase):
             "Telemetry": self._update_telemetry_protocol_choices,
             "Battery Monitor": self._update_battery_monitor_protocol_choices,
             "GNSS Receiver": self._update_gnss_receiver_protocol_choices,
+            "Rangefinder": self._update_rangefinder_protocol_choices,
         }.get(component_name)
         if updater is not None:
             updater(value, protocol_path)
@@ -1100,6 +1223,10 @@ class ComponentDataModelValidation(ComponentDataModelBase):
             is_fc_conn_type = (
                 len(path) >= 3 and path[2] == "Type" and (path[1] == "FC Connection" or path[1] in esc_conn_sections)
             )
+            # A rangefinder on an analog, PWM or "other" connection uses its own pin or none at all,
+            # so it neither claims such a connection nor clashes with the component that uses it
+            if path[:1] == ("Rangefinder",) and value in SHARED_RANGEFINDER_PORTS:
+                is_fc_conn_type = False
             if is_fc_conn_type:
                 # Type assertion: path has at least 3 elements as checked above
                 if len(path) < 3:
@@ -1148,6 +1275,11 @@ class ComponentDataModelValidation(ComponentDataModelBase):
         """
         for path in self._data["Components"]:
             self._correct_values_recursive(self._data["Components"][path], path)
+        self._migrate_renamed_rangefinder_protocol()
+
+    def _migrate_renamed_rangefinder_protocol(self) -> None:
+        """Use the loaded firmware's name for a Rangefinder sensor saved under another version's name."""
+        migrate_renamed_rangefinder_protocol(self._data["Components"], self._rangefinder_protocol_names)
 
     def _correct_values_recursive(self, data: dict[str, Any], path: ComponentPath) -> None:
         """

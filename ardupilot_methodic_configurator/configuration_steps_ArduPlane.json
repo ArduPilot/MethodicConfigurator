@@ -1650,6 +1650,37 @@
             "mandatory_text": "0% mandatory (100% optional)",
             "auto_changed_by": "",
             "autoimport_nondefault_regexp": ["RNGFND\\d+_.*", "RNGFND_LANDING", "ARSPD_.*"],
+            "component": "Rangefinder",
+            "derived_parameters": {
+                "RNGFND1_TYPE": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None', 'PWM']", "New Value": "vehicle_components['Rangefinder']['FC Connection']['Protocol']", "Change Reason": "Defined in component editor" },
+                "SERIAL1_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL1'", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL2_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL2'", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL3_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL3'", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL4_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL4'", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL5_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL5'", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL6_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL6'", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL7_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL7'", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL8_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL8'", "New Value": "9", "Change Reason": "Defined in component editor" }
+            },
+            "delete_parameters": {
+                "SERIAL1_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL1_BAUD": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL2_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL2_BAUD": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL3_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL3_BAUD": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL4_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL4_BAUD": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL5_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL5_BAUD": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL6_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL6_BAUD": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL7_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL7_BAUD": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL8_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" },
+                "SERIAL8_BAUD": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] not in ['', 'None', 'SERIAL1', 'SERIAL2', 'SERIAL3', 'SERIAL4', 'SERIAL5', 'SERIAL6', 'SERIAL7', 'SERIAL8']" }
+            },
+            "rename_connection": "vehicle_components['Rangefinder']['FC Connection']['Type'] if 'Rangefinder' in vehicle_components else ''",
             "old_filenames": []
         },
         "64_position_controller.param": {

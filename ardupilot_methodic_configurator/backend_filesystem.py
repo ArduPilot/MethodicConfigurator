@@ -251,6 +251,39 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
                 self.doc_dict.update(doc_dict)
 
         self.__extend_and_reformat_parameter_documentation_metadata()
+        self._migrate_renamed_component_protocols()
+
+    def load_vehicle_components_json_data(self, vehicle_dir: str) -> dict[Any, Any]:
+        """Load vehicle_components.json and give its components the names the loaded parameter metadata uses."""
+        data = super().load_vehicle_components_json_data(vehicle_dir)
+        # The component editor reloads the file, so renaming only after a metadata load is not enough
+        self._migrate_renamed_component_protocols()
+        return data
+
+    def _migrate_renamed_component_protocols(self) -> None:
+        """
+        Give saved components the names the loaded parameter metadata uses.
+
+        Configuration steps derive parameters from vehicle_components_fs.data, so this must
+        happen even when the component editor is not opened.
+        """
+        if "RNGFND1_TYPE" not in self.doc_dict:
+            return
+        # Local import to avoid a circular import dependency
+        from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (  # pylint: disable=import-outside-toplevel, cyclic-import # noqa: PLC0415
+            get_rangefinder_protocol_names,
+            migrate_renamed_rangefinder_protocol,
+        )
+
+        names = get_rangefinder_protocol_names(self.doc_dict)
+
+        def migrate(data: dict[str, Any]) -> None:
+            components = data.get("Components")
+            if isinstance(components, dict):
+                migrate_renamed_rangefinder_protocol(components, names)
+
+        # Also rename in the snapshot of the file, so the rename alone is not an unsaved component edit
+        self.vehicle_components_fs.apply_load_migration(migrate)
 
     def load_parameter_metadata_for_flight_controller(self, vehicle_type: str, firmware_version: str) -> str:
         """Fetch metadata for the exact FC firmware and return its source URL."""
@@ -276,6 +309,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         self.vehicle_type = vehicle_type
         self.fw_version = firmware_version
         self.__extend_and_reformat_parameter_documentation_metadata()
+        self._migrate_renamed_component_protocols()
         return metadata_url
 
     def remove_cached_parameter_metadata_for_mismatched_firmware(self, vehicle_dir: str) -> bool:

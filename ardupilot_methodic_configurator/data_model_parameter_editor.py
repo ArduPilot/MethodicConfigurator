@@ -419,11 +419,17 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             {self._connection_renames.get(name, name): param for name, param in edited_parameters.items()}
         )
         self._delete_parameters_absent_from_firmware()
+        infos = [*infos, *self._final_row_infos()]
         self._step_ui_messages = (previous_errors | set(errors), previous_infos | set(infos))
         return (
             [message for message in errors if message not in previous_errors],
             [message for message in infos if message not in previous_infos],
         )
+
+    def _final_row_infos(self) -> list[tuple[str, str]]:
+        """Messages that depend on the step's final rows, including restored unsaved edits."""
+        warning = self._config_step_processor.rangefinder_pwm_type_warning(self.current_step_parameters)
+        return [warning] if warning else []
 
     def _restore_unsaved_parameter_membership(self) -> None:
         """Reapply explicit adds and deletes after recomputing the step's automatic changes."""
@@ -880,6 +886,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         self._active_serial_protocol_restored = False
         self._load_serial_detour()
         (ui_errors, ui_infos) = self._repopulate_configuration_step_parameters()
+        ui_infos = [*ui_infos, *self._final_row_infos()]
         self._step_connection = self._current_connection()
         self._step_ui_messages = (set(ui_errors), set(ui_infos))
 
