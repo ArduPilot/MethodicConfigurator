@@ -899,8 +899,13 @@ def test_user_can_follow_every_optional_step_jump(json_file: str) -> None:
     """
     steps = json.loads(Path(json_file).read_text(encoding="utf-8"))["steps"]
     for filename, step in steps.items():
-        for destination in step.get("jump_possible", {}):
-            assert destination in steps, f"{json_file}: {filename} jumps to missing {destination}"
+        jump = step.get("jump_possible", {})
+        branches = (jump["then"], jump["else"]) if "if" in jump else (jump,)
+        for branch in branches:
+            for destination, option in branch.items():
+                assert destination in steps, f"{json_file}: {filename} jumps to missing {destination}"
+                if isinstance(option, dict):
+                    assert option["continue_to"] in steps, f"{json_file}: {filename} has a missing continuation"
 
 
 @pytest.mark.parametrize("vehicle_type", ["Heli", "Rover"])

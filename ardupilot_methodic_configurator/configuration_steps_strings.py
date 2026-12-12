@@ -35,6 +35,7 @@ def configuration_steps_strings() -> None:  # noqa: PLR0915 # pylint: disable=to
     _config_steps_strings = _("Configure parameters that do not belong to a more specific aircraft setup step.")
     _config_steps_strings = _("Configure the common accelerometer filter; for enabled QuadPlane, propeller size estimates initial gyro-filter and attitude-controller values")
     _config_steps_strings = _("Configure the rangefinder and related landing and airspeed parameters used by the aircraft.")
+    _config_steps_strings = _("Configure the rangefinder used to measure the distance to the ground or to obstacles.")
     _config_steps_strings = _("Configuring RC controller options ensures correct arming behavior and channel function assignments for the specific RC system in use")
     _config_steps_strings = _("Conventional Plane initial controller settings must suit the aircraft.")
     _config_steps_strings = _("Correct orientation ensures that the flight controller accurately interprets the vehicle's movements and orientation, which is fundamental for stable flight and navigation.")
@@ -166,6 +167,7 @@ def configuration_steps_strings() -> None:  # noqa: PLR0915 # pylint: disable=to
     _config_steps_strings = _("The notch filter setup step requires this, and the safety of the vehicle depends on the ESC and motor configuration")
     _config_steps_strings = _("The radio and flight controller inputs have been configured in the preceding steps.")
     _config_steps_strings = _("The sensor connections and core aircraft configuration are available before position tuning.")
+    _config_steps_strings = _("The sensor connections and core vehicle configuration are available before position tuning.")
     _config_steps_strings = _("This is the last step in the tuning process")
     _config_steps_strings = _("You need to cool down the FC to perform this calibration. It is easier to do before the FC is mounted in the vehicle")
     _config_steps_strings = _("real-flight data is only available after the first flight")
@@ -197,6 +199,7 @@ def configuration_steps_strings() -> None:  # noqa: PLR0915 # pylint: disable=to
     _config_steps_strings = _("Configure parameters for wind speed estimation")
     _config_steps_strings = _("Configure primary battery monitoring, capacity and failsafe thresholds")
     _config_steps_strings = _("Configure rangefinder and related aircraft parameters.")
+    _config_steps_strings = _("Configure rangefinder parameters.")
     _config_steps_strings = _("Configure remote controller connection, protocol and settings, including channel mapping and flight modes")
     _config_steps_strings = _("Configure safety parameters including arming checks, geofence, failsafe actions and ESC slew rate limits")
     _config_steps_strings = _("Configure servo output functions.")
@@ -359,11 +362,12 @@ Jump to '92_everyday_use.param' file?""")
     _config_steps_strings = _("""If you do not want an analytical PID optimization
 you can skip some steps now.
 
-Jump to '64_position_controller.param' file?""")
+Jump to '62_range_finder.param' file?""")
     _config_steps_strings = _("""If you do not want an analytical PID optimization
 you can skip some steps now.
 
 Jump to '86_position_controller.param' file?""")
+    _config_steps_strings = _("Jump to '62_range_finder.param' to configure the rangefinder and then continue to '70_everyday_use.param'?")
 
     # instructions_popup
     _config_steps_strings = _("""After the flight, analyze the .bin in the filter review tool, change the values here and upload to the FC.
@@ -409,6 +413,7 @@ It must be repeated multiple times until outputs no longer oscillate.""")
     _config_steps_strings = _("Current RC yaw channel mapping; editable in the RC calibration plugin")
     _config_steps_strings = _("Defined in ESC specifications above")
     _config_steps_strings = _("Defined in GNSS Receiver specifications above")
+    _config_steps_strings = _("Defined in component editor")
     _config_steps_strings = _("Derived from vehicle component editor propeller size")
     _config_steps_strings = _("Digital ESC protocol maximum is per definition 2000")
     _config_steps_strings = _("Digital ESC protocol minimum is per definition 1000")

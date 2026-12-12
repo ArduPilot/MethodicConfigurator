@@ -337,6 +337,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
                 self.doc_dict.update(doc_dict)
 
         self.__extend_and_reformat_parameter_documentation_metadata()
+        self.vehicle_components_fs.apply_load_migration(self._migrate_loaded_components)
         if not read_only_template and not blank_component_data:
             self._sync_project_firmware(
                 project_data,
@@ -411,9 +412,13 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         path = Path(self.vehicle_dir) / self.vehicle_components_fs.json_filename
         try:
             with path.open(encoding="utf-8-sig") as file:
-                return bool(json_load(file) == data)
+                data_on_disk = json_load(file)
         except (OSError, ValueError):
             return False
+        # The snapshot was migrated while loading, so the file only differs from it if someone else saved it
+        if isinstance(data_on_disk, dict):
+            self._migrate_loaded_components(data_on_disk)
+        return bool(data_on_disk == data)
 
     def check_parameter_metadata_compatibility(self, firmware_version: str) -> MetadataCompatibility:
         """Check the session metadata and let its owner retire an incompatible cache."""
@@ -427,6 +432,51 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
     def is_read_only_template(self, vehicle_dir: str) -> bool:
         """Check whether the directory belongs to the protected template tree."""
         return not self.allow_editing_template_files and self._is_template_directory(vehicle_dir)
+
+    def load_vehicle_components_json_data(self, vehicle_dir: str) -> dict[Any, Any]:
+        """Load vehicle_components.json and give its components the names the loaded parameter metadata uses."""
+        data = super().load_vehicle_components_json_data(vehicle_dir)
+        # The component editor reloads the file, so migrating only after a metadata load is not enough
+        self.vehicle_components_fs.apply_load_migration(self._migrate_loaded_components)
+        return data
+
+    def _migrate_loaded_components(self, data: dict[str, Any]) -> None:
+        """Bring components read from vehicle_components.json to the form this version works with."""
+        self._add_unset_rangefinder(data)
+        self._migrate_renamed_component_protocols(data)
+
+    @staticmethod
+    def _add_unset_rangefinder(data: dict[str, Any]) -> None:
+        """
+        Give a project saved before the Rangefinder component existed an unset one.
+
+        The component editor adds it anyway. Adding it on load keeps that from being an unsaved component edit.
+        """
+        components = data.get("Components")
+        if isinstance(components, dict) and components:
+            components.setdefault(
+                "Rangefinder",
+                {"Product": {"Manufacturer": "", "Model": ""}, "FC Connection": {"Type": "None", "Protocol": "None"}},
+            )
+
+    def _migrate_renamed_component_protocols(self, data: dict[str, Any]) -> None:
+        """
+        Give saved components the names the loaded parameter metadata uses.
+
+        Configuration steps derive parameters from vehicle_components_fs.data, so this must
+        happen even when the component editor is not opened.
+        """
+        if "RNGFND1_TYPE" not in self.doc_dict:
+            return
+        # Local import to avoid a circular import dependency
+        from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (  # pylint: disable=import-outside-toplevel, cyclic-import # noqa: PLC0415
+            get_rangefinder_protocol_names,
+            migrate_renamed_rangefinder_protocol,
+        )
+
+        components = data.get("Components")
+        if isinstance(components, dict):
+            migrate_renamed_rangefinder_protocol(components, get_rangefinder_protocol_names(self.doc_dict))
 
     def load_parameter_metadata_for_flight_controller(self, vehicle_type: str, firmware_version: str) -> str:
         """Fetch metadata for the exact FC firmware and return its source URL."""
@@ -452,6 +502,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         self.vehicle_type = vehicle_type
         self.fw_version = firmware_version
         self.__extend_and_reformat_parameter_documentation_metadata()
+        self.vehicle_components_fs.apply_load_migration(self._migrate_loaded_components)
         return metadata_url
 
     def vehicle_configuration_files_exist(self, vehicle_dir: str) -> bool:

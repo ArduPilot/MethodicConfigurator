@@ -423,6 +423,20 @@ Do this in a loop until the software tells you the process is finished and autom
 - If the selection changes, the parameter table will update to display the parameters from the selected file.
 - The sequence is defined by the order of the intermediate parameter files in the vehicle configuration directory.
 
+**The same parameter can have different values at different steps.**
+For example, one step can set `SERIAL2_PROTOCOL` for a temporary sensor test.
+A later step can restore the protocol you use during normal operation.
+Keep both values in their respective files and record the purpose of each change in the change reason.
+If you skip the step that restores the protocol, the test value can remain on the flight controller.
+
+Only the [Vehicle Component Editor window](USERMANUAL_component_editor.md#validation) checks for conflicting port assignments
+between components. In the parameter editor, you can reuse a port for a test, including through the inline component controls.
+Those controls also update the project's component settings. If you change a component's connection for a test,
+restore its usual connection afterward.
+
+If a connection change would rename a parameter to a name already present in the current step, resolve that duplicate first
+so you keep the intended value.
+
 For more details on intermediate parameter files, see [Intermediate Parameter Files](CUSTOMIZING_CONFIGURATION_STEPS.md#intermediate-parameter-files).
 
 #### 3. About information and help links (optional)
