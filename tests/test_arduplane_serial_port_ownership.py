@@ -25,10 +25,7 @@ SERIAL_PORT_PARAM = re.compile(r"^SERIAL[1-8]_(PROTOCOL|BAUD)$")
 
 # Step files that still hard-code a serial port without deriving it from the component editor.
 # Each entry needs a reason; remove it once the step derives the port from a component.
-KNOWN_HARD_CODED_SERIAL_STEPS: dict[tuple[str, str], str] = {
-    ("normal_plane", "62_range_finder.param"): "example vehicle with a serial rangefinder on SERIAL1, "
-    "which has no component to derive it from",
-}
+KNOWN_HARD_CODED_SERIAL_STEPS: dict[tuple[str, str], str] = {}
 
 PLANE_TEMPLATES = sorted(d.name for d in PLANE_TEMPLATES_DIR.iterdir() if (d / "vehicle_components.json").is_file())
 

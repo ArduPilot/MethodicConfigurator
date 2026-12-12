@@ -318,7 +318,11 @@ class TestComponentDataModelBase:
         # Assert: Required components have usable default values
         components = model.get_all_components()
         assert model.has_components()
-        assert set(components) == {"Battery", "Frame", "Flight Controller"}
+        assert set(components) == {"Battery", "Frame", "Flight Controller", "Rangefinder"}
+        assert components["Rangefinder"] == {
+            "Product": {"Manufacturer": "", "Model": ""},
+            "FC Connection": {"Type": "None", "Protocol": "None"},
+        }
         assert components["Battery"]["Specifications"] == {"Chemistry": "Lipo", "Capacity mAh": 0}
         assert components["Frame"]["Specifications"]["TOW min Kg"] == 1
         assert components["Frame"]["Specifications"]["TOW max Kg"] == 1
@@ -2130,7 +2134,11 @@ class TestSavedComponentStructure:
         assert loaded["Format version"] == 1
         assert loaded["Program version"] == __version__
         components = loaded["Components"]
-        assert tuple(components) == ("Flight Controller", "Frame", "Battery")
+        assert tuple(components) == ("Flight Controller", "Frame", "Battery", "Rangefinder")
+        assert components["Rangefinder"] == {
+            "Product": {"Manufacturer": "", "Model": ""},
+            "FC Connection": {"Type": "None", "Protocol": "None"},
+        }
         assert components["Flight Controller"] == {
             "Product": {},
             "Firmware": {},
@@ -2173,7 +2181,14 @@ class TestSavedComponentStructure:
         model = self.load_project(data)
         loaded = model.get_component_data()
 
-        assert loaded == {**original, "Program version": __version__}
+        # A project saved before the Rangefinder component existed receives its neutral default
+        rangefinder_default = {
+            "Product": {"Manufacturer": "", "Model": ""},
+            "FC Connection": {"Type": "None", "Protocol": "None"},
+        }
+        expected = {**original, "Program version": __version__}
+        expected["Components"] = {**original["Components"], "Rangefinder": rangefinder_default}
+        assert loaded == expected
         assert data == original
         before_reopening = deepcopy(loaded)
         model.post_init({})
@@ -2199,6 +2214,7 @@ class TestSavedComponentStructure:
             "Motors",
             "Propellers",
             "GNSS Receiver",
+            "Rangefinder",
             "RC Controller",
             "RC Transmitter",
             "RC Receiver",
@@ -2297,7 +2313,7 @@ class TestSavedComponentStructure:
 
         for _ in range(2):
             components = model.get_component_data()["Components"]
-            assert set(components) == {"Flight Controller", "Frame", "Battery", "ESC"}
+            assert set(components) == {"Flight Controller", "Frame", "Battery", "ESC", "Rangefinder"}
             actual = components["ESC"]
             assert set(actual) == {"Product", "FC->ESC Connection", "ESC->FC Telemetry", "Notes"}
             assert actual["FC->ESC Connection"] == {
@@ -2342,7 +2358,7 @@ class TestSavedComponentStructure:
 
         for _ in range(2):
             components = model.get_component_data()["Components"]
-            assert tuple(components) == ("Flight Controller", "Frame", "Battery", "GNSS Receiver")
+            assert tuple(components) == ("Flight Controller", "Frame", "Battery", "GNSS Receiver", "Rangefinder")
             assert components["GNSS Receiver"] == expected
             assert tuple(components["GNSS Receiver"])[-1] == "Notes"
             model.post_init({})

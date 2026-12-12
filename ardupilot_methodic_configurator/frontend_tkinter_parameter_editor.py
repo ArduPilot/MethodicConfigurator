@@ -115,7 +115,7 @@ class _OldSerialProtocol(NamedTuple):
 
     port: str
     previous: Par
-    disable: bool | None
+    disable: bool
 
 
 class _PaneConfigurable(Protocol):  # pylint: disable=too-few-public-methods
@@ -604,6 +604,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             parameter.set_fc_value(fc_parameters.get(name))
         if self.parameter_editor.has_absent_parameters_with_fc_value():
             self._rebuild_step_and_report_new_messages()
+            self._report_final_row_messages()
         # A component edit during recovery may have left only a connection placeholder.
         if self.current_plugin is not None and self.current_plugin_view is None:
             self._update_plugin_layout(self.current_plugin, force_reload=True)
@@ -2156,6 +2157,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                     absent_names = cast("set[str]", result)
                 self._checked_parameter_presence_names.update(param_names)
                 self._rebuild_step_and_report_new_messages(absent_names)
+                self._report_final_row_messages()
                 if not self._close_pending and not self._queue_parameter_presence_check(reset=False):
                     self._finish_parameter_presence_check()
             finally:
@@ -2209,6 +2211,11 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         for title, message in ui_errors:
             self.ui.show_error(title, message)
         for title, message in ui_infos:
+            self.ui.show_info(title, message)
+
+    def _report_final_row_messages(self) -> None:
+        """Show new messages about the step's final rows. Call it when no question about the rows is open."""
+        for title, message in self.parameter_editor.new_final_row_infos():
             self.ui.show_info(title, message)
 
     def _defer_copy_fc_values_to_file(self, selected_file: str) -> FcCopyOutcome:
@@ -2290,6 +2297,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 return
             self._rebuild_step_and_report_new_messages()
             self._restore_old_serial_protocol(old_serial)
+            self._report_final_row_messages()
             # Workflow dialogs and upload waits can dispatch events from the outgoing inline editor.
             if (
                 self.parameter_editor.current_file
@@ -2303,14 +2311,6 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def _confirm_connection_change(self, change: ConnectionChange) -> bool:
         """Ask before a connection change renames parameters; False cancels the change."""
-        if change.destination_owners:
-            self.ui.show_warning(
-                _("Serial port in use"),
-                _("{port} is still used by {components}. Its protocol assignment will stay with those components.").format(
-                    port=change.new, components=", ".join(change.destination_owners)
-                ),
-            )
-            return False
         if not change.old and change.will_rename:
             self.ui.show_warning(
                 _("Connection change unavailable"),
@@ -2342,14 +2342,6 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             return None
         port = change.old
         previous = change.previous_serial
-        if previous.owners:
-            self.ui.show_warning(
-                _("Serial port in use"),
-                _("{port} is still used by {components}. Its protocol assignment will stay with those components.").format(
-                    port=port, components=", ".join(previous.owners)
-                ),
-            )
-            return _OldSerialProtocol(port, previous.protocol, None)
         if not previous.can_disable:
             self.ui.show_warning(
                 _("Serial port unchanged"),
@@ -2367,11 +2359,6 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
     def _restore_old_serial_protocol(self, old_serial: _OldSerialProtocol | None) -> None:
         """Keep or disable the old port's protocol row, which follows the rest of its settings only in the new port."""
         if old_serial is None:
-            return
-        if old_serial.disable is None:
-            name = f"{old_serial.port}_PROTOCOL"
-            if name in self.parameter_editor.current_step_parameters:
-                self.parameter_editor.delete_parameter_from_current_file(name)
             return
         if not self.parameter_editor.retire_serial_protocol(old_serial.port, old_serial.previous, disable=old_serial.disable):
             self.ui.show_warning(

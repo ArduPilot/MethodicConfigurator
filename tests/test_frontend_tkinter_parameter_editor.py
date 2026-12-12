@@ -756,6 +756,34 @@ class TestParameterPresenceCheck:
         assert not window.navigation_lock.locked
         window.parameter_editor_table.repopulate_table.assert_called_once()
 
+    def test_presence_check_reports_messages_about_the_final_rows(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """GIVEN a warning that depends on the read values, WHEN the probe ends, THEN the warning is shown."""
+        window = parameter_editor_window
+        model, flight_controller, _filesystem = _install_real_step_model(window, {"KNOWN": 1.0, "ROW": 2.0}, {"KNOWN": 1.0})
+        flight_controller.get_nonexistent_parameters.return_value = set()
+        assert window._queue_parameter_presence_check()
+
+        with patch.object(model, "new_final_row_infos", return_value=[("Title", "Message")]):
+            _complete_presence_probe(window)
+
+        window.ui.show_info.assert_called_once_with("Title", "Message")
+
+    def test_recovery_reports_messages_about_the_final_rows(self, parameter_editor_window: ParameterEditorWindow) -> None:
+        """GIVEN an absent row that returns, WHEN the connection is recovered, THEN a warning about the new rows is shown."""
+        window = parameter_editor_window
+        model, flight_controller, _filesystem = _install_real_step_model(window, {"KNOWN": 1.0, "ROW": 2.0}, {"KNOWN": 1.0})
+        model.rebuild_current_step_parameters({"ROW"})
+        flight_controller.fc_parameters["ROW"] = 2.0
+        window._connection_status = MagicMock()
+
+        with patch.object(model, "new_final_row_infos", return_value=[("Title", "Message")]):
+            window._finish_connection_recovery()
+
+        assert "ROW" in model.current_step_parameters
+        window.ui.show_info.assert_called_once_with("Title", "Message")
+
     def test_reset_discards_an_old_result_and_rechecks_without_overlapping_receivers(
         self, parameter_editor_window: ParameterEditorWindow
     ) -> None:
@@ -3599,39 +3627,62 @@ class TestInlineConnectionChange:
             self.restore_editor = restore_editor  # pylint: disable=attribute-defined-outside-init
             yield
 
+    @pytest.mark.parametrize("disable_old_port", [True, False])
+    def test_user_is_warned_when_the_kept_old_port_stays_the_first_rangefinder_port(
+        self, parameter_editor_window: ParameterEditorWindow, disable_old_port: bool
+    ) -> None:
+        """
+        Keeping the old rangefinder port shows that ArduPilot would still use it.
+
+        GIVEN: A rangefinder on SERIAL3
+        WHEN: The user moves it to SERIAL4 and answers whether to disable SERIAL3
+        THEN: Only keeping SERIAL3 shows the warning
+        """
+        window = parameter_editor_window
+        model, components = _install_connection_model(
+            window,
+            {"SERIAL3_PROTOCOL": 9.0},
+            fc_parameters={"SERIAL3_PROTOCOL": 9.0, "SERIAL4_PROTOCOL": -1.0},
+            step={"rename_connection": "vehicle_components['Rangefinder']['FC Connection']['Type']"},
+        )
+        cast("MagicMock", model._local_filesystem).get_component.return_value = "Rangefinder"  # pylint: disable=protected-access
+        components["Rangefinder"] = {"FC Connection": {"Type": "SERIAL3", "Protocol": "NMEA"}}
+        model.rebuild_current_step_parameters()
+        _answers(window, [True, disable_old_port])
+        show_info = cast("MagicMock", window.ui.show_info)
+        show_info.reset_mock()
+
+        _propose_connection(window, {"Rangefinder": {"FC Connection": {"Type": "SERIAL4", "Protocol": "NMEA"}}})
+
+        warnings = [call for call in show_info.call_args_list if call.args[0] == "Rangefinder Configuration Warning"]
+        assert len(warnings) == (0 if disable_old_port else 1)
+
     @pytest.mark.parametrize("destination", ["SERIAL4", "None"])
-    def test_leaving_a_shared_port_preserves_the_other_components_assignment(
+    def test_user_can_keep_the_previous_protocol_even_when_other_components_use_the_port(
         self, parameter_editor_window: ParameterEditorWindow, destination: str
     ) -> None:
         """
-        Leave a shared serial port assigned to the RC receiver.
+        Let the user decide whether to disable the previous port.
 
         GIVEN: The current step has a saved serial protocol and the RC receiver uses the same port
         WHEN: The user moves to another serial port or selects no connection
-        THEN: This step stops writing the shared port's protocol, even when no rename removes the old row.
+        THEN: Declining to disable the old port keeps its protocol in this step.
         """
         window = parameter_editor_window
         model, components = _install_connection_model(window, SERIAL3_ROWS, fc_parameters=SERIAL_FC)
         components["RC Receiver"] = {"FC Connection": {"Type": "SERIAL3", "Protocol": "All"}}
         components["Video Transmitter"] = {"FC Connection": {"Type": "SERIAL3", "Protocol": "SmartAudio"}}
         asks = ["Change connection?"] if destination == "SERIAL4" else []
-        ask = _answers(window, [True] * len(asks))
+        ask = _answers(window, [True] * len(asks) + [False])
 
         _propose_connection(window, {**components, "GNSS": {"Type": destination}})
 
-        assert [call.args[0] for call in ask.call_args_list] == asks
-        warning = cast("MagicMock", window.ui.show_warning)
-        warning.assert_called_once()
-        title, message = warning.call_args.args
-        assert title == "Serial port in use"
-        assert "SERIAL3" in message
-        assert "RC Receiver, Video Transmitter" in message
-        protocols = {
-            name: parameter.value
-            for name, parameter in model.get_parameters_as_par_dict().items()
-            if name.endswith("_PROTOCOL")
-        }
-        assert protocols == ({"SERIAL4_PROTOCOL": 5.0} if destination == "SERIAL4" else {})
+        assert [call.args[0] for call in ask.call_args_list] == [*asks, "Disable previous serial port?"]
+        cast("MagicMock", window.ui.show_warning).assert_not_called()
+        saved = model.get_parameters_as_par_dict()
+        assert saved["SERIAL3_PROTOCOL"].value == 5.0
+        if destination == "SERIAL4":
+            assert saved["SERIAL4_PROTOCOL"].value == 5.0
 
     def test_user_accepts_the_rename_and_disables_the_old_serial_port(
         self, parameter_editor_window: ParameterEditorWindow

@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
 _SERIAL_DETOUR_MARKER = " @serial_detour "
 _SERIAL_DISABLE_MARKER = " @serial_disabled"
+_SERIAL_KEPT_MARKER = " @serial_kept"
 
 
 @dataclass(frozen=True)
@@ -116,11 +117,20 @@ class SerialDetour:
 
 def serial_disable_reason(name: str, row: Par) -> str | None:
     """Return the editable reason for an editor-disabled protocol row, if marked."""
+    return _reason_before_marker(name, row, _SERIAL_DISABLE_MARKER) if row.value == -1 else None
+
+
+def serial_kept_reason(name: str, row: Par) -> str | None:
+    """Return the editable reason for a protocol row that the user kept when leaving the port, if marked."""
+    return _reason_before_marker(name, row, _SERIAL_KEPT_MARKER) if row.value != -1 else None
+
+
+def _reason_before_marker(name: str, row: Par, marker: str) -> str | None:
     port, _, field = name.partition("_")
-    if row.value != -1 or field != "PROTOCOL" or not ConfigurationStepProcessor.is_serial_port(port):
+    if field != "PROTOCOL" or not ConfigurationStepProcessor.is_serial_port(port):
         return None
     reason = f" {row.comment or ''}"
-    return reason[1 : -len(_SERIAL_DISABLE_MARKER)] if reason.endswith(_SERIAL_DISABLE_MARKER) else None
+    return reason[1 : -len(marker)] if reason.endswith(marker) else None
 
 
 def mark_serial_protocol_disabled(row: Par) -> Par:
@@ -128,10 +138,17 @@ def mark_serial_protocol_disabled(row: Par) -> Par:
     return Par(row.value, f"{row.comment or ''}{_SERIAL_DISABLE_MARKER}".lstrip())
 
 
+def mark_serial_protocol_kept(row: Par) -> Par:
+    """Serialize that the component left this port without disabling it alongside the editable comment."""
+    return Par(row.value, f"{row.comment or ''}{_SERIAL_KEPT_MARKER}".lstrip())
+
+
 def parameter_without_serial_metadata(name: str, row: Par) -> Par:
     """Strip saved serial editor state from a parameter's visible comment."""
     row = SerialDetour.parameter_without_metadata(name, row)
     reason = serial_disable_reason(name, row)
+    if reason is None:
+        reason = serial_kept_reason(name, row)
     return row if reason is None else Par(row.value, reason)
 
 
@@ -163,6 +180,8 @@ class ConfigurationStepProcessor:
     # 9: Suppress CRSF mode/rate message for ELRS systems
     # 13: Use 420kbaud for ELRS protocol
     ELRS_RC_OPTIONS_BITS = (9, 13)
+    RANGEFINDER_PWM_TYPES = (5, 22)
+    RANGEFINDER_SERIAL_PROTOCOL = 9
 
     def __init__(self, local_filesystem: "LocalFilesystem") -> None:
         """
@@ -315,6 +334,67 @@ class ConfigurationStepProcessor:
             derived_params_to_apply,
             autoimported_parameters,
         )
+
+    def rangefinder_pwm_type_warning(self, current_step_parameters: dict[str, ArduPilotParameter]) -> tuple[str, str] | None:
+        """
+        Warn when a PWM Rangefinder component meets an RNGFND1_TYPE that is not a PWM type.
+
+        PWM covers two RNGFND1_TYPE values, so the step cannot derive the type from the component
+        and keeps the value from the file, which may belong to another sensor.
+        Call it with the step's final rows, after unsaved edits are restored.
+        """
+        rangefinder_type = current_step_parameters.get("RNGFND1_TYPE")
+        if rangefinder_type is None:
+            return None
+        if self._rangefinder_connection().get("Protocol") != "PWM":
+            return None
+        if rangefinder_type.get_new_value() in self.RANGEFINDER_PWM_TYPES:
+            return None
+        return (
+            _("Rangefinder Configuration Warning"),
+            _(
+                "The Rangefinder component uses a PWM connection, but RNGFND1_TYPE is not a PWM type.\n"
+                "Set RNGFND1_TYPE to 5 (PWM) or 22 (PWM) to match your sensor."
+            ),
+        )
+
+    def rangefinder_port_order_warning(
+        self, current_step_parameters: dict[str, ArduPilotParameter], fc_parameters: dict[str, float]
+    ) -> tuple[str, str] | None:
+        """
+        Warn when ArduPilot would not use the Rangefinder component's serial port for the first rangefinder.
+
+        ArduPilot gives the lowest-numbered port with the Rangefinder protocol to the first serial rangefinder.
+        Call it with the step's final rows, after unsaved edits are restored. The flight controller's values count
+        for the ports that the step does not set.
+        """
+        selected = str(self._rangefinder_connection().get("Type"))
+        step_values = {name: row.get_new_value() for name, row in current_step_parameters.items()}
+        if step_values.get(f"{selected}_PROTOCOL") != self.RANGEFINDER_SERIAL_PROTOCOL:
+            return None
+        ports = [
+            port
+            for name, value in {**fc_parameters, **step_values}.items()
+            if self.is_serial_port(port := name.removesuffix("_PROTOCOL")) and value == self.RANGEFINDER_SERIAL_PROTOCOL
+        ]
+        first = min(ports, key=lambda port: int(port.removeprefix("SERIAL")))
+        if first == selected:
+            return None
+        return (
+            _("Rangefinder Configuration Warning"),
+            _(
+                "The Rangefinder component uses {selected}, but {first} is also set to Rangefinder.\n"
+                "ArduPilot gives the lowest-numbered port to the first serial rangefinder, so it would use {first}.\n"
+                "Connect the first rangefinder to the lowest-numbered port, or change {first}_PROTOCOL if it is not used."
+            ).format(selected=selected, first=first),
+        )
+
+    def _rangefinder_connection(self) -> dict:
+        """Return the flight controller connection of the Rangefinder component, or an empty dict."""
+        components = self.variables.get("vehicle_components")
+        rangefinder = components.get("Rangefinder") if isinstance(components, dict) else None
+        connection = rangefinder.get("FC Connection") if isinstance(rangefinder, dict) else None
+        return connection if isinstance(connection, dict) else {}
 
     def _apply_auto_imports(
         self,

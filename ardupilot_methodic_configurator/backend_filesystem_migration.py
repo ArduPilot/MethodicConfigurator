@@ -891,6 +891,21 @@ def _copy_configuration_step_file(source: Path, destination: Path) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
+def _project_sets_rangefinder_parameters(vehicle_path: Path) -> bool:
+    """
+    Tell whether any step file of the project sets a rangefinder parameter.
+
+    Backups and the defaults list all parameters, so only numbered step files count. The files are
+    searched as bytes, without NUL bytes, so that no text encoding can stop the migration. Only bytes
+    that cannot be part of a name or start a comment may come before the parameter on its line.
+    """
+    return any(
+        re.search(rb"(?:^|[\r\n])[^\w#]*RNGFND", path.read_bytes().replace(b"\0", b""))
+        for path in vehicle_path.glob("[0-9][0-9]_*.param")
+        if path.name != "00_default.param"
+    )
+
+
 def _restore_missing_configuration_step_files(  # pylint: disable=too-many-locals
     vehicle_path: Path,
     vehicle_type: str,
@@ -936,6 +951,11 @@ def _restore_missing_configuration_step_files(  # pylint: disable=too-many-local
         logging.warning(_("Configuration steps file has no valid steps dictionary: %s"), configuration_path)
         return
 
+    keep_rangefinder_settings = (
+        {"62_range_finder.param"}
+        if vehicle_type in {"ArduCopter", "Rover"} and _project_sets_rangefinder_parameters(vehicle_path)
+        else set()
+    )
     for filename, step_info in steps.items():
         if not isinstance(filename, str) or Path(filename).name != filename:
             logging.warning(_("Skipping unsafe configuration-step filename: %r"), filename)
@@ -943,6 +963,10 @@ def _restore_missing_configuration_step_files(  # pylint: disable=too-many-local
         destination = vehicle_path / filename
         source = template_dir / filename
         if filename in (deleted_filenames or set()) or destination.exists() or not source.is_file():
+            continue
+        # Older ArduCopter and Rover projects set the rangefinder in an earlier step. The default
+        # RNGFND1_TYPE of the restored range finder step would disable that sensor.
+        if filename in keep_rangefinder_settings:
             continue
 
         old_filenames = step_info.get("old_filenames", []) if isinstance(step_info, dict) else []

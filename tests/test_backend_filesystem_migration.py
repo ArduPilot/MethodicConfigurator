@@ -1983,6 +1983,67 @@ class TestMissingConfigurationStepFileRestore:
         )
         return template_dir / "99_restored.param"
 
+    @pytest.mark.parametrize(
+        ("vehicle_type", "general_content", "expected"),
+        [
+            ("ArduCopter", "RNGFND1_TYPE,8\n", None),
+            ("Rover", "RNGFND1_TYPE,8\n", None),
+            ("ArduCopter", "FLOW_TYPE,0\r\u00a0RNGFND1_TYPE,8\n", None),
+            ("ArduCopter", "# RNGFND1_TYPE,8\nFLOW_TYPE,0  # RNGFND1_TYPE\n", "RNGFND1_TYPE,0\n"),
+            ("ArduCopter", "FLOW_TYPE,0\n", "RNGFND1_TYPE,0\n"),
+            ("Rover", "FLOW_TYPE,0\n", "RNGFND1_TYPE,0\n"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "backup",
+        [b"RNGFND1_TYPE,8\n", b"RNGFND1_TYPE,8 # 25\xb0C\n", "RNGFND1_TYPE,8\n".encode("utf-16")],
+        ids=["utf-8", "latin-1", "utf-16"],
+    )
+    def test_restored_range_finder_step_does_not_disable_the_sensor_of_the_project(  # pylint: disable=too-many-arguments, too-many-positional-arguments
+        self,
+        vehicle_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        vehicle_type: str,
+        general_content: str,
+        expected: str | None,
+        backup: bytes,
+    ) -> None:
+        """
+        A template default does not replace a rangefinder that an earlier step configures.
+
+        GIVEN: A format 1 project that may set its rangefinder in another step
+        AND: A parameter backup with all parameters, in any text encoding
+        WHEN: Missing step files are restored from the template
+        THEN: The range finder step is only added if no step sets a rangefinder yet
+        AND: The backup neither counts as a step nor stops the migration
+        """
+        (vehicle_dir / "autobackup_00_before_ardupilot_methodic_configurator.param").write_bytes(backup)
+        template_dir = vehicle_dir / "template"
+        template_dir.mkdir()
+        (template_dir / "62_range_finder.param").write_text("RNGFND1_TYPE,0\n", encoding="utf-8")
+        monkeypatch.setattr(
+            migration_module.VehicleProjectCreator,
+            "template_dir_for_bin_import",
+            staticmethod(lambda *_args: str(template_dir)),
+        )
+        general = vehicle_dir / "30_ekf_config.param"
+        general.write_bytes(general_content.encode("utf-8"))
+        (vehicle_dir / "vehicle_components.json").write_text(
+            json.dumps(
+                {
+                    "Format version": 1,
+                    "Components": {"Flight Controller": {"Firmware": {"Type": vehicle_type, "Version": "4.7.0"}}},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        assert migrate_vehicle_project_if_needed(str(vehicle_dir)) is True
+
+        range_finder = vehicle_dir / "62_range_finder.param"
+        assert general.read_bytes() == general_content.encode("utf-8")
+        assert (range_finder.read_text(encoding="utf-8") if range_finder.exists() else None) == expected
+
     @pytest.mark.usefixtures("filesystem_without_hard_links")
     def test_user_can_open_and_reopen_project_without_hard_link_support(
         self, vehicle_dir: Path, project_with_missing_step: Path

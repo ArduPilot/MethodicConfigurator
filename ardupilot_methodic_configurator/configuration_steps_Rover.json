@@ -1588,7 +1588,7 @@
             "external_tool_url": "https://discuss.ardupilot.org/t/scripting-copter-wind-estimation-baro-compensation-tuning/98470/1",
             "mandatory_text": "60% mandatory (40% optional)",
             "auto_changed_by": "",
-            "jump_possible": {"64_position_controller.param": "If you do not want an analytical PID optimization\nyou can skip some steps now.\n\nJump to '64_position_controller.param' file?"},
+            "jump_possible": {"62_range_finder.param": "If you do not want an analytical PID optimization\nyou can skip some steps now.\n\nJump to '62_range_finder.param' file?"},
             "old_filenames": []
         },
         "53_windspeed_estimation_finish.param": {
@@ -1738,6 +1738,33 @@
             },
             "old_filenames": []
         },
+        "62_range_finder.param": {
+            "why": "Configure the rangefinder used to measure the distance to the ground or to obstacles.",
+            "why_now": "The sensor connections and core vehicle configuration are available before position tuning.",
+            "blog_text": "Configure rangefinder parameters.",
+            "blog_url": "https://ardupilot.org/rover/docs/common-rangefinder-landingpage.html",
+            "wiki_text": "Rangefinders",
+            "wiki_url": "https://ardupilot.org/rover/docs/common-rangefinder-landingpage.html",
+            "external_tool_text": "",
+            "external_tool_url": "",
+            "mandatory_text": "0% mandatory (100% optional)",
+            "auto_changed_by": "",
+            "autoimport_nondefault_regexp": ["RNGFND.*"],
+            "component": "Rangefinder",
+            "derived_parameters": {
+                "RNGFND1_TYPE": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None', 'PWM']", "New Value": "vehicle_components['Rangefinder']['FC Connection']['Protocol']", "Change Reason": "Defined in component editor" },
+                "SERIAL1_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL1' and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL2_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL2' and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL3_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL3' and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL4_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL4' and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL5_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL5' and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL6_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL6' and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL7_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL7' and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']", "New Value": "9", "Change Reason": "Defined in component editor" },
+                "SERIAL8_PROTOCOL": { "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Type'] == 'SERIAL8' and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']", "New Value": "9", "Change Reason": "Defined in component editor" }
+            },
+            "rename_connection": "vehicle_components['Rangefinder']['FC Connection']['Type'] if 'Rangefinder' in vehicle_components else ''",
+            "old_filenames": []
+        },
         "64_position_controller.param": {
             "why": "Position controller parameters are crucial for waypoint navigation and precision flying",
             "why_now": "Because the position controller PIDs depend on the attitude and attitude-rate PIDs tuned in previous steps",
@@ -1872,7 +1899,7 @@
         "Position controller tuning": {
             "description": "Position controller tuning",
             "optional": true,
-            "start": 64
+            "start": 62
         },
         "Guided operation": {
             "description": "Guided operation",

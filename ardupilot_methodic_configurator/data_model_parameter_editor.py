@@ -34,7 +34,7 @@ from packaging.version import InvalidVersion, Version
 
 from ardupilot_methodic_configurator import _, data_model_parameter_export
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
-from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import ConfigurationSteps, PhaseData
+from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import PhaseData
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
 from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import parameter_requires_reboot
 from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile, LastLogDownloadResult
@@ -50,7 +50,10 @@ from ardupilot_methodic_configurator.data_model_configuration_step import (
     ConnectionRenamePlan,
     SerialDetour,
     mark_serial_protocol_disabled,
+    mark_serial_protocol_kept,
+    parameter_without_serial_metadata,
     serial_disable_reason,
+    serial_kept_reason,
 )
 from ardupilot_methodic_configurator.data_model_file_upload import (
     FileUploadDisposition,
@@ -70,14 +73,16 @@ from ardupilot_methodic_configurator.data_model_parameter_conversion import (
 )
 from ardupilot_methodic_configurator.data_model_safe_evaluator import ConfigurationStepEvalError, safe_evaluate
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
-from ardupilot_methodic_configurator.data_model_vehicle_components_validation import FC_CONNECTION_TYPE_PATHS
+from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (
+    RANGEFINDER_CONNECTION,
+    SERIAL_PORTS,
+)
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
 from ardupilot_methodic_configurator.tempcal_imu import IMUfit
 
 _ENABLE_PARAMETER_SUFFIXES = ("_EN", "_ENABLE")
-_CONNECTION_TYPE_FIELDS = frozenset((section, field) for _, section, field in FC_CONNECTION_TYPE_PATHS)
-_SERIAL_SHARING_COMPONENTS = frozenset({"Telemetry", "RC Receiver"})
+_NO_SERIAL_PORT = "None"  # tells the rename plan that no port in the step file belongs to the component
 
 
 @dataclass
@@ -94,7 +99,6 @@ class PreviousSerialPort:
     """The protocol and disable options for the port a connection change leaves."""
 
     protocol: Par
-    owners: tuple[str, ...]
     can_disable: bool
 
 
@@ -106,22 +110,8 @@ class ConnectionChange:
     new: str
     will_rename: bool
     conflicts: tuple[tuple[str, str], ...]
-    destination_owners: tuple[str, ...]
     previous_serial: PreviousSerialPort | None
     has_pending_deletion_conflict: bool = False
-
-
-def _serial_port_owners(components: dict, port: str, *, excluding: str | None = None) -> tuple[str, ...]:
-    return tuple(
-        name
-        for name, component in components.items()
-        if name != excluding
-        and isinstance(component, dict)
-        and any(
-            isinstance(connection := component.get(section), dict) and connection.get(field) == port
-            for section, field in _CONNECTION_TYPE_FIELDS
-        )
-    )
 
 
 @dataclass(frozen=True)
@@ -257,6 +247,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         self._parameter_membership_edits: dict[str, ArduPilotParameter | None] = {}
         # Connection for the rows currently on screen, before component edits take effect.
         self._step_connection = ""
+        # The rangefinder's serial port in the step file when its component has no connection, otherwise empty.
+        self._unset_component_port = ""
         self._serial_detour: SerialDetour | None = None
         self._active_serial_protocol_restored = False
 
@@ -415,8 +407,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         for name, retirement in self._retired_serial_protocols.items():
             if not self._apply_retired_serial_protocol(name, retirement.previous, retirement.kept):
                 logging_warning("Could not restore the serial protocol on %s.", name)
+        # A retired row already has its edits, so an edit of the port selected meanwhile must not replace its value.
         self._restore_unsaved_parameter_edits(
-            {self._connection_renames.get(name, name): param for name, param in edited_parameters.items()}
+            {
+                new_name: param
+                for name, param in edited_parameters.items()
+                if (new_name := self._connection_renames.get(name, name)) not in self._retired_serial_protocols
+            }
         )
         self._delete_parameters_absent_from_firmware()
         self._step_ui_messages = (previous_errors | set(errors), previous_infos | set(infos))
@@ -424,6 +421,25 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             [message for message in errors if message not in previous_errors],
             [message for message in infos if message not in previous_infos],
         )
+
+    def _final_row_infos(self) -> list[tuple[str, str]]:
+        """Messages that depend on the step's final rows, including restored unsaved edits."""
+        warnings = (
+            self._config_step_processor.rangefinder_pwm_type_warning(self.current_step_parameters),
+            self._config_step_processor.rangefinder_port_order_warning(self.current_step_parameters, self.fc_parameters),
+        )
+        return [warning for warning in warnings if warning is not None]
+
+    def new_final_row_infos(self) -> list[tuple[str, str]]:
+        """
+        Messages about the step's final rows that were not reported yet.
+
+        Call it after a rebuild, once the user has also answered whether to disable the old serial port.
+        """
+        reported_infos = self._step_ui_messages[1]
+        infos = [message for message in self._final_row_infos() if message not in reported_infos]
+        reported_infos.update(infos)
+        return infos
 
     def _restore_unsaved_parameter_membership(self) -> None:
         """Reapply explicit adds and deletes after recomputing the step's automatic changes."""
@@ -754,7 +770,18 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             dict: Dictionary mapping destination files to their messages.
 
         """
-        return self._local_filesystem.jump_possible(selected_file)
+        files = self._local_filesystem.file_parameters
+        options: dict[str, str] = {}
+        for dest_file, msg in self._local_filesystem.jump_possible(selected_file).items():
+            if dest_file in files:
+                options[dest_file] = msg
+                continue
+            # A project created before the destination step existed does not have its file. Use the
+            # next file instead, without the message, because the message names the missing file.
+            next_file = min((name for name in files if name > dest_file), default=None)
+            if next_file is not None:
+                options[next_file] = ""
+        return options
 
     def handle_write_changes_workflow(
         self,
@@ -880,7 +907,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         self._active_serial_protocol_restored = False
         self._load_serial_detour()
         (ui_errors, ui_infos) = self._repopulate_configuration_step_parameters()
-        self._step_connection = self._current_connection()
+        ui_infos = [*ui_infos, *self._final_row_infos()]
+        self._remember_step_connection()
         self._step_ui_messages = (set(ui_errors), set(ui_infos))
 
         for title, msg in ui_errors:
@@ -1107,7 +1135,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 errors, infos = self.rebuild_current_step_parameters()
                 for title, message in errors:
                     logging_warning("%s: %s", title, message)
-                for title, message in infos:
+                for title, message in [*infos, *self.new_final_row_infos()]:
                     logging_info("%s: %s", title, message)
 
         # Write default values to file if available
@@ -2443,6 +2471,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         for old_name, new_name in renames:
             if (original := file_parameters.get(old_name)) is None:
                 continue
+            # The saved serial editor state belongs to the old name
+            original = parameter_without_serial_metadata(old_name, original)
             self.current_step_parameters[new_name] = self._config_step_processor.create_ardupilot_parameter(
                 new_name, original, self.current_file, self.fc_parameters
             )
@@ -2835,6 +2865,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         ):
             return True
 
+        saved_names = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
+        if self._kept_rangefinder_protocols() != {name for name in saved_names if self._is_kept_rangefinder_protocol(name)}:
+            return True
+
         # Check individual parameter edits (value or comment changes)
         return any(param.is_dirty for param in self.current_step_parameters.values())
 
@@ -2963,6 +2997,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 name, saved.get(name)
             ):
                 export_params[name] = mark_serial_protocol_disabled(row)
+        for name in self._kept_rangefinder_protocols():
+            if name in export_params:
+                export_params[name] = mark_serial_protocol_kept(export_params[name])
 
     def open_documentation_in_browser(self, filename: str) -> None:
         _blog_text, blog_url = self.get_documentation_text_and_url("blog", filename)
@@ -3119,6 +3156,91 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             return ""
         return result if isinstance(result, str) else ""
 
+    @staticmethod
+    def _is_unset(connection: str) -> bool:
+        return connection in {"", "None"}
+
+    def _remember_step_connection(self) -> None:
+        """Store the connection that the loaded rows belong to."""
+        self._unset_component_port = self._find_unset_component_port()
+        self._step_connection = self._unset_component_port or self._current_connection()
+        if ConfigurationStepProcessor.is_serial_port(self._step_connection):
+            self._serial_detour = None  # its settings have moved to the selected port
+
+    def _find_unset_component_port(self) -> str:
+        """
+        Find the rangefinder's serial port in the step file when the component has no connection.
+
+        Projects can configure a rangefinder in the step without a Rangefinder component. Treating its port as
+        the current connection lets a connection change move that port's settings and offer to disable it.
+        """
+        if (
+            not self._is_rangefinder_step()
+            or self._serial_detour is not None
+            or not self._is_unset(self._current_connection())
+        ):
+            return ""
+        return self._rangefinder_port_in_file()
+
+    def _is_rangefinder_step(self) -> bool:
+        return self.get_current_component() == "Rangefinder"
+
+    def _rangefinder_port_in_file(self) -> str:
+        """
+        Return the serial port that the step file gives to RNGFND1, or an empty string if that is not certain.
+
+        The component's port has the reason that this step gives it. Without such a port, a single Rangefinder port
+        is the first sensor's if RNGFND1 is a serial sensor and the component has not left another port.
+        Otherwise it can belong to a second rangefinder.
+        """
+        rows = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
+        ports = self._rangefinder_ports({name: row.value for name, row in rows.items()})
+        component_ports = [port for port in ports if self._is_port_set_by_component(port)]
+        if component_ports:
+            return component_ports[0] if len(component_ports) == 1 else ""
+        if any(self._is_disabled_rangefinder_protocol(name) or self._is_kept_rangefinder_protocol(name) for name in rows):
+            return ""
+        type_row = rows.get("RNGFND1_TYPE")
+        connection = None if type_row is None else RANGEFINDER_CONNECTION.get(f"{type_row.value:g}")
+        if connection is not None and connection["type"] != SERIAL_PORTS:
+            return ""  # RNGFND1 is disabled or not a serial sensor, so a Rangefinder port belongs to another one
+        selected = self._current_connection()
+        fc_parameters = self.fc_parameters
+        if (
+            fc_parameters
+            and ConfigurationStepProcessor.is_serial_port(selected)
+            and f"{selected}_PROTOCOL" not in fc_parameters
+        ):
+            return ""  # the flight controller can still report that the first sensor is already on the selected port
+        known_ports = self._rangefinder_ports({**fc_parameters, **{name: row.value for name, row in rows.items()}})
+        return known_ports[0] if len(known_ports) == 1 and known_ports[0] in ports else ""
+
+    def _rangefinder_ports(self, values: dict[str, float]) -> list[str]:
+        """Return the serial ports that have the Rangefinder protocol, without those that the component has left."""
+        return [
+            port
+            for name, value in values.items()
+            if ConfigurationStepProcessor.is_serial_port(port := name.removesuffix("_PROTOCOL"))
+            and value == ConfigurationStepProcessor.RANGEFINDER_SERIAL_PROTOCOL
+            and not self._is_kept_rangefinder_protocol(name)
+        ]
+
+    def _is_port_set_by_component(self, port: str) -> bool:
+        """Whether the protocol row in the step file has the reason that this step gives to the component's port."""
+        name = f"{port}_PROTOCOL"
+        row = self._local_filesystem.file_parameters.get(self.current_file, ParDict()).get(name)
+        step = self._local_filesystem.configuration_steps.get(self.current_file, {})
+        reason = step.get("derived_parameters", {}).get(name, {}).get("Change Reason")
+        if row is None or not reason:
+            return False
+        return SerialDetour.parameter_without_metadata(name, row).comment in {reason, _(reason)}
+
+    def _has_port_settings_in_file(self, port: str) -> bool:
+        """Whether the step file has settings for the port besides its protocol."""
+        prefixes = ConfigurationStepProcessor.serial_port_prefixes(port)
+        parameters = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
+        return any(name.startswith(prefixes) and name != f"{port}_PROTOCOL" for name in parameters)
+
     def _set_serial_protocol_row(self, name: str, par: Par, *, prefer_derived: bool = False) -> bool:
         """Show the protocol row with the given value and reason, adding it when missing."""
         file_parameters = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
@@ -3171,7 +3293,11 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         return self._set_serial_protocol_row(name, kept)
 
     def _can_reactivate_saved_serial_protocol(self, port: str, active_protocol: Par | None) -> bool:
-        """A move can reuse an unchanged protocol row disabled by the connection editor."""
+        """
+        Tell whether a move can reuse the destination's unchanged protocol row.
+
+        The connection editor must have disabled it, or the user kept it when the rangefinder left the port.
+        """
         if (
             port == self._step_connection
             or not ConfigurationStepProcessor.is_serial_port(port)
@@ -3186,8 +3312,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             row is not None
             and row.is_editable
             and not row.is_dirty
-            and row.get_new_value() == -1
-            and self._was_serial_protocol_disabled(name, saved)
+            and (
+                (row.get_new_value() == -1 and self._was_serial_protocol_disabled(name, saved))
+                or name in self._kept_rangefinder_protocols()
+            )
             and name not in self._parameter_membership_edits
         )
 
@@ -3248,7 +3376,11 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if not ConfigurationStepProcessor.is_serial_port(self._step_connection):
             if self._serial_detour is not None:
                 return self._serial_detour.file_port
-            return self._configured_serial_source() if not self._step_connection else ""
+            source = self._configured_serial_source() if not self._step_connection else ""
+            if not source and self._is_rangefinder_step():
+                # Never guess: the other serial rows can belong to a second rangefinder or to a disabled port
+                return self._rangefinder_port_in_file() or _NO_SERIAL_PORT
+            return source
         for source, target in self._connection_renames.items():
             if target.startswith(f"{self._step_connection}_"):
                 return source.partition("_")[0]
@@ -3263,23 +3395,67 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             return ""
         prefixes = ConfigurationStepProcessor.serial_port_prefixes(port)
         parameters = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
+        name = f"{port}_PROTOCOL"
+        if not self._has_port_settings_in_file(port) and (
+            self._is_disabled_rangefinder_protocol(name) or self._is_kept_rangefinder_protocol(name)
+        ):
+            return self._rangefinder_port_in_file()  # only the protocol stayed when the rangefinder left this port
         return port if any(name.startswith(prefixes) for name in parameters) else ""
 
     def _connection_rename_source(self) -> tuple[str, bool]:
         """Return the file port and whether its protocol stays on its own row."""
+        source = self._file_serial_source()
         return (
-            self._file_serial_source(),
-            self._serial_detour is not None or self._has_unsaved_serial_protocol(self._step_connection),
+            source,
+            self._serial_detour is not None
+            or self._has_unsaved_serial_protocol(self._step_connection)
+            or self._is_disabled_rangefinder_protocol(f"{source}_PROTOCOL"),
         )
+
+    def _is_disabled_rangefinder_protocol(self, name: str) -> bool:
+        """Whether the file row only disables a port that the rangefinder has left. Such a row belongs to its port."""
+        saved = self._local_filesystem.file_parameters.get(self.current_file, ParDict()).get(name)
+        return self._is_rangefinder_step() and self._was_serial_protocol_disabled(name, saved)
+
+    def _is_kept_rangefinder_protocol(self, name: str) -> bool:
+        """Whether the user kept this file row when the rangefinder left its port."""
+        saved = self._local_filesystem.file_parameters.get(self.current_file, ParDict()).get(name)
+        return (
+            self._is_rangefinder_step()
+            and saved is not None
+            and saved.value == ConfigurationStepProcessor.RANGEFINDER_SERIAL_PROTOCOL
+            and serial_kept_reason(name, SerialDetour.parameter_without_metadata(name, saved)) is not None
+        )
+
+    def _kept_rangefinder_protocols(self) -> set[str]:
+        """Return the rows with the Rangefinder protocol on the ports that the rangefinder has left."""
+        selected = self._current_connection()
+        if not self._is_rangefinder_step():
+            return set()
+        left_ports = {name.removesuffix("_PROTOCOL") for name in self._retired_serial_protocols}
+        if self._serial_detour is not None or f"{selected}_PROTOCOL" in self.current_step_parameters:
+            left_ports.add(self._rangefinder_port_in_file())
+        return {
+            name
+            for name, row in self.current_step_parameters.items()
+            if (port := name.removesuffix("_PROTOCOL")) not in {selected, name}
+            and row.get_new_value() == ConfigurationStepProcessor.RANGEFINDER_SERIAL_PROTOCOL
+            and name not in self._parameter_membership_edits
+            and (port in left_ports or self._is_kept_rangefinder_protocol(name))
+        }
 
     def _explicitly_added_parameter_names(self) -> Iterable[str]:
         """Return names reserved by rows explicitly added or replaced in the editor."""
         return (name for name, row in self._parameter_membership_edits.items() if row is not None)
 
     def _load_serial_detour(self) -> None:
-        """Load a persisted detour when opening a step with no serial connection selected."""
+        """
+        Load a persisted detour when opening a step with no serial connection selected.
+
+        The rangefinder also needs it when the separate component editor has selected a serial port meanwhile.
+        """
         self._serial_detour = None
-        if not ConfigurationStepProcessor.is_serial_port(self._current_connection()):
+        if self._is_rangefinder_step() or not ConfigurationStepProcessor.is_serial_port(self._current_connection()):
             self._serial_detour = SerialDetour.load_from(
                 self._local_filesystem.file_parameters.get(self.current_file, ParDict())
             )
@@ -3295,6 +3471,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if not self._step_connection:
             self._load_serial_detour()
         new_connection = self._current_connection()
+        if self._is_unset(new_connection) and self._unset_component_port:
+            new_connection = self._unset_component_port
+        else:
+            self._unset_component_port = ""
         active_protocol = self.serial_protocol_snapshot(self._step_connection)
         restore_protocol = self._will_restore_serial_protocol(self._step_connection, new_connection) or (
             new_connection == self._step_connection and self._has_unsaved_serial_protocol(new_connection)
@@ -3322,7 +3502,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             return False
         if self._serial_detour is not None:
             return self._serial_detour.protocol is not None
-        return self._can_reactivate_saved_serial_protocol(new, self.serial_protocol_snapshot(old)) or (
+        return self._can_reactivate_saved_serial_protocol(new, self._active_serial_protocol(old)) or (
             f"{new}_PROTOCOL" not in self.current_step_parameters and self._has_unsaved_serial_protocol(old)
         )
 
@@ -3359,22 +3539,15 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if ports is None:
             return None
         old, new = ports
+        if self._is_unset(old) and self._is_unset(new):
+            return None
         restore_protocol = self._will_restore_serial_protocol(old, new)
         file_plan = self._plan_file_connection_renames(new)
-        component = self.get_current_component()
-        destination_owners = (
-            _serial_port_owners(components, new, excluding=component) if ConfigurationStepProcessor.is_serial_port(new) else ()
-        )
-        if (
-            destination_owners
-            and component in _SERIAL_SHARING_COMPONENTS
-            and not restore_protocol
-            and not self._may_stage_destination_protocol(f"{new}_PROTOCOL", file_plan, components)
-        ):
-            destination_owners = tuple(owner for owner in destination_owners if owner not in _SERIAL_SHARING_COMPONENTS)
+        if self._is_unset(old) and self._unset_component_port != new:
+            old = self._unset_component_port or old
         previous_protocol = self.serial_protocol_snapshot(old)
         previous_serial = (
-            PreviousSerialPort(previous_protocol, _serial_port_owners(components, old), self.can_disable_serial_protocol(old))
+            PreviousSerialPort(previous_protocol, self.can_disable_serial_protocol(old))
             if previous_protocol is not None
             else None
         )
@@ -3384,25 +3557,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             new,
             restore_protocol or bool(self._connection_renames or file_plan.renames),
             tuple(conflicts),
-            destination_owners,
             previous_serial,
             has_pending_deletion_conflict=any(self._is_pending_saved_deletion(target) for _, target in conflicts),
-        )
-
-    def _may_stage_destination_protocol(self, name: str, file_plan: ConnectionRenamePlan, components: dict) -> bool:
-        """Whether saved rows, editor state, or step rules can stage this protocol."""
-        step = self._local_filesystem.configuration_steps.get(self.current_file, {})
-        variables = {
-            **self._config_step_processor.variables,
-            "vehicle_components": components,
-            "fc_parameters": self.fc_parameters,
-        }
-        return (
-            name in self.current_step_parameters
-            or name in self._local_filesystem.file_parameters.get(self.current_file, ParDict())
-            or self._can_reactivate_retired_serial_protocol(name)
-            or any(target == name for _, target in file_plan.renames)
-            or ConfigurationSteps.has_applicable_parameter_rule(step, name, variables)
         )
 
     def _plan_file_connection_renames(self, new: str) -> ConnectionRenamePlan:
@@ -3426,7 +3582,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """List the (source, target) renames that would land on a parameter already in the current step."""
         reselected_protocol = f"{new}_PROTOCOL"
         active_protocol = (
-            self._serial_detour.protocol if self._serial_detour is not None else self.serial_protocol_snapshot(old)
+            self._serial_detour.protocol if self._serial_detour is not None else self._active_serial_protocol(old)
         )
         names = dict.fromkeys(self.current_step_parameters)
         reactivating_protocol = self._can_reactivate_retired_serial_protocol(
@@ -3461,6 +3617,12 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             return None
         param = self.current_step_parameters.get(f"{port}_PROTOCOL")
         return None if param is None else Par(param.get_new_value(), param.change_reason_for_file)
+
+    def _active_serial_protocol(self, connection: str) -> Par | None:
+        """Copy the protocol that a move takes along, which the rangefinder can have left on its last serial port."""
+        if self._is_rangefinder_step() and not ConfigurationStepProcessor.is_serial_port(connection):
+            connection = self._rangefinder_port_in_file()
+        return self.serial_protocol_snapshot(connection)
 
     def can_disable_serial_protocol(self, port: str) -> bool:
         """Whether the port's protocol parameter is writable and known to the firmware, the docs or the step."""

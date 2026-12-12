@@ -130,13 +130,13 @@ def session_fixture() -> Session:
     return Session()
 
 
-def test_gnss_cannot_take_a_serial_port_used_by_the_rc_receiver(session: Session) -> None:
+def test_gnss_can_test_a_serial_port_used_by_the_rc_receiver(session: Session) -> None:
     """
-    Protect the RC receiver's serial protocol.
+    Allow a temporary GNSS protocol in this step.
 
     GIVEN: A GNSS step with no port selected and an RC receiver using SERIAL2
     WHEN: The user selects SERIAL2 for a direct GNSS receiver
-    THEN: The editor warns about the receiver and blocks the selection before staging GPS mode.
+    THEN: The editor stages GPS mode without a port ownership warning.
     """
     session.components["port"] = "None"
     session.components["RC Receiver"] = {"FC Connection": {"Type": "SERIAL2", "Protocol": "CRSF"}}
@@ -145,10 +145,11 @@ def test_gnss_cannot_take_a_serial_port_used_by_the_rc_receiver(session: Session
     session.derive_selected_port_protocol(SERIAL2=5.0)
     session.load_step()
 
-    assert not session.confirm("SERIAL2")
-    session.ui.ask_yesno.assert_not_called()
-    assert "RC Receiver" in session.ui.show_warning.call_args.args[1]
-    assert "SERIAL2_PROTOCOL" not in session.rows
+    assert session.confirm("SERIAL2")
+    session.select("SERIAL2")
+
+    session.ui.show_warning.assert_not_called()
+    assert session.value("SERIAL2_PROTOCOL") == 5.0
 
 
 @pytest.mark.parametrize("inactive_rule", [False, True], ids=["no-rule", "inactive-rule"])
@@ -185,13 +186,13 @@ def test_telemetry_can_select_a_serial_port_shared_with_the_rc_receiver(session:
 
 
 @pytest.mark.parametrize("protocol_source", ["saved", "derived"])
-def test_telemetry_cannot_stage_a_protocol_on_the_rc_receiver_port(session: Session, protocol_source: str) -> None:
+def test_telemetry_can_stage_a_protocol_on_the_rc_receiver_port(session: Session, protocol_source: str) -> None:
     """
-    Protect the RC receiver's protocol from a telemetry move.
+    Allow telemetry to use a different protocol in its own step.
 
     GIVEN: The RC receiver uses SERIAL2 and the telemetry step would stage a protocol there
     WHEN: The user tries to move telemetry from SERIAL1 to SERIAL2
-    THEN: The editor warns about the receiver and blocks the move.
+    THEN: The editor stages the telemetry protocol without a port ownership warning.
     """
     session.components["RC Receiver"] = {"FC Connection": {"Type": "SERIAL2", "Protocol": "CRSF"}}
     session.fs.get_component.return_value = "Telemetry"
@@ -205,11 +206,11 @@ def test_telemetry_cannot_stage_a_protocol_on_the_rc_receiver_port(session: Sess
         }
     session.load_step()
 
-    assert not session.confirm("SERIAL2")
+    assert session.confirm("SERIAL2")
+    session.select("SERIAL2")
 
-    session.ui.ask_yesno.assert_not_called()
-    assert "RC Receiver" in session.ui.show_warning.call_args.args[1]
-    assert "SERIAL2_PROTOCOL" not in session.rows
+    session.ui.show_warning.assert_not_called()
+    assert session.value("SERIAL2_PROTOCOL") == 2.0
 
 
 def test_hidden_saved_baud_blocks_the_whole_serial_move(session: Session) -> None:
@@ -620,22 +621,19 @@ def test_returning_to_a_saved_disabled_port_still_checks_other_destination_rows(
 
 
 @pytest.mark.parametrize("reopen", [False, True], ids=["current-session", "reopened"])
-def test_returning_to_a_disabled_port_is_blocked_if_another_component_uses_it(
-    session: Session, tmp_path: Path, reopen: bool
-) -> None:
-    """GIVEN a receiver now owns a disabled telemetry port, WHEN returning, THEN AMC blocks the move."""
+def test_returning_to_a_disabled_port_preserves_the_receiver_step(session: Session, tmp_path: Path, reopen: bool) -> None:
+    """GIVEN a receiver uses a disabled telemetry port, WHEN returning, THEN each step keeps its own protocol."""
     session.select("SERIAL2")
     session.components["RC Receiver"] = {"FC Connection": {"Type": "SERIAL1", "Protocol": "All"}}
     receiver_step = "05_remote_controller_receiver.param"
     session.fs.file_parameters[receiver_step] = ParDict({"SERIAL1_PROTOCOL": Par(23.0, "RCIN")})
     if reopen:
         session.reopen(tmp_path)
-    session.ui.ask_yesno.reset_mock()
+    assert session.confirm("SERIAL1")
+    session.select("SERIAL1")
 
-    assert not session.confirm("SERIAL1")
-    session.ui.ask_yesno.assert_not_called()
-    assert "RC Receiver" in session.ui.show_warning.call_args.args[1]
-    assert session.value("SERIAL1_PROTOCOL") == -1.0
+    session.ui.show_warning.assert_not_called()
+    assert session.save()["SERIAL1_PROTOCOL"].value == 2.0
     assert session.fs.file_parameters[receiver_step]["SERIAL1_PROTOCOL"].value == 23.0
 
 
@@ -793,10 +791,10 @@ def test_serial_round_trip_leaves_another_components_protocol_alone(
     session.ui.ask_yesno.reset_mock()
     session.select("SERIAL1")
 
-    session.ui.ask_yesno.assert_not_called()
-    assert owner in session.ui.show_warning.call_args.args[1]
+    session.ui.ask_yesno.assert_called_once()
+    session.ui.show_warning.assert_not_called()
     saved = session.save()
-    assert "SERIAL2_PROTOCOL" not in saved
+    assert saved["SERIAL2_PROTOCOL"].value == -1.0
     assert saved["SERIAL1_PROTOCOL"].value == 2.0
     assert session.fs.file_parameters[owner_step]["SERIAL2_PROTOCOL"].value == protocol
 

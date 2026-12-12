@@ -324,6 +324,131 @@ def test_expresslrs_warning_respects_step_relevance_live_bits_and_missing_defaul
         assert infos == []
 
 
+@pytest.mark.parametrize(
+    ("connection", "rangefinder_type", "warning_expected"),
+    [
+        ({"Type": "PWM", "Protocol": "PWM"}, 35, True),
+        ({"Type": "PWM", "Protocol": "PWM"}, 0, True),
+        ({"Type": "PWM", "Protocol": "PWM"}, 5, False),
+        ({"Type": "PWM", "Protocol": "PWM"}, 22, False),
+        ({"Type": "SERIAL5", "Protocol": "Lightware-Serial"}, 8, False),
+        ({"Type": "None", "Protocol": "None"}, 35, False),
+        (None, 35, False),
+    ],
+)
+def test_pwm_rangefinder_warns_when_the_type_is_not_a_pwm_type(
+    processor: ConfigurationStepProcessor, connection: dict[str, str] | None, rangefinder_type: int, warning_expected: bool
+) -> None:
+    """
+    A PWM Rangefinder warns when RNGFND1_TYPE does not match it.
+
+    GIVEN: A step with RNGFND1_TYPE and a Rangefinder component that may use PWM
+    WHEN: The step's rows are checked
+    THEN: Only a PWM connection with a type other than 5 or 22 gives the Rangefinder warning
+    """
+    processor.variables["vehicle_components"] = {} if connection is None else {"Rangefinder": {"FC Connection": connection}}
+    processor.local_filesystem.file_parameters = {"test_file.param": ParDict({"RNGFND1_TYPE": Par(rangefinder_type)})}
+    parameters, errors, infos, _duplicates, _renames, _derived, _imported = processor.process_configuration_step(
+        "test_file.param", {}
+    )
+
+    warning = processor.rangefinder_pwm_type_warning(parameters)
+
+    assert errors == []
+    assert infos == []
+    if warning_expected:
+        assert warning is not None
+        title, message = warning
+        assert title == "Rangefinder Configuration Warning"
+        assert "RNGFND1_TYPE" in message
+    else:
+        assert warning is None
+
+
+@pytest.mark.parametrize(
+    ("connection", "rows", "first_port"),
+    [
+        pytest.param("SERIAL5", {"SERIAL4": 9, "SERIAL5": 9}, "SERIAL4", id="lower port of another sensor"),
+        pytest.param("SERIAL10", {"SERIAL2": 9, "SERIAL10": 9}, "SERIAL2", id="ports are ordered by number"),
+        pytest.param("SERIAL4", {"SERIAL4": 9, "SERIAL5": 9}, None, id="component has the lowest port"),
+        pytest.param("SERIAL5", {"SERIAL4": -1, "SERIAL5": 9}, None, id="lower port is disabled"),
+        pytest.param("SERIAL5", {"SERIAL4": 9}, None, id="selected port is not assigned yet"),
+        pytest.param("I2C1", {"SERIAL4": 9, "SERIAL5": 9}, None, id="no serial connection"),
+        pytest.param(None, {"SERIAL4": 9, "SERIAL5": 9}, None, id="no component"),
+    ],
+)
+def test_rangefinder_warns_when_ardupilot_would_use_another_port(
+    processor: ConfigurationStepProcessor, connection: str | None, rows: dict[str, int], first_port: str | None
+) -> None:
+    """
+    The user learns that ArduPilot would give another serial port to the first rangefinder.
+
+    GIVEN: A step that sets serial ports to the Rangefinder protocol
+    WHEN: The step's rows are checked
+    THEN: Only a lower-numbered Rangefinder port than the component's port gives the warning
+    """
+    processor.variables["vehicle_components"] = (
+        {} if connection is None else {"Rangefinder": {"FC Connection": {"Type": connection, "Protocol": "NMEA"}}}
+    )
+    processor.local_filesystem.file_parameters = {
+        "test_file.param": ParDict({f"{port}_PROTOCOL": Par(value) for port, value in rows.items()})
+    }
+    parameters = processor.process_configuration_step("test_file.param", {})[0]
+
+    warning = processor.rangefinder_port_order_warning(parameters, {})
+
+    if first_port is None:
+        assert warning is None
+    else:
+        assert warning is not None
+        assert f"{first_port}_PROTOCOL" in warning[1]
+
+
+@pytest.mark.parametrize(
+    ("rows", "warning_expected"),
+    [
+        pytest.param({"SERIAL5": 9}, True, id="only the flight controller has the lower port"),
+        pytest.param({"SERIAL1": -1, "SERIAL5": 9}, False, id="the step disables the lower port"),
+    ],
+)
+def test_rangefinder_port_warning_includes_ports_that_only_the_flight_controller_has(
+    processor: ConfigurationStepProcessor, rows: dict[str, int], warning_expected: bool
+) -> None:
+    """
+    A lower Rangefinder port that is missing in the step is still reported.
+
+    GIVEN: A flight controller with the Rangefinder protocol on SERIAL1 and a component on SERIAL5
+    WHEN: The step's rows are checked
+    THEN: The warning is given unless the step changes SERIAL1
+    """
+    processor.variables["vehicle_components"] = {"Rangefinder": {"FC Connection": {"Type": "SERIAL5", "Protocol": "NMEA"}}}
+    processor.local_filesystem.file_parameters = {
+        "test_file.param": ParDict({f"{port}_PROTOCOL": Par(value) for port, value in rows.items()})
+    }
+    parameters = processor.process_configuration_step("test_file.param", {})[0]
+
+    warning = processor.rangefinder_port_order_warning(parameters, {"SERIAL1_PROTOCOL": 9.0, "SERIAL5_PROTOCOL": -1.0})
+
+    assert (warning is not None) is warning_expected
+
+
+def test_pwm_rangefinder_warning_needs_rangefinder_type_in_the_step(processor: ConfigurationStepProcessor) -> None:
+    """
+    Steps without RNGFND1_TYPE never show the Rangefinder warning.
+
+    GIVEN: A PWM Rangefinder component and a step that does not contain RNGFND1_TYPE
+    WHEN: The step's rows are checked
+    THEN: No Rangefinder warning is given
+    """
+    processor.variables["vehicle_components"] = {"Rangefinder": {"FC Connection": {"Type": "PWM", "Protocol": "PWM"}}}
+    processor.local_filesystem.file_parameters = {"test_file.param": ParDict({"SERIAL1_BAUD": Par(57)})}
+    parameters, _errors, _infos, _duplicates, _renames, _derived, _imported = processor.process_configuration_step(
+        "test_file.param", {}
+    )
+
+    assert processor.rangefinder_pwm_type_warning(parameters) is None
+
+
 @pytest.mark.parametrize("target_exists", [False, True])
 def test_connection_rename_conflicts_never_schedule_two_sources_for_one_destination(target_exists: bool) -> None:
     """
