@@ -292,6 +292,8 @@ Now the standard tuning is complete you can skip to [everyday use](#113-everyday
 
 ### 1.12 Position controller tuning (optional)
 
+- [62_range_finder.param](https://ardupilot.org/copter/docs/common-rangefinder-landingpage.html)
+  rangefinder configuration
 - [64_position_controller.param](https://ardupilot.github.io/MethodicConfigurator/TUNING_GUIDE_ArduCopter#121-position-controller)
   position controller tuning
 - [65_guided_operation.param](https://ardupilot.github.io/MethodicConfigurator/TUNING_GUIDE_ArduCopter#122-guided-operation-without-rc-transmitter)

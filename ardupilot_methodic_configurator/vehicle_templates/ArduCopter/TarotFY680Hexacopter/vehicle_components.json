@@ -129,6 +129,16 @@
             },
             "Notes": "uBlox M10 GNSS with compass running on the I2C bus"
         },
+        "Rangefinder": {
+            "Product": {
+                "Manufacturer": "",
+                "Model": ""
+            },
+            "FC Connection": {
+                "Type": "other",
+                "Protocol": "MAVLink"
+            }
+        },
         "RC Controller": {
             "Product": {
                 "Manufacturer": "Radiomaster",

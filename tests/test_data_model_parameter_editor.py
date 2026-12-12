@@ -262,6 +262,64 @@ def test_rebuild_current_step_after_fc_parameter_update_reuses_step_processing(p
     rebuild.assert_called_once_with()
 
 
+@pytest.mark.parametrize(
+    ("file_type", "unsaved_type", "warning_expected"),
+    [
+        pytest.param(35.0, "5", False, id="unsaved PWM type clears the warning"),
+        pytest.param(5.0, "35", True, id="unsaved non-PWM type gives the warning"),
+    ],
+)
+def test_pwm_rangefinder_warning_uses_the_unsaved_rangefinder_type(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    file_type: float,
+    unsaved_type: str,
+    warning_expected: bool,
+) -> None:
+    """
+    The PWM Rangefinder warning checks the value the user sees, not the saved one.
+
+    GIVEN: A PWM Rangefinder and an unsaved edit of RNGFND1_TYPE in the current step
+    WHEN: The step is rebuilt after a component change
+    THEN: The warning follows the edited value
+    """
+    filename = "test_file.param"
+    mock_local_filesystem.get_component.return_value = "Rangefinder"
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"RNGFND1_TYPE": Par(file_type)})
+    parameter_editor._config_step_processor.variables = {
+        "vehicle_components": {"Rangefinder": {"FC Connection": {"Type": "PWM", "Protocol": "PWM"}}}
+    }
+    parameter_editor.current_file = filename
+    parameter_editor.rebuild_current_step_parameters()
+    parameter_editor.current_step_parameters["RNGFND1_TYPE"].set_new_value(unsaved_type, ignore_out_of_range=True)
+    parameter_editor._step_ui_messages = (set(), set())  # report messages again, as if the step was just opened
+
+    parameter_editor.rebuild_current_step_parameters()
+    infos = parameter_editor.new_final_row_infos()
+
+    assert parameter_editor.current_step_parameters["RNGFND1_TYPE"].get_new_value() == float(unsaved_type)
+    assert any(title == "Rangefinder Configuration Warning" for title, _message in infos) is warning_expected
+
+
+def test_temporary_step_can_use_a_different_sensor_type(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+) -> None:
+    """GIVEN a PWM component, WHEN another step disables the sensor for a test, THEN no component warning is shown."""
+    filename = "10_test.param"
+    mock_local_filesystem.get_component.return_value = None
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"RNGFND1_TYPE": Par(0)})
+    parameter_editor._config_step_processor.variables = {
+        "vehicle_components": {"Rangefinder": {"FC Connection": {"Type": "PWM", "Protocol": "PWM"}}}
+    }
+    parameter_editor.current_file = filename
+
+    parameter_editor.rebuild_current_step_parameters()
+
+    assert not parameter_editor.new_final_row_infos()
+
+
 def test_hidden_file_parameter_is_probed_even_when_a_step_rule_deleted_its_row(
     parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
 ) -> None:
@@ -973,8 +1031,13 @@ def test_a_later_download_restores_a_parameter_that_exists_after_a_reset(
 
     mock_flight_controller.download_params.side_effect = download
 
-    editor.download_flight_controller_parameters()
+    with (
+        patch.object(editor, "new_final_row_infos", return_value=[("Title", "Message")]),
+        patch("ardupilot_methodic_configurator.data_model_parameter_editor.logging_info") as log_info,
+    ):
+        editor.download_flight_controller_parameters()
 
+    log_info.assert_any_call("%s: %s", "Title", "Message")
     restored = editor.current_step_parameters["ABSENT"]
     assert restored.get_new_value() == 2.0
     assert restored.fc_value_as_string == "6"
@@ -2907,8 +2970,40 @@ class TestUploadSelectionResetOnFileChange:
         assert not parameter_editor.upload_selection.get("PARAM", None, True)
 
 
-class TestFileNavigationWorkflows:  # pylint: disable=too-few-public-methods
+class TestFileNavigationWorkflows:
     """Test file navigation and jump options workflows."""
+
+    @pytest.mark.parametrize(
+        ("stop", "destination"),
+        [
+            ("02_missing.param", "05_finish.param"),
+            ("03_stop.param", "03_stop.param"),
+            ("03_stop.param", "01_start.param"),
+            ("03_stop.param", "06_missing.param"),
+        ],
+    )
+    def test_incomplete_or_looping_shortcut_keeps_the_current_step(
+        self, parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, stop: str, destination: str
+    ) -> None:
+        """GIVEN a missing stop or a loop, WHEN simple mode selects the shortcut, THEN the user stays at the start."""
+        mock_local_filesystem.file_parameters = dict.fromkeys(["01_start.param", "03_stop.param", "05_finish.param"])
+        mock_local_filesystem.jump_possible.return_value = {stop: {"message": "Skip?", "continue_to": destination}}
+
+        assert parameter_editor._handle_file_jump_workflow("01_start.param", "simple", MagicMock()) == "01_start.param"
+
+    def test_reloading_shortcut_stop_preserves_the_accepted_route(
+        self, parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+    ) -> None:
+        """GIVEN a stop with its own shortcut, WHEN reloading in simple mode, THEN stay until the user advances."""
+        start, stop, other, finish = "01_start.param", "02_stop.param", "03_other.param", "04_finish.param"
+        mock_local_filesystem.file_parameters = dict.fromkeys([start, stop, other, finish])
+        mock_local_filesystem.jump_possible.return_value = {stop: {"message": "Skip?", "continue_to": finish}}
+        assert parameter_editor._handle_file_jump_workflow(start, "simple", MagicMock()) == stop
+
+        mock_local_filesystem.jump_possible.return_value = {other: "Visit another step?"}
+
+        assert parameter_editor._handle_file_jump_workflow(stop, "simple", MagicMock()) == stop
+        assert parameter_editor.get_next_non_optional_file(stop) == finish
 
     def test_user_can_get_file_jump_options(self, parameter_editor) -> None:
         """
@@ -2922,13 +3017,32 @@ class TestFileNavigationWorkflows:  # pylint: disable=too-few-public-methods
         selected_file = "01_setup.param"
         expected_options = {"02_advanced.param": "Next step", "00_default.param": "Go back"}
         parameter_editor._local_filesystem.jump_possible.return_value = expected_options
+        parameter_editor._local_filesystem.file_parameters = dict.fromkeys(expected_options)
 
         # Act: Get jump options
         options = parameter_editor._get_file_jump_options(selected_file)
 
         # Assert: Jump options returned
         assert options == expected_options
-        parameter_editor._local_filesystem.jump_possible.assert_called_once_with(selected_file)
+
+    @pytest.mark.parametrize(
+        ("later_files", "expected_options"),
+        [(["70_everyday_use.param", "64_position_controller.param"], {"64_position_controller.param": ""}), ([], {})],
+    )
+    def test_jump_to_a_file_the_project_does_not_have_leads_to_the_next_file(
+        self, parameter_editor, later_files: list[str], expected_options: dict[str, str]
+    ) -> None:
+        """
+        A project created before a step existed can still skip the optional steps.
+
+        GIVEN: A jump to a step whose file is missing in the project
+        WHEN: The user gets the jump options
+        THEN: The jump leads to the next existing file, or is not offered if there is none
+        """
+        parameter_editor._local_filesystem.jump_possible.return_value = {"62_range_finder.param": "Jump to 62?"}
+        parameter_editor._local_filesystem.file_parameters = dict.fromkeys(["52_barometer_compensation.param", *later_files])
+
+        assert parameter_editor._get_file_jump_options("52_barometer_compensation.param") == expected_options
 
 
 class TestFileDownloadWorkflows:
@@ -5589,6 +5703,7 @@ class TestWorkflowEdgeCases:
         """
         # Arrange: One available jump destination
         parameter_editor._local_filesystem.jump_possible.return_value = {"dest.param": "Skip ahead?"}
+        parameter_editor._local_filesystem.file_parameters = {"src.param": ParDict(), "dest.param": ParDict()}
         mock_ask = MagicMock(return_value=jump_choice)
 
         # Act

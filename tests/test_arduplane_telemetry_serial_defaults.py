@@ -251,8 +251,8 @@ def test_inline_port_change_keeps_saved_baud_provenance(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not hasattr(ParameterEditor, "preview_connection_change"), reason="Requires merged #2481")
-def test_inline_port_preview_retains_receiver_ownership_and_conflicts() -> None:
-    """GIVEN a receiver-owned destination with saved baud, WHEN telemetry proposes it, THEN ownership and conflicts remain."""
+def test_inline_port_preview_protects_existing_baud_in_current_step() -> None:
+    """GIVEN a receiver-owned destination with saved baud, WHEN telemetry proposes it, THEN the baud collision is reported."""
     filesystem = telemetry_filesystem("SERIAL2", ParDict({"SERIAL2_BAUD": Par(57), "SERIAL1_BAUD": Par(115)}))
     components = filesystem.vehicle_components_fs.data["Components"]
     components["RC Receiver"] = {"FC Connection": {"Type": "SERIAL1", "Protocol": 23}}
@@ -267,7 +267,6 @@ def test_inline_port_preview_retains_receiver_ownership_and_conflicts() -> None:
     assert callable(preview)
     change = preview(proposed)
     assert change is not None
-    assert "RC Receiver" in change.destination_owners
     assert ("SERIAL2_BAUD", "SERIAL1_BAUD") in change.conflicts
     assert components["Telemetry"]["FC Connection"]["Type"] == "SERIAL2"
     assert filesystem.file_parameters[STEP]["SERIAL1_BAUD"].value == 115

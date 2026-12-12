@@ -160,13 +160,19 @@
               "description": "Parameters to remove from the configuration file, optionally conditioned on a Python expression"
             },
             "jump_possible": {
-              "type": "object",
-              "patternProperties": {
-                "^[0-9]+_.+\\.param$": {
-                  "type": "string",
-                  "description": "Message about possible jump to another step"
+              "oneOf": [
+                { "$ref": "#/$defs/jump_targets" },
+                {
+                  "type": "object",
+                  "required": ["if", "then", "else"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "if": { "type": "string", "minLength": 1 },
+                    "then": { "$ref": "#/$defs/jump_targets" },
+                    "else": { "$ref": "#/$defs/jump_targets" }
+                  }
                 }
-              }
+              ]
             },
             "old_filenames": {
               "type": "array",
@@ -294,6 +300,26 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "jump_targets": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[0-9]+_.+\\.param$": {
+          "oneOf": [
+            { "type": "string", "description": "Message about possible jump to another step" },
+            {
+              "type": "object",
+              "required": ["message", "continue_to"],
+              "additionalProperties": false,
+              "properties": {
+                "message": { "type": "string" },
+                "continue_to": { "type": "string", "pattern": "^[0-9]+_.+\\.param$" }
+              }
+            }
+          ]
+        }
+      }
+    },
     "download_file": {
       "type": "object",
       "required": ["source_url", "dest_local"],

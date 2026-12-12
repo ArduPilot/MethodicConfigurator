@@ -8,6 +8,7 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from copy import deepcopy
 from json import JSONDecodeError
 from json import load as json_load
 from logging import error as logging_error
@@ -26,6 +27,13 @@ from simpleeval import NameNotDefined
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.data_model_safe_evaluator import ConfigurationStepEvalError, safe_evaluate
+
+
+class JumpWithContinuation(TypedDict):
+    """Prompt for a shortcut that resumes at another step after visiting its destination."""
+
+    message: str
+    continue_to: str
 
 
 class PhaseData(TypedDict, total=False):
@@ -315,21 +323,6 @@ class ConfigurationSteps:
                     parameter,
                     sorted(unknown_keys),
                 )
-
-    @staticmethod
-    def has_applicable_parameter_rule(step: dict, name: str, variables: dict) -> bool:
-        """Check whether a rule can supply a parameter under the proposed variables."""
-        fc_parameters = variables.get("fc_parameters", {})
-        for section in ("forced_parameters", "derived_parameters", "add_parameters"):
-            rule = step.get(section, {}).get(name)
-            if rule is None:
-                continue
-            if section == "derived_parameters" and fc_parameters and name not in fc_parameters:
-                continue
-            can_supply_value = "New Value" in rule or (section == "add_parameters" and name in fc_parameters)
-            if can_supply_value and ConfigurationSteps._condition_passes(rule, variables):
-                return True
-        return False
 
     @staticmethod
     def _condition_passes(parameter_info: dict, variables: dict) -> bool:
@@ -736,10 +729,25 @@ class ConfigurationSteps:
             return str(self.configuration_steps[selected_file].get("auto_changed_by", ""))
         return ""
 
-    def jump_possible(self, selected_file: str) -> dict[str, str]:
-        if selected_file in self.configuration_steps:
-            return dict(self.configuration_steps[selected_file].get("jump_possible", {}))
-        return {}
+    def jump_possible(
+        self, selected_file: str, variables: dict | None = None, files: dict[str, ParDict] | None = None
+    ) -> dict[str, str | JumpWithContinuation]:
+        """Resolve a conditional shortcut using current component settings and saved step values."""
+        jump = self.configuration_steps.get(selected_file, {}).get("jump_possible", {})
+        if "if" not in jump:
+            return dict(jump)
+        # Expression methods such as dict.pop must never modify the live project.
+        context = deepcopy(variables or {})
+        context.setdefault("vehicle_components", {})
+        context["step_parameters"] = {
+            filename: {name: row.value for name, row in rows.items()} for filename, rows in (files or {}).items()
+        }
+        try:
+            condition = safe_evaluate(jump["if"], context)
+        except ConfigurationStepEvalError as exc:
+            logging_warning(_("Cannot evaluate the jump condition for %s: %s"), selected_file, exc)
+            return {}
+        return dict(jump["then" if condition else "else"])
 
     def get_documentation_text_and_url(self, selected_file: str, prefix_key: str) -> tuple[str, str]:
         documentation = self.configuration_steps.get(selected_file, {}) if self.configuration_steps else None

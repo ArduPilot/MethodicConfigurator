@@ -13,6 +13,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import tkinter as tk
 from collections.abc import Generator
 from tkinter import ttk
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -255,6 +256,70 @@ class TestComponentEditorWindow:  # pylint: disable=too-many-public-methods
             mock_combobox.configure.assert_called_once_with(style="comb_input_invalid.TCombobox")
             mock_error.assert_called_once()
             assert "not available" in result
+
+    @pytest.mark.parametrize(
+        ("selected", "cleared"),
+        [("LightWareI2C", True), ("LightWareSerial", False)],
+    )
+    def test_rangefinder_sensor_is_not_kept_on_a_connection_it_cannot_use(
+        self, editor_with_mocked_root: ComponentEditorWindow, selected: str, cleared: bool
+    ) -> None:
+        """
+        A rangefinder that does not fit the new connection is not saved with it.
+
+        GIVEN: A selected rangefinder sensor
+        WHEN: The user changes the connection to a serial port
+        THEN: A sensor that has no serial connection is cleared, and any other sensor is kept
+        """
+        protocols = ("LightWareSerial", "Benewake-Serial")
+        protocol_path = ("Rangefinder", "FC Connection", "Protocol")
+        mock_combobox = MagicMock(spec=PairTupleCombobox)
+        mock_combobox.get_selected_key.return_value = selected
+        editor_with_mocked_root.entry_widgets[protocol_path] = mock_combobox
+        data_model = cast("MagicMock", editor_with_mocked_root.data_model)
+
+        with patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor.show_error_message") as mock_error:
+            editor_with_mocked_root.update_protocol_combobox_entries(protocols, protocol_path)
+
+        saved = [call.args for call in data_model.set_component_value.call_args_list]
+        assert saved == ([(protocol_path, "None")] if cleared else [])
+        assert mock_error.called is cleared
+
+    @pytest.mark.parametrize("event_type", [tk.EventType.KeyRelease, tk.EventType.FocusOut])
+    @pytest.mark.parametrize("shown_sensor", ["LightWareI2C", None])
+    def test_typed_rangefinder_connection_also_clears_a_sensor_that_does_not_fit(
+        self, editor_with_mocked_root: ComponentEditorWindow, event_type: tk.EventType, shown_sensor: str | None
+    ) -> None:
+        """
+        Typing a connection has the same effect as choosing it from the list.
+
+        GIVEN: An I2C rangefinder, whose sensor field the user may have emptied
+        WHEN: The user types SERIAL5 into the connection field
+        THEN: The sensor is cleared before the change is reported
+        """
+        editor = editor_with_mocked_root
+        type_path = ("Rangefinder", "FC Connection", "Type")
+        protocol_path = ("Rangefinder", "FC Connection", "Protocol")
+        values = {type_path: "I2C1", protocol_path: "LightWareI2C"}
+        data_model = cast("MagicMock", editor.data_model)
+        data_model.get_component_value.side_effect = values.get
+        data_model.set_component_value.side_effect = values.__setitem__
+        data_model.get_combobox_values_for_path.return_value = ("LightWareSerial", "Benewake-Serial")
+        sensor = MagicMock(spec=PairTupleCombobox)
+        sensor.get_selected_key.return_value = shown_sensor
+        editor.entry_widgets[protocol_path] = sensor
+        connection = MagicMock(spec=PairTupleCombobox)
+        connection.get_selected_key.return_value = "SERIAL5"
+        connection.list_keys = ["None", "I2C1", "SERIAL5"]
+        reported: list[dict] = []
+
+        with (
+            patch("ardupilot_methodic_configurator.frontend_tkinter_component_editor.show_error_message"),
+            patch.object(editor, "_trigger_change_callback", side_effect=lambda: reported.append(dict(values))),
+        ):
+            assert editor._validate_combobox(MagicMock(type=event_type, widget=connection), type_path)
+
+        assert reported == [{type_path: "SERIAL5", protocol_path: "None"}]
 
     def test_update_protocol_combobox_entries_no_protocols(self, editor_with_mocked_root: ComponentEditorWindow) -> None:
         """Test updating protocol combobox with no available protocols."""

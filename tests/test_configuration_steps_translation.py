@@ -122,3 +122,16 @@ def test_invalid_popup_messages_do_not_interrupt_other_translations(tmp_path: Pa
 
     assert strings["why"] == {"Configure the receiver"}
     assert strings["instructions_popup"] == set()
+
+
+def test_conditional_jump_extracts_only_user_messages(tmp_path: Path) -> None:
+    """GIVEN two jump branches, WHEN extracting strings, THEN both prompts and no expressions reach gettext."""
+    jump = {
+        "if": "enabled",
+        "then": {"03_camera.param": {"message": "Configure camera?", "continue_to": "05_finish.param"}},
+        "else": {"05_finish.param": "Finish?"},
+    }
+    config = tmp_path / "steps.json"
+    config.write_text(json.dumps({"steps": {"01_start.param": {"jump_possible": jump}}}), encoding="utf-8")
+
+    assert extract_strings_from_config_steps(str(config))["jump_messages"] == {"Configure camera?", "Finish?"}
