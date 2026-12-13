@@ -1,0 +1,6 @@
+FRAME_CLASS,1  # Selected in the component editor
+SERVO1_FUNCTION,33  # Quad frame: motor 1 on output 1 as a starting point; the motor order will be verified with the motor test in step 14 (ESC)
+SERVO13_FUNCTION,120  # NeoPixel status LED on output 13 of the Matek H743 board (dedicated LED group)
+SERVO2_FUNCTION,34  # Quad frame: motor 2 on output 2 as a starting point; the motor order will be verified with the motor test in step 14 (ESC)
+SERVO3_FUNCTION,35  # Quad frame: motor 3 on output 3 as a starting point; the motor order will be verified with the motor test in step 14 (ESC)
+SERVO4_FUNCTION,36  # Quad frame: motor 4 on output 4 as a starting point; the motor order will be verified with the motor test in step 14 (ESC)

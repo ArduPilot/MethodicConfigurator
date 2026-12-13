@@ -1,0 +1,10 @@
+ATC_THR_MIX_MAN,0.5  # Because ALTHOLD flight mode was used for more than 30 seconds to correctly learn the MOT_THST_HOVER value
+MOT_BAT_VOLT_MAX,16.799999  # To correctly scale the PID gains. Voltage of a healthy, fully charged battery immediately after takeoff. Read from a flight log
+MOT_BAT_VOLT_MIN,13.2  # Not expected to go lower than this
+MOT_SPOOL_TIME,0.5  # left at default because copter is small
+MOT_THST_HOVER,0.188239  # ALTHOLD flight mode was used for more than 30 seconds to correctly learn this MOT_THST_HOVER value
+PSC_D_ACC_I,0.037648  # Use 0.2 * MOT_THST_HOVER assuming MOT_THST_HOVER has been correctly learned
+PSC_D_ACC_P,0.018824  # Use 0.1 * MOT_THST_HOVER assuming MOT_THST_HOVER has been correctly learned
+PSC_D_ACC_SMAX,25  # Measured on the flight
+TKOFF_RPM_MIN,1400  # Measured on the flight
+TKOFF_SLEW_TIME,2  # left at default because copter is small

@@ -46,7 +46,7 @@ REALISTIC_VEHICLE_DATA = {
             "Product": {
                 "Manufacturer": "Matek",
                 "Model": "H743 SLIM",
-                "URL": "https://www.mateksys.com/?portfolio=h743-slim",
+                "URL": "https://ardupilot.org/copter/docs/common-matekh743-wing.html",
                 "Version": "V3",
             },
             "Firmware": {"Type": "ArduCopter", "Version": "4.6.3"},

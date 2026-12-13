@@ -1,0 +1,22 @@
+ATC_ANGLE_MAX,65
+LOG_BITMASK,145150  # Add Navigation logging
+LOIT_ACC_MAX_M,5
+LOIT_BRK_ACC_M,5
+LOIT_BRK_DELAY,0.05
+LOIT_BRK_JRK_M,40
+PILOT_ACC_Z,10
+PILOT_SPD_DN,5
+PILOT_SPD_UP,8
+PILOT_TKO_ALT_M,1.5
+PSC_D_JERK,25
+PSC_D_POS_P,1.5
+PSC_D_VEL_P,7
+PSC_NE_VEL_FF,0.85  # PSCN.AE/PSCN.VE if you have flown North-South or PSCE.AE/PSCE.VE if you have flown East-West
+WP_ACC,4  # high speed missions in auto
+WP_ACC_CNR,8  # 2 * WPNAV_ACCEL so that the cornering behaviour is mostly controlled by WPNAV_RADIUS https://github.com/ArduPilot/ardupilot/pull/25928
+WP_ACC_Z,2  # high speed missions in auto
+WP_JERK,5  # high speed missions in auto
+WP_RADIUS_M,1
+WP_RFND_USE,0
+WP_SPD,20  # high speed missions in auto
+WP_SPD_DN,2.5  # high speed missions in auto

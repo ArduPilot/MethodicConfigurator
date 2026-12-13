@@ -1,0 +1,11 @@
+BRD_SAFETY_DEFLT,0  # Matek H743 Slim has no safety switch
+GPS_AUTO_CONFIG,0  # this particular uBLOX F9P requires this to be 0, so the receiver must be configured externally using uCenter
+GPS1_GNSS_MODE,39  # limit the constellations to ensure an update rate higher than 5Hz; 39 is a workaround for the error: EKF3 waiting for GPS config data
+GPS1_POS_X,0.056  # HX-CH7604A GNSS antenna phase center location relative to CG
+GPS1_POS_Y,0  # Antenna sits on the centerline, no lateral offset
+GPS1_POS_Z,-0.07  # HX-CH7604A GNSS antenna phase center location relative to CG
+GPS1_TYPE,2  # Defined in GNSS Receiver specifications above
+NTF_LED_TYPES,2369  # Built-in LED, NCP5623 External (Holybro F9P), NeoPixel (Matek H743 slim v3), DShot (4-in-1 ESC)
+SERIAL3_PROTOCOL,5  # Defined in GNSS Receiver specifications above
+SERIAL4_PROTOCOL,-1  # UART4 is not used in this build
+WP_RADIUS_M,1  # we have a good GNSS receiver so we can afford to fly precisely

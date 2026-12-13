@@ -1,0 +1,14 @@
+ARMING_RUDDER,0  # we arm on a switch
+ARMING_SKIPCHK,0  # Perform all arming checks. If you have a problem fix its source. Do NOT change this
+ATC_RAT_PIT_SMAX,25  # limit the slew rate to prevent possible ESC desync - https://ardupilot.org/copter/docs/common-servo-limit-cycle-detection.html
+ATC_RAT_RLL_SMAX,25  # limit the slew rate to prevent possible ESC desync - https://ardupilot.org/copter/docs/common-servo-limit-cycle-detection.html
+ATC_RAT_YAW_SMAX,25  # limit the slew rate to prevent possible ESC desync - https://ardupilot.org/copter/docs/common-servo-limit-cycle-detection.html
+FENCE_ACTION,3  # On fence breach try SmartRTL first, then RTL, then Land; Land matches our indoor land-ASAP policy
+FENCE_ALT_MAX,80  # 80 m ceiling keeps flights within local regulations and within visual range
+FENCE_ENABLE,0  # First flights on this vehicle are done indoors without GNSS position
+FENCE_RADIUS,150  # 150 m radius keeps the quad within visual line of sight
+FENCE_TYPE,7  # cylinder and max altitude, to obey local regulations and safety measures
+FS_THR_ENABLE,3  # If RC fails land ASAP
+LAND_ALT_LOW_M,2  # come down fast and only slow down close to the ground. We have a good GNSS receiver, so thrust it
+PSC_D_ACC_SMAX,25  # limit the slew rate to prevent possible ESC desync - https://ardupilot.org/copter/docs/common-servo-limit-cycle-detection.html
+RTL_ALT_M,3  # The default is too high for the kind of flights we do. This reduces the altitude for indoors
