@@ -26,6 +26,7 @@ The main components are:
 3. **Availability and Analysis Models** - Performs subsystem-specific data validation and analysis.
 
    * Battery
+   * POWR (board power)
    * ESC
    * IMU
    * VIBE
@@ -213,6 +214,7 @@ The availability and analysis model registry is defined in [`data_model_log_anal
 | Availability Model      | Analysis Model                    |
 | ----------------------- | --------------------------------- |
 | Battery                 | Battery                           |
+| POWR                    | Board power                       |
 | GPS                     | GNSS interference and consistency |
 | ESC                     | ESC                               |
 | IMU                     | IMU                               |
@@ -285,6 +287,23 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
     The analysis detects landing attempts within each operational flight and reports, for each attempt,
     its boundaries and termination and, when available, the landing-stage,
     firmware-message and rangefinder evidence and the `LAND_FLARE_ALT` value in effect at its start.
+
+14. **POWR (board power)** - `data_model_availability_power.py` provides an availability model and an analysis model.
+    `POWR` is written by
+    [`AP_Logger::Write_Power()`](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_Logger/LogFile.cpp#L376-L417)
+    on ChibiOS autopilots only,
+    when the `LOG_BITMASK` Battery Monitor bit is set.
+    The analysis compares the armed board voltage (`Vcc`) with `BRD_VBUS_MIN` and the servo rail voltage (`VServo`) with
+    `BRD_VSERVO_MIN`, the minimums
+    [`AP_Arming::board_voltage_checks()`](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_Arming/AP_Arming.cpp#L1079-L1105)
+    applies before arming.
+    Each sample is compared with the value the parameter had at that time in the log's parameter history.
+    It reports the lowest voltage, or one warning that spans all samples below the minimum, without suggesting a value.
+    A rail logged as NaN in every sample (ArduPilot 4.4 and later) is reported as not measured,
+    and so is a board voltage logged as 0 V in every sample (older firmware).
+    Armed time comes from `ARM`, corrected for logs that start or end armed; without `ARM`, from bit 2 of `POWR.Safety`;
+    with neither, the analysis is unavailable.
+    Findings link the configuration step that sets `BATT_MONITOR`, because some vehicles document `POWR` in two steps.
 
 ## Automatic Dynamic Notch Analysis
 
@@ -652,6 +671,7 @@ The current implementation provides:
 * Shared analysis context
 * Modular data availability models
 * Battery analysis
+* Board power (POWR) analysis
 * GNSS interference and consistency analysis
 * ESC analysis
 * IMU analysis
