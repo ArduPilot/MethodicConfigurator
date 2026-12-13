@@ -42,6 +42,10 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_plane_
     PlaneLandingAvailabilityModel,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_pm import PmLogAvailabilityModel
+from ardupilot_methodic_configurator.log_analysis.data_model_availability_power import (
+    PowerLogAnalysis,
+    PowerLogAvailabilityModel,
+)
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_vibe import VibeLogAnalysis, VibeLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_gnss_interference import GPSLogAnalysis
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
@@ -80,6 +84,7 @@ class LogAnalysisModelSpec:
 
 LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
     LogAnalysisModelSpec("battery", BatteryLogAvailabilityModel, BatteryLogAnalysis, ("Battery", "Battery Monitor")),
+    LogAnalysisModelSpec("power", PowerLogAvailabilityModel, PowerLogAnalysis, ("Flight Controller", "Battery Monitor")),
     LogAnalysisModelSpec("gps", GPSLogAvailabilityModel, GPSLogAnalysis, component_keys=("GNSS Receiver",)),
     LogAnalysisModelSpec("esc", EscLogAvailabilityModel, EscLogAnalysis, ("ESC", "Motors")),
     LogAnalysisModelSpec("imu", ImuLogAvailabilityModel, ImuLogAnalysis, ("Flight Controller",)),
