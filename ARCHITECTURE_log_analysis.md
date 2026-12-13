@@ -29,12 +29,16 @@ The main components are:
    * ESC
    * IMU
    * VIBE
+   * Rate loop
+   * Attitude saturation
    * FFT
+   * Automatic dynamic notch
    * GPS
    * ERR
    * PM
    * ARM
    * MODE
+   * Plane landing
 
 4. **Result Models** - Provides common result structures consumed by the frontend and report-generation layers.
 
@@ -206,20 +210,22 @@ This separation distinguishes between missing or invalid data, a valid analysis 
 
 The availability and analysis model registry is defined in [`data_model_log_analysis.py`](https://github.com/ArduPilot/MethodicConfigurator/blob/master/ardupilot_methodic_configurator/log_analysis/data_model_log_analysis.py).
 
-| Availability Model      | Analysis Model          |
-| ----------------------- | ----------------------- |
-| Battery                 | Battery                 |
-| GPS                     | None                    |
-| ESC                     | ESC                     |
-| IMU                     | IMU                     |
-| VIBE                    | VIBE                    |
-| Rate loop               | Rate loop               |
-| FFT                     | None                    |
-| Automatic dynamic notch | Automatic dynamic notch |
-| ERR                     | Errors and failsafes    |
-| PM                      | None                    |
-| ARM                     | Arming and safety       |
-| MODE                    | None                    |
+| Availability Model      | Analysis Model                    |
+| ----------------------- | --------------------------------- |
+| Battery                 | Battery                           |
+| GPS                     | GNSS interference and consistency |
+| ESC                     | ESC                               |
+| IMU                     | IMU                               |
+| VIBE                    | VIBE                              |
+| Rate loop               | Rate loop                         |
+| Attitude saturation     | Attitude saturation               |
+| FFT                     | None                              |
+| Automatic dynamic notch | Automatic dynamic notch           |
+| ERR                     | Errors and failsafes              |
+| PM                      | None                              |
+| ARM                     | Arming and safety                 |
+| MODE                    | None                              |
+| Plane landing           | Plane landing                     |
 
 An entry with `None` as the analysis model means that the availability check exists but a corresponding analysis model is not currently registered.
 
@@ -237,7 +243,7 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
 
 4. **VIBE** - Provides both a VIBE availability model and analysis model.
 
-   **Attitude saturation** - `data_model_availability_attitude_saturation.py` provides an availability model and an analysis model.
+5. **Attitude saturation** - `data_model_availability_attitude_saturation.py` provides an availability model and an analysis model.
    The analysis detects saturation by `ATC_RATE_*_MAX`, `ATC_RAT_*_SMAX`, `ATC_RAT_*_PDMX` and the lean-angle limits
    (`ANGLE_MAX`/`ATC_ANGLE_MAX`, `PSC_ANGLE_MAX`) from the `ATT`, `RATE`, `PIDR/P/Y` and `MODE` messages,
    restricted to the armed time.
@@ -246,22 +252,26 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
    including NAV_ATTITUDE_TIME even without `GUIA`.
    Findings distinguish pilot lean-range usage from position-controller limiting.
 
-5. **Rate loop** - `data_model_rate_loop.py` provides an availability model and an analysis model.
+6. **Rate loop** - `data_model_rate_loop.py` provides an availability model and an analysis model.
    The analysis grades the rate-controller output RMS of each axis against the METHODIC-PID acceptable (0.10) and
    oscillation (0.15) boundaries. It uses only armed, in-flight samples: Copter land-detector `EV` events bound the
    flight, ending at the `LAND_COMPLETE_MAYBE` before `LAND_COMPLETE` (or at the log end without a confirmation);
    a log without those events falls back to the armed time and says so.
    It does not assess D-term noise or suggest parameter changes yet.
 
-6. **FFT** - Provides an availability model. An analysis model is not currently registered.
+7. **GPS** - `data_model_availability_gnss.py` provides the availability model and `data_model_gnss_interference.py` the analysis model.
+   The analysis checks receiver interference indicators, GPS consistency and inertial motion, and correlates their findings.
+   See [GNSS_LOG_ANALYSIS.md](GNSS_LOG_ANALYSIS.md).
 
-7. **GPS, PM, MODE** - Provide availability checks without currently registered analysis models.
+8. **FFT** - Provides an availability model. An analysis model is not currently registered.
 
-8. **Automatic dynamic notch** - Fits the first harmonic notch from pre-filter gyro batches using ESC RPM or average-throttle tracking.
+9. **PM, MODE** - Provide availability checks without currently registered analysis models.
 
-9. **ARM** - Checks ARM event availability and analyzes arming and safety configuration from logged parameters.
+10. **Automatic dynamic notch** - Fits the first harmonic notch from pre-filter gyro batches using ESC RPM or average-throttle tracking.
 
-10. **ERR** - `data_model_availability_err.py` provides an availability model and an analysis model.
+11. **ARM** - Checks ARM event availability and analyzes arming and safety configuration from logged parameters.
+
+12. **ERR** - `data_model_availability_err.py` provides an availability model and an analysis model.
    The analysis decodes each `Subsys`/`ECode` pair with the `LogErrorSubsystem` and `LogErrorCode` enums of
    [AP_Logger.h](https://github.com/ArduPilot/ardupilot/blob/e87d40e0f3dcbefa3059da39fc015dd1a1b1774d/libraries/AP_Logger/AP_Logger.h#L114-L189)
    and the vehicle code that writes them, pairs each error with the next resolution (`ECode` 0) of the same subsystem,
@@ -269,6 +279,12 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
    `ECode` is a flight-mode number for `FLIGHT_MODE`, the new primary lane for `EKF_PRIMARY`, a fence-type bitmask for
    `FAILSAFE_FENCE`, and the collision action for `FAILSAFE_ADSB`.
    Findings link the parameter that configures the reaction (for example `FS_THR_ENABLE`) when it is logged, without suggesting a value.
+
+13. **Plane landing** - `data_model_availability_plane_landing.py` provides an availability model and an analysis model.
+    Availability is limited to ArduPlane 4.7.x logs that contain the required evidence.
+    The analysis detects landing attempts within each operational flight and reports, for each attempt,
+    its boundaries and termination and, when available, the landing-stage,
+    firmware-message and rangefinder evidence and the `LAND_FLARE_ALT` value in effect at its start.
 
 ## Automatic Dynamic Notch Analysis
 
@@ -552,7 +568,7 @@ The `data_availability` section contains availability results produced by the av
 
 The `analysis` section contains completed analyses.
 
-The JSON structure is defined by `log_analysis_schema.json`.
+The JSON structure is defined by `log_analysis_report_schema.json`.
 
 ## Frontend Integration
 
@@ -624,7 +640,7 @@ Verify that:
 
 ### Report
 
-Validate generated JSON reports against `log_analysis_schema.json`.
+Validate generated JSON reports against `log_analysis_report_schema.json`.
 
 ## Current Architecture
 
@@ -636,14 +652,18 @@ The current implementation provides:
 * Shared analysis context
 * Modular data availability models
 * Battery analysis
+* GNSS interference and consistency analysis
 * ESC analysis
 * IMU analysis
 * VIBE analysis
+* Rate-loop control quality analysis
 * Attitude saturation analysis
 * FFT data availability checking
 * Automatic dynamic-notch parameter proposals from pre-filter gyro batches
 * ERR subsystem error and failsafe analysis
-* Additional availability checks for PM, ARM, and MODE
+* Arming and safety configuration analysis
+* Plane landing-attempt analysis for ArduPlane 4.7.x
+* Additional availability checks for PM and MODE
 * Configuration-step validation
 * Hardware report extraction
 * Tuning report parsing

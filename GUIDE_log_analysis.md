@@ -12,12 +12,15 @@ The process is simple:
 
 The current Log Analysis system provides **detailed analysis** for:
 
+* Arming and safety configuration
 * Attitude control saturation
+* Automatic dynamic notch filter fitting
 * Battery
 * ESC
 * Errors and failsafes
 * GPS/GNSS consistency and interference indicators
 * IMU
+* Plane landing attempts (ArduPlane 4.7.x)
 * Rate loop
 * Vibration
 
@@ -25,7 +28,6 @@ It also performs **data availability checks only** (no detailed analysis yet) fo
 
 * FFT
 * Performance Monitor
-* Arming
 * Flight Mode
 
 Subsystems are checked for data availability first.
@@ -621,7 +623,8 @@ Because an analysis based on missing or invalid data could produce a misleading 
 
 The Log Analysis feature makes it easier to understand what happened during an ArduPilot flight.
 
-Current detailed analyses include Attitude Saturation, Battery, ESC, Errors and Failsafes, IMU, Vibration, and GPS/GNSS.
-The system also performs data availability checks for other vehicle subsystems (FFT, Performance Monitor, Arming, and Flight Mode).
+Current detailed analyses include Arming and Safety, Attitude Saturation, Automatic Dynamic Notch, Battery, ESC,
+Errors and Failsafes, GPS/GNSS, IMU, Plane Landing, Rate Loop, and Vibration.
+The system also performs data availability checks for other vehicle subsystems (FFT, Performance Monitor, and Flight Mode).
 The best results come from a correctly configured vehicle, a complete flight log, and investigating the reported findings
 rather than blindly changing parameters.
