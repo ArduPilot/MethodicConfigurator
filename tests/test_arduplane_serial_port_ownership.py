@@ -136,3 +136,15 @@ def test_empty_plane_compounded_steps_do_not_set_serial1_baud() -> None:
     # pylint: enable=duplicate-code
 
     assert "SERIAL1_BAUD" not in compounded
+
+
+@pytest.mark.parametrize("template", ["empty_4.7.x", "normal_plane"])
+def test_generic_plane_gnss_step_does_not_assign_serial_protocol(template: str) -> None:
+    """
+    GIVEN a generic Plane template, WHEN Step 18 is read, THEN no serial protocol is assigned.
+
+    Detect unwanted regeneration of fixed UART settings independently of the derived step rules.
+    """
+    step = PLANE_TEMPLATES_DIR / template / "18_gnss.param"
+    names = [line.split(",", maxsplit=1)[0].strip() for line in step.read_text(encoding="utf-8").splitlines()]
+    assert not any(re.fullmatch(r"SERIAL\d+_PROTOCOL", name) for name in names)
