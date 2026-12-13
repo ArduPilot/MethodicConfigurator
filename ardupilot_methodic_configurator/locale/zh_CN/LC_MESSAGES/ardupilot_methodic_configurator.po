@@ -205,7 +205,7 @@ msgid ""
 "Could not refresh parameter definitions for ArduPilot 4.6.x. The cached 'apm."
 "pdef.xml' is incompatible with the connected firmware and will be used for "
 "this session. Parameter descriptions and limits may be incorrect."
-msgstr ""
+msgstr "无法刷新 ArduPilot 4.6.x 的参数定义。缓存的 'apm.pdef.xml' 与已连接的固件不兼容，但本次会话仍将使用该文件。参数说明和限值可能不正确。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/__main__.py:888
 msgid ""
@@ -17956,7 +17956,7 @@ msgstr "电机磁极对数量（影响RPM计算）"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:108
 msgid ""
 "Original parameter file version while firmware upgrades remain to be saved"
-msgstr ""
+msgstr "固件升级内容尚未保存时的原始参数文件版本"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:109
 msgid "Physical frame and structure of the vehicle"
