@@ -1,0 +1,29 @@
+MOT_PWM_MAX,2000  # Digital ESC protocol maximum is per definition 2000
+MOT_PWM_MIN,1000  # Digital ESC protocol minimum is per definition 1000
+MOT_SPIN_ARM,0.02  # The Mamba F45_128K ESCs reliably start spinning with this value
+MOT_SPIN_MAX,0.95  # Upper dead zone of the Mamba F45_128K ESC
+MOT_SPIN_MIN,0.05  # MOT_SPIN_ARM + 0.03
+MOT_THST_EXPO,0.63  # Measured with the motor test stand RCBenchmark Series 1780 from Tyto Robotics
+NTF_BUZZ_TYPES,3  # the 4-in-1 ESC uses this
+NTF_LED_TYPES,2369  # Built-in LED, NCP5623 External (Holybro F9P), Neopixel (Matek H743 slim v3), and DShot (4-in-1 ESC)
+SERVO_BLH_3DMASK,0  # Copied from the connected flight controller
+SERVO_BLH_AUTO,1  # Enables BLHeli passthrough
+SERVO_BLH_BDMASK,15  # All four of our ESC support bi-directional DShot
+SERVO_BLH_MASK,15  # BLHeli channels 1-4 matching the four motor outputs
+SERVO_BLH_OTYPE,0  # Copied from the connected flight controller
+SERVO_BLH_RVMASK,0  # Copied from the connected flight controller
+SERVO_DSHOT_ESC,1  # BLHeli32
+SERVO_DSHOT_RATE,2  # Sends DShot control signals to the ESC twice per control loop
+SERVO1_FUNCTION,33  # Quad frame: motor 1 on output 1, confirmed by testing the motor on this configuration step
+SERVO1_MAX,2000  # Copied from the connected flight controller
+SERVO1_MIN,1000  # Copied from the connected flight controller
+SERVO2_FUNCTION,34  # Quad frame: motor 2 on output 2, confirmed by testing the motor on this configuration step
+SERVO2_MAX,2000  # Copied from the connected flight controller
+SERVO2_MIN,1000  # Copied from the connected flight controller
+SERVO3_FUNCTION,35  # Quad frame: motor 3 on output 3, confirmed by testing the motor on this configuration step
+SERVO3_MAX,2000  # Copied from the connected flight controller
+SERVO3_MIN,1000  # Copied from the connected flight controller
+SERVO4_FUNCTION,36  # Quad frame: motor 4 on output 4, confirmed by testing the motor on this configuration step
+SERVO4_MAX,2000  # Copied from the connected flight controller
+SERVO4_MIN,1000  # Copied from the connected flight controller
+TKOFF_RPM_MIN,1400  # Prevents takeoff if a motor is damaged or not spinning; see https://ardupilot.org/copter/docs/common-tkoff-rpm-min.html. Our motors idle at 1450 rpm, so 1400 rpm sits slightly below idle as recommended.

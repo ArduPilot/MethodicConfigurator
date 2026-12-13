@@ -6,7 +6,7 @@
                 "Manufacturer": "ArduPilot,AET,Airvolute,Aocoda-RC-H743Dual,CSKY,GreenSight,Japan Aviation Electronics Industry Ltd.,mRo,ORBITH743,Horizon31,Dheeran labs,Qiotek,Sierra Aerospace,SkySakura",
                 "Model": "MatekH743",
                 "Version": "V3",
-                "URL": "https://www.mateksys.com/?portfolio=h743-slim"
+                "URL": "https://ardupilot.org/rover/docs/common-matekh743-wing.html"
             },
             "Firmware": {
                 "Type": "Rover",

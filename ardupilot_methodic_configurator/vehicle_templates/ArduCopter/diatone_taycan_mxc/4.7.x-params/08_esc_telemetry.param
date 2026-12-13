@@ -1,0 +1,4 @@
+MOT_PWM_TYPE,6  # Specified in component editor window
+SERIAL5_BAUD,115  # Baud rate for the SERIAL5 wire-based BLHeli32 ESC telemetry link carrying low-rate voltage/current from the Mamba F45_128k
+SERIAL5_PROTOCOL,16  # Defined in ESC specifications above
+SERVO_BLH_TRATE,5  # Set to a low value because the RPM telemetry uses bi-directional DShot telemetry instead of this UART telemetry

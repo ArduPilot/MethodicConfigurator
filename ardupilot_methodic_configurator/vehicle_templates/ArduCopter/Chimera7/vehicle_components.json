@@ -36,7 +36,7 @@
                 "Manufacturer": "Matek",
                 "Model": "H743 SLIM",
                 "Version": "3",
-                "URL": "https://www.mateksys.com/?portfolio=h743-slim"
+                "URL": "https://ardupilot.org/copter/docs/common-matekh743-wing.html"
             },
             "Firmware": {
                 "Type": "ArduCopter",

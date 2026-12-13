@@ -1,0 +1,65 @@
+INS_ACC1_CALTEMP,55.434784  # Temperature at which the accelerometer calibration was performed during the calibration run
+INS_ACC2_CALTEMP,55.917877  # Temperature at which the accelerometer calibration was performed during the calibration run
+INS_TCAL1_ACC1_X,115.946591  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_ACC1_Y,498.256973  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_ACC1_Z,-381.446152  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_ACC2_X,-22.931569  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_ACC2_Y,13.578689  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_ACC2_Z,19.36129  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_ACC3_X,-0.601406  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_ACC3_Y,0.213799  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_ACC3_Z,0.011622  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_ENABLE,1  # After a successful IMU temperature calibration, the FC will automatically set this to 1
+INS_TCAL1_GYR1_X,-32.634221  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_GYR1_Y,79.655005  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_GYR1_Z,-151.124203  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_GYR2_X,-0.611429  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_GYR2_Y,-2.040989  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_GYR2_Z,1.23833  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_GYR3_X,-0.009728  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_GYR3_Y,0.019492  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_GYR3_Z,0.00141  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL1_TMAX,56  # Temperature range of the calibration
+INS_TCAL1_TMIN,-14.6  # Temperature range of the calibration
+INS_TCAL2_ACC1_X,-1088.4156  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_ACC1_Y,806.840522  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_ACC1_Z,327.521202  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_ACC2_X,-13.630366  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_ACC2_Y,6.347961  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_ACC2_Z,9.967253  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_ACC3_X,-0.376738  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_ACC3_Y,0.002642  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_ACC3_Z,-0.065861  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_ENABLE,1  # After a successful IMU temperature calibration, the FC will automatically set this to 1
+INS_TCAL2_GYR1_X,-44.455146  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_GYR1_Y,-8.833006  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_GYR1_Z,88.004539  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_GYR2_X,1.435061  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_GYR2_Y,-0.204453  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_GYR2_Z,-2.086232  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_GYR3_X,-0.048141  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_GYR3_Y,-0.002373  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_GYR3_Z,-0.028351  # Calculated by the offline IMU temperature calibration script to minimize IMU temperature drift dependency
+INS_TCAL2_TMAX,56.5  # Temperature range of the calibration
+INS_TCAL2_TMIN,-13.3  # Temperature range of the calibration
+INS_TCAL3_ACC1_X,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_ACC1_Y,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_ACC1_Z,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_ACC2_X,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_ACC2_Y,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_ACC2_Z,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_ACC3_X,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_ACC3_Y,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_ACC3_Z,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_ENABLE,0  # After a successful IMU temperature calibration, the FC will automatically set this to 1
+INS_TCAL3_GYR1_X,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_GYR1_Y,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_GYR1_Z,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_GYR2_X,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_GYR2_Y,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_GYR2_Z,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_GYR3_X,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_GYR3_Y,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_GYR3_Z,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_TMAX,0  # Copied from the connected flight controller, this FC has only 2 IMUs
+INS_TCAL3_TMIN,0  # Copied from the connected flight controller, this FC has only 2 IMUs

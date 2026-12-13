@@ -1,0 +1,13 @@
+ATC_ANGLE_MAX,20  # Indoor flying: limit max tilt angle to 20 deg so the quad stays stable in confined space
+BATT_FS_LOW_ACT,1  # flying indoors, just land ASAP, no need to hit the ceiling while doing RTL
+BRD_RTC_TZ_MIN,60  # Berlin time zone
+EK3_ACC_P_NSE,0.5  # EKF3 accelerometer noise raised to 0.5 m/s^2 (default 0.35 is too optimistic for this airframe)
+EK3_ALT_M_NSE,1  # EKF3 altitude noise set to 1.0 m; the 2.0 m default is too conservative for our altitude estimate
+INS_ACCEL_FILTER,10  # the default is 20 and that lets too much noise in
+INS_POS1_X,0  # was -0.005
+INS_POS1_Y,0  # was -0.011
+INS_POS2_X,0  # was -0.011
+INS_POS2_Y,0  # was -0.01
+RTL_CLIMB_MIN_M,1  # 1 m minimum climb on RTL to clear small indoor obstacles
+RTL_LOIT_TIME,1000  # The default is too long. This reduces the time
+SCHED_LOOP_RATE,800  # On our vehicle the propellers rotate at speeds higher than 400Hz and we have a powerful STM32 H7 family processor. So we increase this for added performance.
