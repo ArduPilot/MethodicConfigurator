@@ -220,7 +220,7 @@ msgid ""
 "Could not refresh parameter definitions for ArduPilot 4.6.x. The cached 'apm."
 "pdef.xml' is incompatible with the connected firmware and will be used for "
 "this session. Parameter descriptions and limits may be incorrect."
-msgstr ""
+msgstr "Não foi possível atualizar as definições dos parâmetros para o ArduPilot 4.6.x. O ficheiro 'apm.pdef.xml' em cache é incompatível com o firmware ligado e será utilizado nesta sessão. As descrições e os limites dos parâmetros podem estar incorretos."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/__main__.py:888
 msgid ""
@@ -19715,7 +19715,7 @@ msgstr "Número de pares de polos magnéticos no motor (afeta o cálculo de RPM)
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:108
 msgid ""
 "Original parameter file version while firmware upgrades remain to be saved"
-msgstr ""
+msgstr "Versão original do ficheiro de parâmetros enquanto houver atualizações de firmware por guardar"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:109
 msgid "Physical frame and structure of the vehicle"

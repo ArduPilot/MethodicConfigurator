@@ -221,7 +221,7 @@ msgid ""
 "Could not refresh parameter definitions for ArduPilot 4.6.x. The cached 'apm."
 "pdef.xml' is incompatible with the connected firmware and will be used for "
 "this session. Parameter descriptions and limits may be incorrect."
-msgstr ""
+msgstr "Impossibile aggiornare le definizioni dei parametri per ArduPilot 4.6.x. Il file 'apm.pdef.xml' nella cache non è compatibile con il firmware connesso e verrà utilizzato per questa sessione. Le descrizioni e i limiti dei parametri potrebbero essere errati."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/__main__.py:888
 msgid ""
@@ -19819,7 +19819,7 @@ msgstr ""
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:108
 msgid ""
 "Original parameter file version while firmware upgrades remain to be saved"
-msgstr ""
+msgstr "Versione originale del file dei parametri mentre gli aggiornamenti del firmware devono ancora essere salvati"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:109
 msgid "Physical frame and structure of the vehicle"
