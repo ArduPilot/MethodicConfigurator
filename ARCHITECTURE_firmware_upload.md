@@ -106,10 +106,18 @@ following implementation constraints:
   application and bootloader can expose different CDC interfaces; interface suffixes
   such as Linux `1-2.3:1.2` are ignored for physical matching. Ambiguous matches fail
   closed.
-- During upload discovery only, an FMUv5 board ID 50 may use the legacy PX4 bootloader
-  USB ID `26ac:0032` at the captured physical location when its USB serial changes.
-  The location must have exactly one serial-port candidate. Bootloader board-ID checks
-  and final confirmation still apply; reconnection retains strict identity matching.
+- When entering the bootloader from MAVLink, eight board IDs can use a legacy
+  bootloader USB ID at the captured physical location if the USB serial changes.
+  The map covers FMUv2/FMUv3 (9, `26ac:0011`), FMUv4 (11, `26ac:0012`), FMUv4 Pro
+  (13, `26ac:0013`), FMUv5 (50, `26ac:0032`), Pixhawk6X (53, `3185:0035`),
+  Pixhawk6C (56, `3185:0038`), MindPX v2 (88, `26ac:0030`), and CUAV-7-Nano
+  (7000, `3163:004c`). The location must have exactly one serial-port candidate,
+  and bootloader board-ID checks and final confirmation still apply.
+- Uploads that start in the bootloader use strict USB identity to find the upload
+  port. After reboot, those same eight board IDs can fall back to the captured USB
+  location only if no candidate there has the original serial. The resolver can
+  use the original interface suffix to distinguish two CDC ports at that location.
+  Uploads that start in MAVLink use strict USB identity for the application reconnect.
 - Cancellation is checked at safe boundaries and never interrupts a bootloader
   packet. Before erase, the held bootloader is rebooted only after an explicit
   successful reboot acknowledgement, except for protocol revision 2 which does
@@ -144,7 +152,8 @@ injected clock and sleep functions with the client for bounded, testable timing.
 `FlightController.upload_apj_firmware()` validates the active connection, trusted
 digest, and pre-reboot board identity; delegates bootloader entry and post-reboot
 reconnection to dedicated collaborators; and verifies the returned
-`AUTOPILOT_VERSION` board ID.
+`AUTOPILOT_VERSION` board ID before saving the connection for startup. A missing
+or mismatched board ID closes the connection and preserves the previous startup port.
 After cancellation before erase, a successful identity-bound reconnect and board-ID
 check restore the unchanged parameter cache in place, preserving shared references.
 Cancellation before bootloader entry leaves the existing connection and cache alone.

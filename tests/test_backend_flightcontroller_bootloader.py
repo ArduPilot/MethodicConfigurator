@@ -18,6 +18,7 @@ import sys
 import zlib
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1927,29 +1928,53 @@ def test_facade_verifies_bootloader_after_reboot_ack_serial_disconnect(bootloade
     assert confirm.call_count == int(bootloader_board_id == 9)
 
 
-def test_facade_finds_pixhawk4_bootloader_with_changed_usb_serial_and_recovers_after_cancellation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+class _UsbTransition(NamedTuple):
+    """Port names and bootloader USB identity for one board."""
+
+    board_id: int
+    application_device: str
+    bootloader_device: str
+    bootloader_serial: str
+    bootloader_usb_id: tuple[int, int]
+
+
+_USB_TRANSITIONS = (
+    pytest.param(_UsbTransition(9, "COM31", "COM30", "PX4-serial", (0x26AC, 0x0011)), id="fmuv2-fmuv3"),
+    pytest.param(_UsbTransition(11, "COM31", "COM30", "PX4-serial", (0x26AC, 0x0012)), id="fmuv4"),
+    pytest.param(_UsbTransition(13, "COM31", "COM30", "PX4-serial", (0x26AC, 0x0013)), id="fmuv4pro"),
+    pytest.param(_UsbTransition(50, "COM11", "COM9", "PX4-serial", (0x26AC, 0x0032)), id="pixhawk4"),
+    pytest.param(_UsbTransition(53, "COM31", "COM30", "PX4-serial", (0x3185, 0x0035)), id="pixhawk6x"),
+    pytest.param(_UsbTransition(56, "COM31", "COM30", "PX4-serial", (0x3185, 0x0038)), id="pixhawk6c"),
+    pytest.param(_UsbTransition(88, "COM31", "COM30", "PX4-serial", (0x26AC, 0x0030)), id="mindpx-v2"),
+    pytest.param(_UsbTransition(1063, "COM28", "COM26", "FC-serial", (0x2DAE, 0x1058)), id="cubeorange-plus"),
+    pytest.param(_UsbTransition(7000, "COM31", "COM30", "0", (0x3163, 0x004C)), id="cuav-7-nano"),
+)
+
+
+@pytest.mark.parametrize("usb_transition", _USB_TRANSITIONS)
+def test_facade_finds_reenumerated_bootloader_and_recovers_after_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, usb_transition: _UsbTransition
 ) -> None:
     """
-    A Pixhawk4 reboot can change both its COM port and USB serial before returning to MAVLink.
+    A bootloader can use a different COM port and may report a different USB serial.
 
-    GIVEN: Board ID 50 loses the reboot acknowledgment and its PX4 bootloader appears on COM9.
+    GIVEN: The controller loses the reboot acknowledgment and its bootloader appears at the same USB location.
     WHEN: The user declines the final flash confirmation.
-    THEN: COM9 is identified by its USB location and bootloader ID, no erase occurs, and
-        strict serial matching reconnects the original controller on COM11.
+    THEN: The bootloader is identified, no erase occurs, and strict serial matching reconnects
+        the original application port.
     """
-    bootloader_port = ListPortInfo("COM9")
-    bootloader_port.location = "1-3:x.0"
-    bootloader_port.serial_number = "PX4-serial"
-    bootloader_port.vid, bootloader_port.pid = bl.PX4_FMUV5_BOOTLOADER_USB_ID
-    firmware_port = ListPortInfo("COM11")
-    firmware_port.location = "1-3:x.0"
+    bootloader_port = ListPortInfo(usb_transition.bootloader_device)
+    bootloader_port.location = "1-4:x.2"
+    bootloader_port.serial_number = usb_transition.bootloader_serial
+    bootloader_port.vid, bootloader_port.pid = usb_transition.bootloader_usb_id
+    firmware_port = ListPortInfo(usb_transition.application_device)
+    firmware_port.location = "1-4:x.0"
     firmware_port.serial_number = "FC-serial"
     ports = [bootloader_port]
     monkeypatch.setattr(bl.serial.tools.list_ports, "comports", lambda: ports)
     monkeypatch.setattr(
         "ardupilot_methodic_configurator.backend_flightcontroller.capture_serial_device_identity",
-        lambda _d: bl.SerialDeviceIdentity(location="1-3:x.0", serial_number="FC-serial"),
+        lambda _d: bl.SerialDeviceIdentity(location="1-4:x.0", serial_number="FC-serial"),
     )
 
     class ReenumeratingTransport(FakeBootloaderTransport):
@@ -1961,13 +1986,12 @@ def test_facade_finds_pixhawk4_bootloader_with_changed_usb_serial_and_recovers_a
                 ports[:] = [firmware_port]
             return written
 
-    connection = _Connection(device="COM11")
-    connection.info.apj_board_id = "50"
+    connection = _Connection(device=usb_transition.application_device)
+    connection.info.apj_board_id = str(usb_transition.board_id)
     connection.master = MagicMock()
     connection.master.recv_match.side_effect = serial.SerialException("ClearCommError failed")
     params = _Params()
-    commands = FlightControllerCommands(params_manager=params, connection_manager=connection)  # type: ignore[arg-type]
-    transport = ReenumeratingTransport(board_id=50)
+    transport = ReenumeratingTransport(board_id=usb_transition.board_id)
     opened_ports: list[str] = []
     confirm = MagicMock(return_value=False)
 
@@ -1978,12 +2002,15 @@ def test_facade_finds_pixhawk4_bootloader_with_changed_usb_serial_and_recovers_a
     controller = FlightController(
         connection_manager=connection,  # type: ignore[arg-type]
         params_manager=params,  # type: ignore[arg-type]
-        commands_manager=commands,
+        commands_manager=FlightControllerCommands(
+            params_manager=params,  # type: ignore[arg-type]
+            connection_manager=connection,  # type: ignore[arg-type]
+        ),
         files_manager=object(),  # type: ignore[arg-type]
         sleep=lambda _delay: None,
     )
     path = tmp_path / "firmware.apj"
-    path.write_bytes(apj(b"abcd", board_id=50))
+    path.write_bytes(apj(b"abcd", board_id=usb_transition.board_id))
 
     with pytest.raises(fw.FirmwareUploadCancelledError):
         controller.upload_apj_firmware(
@@ -1993,12 +2020,12 @@ def test_facade_finds_pixhawk4_bootloader_with_changed_usb_serial_and_recovers_a
             confirmation_requested=confirm,
         )
 
-    assert opened_ports == ["COM9"]
+    assert opened_ports == [usb_transition.bootloader_device]
     confirm.assert_called_once()
     assert bl.CHIP_ERASE not in transport.commands
     assert bl.PROG_MULTI not in transport.commands
     assert transport.rebooted
-    assert connection.reconnect_device == "COM11"
+    assert connection.reconnect_device == usb_transition.application_device
 
 
 def test_facade_requires_trusted_sha_before_flashing(tmp_path: Path) -> None:
@@ -2786,28 +2813,30 @@ def test_bootloader_only_cancellation_releases_the_rebooted_board(tmp_path: Path
     assert connection.disconnected
 
 
-def test_bootloader_only_pixhawk4_reconnects_to_application_with_changed_usb_serial(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("usb_transition", _USB_TRANSITIONS)
+@pytest.mark.parametrize("matching_board", [True, False], ids=["matching-board", "different-board"])
+def test_bootloader_only_upload_reconnects_to_reenumerated_application(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, usb_transition: _UsbTransition, matching_board: bool
 ) -> None:
     """
-    The Pixhawk4 application has a different USB serial number than its PX4 bootloader.
+    Uploads that start in the bootloader can reconnect to firmware with a different USB serial.
 
-    GIVEN: Board ID 50 connected bootloader-only, so the captured USB serial is the bootloader's
-    WHEN: The firmware is flashed and the application re-enumerates on COM11 with its own serial
-    THEN: The reconnect finds COM11 by its USB location and the upload succeeds
+    GIVEN: A supported controller whose only connection is to its bootloader
+    WHEN: The firmware is flashed and the application appears on a different serial port
+    THEN: Only an application reporting the expected board ID remains connected and is saved for startup
     """
-    bootloader_port = ListPortInfo("COM9")
-    bootloader_port.location = "1-3:x.0"
-    bootloader_port.serial_number = "PX4-serial"
-    bootloader_port.vid, bootloader_port.pid = bl.PX4_FMUV5_BOOTLOADER_USB_ID
-    firmware_port = ListPortInfo("COM11")
+    bootloader_port = ListPortInfo(usb_transition.bootloader_device)
+    bootloader_port.location = "1-3:x.2"
+    bootloader_port.serial_number = usb_transition.bootloader_serial
+    bootloader_port.vid, bootloader_port.pid = usb_transition.bootloader_usb_id
+    firmware_port = ListPortInfo(usb_transition.application_device)
     firmware_port.location = "1-3:x.0"
     firmware_port.serial_number = "FC-serial"
     ports = [bootloader_port]
     monkeypatch.setattr(bl.serial.tools.list_ports, "comports", lambda: ports)
     monkeypatch.setattr(
         "ardupilot_methodic_configurator.backend_flightcontroller.capture_serial_device_identity",
-        lambda _d: bl.SerialDeviceIdentity(location="1-3:x.0", serial_number="PX4-serial"),
+        bl.capture_serial_device_identity,
     )
 
     class ReenumeratingTransport(FakeBootloaderTransport):
@@ -2819,28 +2848,104 @@ def test_bootloader_only_pixhawk4_reconnects_to_application_with_changed_usb_ser
                 ports[:] = [firmware_port]
             return written
 
-    connection = _Connection(device="COM9")
+    elapsed = 0.0
+
+    def advance_time(delay: float) -> None:
+        nonlocal elapsed
+        elapsed += delay
+
+    class ApplicationConnection(_Connection):
+        """Report the application board ID after connecting to its serial port."""
+
+        def connect(self, device: str, **kwargs: object) -> str:
+            error = super().connect(device, **kwargs)
+            self.bootloader_only = False
+            self.info.apj_board_id = str(usb_transition.board_id if matching_board else 42)
+            return error
+
+    connection = ApplicationConnection(device=usb_transition.bootloader_device)
     connection.master = None  # type: ignore[assignment]
     connection.bootloader_only = True
-    connection.info.apj_board_id = "50"
+    connection.info.apj_board_id = str(usb_transition.board_id)
     controller = FlightController(
         connection_manager=connection,  # type: ignore[arg-type]
         params_manager=_Params(),  # type: ignore[arg-type]
         commands_manager=_Commands(),  # type: ignore[arg-type]
         files_manager=object(),  # type: ignore[arg-type]
-        sleep=lambda _delay: None,
+        clock=lambda: elapsed,
+        sleep=advance_time,
     )
     path = tmp_path / "firmware.apj"
-    path.write_bytes(apj(b"abcd", board_id=50))
+    path.write_bytes(apj(b"abcd", board_id=usb_transition.board_id))
+    ProgramSettings.store_last_successful_connection("COM5", 57600)
 
-    controller.upload_apj_firmware(
-        path,
-        expected_firmware_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-        serial_factory=lambda *_args: ReenumeratingTransport(board_id=50),
-        confirmation_requested=lambda *_args: True,
+    def upload() -> None:
+        controller.upload_apj_firmware(
+            path,
+            expected_firmware_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            serial_factory=lambda *_args: ReenumeratingTransport(board_id=usb_transition.board_id),
+            confirmation_requested=lambda *_args: True,
+        )
+
+    if matching_board:
+        upload()
+        assert controller.can_flash_firmware
+        assert ProgramSettings.get_last_successful_connection() == (usb_transition.application_device, 921600)
+    else:
+        with pytest.raises(fw.FirmwareIdentityError, match="reconnected board_id 42"):
+            upload()
+        assert ProgramSettings.get_last_successful_connection() == ("COM5", 57600)
+        assert not controller.has_firmware_link
+        assert not controller.can_flash_firmware
+    assert connection.reconnect_device == usb_transition.application_device
+
+
+def test_bootloader_only_upload_refuses_a_replacement_with_a_different_usb_serial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    A bootloader-only upload stays bound to the selected board's USB serial.
+
+    GIVEN: The selected board is already in its legacy bootloader.
+    WHEN: A board of the same model with a different serial takes its USB location before discovery.
+    THEN: The replacement port is never opened for upload.
+    """
+    original = ListPortInfo("COM7")
+    original.location = "1-3:x.0"
+    original.serial_number = "original"
+    original.vid, original.pid = (0x26AC, 0x0011)
+    replacement = ListPortInfo("COM9")
+    replacement.location = original.location
+    replacement.serial_number = "replacement"
+    replacement.vid, replacement.pid = original.vid, original.pid
+    ports = [original]
+    monkeypatch.setattr(bl.serial.tools.list_ports, "comports", lambda: ports)
+    monkeypatch.setattr(
+        "ardupilot_methodic_configurator.backend_flightcontroller.capture_serial_device_identity",
+        bl.capture_serial_device_identity,
     )
+    connection = _Connection()
+    connection.master = None  # type: ignore[assignment]
+    connection.bootloader_only = True
+    controller = FlightController(connection_manager=connection, sleep=lambda _delay: None)  # type: ignore[arg-type]
+    path = tmp_path / "firmware.apj"
+    path.write_bytes(apj(b"abcd"))
+    serial_factory = MagicMock(return_value=FakeBootloaderTransport())
 
-    assert connection.reconnect_device == "COM11"
+    def swap_boards(stage: fw.UploadStage, _completed: int, _total: int) -> None:
+        if stage == fw.UploadStage.ENTERING_BOOTLOADER:
+            ports[:] = [replacement]
+
+    with pytest.raises(fw.FirmwareBootloaderRecoveryError, match="cannot uniquely locate"):
+        controller.upload_apj_firmware(
+            path,
+            expected_firmware_sha256=trusted_digest(b"abcd"),
+            serial_factory=serial_factory,
+            confirmation_requested=lambda *_args: False,
+            progress_callback=swap_boards,
+        )
+
+    serial_factory.assert_not_called()
 
 
 def test_reconnect_timeout_clears_rebooted_bootloader_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2858,12 +2963,13 @@ def test_reconnect_timeout_clears_rebooted_bootloader_link(tmp_path: Path, monke
         nonlocal elapsed
         elapsed += delay
 
-    def missing_application_port(*_args: object) -> str:
+    def missing_application_port(*_args: object, **_kwargs: object) -> str:
         msg = "application port did not appear"
         raise OSError(msg)
 
     monkeypatch.setattr(
-        "ardupilot_methodic_configurator.backend_flightcontroller.resolve_bootloader_device", missing_application_port
+        "ardupilot_methodic_configurator.backend_flightcontroller.resolve_bootloader_application_device",
+        missing_application_port,
     )
     controller = FlightController(connection_manager=connection, clock=lambda: elapsed, sleep=advance_time)
     connection.comport = ListPortInfo("COM7")
@@ -2888,26 +2994,80 @@ def test_reconnect_timeout_clears_rebooted_bootloader_link(tmp_path: Path, monke
 
 
 @pytest.mark.parametrize(
-    ("active", "board_id", "keeps_serial"),
-    [(True, 50, False), (True, 9, True), (False, 50, True)],
+    ("initial_link", "location", "candidates", "expected"),
+    [
+        pytest.param(
+            (True, 7000),
+            "1-3:x.0",
+            (("1-3:x.0", "changed"), ("1-3:x.1", "original")),
+            "COM12",
+            id="strict-match-wins",
+        ),
+        pytest.param(
+            (True, 7000),
+            "1-3:x.0",
+            (("1-3:x.2", "changed"), ("1-3:x.0", "changed")),
+            "COM12",
+            id="dual-cdc-application-prefers-matching-interface",
+        ),
+        pytest.param((False, 7000), "1-3:x.0", (("1-3:x.1", "changed"),), None, id="started-in-application"),
+        pytest.param((True, 1063), "1-3:x.0", (("1-3:x.1", "changed"),), None, id="unlisted-board"),
+        pytest.param((True, 7000), "", (("1-3:x.1", "changed"),), None, id="unknown-location"),
+        pytest.param((True, 7000), "1-3:x.0", (("1-4:x.1", "changed"),), None, id="different-usb-location"),
+        pytest.param(
+            (True, 7000),
+            "1-3:x.0",
+            (("1-3:x.1", "changed"), ("1-3:x.2", "changed")),
+            None,
+            id="ambiguous-ports-at-same-location",
+        ),
+        pytest.param(
+            (True, 7000),
+            "1-3:x.0",
+            (("1-3:x.1", "original"), ("1-3:x.2", "original"), ("1-3:x.0", "changed")),
+            None,
+            id="ambiguous-strict-match-must-not-select-different-serial",
+        ),
+        pytest.param(
+            (True, 7000),
+            "1-3:x.0",
+            (("1-4:x.0", "original"), ("1-3:x.1", "changed")),
+            "COM12",
+            id="duplicate-serial-at-another-location-does-not-block-fallback",
+        ),
+    ],
 )
-def test_only_a_bootloader_only_pixhawk4_drops_the_bootloader_usb_serial(
-    active: bool, board_id: int, keeps_serial: bool
+def test_post_flash_port_resolution_prefers_usb_identity_and_limits_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+    initial_link: tuple[bool, int],
+    location: str,
+    candidates: tuple[tuple[str, str], ...],
+    expected: str | None,
 ) -> None:
     """
-    The USB serial exception is confined to bootloader-only FMUv5 boards.
+    Reconnecting after a flash preserves strict USB matching whenever possible.
 
-    GIVEN: A captured USB identity with a location and a serial number.
-    WHEN: The identity used to find the application after flashing is derived.
-    THEN: The serial number is dropped only for a bootloader-only board with ID 50.
+    GIVEN: The captured USB identity and the serial ports reported after reboot
+    WHEN: The uploader looks for the application port
+    THEN: It prefers the strict match and only permits an unambiguous fallback at the original
+        physical location for a listed board that started in the bootloader
     """
-    identity = bl.SerialDeviceIdentity(location="1-3:x.0", serial_number="PX4-serial")
+    ports = []
+    for index, (candidate_location, serial_number) in enumerate(candidates, start=11):
+        port = ListPortInfo(f"COM{index}")
+        port.location = candidate_location
+        port.serial_number = serial_number
+        ports.append(port)
+    monkeypatch.setattr(bl.serial.tools.list_ports, "comports", lambda: ports)
+    identity = bl.SerialDeviceIdentity(location=location, serial_number="original")
+    bootloader_only, board_id = initial_link
+    resolve = _BootloaderOnlyRules(bootloader_only).application_resolver(board_id)
 
-    result = _BootloaderOnlyRules(active).application_identity(identity, board_id)
-
-    assert result is not None
-    assert bool(result.serial_number) is keeps_serial
-    assert result.location == "1-3:x.0"
+    if expected is None:
+        with pytest.raises(OSError, match="cannot uniquely locate"):
+            resolve("COM9", identity)
+    else:
+        assert resolve("COM9", identity) == expected
 
 
 @pytest.mark.parametrize(
@@ -3018,12 +3178,13 @@ def test_safe_cancel_recovery_restores_the_shared_parameter_cache_without_flashi
 
     GIVEN: An unchanged controller after an acknowledged safe reboot.
     WHEN: Identity-bound reconnection succeeds after cancellation.
-    THEN: The original parameters are restored in the existing shared dictionary.
+    THEN: The original parameters are restored and the verified port is remembered for startup.
     """
     error = fw.FirmwareUploadCancelledError("cancelled")
     shared_parameters = recovery_controller.fc_parameters
     previous_parameters = {"ROLL_P": 0.2}
     reconnect = MagicMock(return_value="")
+    ProgramSettings.store_last_successful_connection("COM5", 57600)
 
     recovery_controller._recover_after_firmware_upload_abort(
         error,
@@ -3038,6 +3199,7 @@ def test_safe_cancel_recovery_restores_the_shared_parameter_cache_without_flashi
     assert recovery_controller.fc_parameters is shared_parameters
     assert shared_parameters == previous_parameters
     assert previous_parameters == {"ROLL_P": 0.2}
+    assert ProgramSettings.get_last_successful_connection() == ("COM7", 921600)
 
 
 @pytest.mark.parametrize(("reconnect_error", "board_id"), [("no USB", "9"), ("", "42"), ("", "")])
@@ -3049,12 +3211,13 @@ def test_cancel_recovery_reports_failure_without_reusing_parameters(
 
     GIVEN: An acknowledged safe abort followed by reconnect failure or an invalid board ID.
     WHEN: Cancellation recovery runs directly.
-    THEN: A typed failure retains the cancellation cause and the cache remains empty.
+    THEN: The error retains the cancellation cause and any mismatched board is disconnected.
     """
     error = fw.FirmwareUploadCancelledError("cancelled")
     recovery_controller.info.apj_board_id = board_id
     reconnect = MagicMock(return_value=reconnect_error)
     failure_type = fw.FirmwareConnectionError if reconnect_error else fw.FirmwareIdentityError
+    ProgramSettings.store_last_successful_connection("COM5", 57600)
 
     with pytest.raises(failure_type, match="Restart AMC") as failure:
         recovery_controller._recover_after_firmware_upload_abort(
@@ -3069,21 +3232,26 @@ def test_cancel_recovery_reports_failure_without_reusing_parameters(
     reconnect.assert_called_once_with()
     assert failure.value.__cause__ is error
     assert not recovery_controller.fc_parameters
+    assert ProgramSettings.get_last_successful_connection() == ("COM5", 57600)
+    if not reconnect_error:
+        assert recovery_controller.master is None
 
 
-@pytest.mark.parametrize("reconnect_error", ["", "no USB"])
+@pytest.mark.parametrize(("reconnect_error", "board_id"), [("", "9"), ("no USB", "9"), ("", "42")])
 def test_non_cancellation_abort_reconnects_safely_without_restoring_cached_parameters(
-    recovery_controller: FlightController, reconnect_error: str
+    recovery_controller: FlightController, reconnect_error: str, board_id: str
 ) -> None:
     """
     Recovery after a rejected upload never treats the application state as reusable.
 
     GIVEN: A non-cancellation error following an acknowledged safe bootloader reboot.
     WHEN: Recovery attempts reconnection.
-    THEN: The cache remains empty and the caller can re-raise the original upload failure.
+    THEN: The cache remains empty, a mismatched board is disconnected, and only a verified port is saved.
     """
     error = fw.FirmwareCompatibilityError("wrong image")
     reconnect = MagicMock(return_value=reconnect_error)
+    recovery_controller.info.apj_board_id = board_id
+    ProgramSettings.store_last_successful_connection("COM5", 57600)
 
     recovery_controller._recover_after_firmware_upload_abort(
         error,
@@ -3097,6 +3265,10 @@ def test_non_cancellation_abort_reconnects_safely_without_restoring_cached_param
     reconnect.assert_called_once_with()
     assert not recovery_controller.fc_parameters
     assert str(error) == "wrong image"
+    saved_connection = ("COM7", 921600) if not reconnect_error and board_id == "9" else ("COM5", 57600)
+    assert ProgramSettings.get_last_successful_connection() == saved_connection
+    if board_id != "9":
+        assert recovery_controller.master is None
 
 
 def test_cancelling_before_bootloader_entry_preserves_connection_and_parameters(tmp_path: Path) -> None:

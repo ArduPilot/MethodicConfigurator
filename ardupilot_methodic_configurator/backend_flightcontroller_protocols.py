@@ -145,9 +145,9 @@ class FlightControllerConnectionProtocol(Protocol):  # pylint: disable=too-many-
     def connect(  # pylint: disable=too-many-arguments
         self,
         device: str,
-        progress_callback: Callable[[int, int], None] | None,
-        log_errors: bool,
-        baudrate: int | None,
+        progress_callback: Callable[[int, int], None] | None = None,
+        log_errors: bool = True,
+        baudrate: int | None = None,
         *,
         timeout: int = 5,
         allow_bootloader: bool = False,
