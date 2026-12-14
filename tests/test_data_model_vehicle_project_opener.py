@@ -232,14 +232,226 @@ def test_open_restores_missing_step_files_from_legacy_project(
     store_recent.assert_called_once_with(str(target_dir))
 
 
+@pytest.mark.parametrize("has_canonical_gnss", [False, True], ids=["legacy-gnss", "both-gnss-keys"])
+def test_open_restores_missing_steps_from_historical_components(tmp_path: Path, *, has_canonical_gnss: bool) -> None:
+    """
+    Recover a project with the component fields written by an older release.
+
+    GIVEN: The June 2024 Chimera7 document contains a legacy GNSS key and a numeric propeller model.
+    WHEN: The user opens the project with its step files missing.
+    THEN: The project opens with restored steps, preferring the canonical GNSS record if present.
+    """
+    _write_project(tmp_path, "ArduCopter", "LEGACY_PARAM")
+    (tmp_path / "01_project.param").unlink()
+    component_path = tmp_path / "vehicle_components.json"
+    # Chimera7 vehicle_components.json from ca4a3d66.
+    historical_document = Path(__file__).with_name("fixtures") / "chimera7_2024_06_vehicle_components.json"
+    original = json.loads(historical_document.read_bytes())
+    gnss = original["Components"]["GNSS receiver"]
+    if has_canonical_gnss:
+        gnss = {**gnss, "Notes": "Updated receiver configuration"}
+        original["Components"]["GNSS Receiver"] = gnss
+    component_path.write_text(json.dumps(original), encoding="utf-8")
+    filesystem = LocalFilesystem(str(tmp_path), "", "", False, False, load_project=False)  # noqa: FBT003
+
+    with patch.object(ProgramSettings, "get_templates_base_dir", return_value=str(_TEMPLATE_COMPONENTS.parents[2])):
+        VehicleProjectOpener(filesystem).open_vehicle_directory(str(tmp_path))
+
+    assert "18_gnss.param" in filesystem.file_parameters
+    migrated = json.loads(component_path.read_text(encoding="utf-8"))
+    assert migrated["Format version"] == 2
+    assert migrated["Components"]["GNSS Receiver"] == gnss
+    assert "GNSS receiver" not in migrated["Components"]
+    assert migrated["Components"]["Propellers"]["Product"]["Model"] == "7040"
+
+
+@pytest.mark.parametrize("capacity", [None, "", "  "], ids=["missing", "empty", "whitespace"])
+def test_open_restores_missing_steps_with_early_template_specifications(tmp_path: Path, capacity: str | None) -> None:
+    """
+    Recover a project with specifications written by early templates.
+
+    GIVEN: A step-less format 1 project with the numeric strings and unset capacity of early editors.
+    WHEN: The user opens the project.
+    THEN: The project restores its steps and saves numeric specifications with the default capacity.
+    """
+    _write_project(tmp_path, "ArduCopter", "LEGACY_PARAM")
+    (tmp_path / "01_project.param").unlink()
+    component_path = tmp_path / "vehicle_components.json"
+    original = json.loads(component_path.read_text(encoding="utf-8"))
+    original["Format version"] = 1
+    components = original["Components"]
+    components["Battery"]["Specifications"] = {
+        "Volt per cell max": "4.2",
+        "Volt per cell low": "3.8",
+        "Volt per cell crit": "3.6",
+        "Number of cells": "4",
+    }
+    if capacity is not None:
+        components["Battery"]["Specifications"]["Capacity mAh"] = capacity
+    components["Motors"]["Specifications"] = {"Poles": "14"}
+    components["Propellers"]["Specifications"] = {"Diameter_inches": "3"}
+    component_path.write_text(json.dumps(original), encoding="utf-8")
+    filesystem = LocalFilesystem(str(tmp_path), "", "", False, False, load_project=False)  # noqa: FBT003
+
+    with patch.object(ProgramSettings, "get_templates_base_dir", return_value=str(_TEMPLATE_COMPONENTS.parents[2])):
+        VehicleProjectOpener(filesystem).open_vehicle_directory(str(tmp_path))
+
+    assert "18_gnss.param" in filesystem.file_parameters
+    migrated = json.loads(component_path.read_text(encoding="utf-8"))
+    assert migrated["Format version"] == 2
+    components = migrated["Components"]
+    assert components["Battery"]["Specifications"] == {
+        "Volt per cell max": 4.2,
+        "Volt per cell low": 3.8,
+        "Volt per cell crit": 3.6,
+        "Number of cells": 4,
+        "Capacity mAh": 0,
+    }
+    assert components["Motors"]["Specifications"] == {"Poles": 14}
+    assert components["Propellers"]["Specifications"] == {"Diameter_inches": 3.0}
+
+
+@pytest.mark.parametrize(
+    ("field_path", "value", "expected"),
+    [
+        (("RC Receiver", "Firmware", "Type"), 7, "7"),
+        (("Telemetry", "Firmware", "Type"), 915.5, "915.5"),
+        (("RC Receiver", "Firmware", "Type"), True, None),
+        (("Flight Controller", "Firmware", "Type"), 7, None),
+        (("Battery", "Specifications", "Number of cells"), "", None),
+    ],
+)
+def test_step_restoration_validates_legacy_field_types(
+    tmp_path: Path, field_path: tuple[str, str, str], value: str | float, expected: str | None
+) -> None:
+    """Restore numeric peripheral firmware names while rejecting invalid types without changing the project."""
+    _write_project(tmp_path, "ArduCopter", "LEGACY_PARAM")
+    (tmp_path / "01_project.param").unlink()
+    path = tmp_path / "vehicle_components.json"
+    original = json.loads(path.read_text(encoding="utf-8"))
+    original["Format version"] = 1
+    component, section, field = field_path
+    original["Components"][component].setdefault(section, {})[field] = value
+    path.write_text(json.dumps(original), encoding="utf-8")
+    filesystem = LocalFilesystem(str(tmp_path), "", "", False, False, load_project=False)  # noqa: FBT003
+
+    with patch.object(ProgramSettings, "get_templates_base_dir", return_value=str(_TEMPLATE_COMPONENTS.parents[2])):
+        opener = VehicleProjectOpener(filesystem)
+        if expected is None:
+            with pytest.raises(VehicleProjectOpenError):
+                opener.open_vehicle_directory(str(tmp_path))
+            assert not list(tmp_path.glob("*.param"))
+            assert json.loads(path.read_text(encoding="utf-8")) == original
+            return
+        opener.open_vehicle_directory(str(tmp_path))
+
+    assert "18_gnss.param" in filesystem.file_parameters
+    assert json.loads(path.read_text(encoding="utf-8"))["Components"][component][section][field] == expected
+
+
+@pytest.mark.parametrize(("notes", "expected"), [(123456, "123456"), (12.5, "12.5")])
+def test_open_restores_missing_steps_with_numeric_legacy_notes(tmp_path: Path, notes: float, expected: str) -> None:
+    """
+    Recover notes that an older component editor stored as numbers.
+
+    GIVEN: A format 1 project has numeric notes and no step files.
+    WHEN: The user opens the project.
+    THEN: The missing steps are restored and the notes are saved as text.
+    """
+    _write_project(tmp_path, "ArduCopter", "LEGACY_PARAM")
+    (tmp_path / "01_project.param").unlink()
+    component_path = tmp_path / "vehicle_components.json"
+    original = json.loads(component_path.read_text(encoding="utf-8"))
+    original["Format version"] = 1
+    original["Components"]["Flight Controller"]["Notes"] = notes
+    component_path.write_text(json.dumps(original), encoding="utf-8")
+    filesystem = LocalFilesystem(str(tmp_path), "", "", False, False, load_project=False)  # noqa: FBT003
+
+    with patch.object(ProgramSettings, "get_templates_base_dir", return_value=str(_TEMPLATE_COMPONENTS.parents[2])):
+        VehicleProjectOpener(filesystem).open_vehicle_directory(str(tmp_path))
+
+    assert "18_gnss.param" in filesystem.file_parameters
+    migrated = json.loads(component_path.read_text(encoding="utf-8"))
+    assert migrated["Format version"] == 2
+    assert migrated["Components"]["Flight Controller"]["Notes"] == expected
+
+
+@pytest.mark.parametrize(
+    ("blank_field", "populated_field", "blank_value"),
+    [("TOW max Kg", "TOW min Kg", ""), ("TOW min Kg", "TOW max Kg", " \t")],
+    ids=["blank-maximum", "whitespace-minimum"],
+)
+def test_open_restores_missing_steps_with_blank_legacy_takeoff_weight(
+    tmp_path: Path, blank_field: str, populated_field: str, blank_value: str
+) -> None:
+    """
+    Recover projects whose old editor saved an unset takeoff weight as text.
+
+    GIVEN: A format 1 project has one blank takeoff weight, one numeric weight, and no step files.
+    WHEN: The user opens the project.
+    THEN: The missing steps are restored and only the numeric weight is saved.
+    """
+    _write_project(tmp_path, "ArduCopter", "LEGACY_PARAM")
+    (tmp_path / "01_project.param").unlink()
+    component_path = tmp_path / "vehicle_components.json"
+    original = json.loads(component_path.read_text(encoding="utf-8"))
+    original["Format version"] = 1
+    original["Components"]["Frame"]["Specifications"] = {blank_field: blank_value, populated_field: 0.6}
+    component_path.write_text(json.dumps(original), encoding="utf-8")
+    filesystem = LocalFilesystem(str(tmp_path), "", "", False, False, load_project=False)  # noqa: FBT003
+
+    with patch.object(ProgramSettings, "get_templates_base_dir", return_value=str(_TEMPLATE_COMPONENTS.parents[2])):
+        VehicleProjectOpener(filesystem).open_vehicle_directory(str(tmp_path))
+
+    assert "18_gnss.param" in filesystem.file_parameters
+    migrated = json.loads(component_path.read_text(encoding="utf-8"))
+    assert migrated["Format version"] == 2
+    assert migrated["Components"]["Frame"]["Specifications"] == {populated_field: 0.6}
+
+
+def test_restoration_refuses_incomplete_components_replaced_before_migration(tmp_path: Path) -> None:
+    """
+    Check the component document used to restore steps.
+
+    GIVEN: A step-less project whose complete component document is replaced during opening.
+    WHEN: The replacement contains only a firmware version.
+    THEN: Opening refuses the replacement and leaves the directory untouched.
+    """
+    _write_project(tmp_path, "ArduCopter", "LEGACY_PARAM")
+    (tmp_path / "01_project.param").unlink()
+    component_path = tmp_path / "vehicle_components.json"
+    components = json.loads(component_path.read_text(encoding="utf-8"))
+    components["Format version"] = 1
+    component_path.write_text(json.dumps(components), encoding="utf-8")
+    replacement = json.dumps({"Format version": 1, "Components": {"Flight Controller": {"Firmware": {"Version": "4.6.3"}}}})
+    filesystem = LocalFilesystem(str(tmp_path), "", "", False, False, load_project=False)  # noqa: FBT003
+
+    is_read_only_template = filesystem.is_read_only_template
+
+    def replace_before_migration(vehicle_dir: str) -> bool:
+        component_path.write_text(replacement, encoding="utf-8")
+        return is_read_only_template(vehicle_dir)
+
+    with (
+        patch.object(ProgramSettings, "get_templates_base_dir", return_value=str(_TEMPLATE_COMPONENTS.parents[2])),
+        patch.object(filesystem, "is_read_only_template", side_effect=replace_before_migration),
+        pytest.raises(VehicleProjectNotFoundError, match="Validation error"),
+    ):
+        VehicleProjectOpener(filesystem).open_vehicle_directory(str(tmp_path))
+
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["apm.pdef.xml", "vehicle_components.json"]
+    assert component_path.read_text(encoding="utf-8") == replacement
+
+
 @pytest.mark.parametrize("auxiliary_file", [None, "00_default.param", "01_ignore_readonly.param"])
 def test_migration_can_be_retried_after_user_restores_steps(tmp_path: Path, auxiliary_file: str | None) -> None:
     """
     Preserve the precedence of configuration steps restored by the user.
 
-    GIVEN: A legacy project has no steps, no template can restore them, and it may have an auxiliary parameter file.
+    GIVEN: A project uses the legacy GNSS key, no template can restore its steps, and it may have an auxiliary file.
     WHEN: The user tries to open it, restores their steps, then reopens it.
-    THEN: The refused open leaves format 1 pending without a new inventory and the retry preserves the later value.
+    THEN: The refused open leaves format 1 pending without a new inventory.
+    AND: The retry saves the canonical GNSS key and preserves the later step's parameter value.
     """
     _write_project(tmp_path, "ArduCopter", "PROJECT_PARAM")
     (tmp_path / "01_project.param").unlink()
@@ -247,6 +459,8 @@ def test_migration_can_be_retried_after_user_restores_steps(tmp_path: Path, auxi
     components = json.loads(component_path.read_text(encoding="utf-8"))
     components["Format version"] = 1
     components["Components"]["Flight Controller"]["Firmware"]["Version"] = ""
+    gnss = components["Components"].pop("GNSS Receiver")
+    components["Components"]["GNSS receiver"] = gnss
     component_path.write_text(json.dumps(components), encoding="utf-8")
     if auxiliary_file:
         (tmp_path / auxiliary_file).write_text("FENCE_ACTION,1\n", encoding="utf-8")
@@ -264,7 +478,10 @@ def test_migration_can_be_retried_after_user_restores_steps(tmp_path: Path, auxi
 
     opener.open_vehicle_directory(str(tmp_path))
 
-    assert json.loads(component_path.read_text(encoding="utf-8"))["Format version"] == 2
+    migrated = json.loads(component_path.read_text(encoding="utf-8"))
+    assert migrated["Format version"] == 2
+    assert migrated["Components"]["GNSS Receiver"] == gnss
+    assert "GNSS receiver" not in migrated["Components"]
     assert filesystem.file_parameters[safety_step.name]["FENCE_ACTION"].value == 4
 
 
@@ -340,6 +557,25 @@ def test_empty_component_data_without_steps_is_left_untouched(tmp_path: Path, da
         VehicleProjectOpener(filesystem).open_vehicle_directory(str(tmp_path))
 
     assert list(tmp_path.iterdir()) == [path]
+    assert path.read_text(encoding="utf-8") == original
+
+
+def test_step_restoration_refuses_incomplete_legacy_components(tmp_path: Path) -> None:
+    """GIVEN only a firmware version WHEN opening a legacy project THEN no steps or version markers are written."""
+    _write_project(tmp_path, "ArduCopter", "PROJECT_PARAM", record_vehicle_type=False)
+    (tmp_path / "01_project.param").unlink()
+    path = tmp_path / "vehicle_components.json"
+    original = json.dumps({"Format version": 1, "Components": {"Flight Controller": {"Firmware": {"Version": "4.6.3"}}}})
+    path.write_text(original, encoding="utf-8")
+    filesystem = LocalFilesystem(None, "", "", False, False, load_project=False)  # noqa: FBT003
+
+    with (
+        patch.object(ProgramSettings, "get_templates_base_dir", return_value=str(_TEMPLATE_COMPONENTS.parents[2])),
+        pytest.raises(VehicleProjectOpenError, match="Validation error"),
+    ):
+        VehicleProjectOpener(filesystem, fallback_vehicle_type="ArduCopter").open_vehicle_directory(str(tmp_path))
+
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["apm.pdef.xml", "vehicle_components.json"]
     assert path.read_text(encoding="utf-8") == original
 
 

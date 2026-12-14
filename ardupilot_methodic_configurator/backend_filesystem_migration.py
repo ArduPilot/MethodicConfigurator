@@ -20,6 +20,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import errno
 import logging
 import re
+from collections.abc import Callable
 from contextlib import suppress
 from json import dumps as json_dumps
 from json import load as json_load
@@ -34,6 +35,7 @@ from stat import S_IMODE
 from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.backend_filesystem import is_configuration_step_filename
 from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
+from ardupilot_methodic_configurator.data_model_vehicle_components_base import normalize_legacy_component_fields
 from ardupilot_methodic_configurator.data_model_vehicle_project_creator import (
     VehicleProjectCreationError,
     VehicleProjectCreator,
@@ -1320,8 +1322,12 @@ def _leave_migration_pending_without_steps(vehicle_path: Path, provenance_path: 
 # ---------------------------------------------------------------------------
 
 
-def migrate_vehicle_project_if_needed(  # pylint: disable=too-many-locals
-    vehicle_dir: str, *, fallback_vehicle_type: str = "", require_step_files: bool = False
+def migrate_vehicle_project_if_needed(  # pylint: disable=too-many-locals,too-many-branches
+    vehicle_dir: str,
+    *,
+    fallback_vehicle_type: str = "",
+    require_step_files: bool = False,
+    validate_components: Callable[[dict], None] | None = None,
 ) -> bool:
     """
     Migrate the vehicle project in *vehicle_dir* to the latest supported version.
@@ -1337,15 +1343,13 @@ def migrate_vehicle_project_if_needed(  # pylint: disable=too-many-locals
 
     ``fallback_vehicle_type`` supplies the layout for projects without a recorded type.
     When ``require_step_files`` is set, leave the final migration pending if no steps can be restored.
+    If supplied, ``validate_components`` checks the loaded document after normalization and before any writes.
 
     Returns ``True`` if a migration was performed, ``False`` otherwise.
     """
-    if not vehicle_dir:
-        return False
-
     vehicle_path = Path(vehicle_dir)
     json_path = vehicle_path / _VEHICLE_COMPONENTS_JSON_FILENAME
-    if not json_path.exists():
+    if not vehicle_dir or not json_path.exists():
         return False
 
     try:
@@ -1358,7 +1362,13 @@ def migrate_vehicle_project_if_needed(  # pylint: disable=too-many-locals
     if not isinstance(data, dict):
         return False
 
-    format_version: int = data.get("Format version", 0)
+    # Pre-versioned documents are format 0. Normalize old metadata even when step files already exist.
+    format_version: int = data.setdefault("Format version", 0)
+    if format_version in (0, 1) and isinstance(components := data.get("Components"), dict):
+        normalize_legacy_component_fields(components)
+    if validate_components is not None:
+        validate_components(data)
+
     if format_version < 0 or format_version >= VEHICLE_COMPONENTS_FORMAT_VERSION:
         return False
 
