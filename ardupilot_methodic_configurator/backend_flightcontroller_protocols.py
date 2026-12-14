@@ -55,6 +55,7 @@ class FileUploadResult(Enum):
 
 
 if TYPE_CHECKING:
+    from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import SerialDeviceIdentity
     from ardupilot_methodic_configurator.backend_flightcontroller_commands import CompassCalibrationUpdate
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile, LastLogDownloadResult
 
@@ -128,6 +129,11 @@ class FlightControllerConnectionProtocol(Protocol):  # pylint: disable=too-many-
     @property
     def bootloader_only(self) -> bool:
         """Return True when the last connection is a serial port answering only with the bootloader."""
+        ...
+
+    @property
+    def bootloader_identity(self) -> "SerialDeviceIdentity | None":
+        """USB identity bound by the bootloader probe, or None for other connections."""
         ...
 
     def discover_connections(

@@ -81,6 +81,7 @@ def upload_controller_fixture() -> SimpleNamespace:
         master=object(),
         has_firmware_link=True,
         can_flash_firmware=True,
+        bootloader_identity=None,
         comport=object(),
         comport_device="COM3",
         info=SimpleNamespace(apj_board_id=9, vehicle_type="ArduCopter", firmware_type="fmuv3"),
@@ -272,6 +273,7 @@ def test_usb_port_presence_controls_whether_stale_connection_is_released(port_pr
     controller = MagicMock()
     controller.can_flash_firmware = True
     controller.comport_device = "COM3"
+    controller.bootloader_identity = None
     port = MagicMock()
     port.device = "COM3"
     controller.get_serial_ports.return_value = [port] if port_present else []
@@ -313,6 +315,7 @@ def test_serial_port_path_with_colons_is_checked_for_removal() -> None:
     controller = MagicMock()
     controller.can_flash_firmware = True
     controller.comport_device = "/dev/serial/by-path/pci-0000:00:14.0-usb-0:1.0-port0"
+    controller.bootloader_identity = None
     controller.get_serial_ports.return_value = []
 
     assert FirmwareUploadService.disconnect_if_serial_port_removed(controller)
@@ -668,6 +671,7 @@ def test_matching_manifest_git_sha_allows_the_downloaded_apj(
     upload_controller.upload_apj_firmware.assert_called_once_with(
         apj_path,
         expected_firmware_sha256=hashlib.sha256(contents).hexdigest(),
+        expected_bootloader_identity=None,
         cancellation_requested=None,
         confirmation_requested=callbacks.confirmation_requested,
         progress_callback=None,
@@ -720,6 +724,7 @@ def test_custom_apj_uses_its_checked_digest_for_upload(tmp_path: Path, upload_co
     upload_controller.upload_apj_firmware.assert_called_once_with(
         path,
         expected_firmware_sha256=hashlib.sha256(contents).hexdigest(),
+        expected_bootloader_identity=None,
         cancellation_requested=None,
         confirmation_requested=callbacks.confirmation_requested,
         progress_callback=None,

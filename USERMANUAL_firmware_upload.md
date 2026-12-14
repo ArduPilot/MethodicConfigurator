@@ -29,9 +29,9 @@ targets, and serial port on your computer may differ.
 5. Close other applications that may be using the controller's serial port.
 6. Make sure you have internet access if you plan to use the official firmware catalog.
 
-Firmware upload requires a working connection to the running flight controller and an identifiable
-USB serial device. Network connections, including UDP and TCP connections or telemetry forwarding,
-cannot be used for firmware upload.
+Firmware upload requires a direct USB serial connection. You can connect to the running
+flight controller or, if it only answers in its bootloader, use the firmware window's
+**Connect** button. Network connections and telemetry forwarding cannot be used for firmware upload.
 
 ## Opening the Window
 
@@ -65,7 +65,9 @@ startup selector exits the tool.
 
 Startup does not accept a controller that answers only with its bootloader. To flash such a
 controller, start with `--device none`, then click **Connect** in the Connected Flight Controller
-area and select its port.
+area and select its port. The bootloader must report a USB serial number so AMC can
+recognize the same board when it opens the port for upload. If you swap boards, connect
+to the replacement before uploading, even if it uses the same port name.
 
 To specify a serial port, use `--device`. For example, on Linux:
 

@@ -33,7 +33,13 @@ from serial.serialutil import SerialException
 from serial.tools.list_ports_common import ListPortInfo
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import BootloaderClient, open_serial_transport
+from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import (
+    BootloaderClient,
+    SerialDeviceIdentity,
+    capture_serial_device_identity,
+    open_serial_transport,
+    resolve_probed_bootloader_device,
+)
 from ardupilot_methodic_configurator.backend_flightcontroller_factory_mavlink import (
     MavlinkConnectionFactory,
     SystemMavlinkConnectionFactory,
@@ -215,7 +221,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         self.master: MavlinkConnection | None = None
         self.comport: mavutil.SerialPort | serial.tools.list_ports_common.ListPortInfo | None = None
         # True when only a bootloader answered: no MAVLink master, but its serial port can be flashed
-        self.bootloader_only = False
+        self.bootloader_identity: SerialDeviceIdentity | None = None
         # True when the last connection attempt opened the port but received no heartbeat
         self._heartbeat_missing = False
         self._baudrate = baudrate
@@ -388,6 +394,11 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         if self.master is not None:
             self._radio_status.start(self.master)
 
+    @property
+    def bootloader_only(self) -> bool:
+        """Return whether a probed bootloader is the active connection."""
+        return self.bootloader_identity is not None
+
     def disconnect(self) -> None:
         """Close the connection to the flight controller."""
         self._radio_status.close()
@@ -395,7 +406,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             with contextlib.suppress(Exception):
                 self.master.close()  # pyright: ignore[reportAttributeAccessIssue]
             self.master = None
-        self.bootloader_only = False
+        self.bootloader_identity = None
         self._clear_diagnostics()
         self.info.reset()
 
@@ -501,7 +512,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         # components never display stale data while we probe ports.
         self._clear_diagnostics()
         self.info.reset()
-        self.bootloader_only = False
+        self.bootloader_identity = None
 
         if device:
             if device == "none":
@@ -630,14 +641,24 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             bool: True if a bootloader answered and the connection state was set.
 
         """
+        device = _connection_device_key(comport.device)
         try:
+            ports = self._serial_port_discovery.get_available_ports()
+            identity = capture_serial_device_identity(comport.device, ports)
+            if identity is None and device != comport.device:
+                identity = capture_serial_device_identity(device, ports)
+            if _connection_device_key(resolve_probed_bootloader_device(device, identity, ports)) != device:
+                return False
             transport = open_serial_transport(comport.device, self.BOOTLOADER_PROBE_BAUDRATE, self.BOOTLOADER_PROBE_TIMEOUT)
         except (SerialException, OSError) as exc:
-            logging_debug(_("Bootloader probe could not open %s: %s"), comport.device, exc)
+            logging_debug(_("Bootloader probe could not bind to %s: %s"), comport.device, exc)
             return False
         client = BootloaderClient(transport, timeout=self.BOOTLOADER_PROBE_TIMEOUT)
         try:
             bootloader_info = client.identify()
+            ports = self._serial_port_discovery.get_available_ports()
+            if _connection_device_key(resolve_probed_bootloader_device(device, identity, ports)) != device:
+                return False
         except (FirmwareUploadError, SerialException, OSError) as exc:
             logging_debug(_("No bootloader answered on %s: %s"), comport.device, exc)
             return False
@@ -646,7 +667,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         self.comport = comport
         self.info.apj_board_id = str(bootloader_info.board_id)
         self.info.firmware_type = str(",".join(APJ_BOARD_ID_NAME_DICT.get(bootloader_info.board_id, [_("Unknown")])))
-        self.bootloader_only = True
+        self.bootloader_identity = identity
         logging_info(_("Bootloader-only flight controller detected on %s"), comport.device)
         return True
 

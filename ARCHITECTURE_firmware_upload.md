@@ -79,11 +79,12 @@ adapter may close and recreate that connection, but does not keep a second long-
 connection state.
 
 Bootloader-only connections are opt-in. Only the firmware window passes
-`allow_bootloader=True` to `connect`. The connection manager then probes serial ports
-with the bootloader protocol after MAVLink attempts fail, and records the board ID with
-`bootloader_only` set and no MAVLink master. Other callers keep rejecting such ports.
-Upload then runs without a bootloader-entry command, since the controller is already in
-its bootloader. Bootloader-only connections are not saved as the last successful connection.
+`allow_bootloader=True` to `connect`. After MAVLink attempts fail, the connection
+manager binds a successful bootloader probe to the device's USB serial number and
+records its APJ board ID without keeping a serial handle or a MAVLink master.
+It checks the USB identity before the probe and again before releasing the probe
+transport. Other callers keep rejecting bootloader-only ports. Upload runs without
+a bootloader-entry command, and the connection is not saved as the last successful one.
 
 ## Upload invariants
 
@@ -101,19 +102,28 @@ following implementation constraints:
   board compatibility, trusted digest, and final confirmation remain required before erase.
 - Never erase or program before APJ validation, board matching, capacity checks,
   trusted-digest verification, and final confirmation pass.
+- The monitor and firmware upload use the USB identity captured by the bootloader
+  probe. A port name or physical USB location alone cannot identify a bootloader-only
+  controller. Matching also uses the captured location and USB vendor/product IDs
+  when available. An official release download keeps the same binding, and the
+  uploader checks it before and after opening the serial port for flashing.
 - Reconnection is bound to the captured USB serial number and/or physical location.
   Interface metadata is only a disambiguation hint and may differ because the
   application and bootloader can expose different CDC interfaces; interface suffixes
   such as Linux `1-2.3:1.2` are ignored for physical matching. Ambiguous matches fail
   closed.
-- During upload discovery only, an FMUv5 board ID 50 may use the legacy PX4 bootloader
-  USB ID `26ac:0032` at the captured physical location when its USB serial changes.
-  The location must have exactly one serial-port candidate. Bootloader board-ID checks
-  and final confirmation still apply; reconnection retains strict identity matching.
+- When entering the bootloader from MAVLink, an FMUv5 board ID 50 may use the legacy
+  PX4 bootloader USB ID `26ac:0032` at the captured physical location when its USB
+  serial changes. The location must have exactly one serial-port candidate. For a
+  controller initially probed in that legacy bootloader, application reconnection
+  after a successful flash may also use the captured location because the two modes
+  expose different serial numbers. The exception never applies when reopening the
+  probed bootloader for flashing.
 - Cancellation is checked at safe boundaries and never interrupts a bootloader
-  packet. Before erase, the held bootloader is rebooted only after an explicit
-  successful reboot acknowledgement, except for protocol revision 2 which does
-  not send one; otherwise bootloader recovery fails.
+  packet. A bootloader reboot is considered successful after its acknowledgement,
+  or after sending the command for protocol revision 2, which has no acknowledgement.
+  At that point the upload clears any bootloader-only link and its board metadata,
+  even if the old port name is still listed or the application port never appears.
 - Bootloader discovery has a 15-second wall-clock budget. Serial response timeouts
   and retry delays are capped by the remaining budget, so a port that opens but
   does not answer cannot extend discovery indefinitely.
@@ -135,25 +145,27 @@ APJ, enters and discovers the held bootloader, and passes the image to
 `BootloaderClient`. The public facade performs trusted-digest and stable-USB-identity
 policy checks before invoking it. The client handles protocol synchronization, board
 and capacity checks, erase/program/verify, reboot, and transport cleanup; the backend
-owns serial-open retries and their wall-clock budget. Discovery resolves the captured
-USB identity before each open, fails closed on zero or multiple matches, and shares
-injected clock and sleep functions with the client for bounded, testable timing.
+owns serial-open retries and their wall-clock budget. The client notifies the upload
+lifecycle when reboot succeeds, both after verification and during a safe abort.
+Discovery resolves the captured USB identity before each open, fails closed on
+zero or multiple matches, and shares injected clock and sleep functions with the
+client for bounded, testable timing.
 
 ### `backend_flightcontroller.py`
 
 `FlightController.upload_apj_firmware()` validates the active connection, trusted
-digest, and pre-reboot board identity; delegates bootloader entry and post-reboot
-reconnection to dedicated collaborators; and verifies the returned
-`AUTOPILOT_VERSION` board ID.
-After cancellation before erase, a successful identity-bound reconnect and board-ID
-check restore the unchanged parameter cache in place, preserving shared references.
-Cancellation before bootloader entry leaves the existing connection and cache alone.
-Failed cancellation recovery is reported as an upload failure, requiring an AMC
-restart rather than returning to an invalid configuration session.
-`_recover_after_firmware_upload_abort()` isolates that recovery boundary, accepting
-the identity-bound reconnect callback and the pre-upload board ID and parameter
-snapshot. It refuses reconnection without bootloader entry and a confirmed safe
-reboot, and never restores parameters for a non-cancellation failure.
+digest, and pre-reboot board identity, then hands the upload to
+`_FirmwareUploadLifecycle`. The lifecycle retires the bootloader-only link on
+reboot and verifies the application board ID after reconnecting. It drops a
+connection that fails that check.
+
+For a session that started in MAVLink, the lifecycle attempts recovery after a
+safe abort reboot. If the abort was a cancellation and the original board returns,
+it restores the unchanged parameter cache in place, preserving shared references.
+Cancellation before bootloader entry leaves the existing connection and cache
+alone. Failed cancellation recovery requires an AMC restart. A declined upload
+that started in the bootloader leaves no active link after reboot, so the user
+can choose when to connect again.
 
 ## Domain and error model
 

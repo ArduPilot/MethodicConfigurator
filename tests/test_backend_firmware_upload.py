@@ -60,6 +60,7 @@ def _controller(*, board_id: object = 50, device: str = "/dev/ttyACM0") -> Simpl
     return SimpleNamespace(
         has_firmware_link=True,
         can_flash_firmware=bool(device) and not is_network_endpoint(device),
+        bootloader_identity=None,
         comport=object(),
         comport_device=device,
         info=SimpleNamespace(apj_board_id=board_id, vehicle_type="ArduCopter", firmware_type="ExampleBoard"),
@@ -523,6 +524,7 @@ def test_serial_monitor_detects_removed_board_with_unresolvable_bluetooth_port()
     controller = MagicMock()
     controller.can_flash_firmware = True
     controller.comport_device = "COM28"
+    controller.bootloader_identity = None
     controller.get_serial_ports.return_value = [
         SimpleNamespace(device="COM6", description="Standard Serial over Bluetooth link")
     ]
@@ -565,6 +567,7 @@ def test_serial_monitor_preserves_present_board_when_serial_alias_cannot_be_reso
     controller = MagicMock()
     controller.can_flash_firmware = True
     controller.comport_device = alias if connected_via_alias else canonical
+    controller.bootloader_identity = None
     controller.get_serial_ports.return_value = [SimpleNamespace(device=canonical if connected_via_alias else alias)]
 
     def resolve_device(device: str) -> str:
@@ -718,6 +721,7 @@ def test_official_release_reports_download_and_upload_status_callbacks() -> None
     controller.upload_apj_firmware.assert_called_once_with(
         uploaded_path,
         expected_firmware_sha256=hashlib.sha256(contents).hexdigest(),
+        expected_bootloader_identity=None,
         cancellation_requested=cancellation_requested,
         confirmation_requested=confirmation_requested,
         progress_callback=progress_callback,
@@ -758,6 +762,7 @@ def test_official_release_parses_downloaded_apj_before_upload() -> None:
     controller.upload_apj_firmware.assert_called_once_with(
         uploaded_path,
         expected_firmware_sha256=expected_digest,
+        expected_bootloader_identity=None,
         cancellation_requested=None,
         confirmation_requested=confirmation_requested,
         progress_callback=None,
@@ -806,6 +811,7 @@ def test_custom_file_reports_status_before_inspection_and_passes_callbacks(tmp_p
     controller.upload_apj_firmware.assert_called_once_with(
         path,
         expected_firmware_sha256=hashlib.sha256(contents).hexdigest(),
+        expected_bootloader_identity=None,
         cancellation_requested=cancellation_requested,
         confirmation_requested=confirmation_requested,
         progress_callback=progress_callback,
