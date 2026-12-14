@@ -27,7 +27,7 @@ def _px4_fmuv5_port(
     port = ListPortInfo(device)
     port.location = location
     port.serial_number = serial_number
-    port.vid, port.pid = bl.PX4_FMUV5_BOOTLOADER_USB_ID
+    port.vid, port.pid = (0x26AC, 0x0032)
     return port
 
 
@@ -56,7 +56,17 @@ def test_fmuv5_upload_finds_legacy_bootloader_at_same_usb_location(
 @pytest.mark.parametrize(
     "condition", ["different-board", "different-usb-id", "different-location", "no-location", "ambiguous"]
 )
-def test_fmuv5_upload_rejects_untrusted_or_ambiguous_fallback(condition: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "bootloader_board",
+    [
+        pytest.param((11, (0x26AC, 0x0012)), id="fmuv4"),
+        pytest.param((50, (0x26AC, 0x0032)), id="pixhawk4"),
+        pytest.param((7000, (0x3163, 0x004C)), id="cuav-7-nano"),
+    ],
+)
+def test_legacy_bootloader_upload_rejects_untrusted_or_ambiguous_fallback(
+    condition: str, monkeypatch: pytest.MonkeyPatch, bootloader_board: tuple[int, tuple[int, int]]
+) -> None:
     """
     A changed USB serial is accepted only with specific, unambiguous hardware evidence.
 
@@ -64,15 +74,27 @@ def test_fmuv5_upload_rejects_untrusted_or_ambiguous_fallback(condition: str, mo
     WHEN: Upload discovery tries to resolve the bootloader.
     THEN: It refuses to choose a serial port.
     """
+    board_id, usb_id = bootloader_board
     identity = bl.SerialDeviceIdentity(location="" if condition == "no-location" else "1-3:x.0", serial_number="FC-serial")
-    port = _px4_fmuv5_port(location="1-4:x.0" if condition == "different-location" else "1-3:x.0")
+    port = ListPortInfo("COM9")
+    port.location = "1-4:x.0" if condition == "different-location" else "1-3:x.0"
+    port.serial_number = "0"
+    port.vid, port.pid = usb_id
     if condition == "different-usb-id":
-        port.pid = 0x0031
-    ports = [port, _px4_fmuv5_port(device="COM12")] if condition == "ambiguous" else [port]
+        port.pid = usb_id[1] + 1
+    ports = [port]
+    if condition == "ambiguous":
+        other = ListPortInfo("COM12")
+        other.location = "1-3:x.2"
+        other.serial_number = "0"
+        other.vid, other.pid = usb_id
+        ports.append(other)
     monkeypatch.setattr(bl.serial.tools.list_ports, "comports", lambda: ports)
 
     with pytest.raises(OSError, match="cannot uniquely"):
-        bl.resolve_bootloader_upload_device("COM11", identity, expected_board_id=9 if condition == "different-board" else 50)
+        bl.resolve_bootloader_upload_device(
+            "COM11", identity, expected_board_id=9 if condition == "different-board" else board_id
+        )
 
 
 def test_bootloader_port_refuses_a_partial_usb_identity_match(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,6 +162,69 @@ def test_application_port_prefers_an_exact_interface_qualified_location(monkeypa
     identity = bl.SerialDeviceIdentity(location="1-2.3:1.0", serial_number="FC-123")
 
     assert bl.resolve_bootloader_device("/dev/ttyACM0", identity) == "/dev/ttyACM0"
+
+
+@pytest.mark.parametrize("same_serial", [True, False], ids=["dual-cdc", "two-boards"])
+@pytest.mark.parametrize("use_interface", [False, True], ids=["location-suffix", "interface-name"])
+def test_legacy_application_reconnect_requires_one_board_at_the_usb_location(
+    same_serial: bool, use_interface: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    A legacy bootloader can reconnect through either CDC interface selector only on one board.
+
+    GIVEN: Two ports share a physical USB location and neither has the bootloader serial.
+    WHEN: The reconnect resolver falls back to the original USB location.
+    THEN: It selects the right CDC interface on one board or refuses ports with conflicting serials.
+    """
+    mavlink_port = ListPortInfo("COM31")
+    mavlink_port.location = "1-4" if use_interface else "1-4:x.0"
+    mavlink_port.serial_number = "FC-123"
+    mavlink_port.interface = "0"
+    console_port = ListPortInfo("COM32")
+    console_port.location = "1-4" if use_interface else "1-4:x.2"
+    console_port.serial_number = "FC-123" if same_serial else "FC-456"
+    console_port.interface = "2"
+    monkeypatch.setattr(bl.serial.tools.list_ports, "comports", lambda: [mavlink_port, console_port])
+    identity = bl.SerialDeviceIdentity(
+        location=mavlink_port.location, serial_number="0", interface="0" if use_interface else ""
+    )
+
+    if same_serial:
+        assert bl.resolve_bootloader_application_device("COM30", identity, expected_board_id=7000) == "COM31"
+    else:
+        with pytest.raises(OSError, match="cannot uniquely"):
+            bl.resolve_bootloader_application_device("COM30", identity, expected_board_id=7000)
+
+
+@pytest.mark.parametrize("mavlink_available", [True, False], ids=["both-interfaces", "slcan-only"])
+def test_nano7_reconnect_ignores_slcan_at_the_bootloader_interface(
+    mavlink_available: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    The Nano7 bootloader interface suffix belongs to SLCAN in running firmware.
+
+    GIVEN: The Nano7 bootloader was on x.2 and the application shares one serial across its two CDC ports.
+    WHEN: The application resolver sees SLCAN at x.2, with or without MAVLink at x.0.
+    THEN: It selects MAVLink when present and otherwise waits for it to appear.
+    """
+    mavlink_port = ListPortInfo("COM31")
+    mavlink_port.location = "1-4:x.0"
+    mavlink_port.serial_number = "FC-123"
+    mavlink_port.description = "ArduPilot MAVLink (COM31)"
+    slcan_port = ListPortInfo("COM32")
+    slcan_port.location = "1-4:x.2"
+    slcan_port.serial_number = mavlink_port.serial_number
+    slcan_port.description = "ArduPilot SLCAN (COM32)"
+    monkeypatch.setattr(
+        bl.serial.tools.list_ports, "comports", lambda: [slcan_port, mavlink_port] if mavlink_available else [slcan_port]
+    )
+    identity = bl.SerialDeviceIdentity(location="1-4:x.2", serial_number="0")
+
+    if mavlink_available:
+        assert bl.resolve_bootloader_application_device("COM30", identity, expected_board_id=7000) == "COM31"
+    else:
+        with pytest.raises(OSError, match="cannot uniquely"):
+            bl.resolve_bootloader_application_device("COM30", identity, expected_board_id=7000)
 
 
 def test_bootloader_port_refuses_identical_macos_dual_cdc_interfaces(monkeypatch: pytest.MonkeyPatch) -> None:

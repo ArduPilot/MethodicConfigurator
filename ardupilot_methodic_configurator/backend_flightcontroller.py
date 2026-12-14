@@ -30,9 +30,9 @@ from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.argparse_check_range import CheckRange
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import (
-    FMUV5_BOARD_ID,
     CancellationRequested,
     ConfirmationRequested,
+    DeviceResolver,
     FlightControllerBootloaderBackend,
     ProgressCallback,
     SerialDeviceIdentity,
@@ -40,6 +40,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import 
     capture_serial_device_identity,
     has_stable_bootloader_device_identity,
     report_progress_safely,
+    resolve_bootloader_application_device,
     resolve_bootloader_device,
     resolve_bootloader_upload_device,
 )
@@ -136,12 +137,17 @@ class _BootloaderOnlyRules:
     def __init__(self, active: bool) -> None:
         self.active = active
 
-    def application_identity(self, identity: SerialDeviceIdentity | None, board_id: int) -> SerialDeviceIdentity | None:
-        """Return the USB identity that locates the application after flashing."""
-        if self.active and board_id == FMUV5_BOARD_ID and identity and identity.location:
-            # The captured serial number is the PX4 bootloader's, which the FMUv5 application does not share
-            return SerialDeviceIdentity(location=identity.location, interface=identity.interface)
-        return identity
+    def upload_resolver(self, board_id: int) -> DeviceResolver:
+        """Allow a USB serial change only when entering the bootloader from MAVLink."""
+        if self.active:
+            return resolve_bootloader_device
+        return partial(resolve_bootloader_upload_device, expected_board_id=board_id)
+
+    def application_resolver(self, board_id: int) -> DeviceResolver:
+        """Allow a USB serial change only when the upload starts in the bootloader."""
+        if self.active:
+            return partial(resolve_bootloader_application_device, expected_board_id=board_id)
+        return resolve_bootloader_device
 
     def releases_link(self, *, bootloader_rebooted: bool) -> bool:
         """Return whether the failed upload rebooted the board out of its bootloader, ending the connection's purpose."""
@@ -156,7 +162,7 @@ class _BootloaderReconnector:  # pylint: disable=too-few-public-methods
         device: str,
         identity: SerialDeviceIdentity | None,
         active_baudrate: Callable[[], int],
-        resolve_device: Callable[[str, SerialDeviceIdentity | None], str],
+        resolve_device: DeviceResolver,
         connect: Callable[[str, int], str],
         clock: Callable[[], float],
         sleep: Callable[[float], None],
@@ -555,10 +561,12 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         )
         reconnector = _BootloaderReconnector(
             device,
-            bootloader_only.application_identity(device_identity, connected_board_id),
+            device_identity,
             lambda: getattr(self._connection_manager, "active_baudrate", self.baudrate),
-            resolve_bootloader_device,
-            lambda reconnect_device, baudrate: self.connect(reconnect_device, log_errors=False, baudrate=baudrate),
+            bootloader_only.application_resolver(connected_board_id),
+            lambda reconnect_device, baudrate: self._connection_manager.connect(
+                reconnect_device, log_errors=False, baudrate=baudrate
+            ),
             self._clock,
             self._sleep,
         )
@@ -566,7 +574,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         backend_kwargs: dict[str, Any] = {
             "timeout": bootloader_timeout,
             "enter_bootloader": entry,
-            "device_resolver": partial(resolve_bootloader_upload_device, expected_board_id=connected_board_id),
+            "device_resolver": bootloader_only.upload_resolver(connected_board_id),
             "device_identity": device_identity,
             "sleep": self._sleep,
         }
@@ -633,10 +641,12 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
                 "{error}. Reconnect it manually before continuing."
             ).format(error=reconnect_error)
             raise FirmwareReconnectError(msg)
-        verify_reconnected_firmware(
-            image,
-            board_id=self.info.apj_board_id,
-        )
+        try:
+            verify_reconnected_firmware(image, board_id=self.info.apj_board_id)
+        except FirmwareIdentityError:
+            self.disconnect()
+            raise
+        self._remember_successful_connection()
         report_progress_safely(progress_callback, UploadStage.RECONNECTING, 1, 1)
         return info
 
@@ -665,14 +675,17 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
                 )
                 raise FirmwareConnectionError(msg) from error
             return
-        if not isinstance(error, FirmwareUploadCancelledError):
-            return
         # No erase occurred. The supplied reconnector is bound to the original
         # USB identity; the returned board ID must also match before reusing state.
         if self.info.apj_board_id != str(connected_board_id):
-            msg = _("The reconnected board does not match the controller before cancellation. Restart AMC.")
-            raise FirmwareIdentityError(msg) from error
-        self.fc_parameters.update(previous_parameters)
+            self.disconnect()
+            if isinstance(error, FirmwareUploadCancelledError):
+                msg = _("The reconnected board does not match the controller before cancellation. Restart AMC.")
+                raise FirmwareIdentityError(msg) from error
+            return
+        self._remember_successful_connection()
+        if isinstance(error, FirmwareUploadCancelledError):
+            self.fc_parameters.update(previous_parameters)
 
     @property
     def banner_text_buffer(self) -> list[str]:
@@ -779,19 +792,18 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             baudrate=baudrate,
             allow_bootloader=allow_bootloader,
         )
-        connected_device = self._connection_manager.comport_device
-        if (
-            not error
-            and connected_device
-            and connected_device != DEVICE_FC_PARAM_FROM_FILE
-            and device != "none"
-            and self.master is not None
-        ):
+        if not error:
+            self._remember_successful_connection(device)
+        return error
+
+    def _remember_successful_connection(self, device: str = "") -> None:
+        """Save the active MAVLink connection for startup."""
+        connected_device = self.comport_device
+        if connected_device and connected_device != DEVICE_FC_PARAM_FROM_FILE and device != "none" and self.master is not None:
             try:
                 ProgramSettings.store_last_successful_connection(device or connected_device, self.active_baudrate)
             except OSError as exc:
                 logging_warning("Could not save last successful connection: %s", exc)
-        return error
 
     def create_connection_with_retry(  # pylint: disable=too-many-arguments, too-many-positional-arguments
         self,

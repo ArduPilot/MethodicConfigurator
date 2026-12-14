@@ -87,11 +87,18 @@ BOOTLOADER_OPEN_RETRIES = int(BOOTLOADER_ENUMERATION_TIMEOUT / BOOTLOADER_RETRY_
 # Recovery is best-effort; do not let an unresponsive held bootloader delay the
 # caller for longer than a normal bootloader command timeout.
 BOOTLOADER_ABORT_TIMEOUT = 2.0
-# ArduPilot's Copter-4.6.3 manifest associates this PX4 bootloader USB ID with
-# FMUv5 (APJ board ID 50):
-# https://github.com/ArduPilot/ardupilot/blob/Copter-4.6.3/Tools/scripts/generate_manifest.py#L277-L280
-PX4_FMUV5_BOOTLOADER_USB_ID = (0x26AC, 0x0032)
-FMUV5_BOARD_ID = 50
+# The PX4 and MindPX IDs are listed as alternate bootloader IDs by ArduPilot:
+# https://github.com/ArduPilot/ardupilot/blob/ed3795bcb8b5fafa3ab88eb1af295391006e04cd/Tools/scripts/generate_manifest.py#L302-L335
+_LEGACY_BOOTLOADER_USB_IDS = {
+    9: (0x26AC, 0x0011),  # FMUv2/FMUv3
+    11: (0x26AC, 0x0012),  # FMUv4
+    13: (0x26AC, 0x0013),  # FMUv4 Pro
+    50: (0x26AC, 0x0032),  # FMUv5
+    53: (0x3185, 0x0035),  # Pixhawk6X
+    56: (0x3185, 0x0038),  # Pixhawk6C
+    88: (0x26AC, 0x0030),  # MindPX v2
+    7000: (0x3163, 0x004C),  # CUAV-7-Nano factory bootloader reports USB serial "0".
+}
 
 
 class BootloaderTransport(Protocol):
@@ -274,8 +281,9 @@ def _match_bootloader_device(identity: SerialDeviceIdentity, ports: Sequence[Lis
 
 
 def resolve_bootloader_upload_device(device: str, identity: SerialDeviceIdentity | None, *, expected_board_id: int) -> str:
-    """Resolve an upload port, allowing the known FMUv5 bootloader's changed USB serial."""
-    if expected_board_id != FMUV5_BOARD_ID or identity is None or not identity.location or not identity.serial_number:
+    """Resolve an upload port, allowing known legacy bootloaders to report a different USB serial."""
+    legacy_usb_id = _LEGACY_BOOTLOADER_USB_IDS.get(expected_board_id)
+    if legacy_usb_id is None or identity is None or not identity.location or not identity.serial_number:
         return resolve_bootloader_device(device, identity)
     ports = serial.tools.list_ports.comports()
     try:
@@ -285,10 +293,38 @@ def resolve_bootloader_upload_device(device: str, identity: SerialDeviceIdentity
         if not location:
             raise
         matches = [port for port in ports if _physical_usb_location(getattr(port, "location", "")) == location]
-        if len(matches) == 1 and (matches[0].vid, matches[0].pid) == PX4_FMUV5_BOOTLOADER_USB_ID:
-            logging_debug("Identified FMUv5 bootloader at the captured USB location despite its changed serial number")
+        if len(matches) == 1 and (matches[0].vid, matches[0].pid) == legacy_usb_id:
+            logging_debug("Found legacy bootloader port for board ID %d at the captured USB location", expected_board_id)
             return str(matches[0].device)
         raise
+
+
+def resolve_bootloader_application_device(
+    device: str, identity: SerialDeviceIdentity | None, *, expected_board_id: int
+) -> str:
+    """Find the running firmware when the original USB identity came from its bootloader."""
+    location = _physical_usb_location(identity.location) if identity else ""
+    if expected_board_id not in _LEGACY_BOOTLOADER_USB_IDS or identity is None or not location or not identity.serial_number:
+        return resolve_bootloader_device(device, identity)
+    ports = serial.tools.list_ports.comports()
+    try:
+        return _match_bootloader_device(identity, ports)
+    except OSError:
+        ports_at_location = [port for port in ports if _physical_usb_location(port.location) == location]
+        serial_numbers = {port.serial_number for port in ports_at_location if port.serial_number}
+        if identity.serial_number in serial_numbers or len(serial_numbers) > 1:
+            # Do not bypass an ambiguous strict match or use an interface to choose between boards.
+            raise
+        # The bootloader's serial may differ from the application's. Stay at the original
+        # USB location; the upload facade verifies the board ID once MAVLink reconnects.
+        # A bootloader can reuse the application's SLCAN suffix (e.g. CUAV-7-Nano on Windows).
+        application_ports = [
+            port for port in ports_at_location if "slcan" not in f"{port.interface} {port.description}".lower()
+        ]
+        application_identity = SerialDeviceIdentity(location=identity.location, interface=identity.interface)
+        reconnect_device = _match_bootloader_device(application_identity, application_ports)
+        logging_debug("Found application port for board ID %d at the captured USB location", expected_board_id)
+        return reconnect_device
 
 
 def report_progress_safely(progress_callback: ProgressCallback | None, stage: UploadStage, completed: int, total: int) -> None:
