@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check-apt-updates:
-    runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}
     permissions:
       issues: write
     steps:

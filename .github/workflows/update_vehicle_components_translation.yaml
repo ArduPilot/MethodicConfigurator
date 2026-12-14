@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: write       # for creating branches and commits
       pull-requests: write  # for creating PRs
-    runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}
     env:
       STRINGS_CHANGED: false
 
