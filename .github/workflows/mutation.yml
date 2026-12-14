@@ -17,7 +17,7 @@ jobs:
   mutation:
     # Allow manual runs in forks, but avoid unattended weekly runs there.
     if: github.event_name == 'workflow_dispatch' || !github.event.repository.fork
-    runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 330
 
     steps:

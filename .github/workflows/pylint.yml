@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   pylint:
-    runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}
     strategy:
       matrix:
         python-version: ["3.11", "3.15.2"]
