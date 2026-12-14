@@ -549,8 +549,10 @@ def test_arduplane_4_7_throttle_controller_exports_six_decimal_gains(tmp_path: P
         {"Q_A_ACC_P_MAX", "Q_A_ACC_R_MAX", "Q_A_ACC_Y_MAX"},
     ],
 )
+@pytest.mark.parametrize("q_enable", [1, 2])
 def test_arduplane_initial_attitude_formulas_evaluate_for_both_parameter_generations(
     parameter_names: set[str],
+    q_enable: int,
 ) -> None:
     """Both Plane acceleration parameter generations compute without expression errors."""
     configuration_steps_file = (
@@ -566,7 +568,7 @@ def test_arduplane_initial_attitude_formulas_evaluate_for_both_parameter_generat
         config["steps"][step_file],
         "derived",
         {
-            "fc_parameters": dict.fromkeys(parameter_names, 0),
+            "fc_parameters": {"Q_ENABLE": q_enable, **dict.fromkeys(parameter_names, 0)},
             "vehicle_components": {"Propellers": {"Specifications": {"Diameter_inches": 3}}},
         },
     )
@@ -897,3 +899,21 @@ def test_user_can_calibrate_rc_controller_on_copter_plane_and_quadplane(vehicle_
     assert rc_controller["plugin"] == {"name": "rc_calibration", "placement": "left"}
     for axis in ("ROLL", "PITCH", "THROTTLE", "YAW"):
         assert f"RCMAP_{axis}" in rc_controller["add_parameters"]
+
+
+@pytest.mark.parametrize(
+    "fc_parameters", [{"Q_ENABLE": 0}, {"Q_ENABLE": 0, "Q_FRAME_CLASS": 1}, {"Q_FRAME_CLASS": 1}, {}, None]
+)
+def test_plane_initial_attitude_requires_nonzero_quadplane_enable(fc_parameters: dict[str, float] | None) -> None:
+    """GIVEN disabled or unknown QuadPlane status, WHEN Step 13 evaluates, THEN only the common filter is forced."""
+    path = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / "configuration_steps_ArduPlane.json"
+    step = json.loads(path.read_text(encoding="utf-8"))["steps"]["13_initial_atc.param"]
+    rules = ConfigurationSteps("vehicle_dir", "ArduPlane")
+    variables = {"vehicle_components": {"Propellers": {"Specifications": {"Diameter_inches": 10}}}}
+    if fc_parameters is not None:
+        variables["fc_parameters"] = fc_parameters
+    assert rules.compute_forced_and_derived_parameters("13_initial_atc.param", step, variables) == ("", "")
+    assert {name: par.value for name, par in rules.forced_parameters["13_initial_atc.param"].items()} == {
+        "INS_ACCEL_FILTER": 10
+    }
+    assert not rules.derived_parameters.get("13_initial_atc.param")
