@@ -1630,9 +1630,9 @@ class TestMousewheelHandlingBehavior:
 
             # Get the mousewheel handler
             mousewheel_bind_call = None
-            for call in mock_combobox.bind.call_args_list:
-                if call[0][0] == "<MouseWheel>":
-                    mousewheel_bind_call = call
+            for bind_call in mock_combobox.bind.call_args_list:
+                if bind_call[0][0] == "<MouseWheel>":
+                    mousewheel_bind_call = bind_call
                     break
 
             assert mousewheel_bind_call is not None, "MouseWheel binding not found"
@@ -1670,9 +1670,9 @@ class TestMousewheelHandlingBehavior:
 
             # Get the mousewheel handler
             mousewheel_bind_call = None
-            for call in mock_combobox.bind.call_args_list:
-                if call[0][0] == "<MouseWheel>":
-                    mousewheel_bind_call = call
+            for bind_call in mock_combobox.bind.call_args_list:
+                if bind_call[0][0] == "<MouseWheel>":
+                    mousewheel_bind_call = bind_call
                     break
 
             assert mousewheel_bind_call is not None, "MouseWheel binding not found"
@@ -1707,11 +1707,11 @@ class TestMousewheelHandlingBehavior:
             dropdown_opened_handler = None
             dropdown_closed_handler = None
 
-            for call in mock_combobox.bind.call_args_list:
-                if call[0][0] == "<<ComboboxDropdown>>":
-                    dropdown_opened_handler = call[0][1]
-                elif call[0][0] == "<FocusOut>":
-                    dropdown_closed_handler = call[0][1]
+            for bind_call in mock_combobox.bind.call_args_list:
+                if bind_call[0][0] == "<<ComboboxDropdown>>":
+                    dropdown_opened_handler = bind_call[0][1]
+                elif bind_call[0][0] == "<FocusOut>":
+                    dropdown_closed_handler = bind_call[0][1]
 
             assert dropdown_opened_handler is not None, "ComboboxDropdown handler not found"
             assert dropdown_closed_handler is not None, "FocusOut handler not found"
