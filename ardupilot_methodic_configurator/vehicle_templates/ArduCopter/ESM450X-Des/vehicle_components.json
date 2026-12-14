@@ -190,6 +190,7 @@
             "Notes": ""
         }
     },
-    "Program version": "5.2.2",
-    "Configuration template": "Holybro_X500_V2"
+    "Program version": "5.2.3",
+    "Configuration template": "Holybro_X500_V2",
+    "Parameter metadata firmware version": "4.6.3"
 }

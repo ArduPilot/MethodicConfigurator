@@ -190,6 +190,7 @@
             "Notes": ""
         }
     },
-    "Program version": "5.2.2",
-    "Configuration template": "Tarot_X4"
+    "Program version": "5.2.3",
+    "Configuration template": "Tarot_X4",
+    "Parameter metadata firmware version": "4.5.7"
 }

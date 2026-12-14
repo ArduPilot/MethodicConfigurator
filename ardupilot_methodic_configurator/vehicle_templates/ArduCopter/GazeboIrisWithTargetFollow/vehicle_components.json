@@ -190,6 +190,7 @@
             "Notes": ""
         }
     },
-    "Program version": "5.2.2",
-    "Configuration template": "4.5.x-params"
+    "Program version": "5.2.3",
+    "Configuration template": "4.5.x-params",
+    "Parameter metadata firmware version": "4.6.0"
 }

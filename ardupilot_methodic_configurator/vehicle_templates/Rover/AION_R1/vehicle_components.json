@@ -190,5 +190,6 @@
             "Notes": "Integrated in the herelink controller and airunit"
         }
     },
-    "Program version": "5.2.2"
+    "Program version": "5.2.3",
+    "Parameter metadata firmware version": "4.5.3"
 }

@@ -190,6 +190,7 @@
             "Notes": "mk32 COMBO RADIO"
         }
     },
-    "Program version": "5.2.2",
-    "Configuration template": "Hoverit_X11+"
+    "Program version": "5.2.3",
+    "Configuration template": "Hoverit_X11+",
+    "Parameter metadata firmware version": "4.6.3"
 }
