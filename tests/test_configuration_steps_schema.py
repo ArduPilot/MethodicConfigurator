@@ -574,7 +574,7 @@ def test_arduplane_initial_attitude_formulas_evaluate_for_both_parameter_generat
     )
 
     assert error == ""
-    assert parameter_names <= set(config_steps.derived_parameters[step_file])
+    assert parameter_names | {"INS_GYRO_FILTER"} <= set(config_steps.derived_parameters[step_file])
 
 
 @pytest.mark.parametrize(
@@ -902,14 +902,30 @@ def test_user_can_calibrate_rc_controller_on_copter_plane_and_quadplane(vehicle_
 
 
 @pytest.mark.parametrize(
-    "fc_parameters", [{"Q_ENABLE": 0}, {"Q_ENABLE": 0, "Q_FRAME_CLASS": 1}, {"Q_FRAME_CLASS": 1}, {}, None]
+    "fc_parameters",
+    [
+        {"Q_ENABLE": 0},
+        {
+            "Q_ENABLE": 0,
+            "Q_FRAME_CLASS": 1,
+            "Q_A_ACCEL_P_MAX": 10000,
+            "Q_A_ACCEL_R_MAX": 10000,
+            "Q_A_ACCEL_Y_MAX": 8000,
+            "Q_A_ACC_P_MAX": 100,
+            "Q_A_ACC_R_MAX": 100,
+            "Q_A_ACC_Y_MAX": 80,
+        },
+        {"Q_FRAME_CLASS": 1},
+        {},
+        None,
+    ],
 )
 def test_plane_initial_attitude_requires_nonzero_quadplane_enable(fc_parameters: dict[str, float] | None) -> None:
     """GIVEN disabled or unknown QuadPlane status, WHEN Step 13 evaluates, THEN only the common filter is forced."""
     path = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / "configuration_steps_ArduPlane.json"
     step = json.loads(path.read_text(encoding="utf-8"))["steps"]["13_initial_atc.param"]
     rules = ConfigurationSteps("vehicle_dir", "ArduPlane")
-    variables = {"vehicle_components": {"Propellers": {"Specifications": {"Diameter_inches": 10}}}}
+    variables: dict[str, object] = {"vehicle_components": {"Propellers": {"Specifications": {"Diameter_inches": 10}}}}
     if fc_parameters is not None:
         variables["fc_parameters"] = fc_parameters
     assert rules.compute_forced_and_derived_parameters("13_initial_atc.param", step, variables) == ("", "")
