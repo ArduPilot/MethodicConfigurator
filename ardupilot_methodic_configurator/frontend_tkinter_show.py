@@ -12,6 +12,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import contextlib
 import tkinter as tk
+from logging import error as logging_error
 from platform import system as platform_system
 from tkinter import messagebox, ttk
 from typing import Any, ClassVar, NamedTuple, Optional, cast
@@ -484,8 +485,11 @@ def show_no_param_files_error(_dirname: str) -> None:
 
 
 def show_no_connection_error(_error_string: str) -> None:
-    error_message = _("{_error_string}\n\nPlease connect a flight controller to the PC,\nwait at least 7 seconds and retry.")
-    show_error_message(_("No Connection to the Flight Controller"), error_message.format(**locals()))
+    error_message = _(
+        "{_error_string}\n\nPlease connect a flight controller to the PC,\nwait at least 7 seconds and retry."
+    ).format(_error_string=_error_string)
+    logging_error("%s", error_message)
+    show_error_message(_("No Connection to the Flight Controller"), error_message)
 
 
 def calculate_tooltip_position(  # noqa: PLR0913, PLR0917 # pylint: disable=too-many-arguments, too-many-positional-arguments
