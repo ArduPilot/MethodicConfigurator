@@ -343,6 +343,25 @@ def test_empty_component_data_without_steps_is_left_untouched(tmp_path: Path, da
     assert path.read_text(encoding="utf-8") == original
 
 
+def test_step_restoration_refuses_incomplete_legacy_components(tmp_path: Path) -> None:
+    """GIVEN only a firmware version WHEN opening a legacy project THEN no steps or version markers are written."""
+    _write_project(tmp_path, "ArduCopter", "PROJECT_PARAM", record_vehicle_type=False)
+    (tmp_path / "01_project.param").unlink()
+    path = tmp_path / "vehicle_components.json"
+    original = json.dumps({"Format version": 1, "Components": {"Flight Controller": {"Firmware": {"Version": "4.6.3"}}}})
+    path.write_text(original, encoding="utf-8")
+    filesystem = LocalFilesystem(None, "", "", False, False, load_project=False)  # noqa: FBT003
+
+    with (
+        patch.object(ProgramSettings, "get_templates_base_dir", return_value=str(_TEMPLATE_COMPONENTS.parents[2])),
+        pytest.raises(VehicleProjectOpenError, match="Validation error"),
+    ):
+        VehicleProjectOpener(filesystem, fallback_vehicle_type="ArduCopter").open_vehicle_directory(str(tmp_path))
+
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["apm.pdef.xml", "vehicle_components.json"]
+    assert path.read_text(encoding="utf-8") == original
+
+
 @pytest.mark.parametrize("step_files_missing", [False, True], ids=["with-steps", "without-steps"])
 def test_connected_plane_identifies_an_untyped_project_for_future_offline_opens(
     tmp_path: Path, step_files_missing: bool

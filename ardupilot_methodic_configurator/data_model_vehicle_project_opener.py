@@ -119,14 +119,15 @@ class VehicleProjectOpener:
         has_step_files = self.local_filesystem.vehicle_configuration_files_exist(vehicle_dir)
         if not has_step_files:
             with (Path(vehicle_dir) / filename).open(encoding="utf-8-sig") as file:
-                components = json_load(file).get("Components")
-                if not isinstance(components, dict) or not any(
-                    isinstance(data, dict) and data for data in components.values()
-                ):
-                    message = _("Invalid vehicle_components.json: expected a JSON object containing '{key}'.")
-                    raise VehicleProjectNotFoundError(
-                        _("Invalid Vehicle Directory Selected"), message.format(key="Components")
-                    )
+                data = json_load(file)
+            if not isinstance(data, dict):
+                message = _("Invalid vehicle_components.json: expected a JSON object containing '{key}'.")
+                raise VehicleProjectNotFoundError(_("Invalid Vehicle Directory Selected"), message.format(key="Components"))
+            # Legacy files can omit the format version; migration fills it in.
+            data.setdefault("Format version", 0)
+            valid, message = self.local_filesystem.validate_vehicle_components(data)
+            if not valid:
+                raise VehicleProjectNotFoundError(_("Invalid Vehicle Directory Selected"), message)
 
         if self.local_filesystem.is_read_only_template(vehicle_dir):
             raise VehicleProjectOpenError(
