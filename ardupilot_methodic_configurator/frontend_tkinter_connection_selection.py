@@ -278,9 +278,8 @@ class ConnectionSelectionWidgets:  # pylint: disable=too-many-instance-attribute
         except (ValueError, AttributeError):
             error_msg = _("Invalid baudrate selected: {selected_baudrate}, reverting to default: {self.default_baudrate}")
             error_msg = error_msg.format(**locals())
-            # Display error popup
+            logging_error("%s", error_msg)
             messagebox.showerror(_("Invalid Baudrate"), error_msg)
-            logging_error(error_msg)
             # Reset the combobox to the default value
             self.baudrate_var.set(str(self.default_baudrate))
             current_baudrate = self.default_baudrate

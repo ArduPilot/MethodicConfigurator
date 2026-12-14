@@ -13,6 +13,8 @@ import tkinter as tk
 from argparse import ArgumentParser
 from collections.abc import Callable
 from contextlib import suppress
+from logging import error as logging_error
+from logging import warning as logging_warning
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from textwrap import fill
@@ -58,6 +60,15 @@ from ardupilot_methodic_configurator.frontend_tkinter_parameter_application impo
     create_argument_parser as create_parameter_application_argument_parser,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
+
+
+def _show_logged_error(title: str, message: str, *, parent: tk.Tk | tk.Toplevel | None = None) -> None:
+    """Log the error before opening its dialog."""
+    logging_error("%s", message)
+    if parent is None:
+        messagebox.showerror(title, message)
+    else:
+        messagebox.showerror(title, message, parent=parent)
 
 
 def _show_firmware_tooltip(widget: tk.Widget, text: str) -> None:
@@ -598,7 +609,7 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
                 self._show_catalog(event[2])
             else:
                 self._finish(event[2])
-                messagebox.showerror(_("Firmware catalog error"), event[2], parent=self.root)
+                _show_logged_error(_("Firmware catalog error"), event[2], parent=self.root)
         elif kind == "status":
             self.status.set(event[1])
         elif kind == "progress":
@@ -648,7 +659,7 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
             if error is None:
                 messagebox.showinfo(_("Upload ArduPilot firmware"), status, parent=self.root)
             else:
-                messagebox.showerror(_("Firmware upload failed"), status, parent=self.root)
+                _show_logged_error(_("Firmware upload failed"), status, parent=self.root)
 
     def _finish(self, status: str) -> None:
         self.busy = False
@@ -752,17 +763,15 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
     def close(self) -> None:
         """Keep the window alive during a bootloader operation and announce a pending AMC exit."""
         if self.uploading or self.connecting:
-            messagebox.showinfo(
-                _("Upload ArduPilot firmware"), _("Wait for the current operation to finish"), parent=self.root
-            )
+            message = _("Wait for the current operation to finish")
+            logging_warning("%s", message)
+            messagebox.showinfo(_("Upload ArduPilot firmware"), message, parent=self.root)
             return
         if self.restart_required and self.embedded and not self.restart_notified:
             # Connect or an idle unplug set the flag without telling the user, and closing now exits AMC.
-            messagebox.showinfo(
-                _("Upload ArduPilot firmware"),
-                _("AMC will close now. Restart AMC to continue configuration."),
-                parent=self.root,
-            )
+            message = _("AMC will close now. Restart AMC to continue configuration.")
+            logging_warning("%s", message)
+            messagebox.showinfo(_("Upload ArduPilot firmware"), message, parent=self.root)
         if self.owns_connection:
             self.flight_controller.disconnect()
         if self._connection_timer_id is not None:
@@ -795,7 +804,7 @@ def main() -> None:  # pragma: no cover
     configure_standalone_logging(args)
     flight_controller = FlightController(reboot_time=args.reboot_time, baudrate=args.baudrate)
     try:
-        if not connect_standalone_flight_controller(args, flight_controller):
+        if not connect_standalone_flight_controller(args, flight_controller, error_popup=_show_logged_error):
             return
         window = FirmwareUploadWindow(flight_controller)
         if args.custom_apj is not None:
