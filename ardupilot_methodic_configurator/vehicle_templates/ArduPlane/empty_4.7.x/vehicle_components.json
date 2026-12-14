@@ -4,13 +4,13 @@
         "Flight Controller": {
             "Product": {
                 "Manufacturer": "Hex/ProfiCNC,CubePilot",
-                "Model": "Ground",
+                "Model": "Unknown",
                 "Version": "",
                 "URL": ""
             },
             "Firmware": {
                 "Type": "ArduPlane",
-                "Version": "4.7.2"
+                "Version": "4.7.4"
             },
             "Specifications": {
                 "MCU Series": "STM32F4xx"
@@ -124,8 +124,8 @@
                 "Version": ""
             },
             "FC Connection": {
-                "Type": "SERIAL3",
-                "Protocol": "AUTO"
+                "Type": "None",
+                "Protocol": "None"
             },
             "Notes": ""
         },
@@ -167,7 +167,7 @@
                 "Version": ""
             },
             "FC Connection": {
-                "Type": "SERIAL2",
+                "Type": "RCin/SBUS",
                 "Protocol": "All"
             },
             "Notes": ""
@@ -184,12 +184,11 @@
                 "Version": ""
             },
             "FC Connection": {
-                "Type": "SERIAL1",
-                "Protocol": "MAVLink2"
+                "Type": "None",
+                "Protocol": "None"
             },
             "Notes": ""
         }
     },
-    "Program version": "5.2.2",
-    "Configuration template": "normal_plane"
+    "Program version": "5.2.3"
 }

@@ -17,12 +17,12 @@ import pytest
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 
 
-@pytest.mark.parametrize("template", ["empty_4.7.x", "normal_plane"])
-def test_generic_esc_template_retains_only_nonserial_settings(template: str) -> None:
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [("empty_4.7.x", {}), ("normal_plane", {"Q_M_PWM_TYPE": 0, "SERVO_BLH_TRATE": 10})],
+)
+def test_generic_esc_template_retains_only_nonserial_settings(template: str, expected: dict[str, int]) -> None:
     """GIVEN a generic Plane template, WHEN reading Step 08, THEN only its ESC settings remain."""
     directory = Path(__file__).resolve().parents[1] / "ardupilot_methodic_configurator" / "vehicle_templates" / "ArduPlane"
     parameters = ParDict.from_file(str(directory / template / "08_esc_telemetry.param"))
-    expected = {"SERVO_BLH_TRATE": 10}
-    if template == "normal_plane":
-        expected["Q_M_PWM_TYPE"] = 0
     assert {name: parameter.value for name, parameter in parameters.items()} == expected
