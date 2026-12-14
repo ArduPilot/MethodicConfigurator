@@ -159,10 +159,14 @@ new frame no longer offers (a motor after the frame stops being a QuadPlane)
 goes back to its current function. Accept then stops with a note so
 the user can check the updated view before accepting again.
 
-Step 14 (`14_esc.param`) used to carry servo travel in the Plane templates.
-Because it comes after step 11 it would overwrite these values, so step 14 now
-deletes `SERVO1`–`SERVO32` `_MIN`, `_TRIM` and `_MAX` and the templates no
-longer contain them.
+Step 14 (`14_esc.param`) removes `SERVO1`–`SERVO32` `_TRIM` entries from the
+ESC step file. It keeps saved `_MIN` and `_MAX` values for known propulsion
+outputs and imports missing values from the controller. It removes those
+endpoints for known nonpropulsion outputs so they cannot override the travel
+set in step 11. When the controller does not report an output's function,
+step 14 leaves its endpoints alone. On a Tri frame, function 39 (Motor 7) is
+the tail yaw servo. Step 14 uses the frame selected in the component editor
+first and falls back to the controller's `Q_FRAME_CLASS` when no frame is selected.
 
 Values already staged with the same value are skipped, so accepting twice does
 not change anything. Each staged parameter gets a change reason. Trims and

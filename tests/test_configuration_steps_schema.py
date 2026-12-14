@@ -252,6 +252,69 @@ def test_esc_step_imports_controller_settings_for_active_protocols(
     assert {name: parameter.value for name, parameter in imported.items()} == expected
 
 
+@pytest.mark.parametrize(
+    ("frame_component", "controller_frame", "tail_is_servo"),
+    [
+        (None, 7, True),
+        ("Undefined", 7, True),
+        ("Tri", None, True),
+        ("Tri", 1, True),
+        ("Octa", 7, False),
+    ],
+)
+def test_arduplane_esc_step_keeps_endpoints_for_assigned_propulsion_outputs(
+    caplog: pytest.LogCaptureFixture, frame_component: str | None, controller_frame: int | None, *, tail_is_servo: bool
+) -> None:
+    """
+    Review PWM endpoints for propulsion outputs in the ESC step.
+
+    GIVEN: A QuadPlane with propulsion outputs, a control surface, and a Motor 7 assignment
+    WHEN: The ESC step evaluates the assignments and the component and controller frame classes differ
+    THEN: Only known nonpropulsion endpoints are removed, treating Motor 7 as a servo when the selected frame is Tri
+    """
+    # Given
+    filename = "14_esc.param"
+    configuration = ConfigurationSteps("", "ArduPlane")
+    existing = ParDict({"SERVO1_MIN": Par(1050), "SERVO2_MAX": Par(1950), "SERVO3_MIN": Par(1100), "SERVO16_MAX": Par(1950)})
+    variables = {
+        "fc_parameters": {
+            **({"Q_FRAME_CLASS": controller_frame} if controller_frame is not None else {}),
+            "SERVO1_FUNCTION": 70,
+            "SERVO1_MIN": 1000,
+            "SERVO1_MAX": 2000,
+            "SERVO2_FUNCTION": 4,
+            "SERVO2_MAX": 2000,
+            "SERVO16_FUNCTION": 39,
+            "SERVO16_MIN": 1000,
+            "SERVO32_FUNCTION": 33,
+            "SERVO32_MIN": 1100,
+            "SERVO32_MAX": 1900,
+        },
+        "vehicle_components": {
+            "ESC": {"FC->ESC Connection": {"Protocol": "Normal"}, "ESC->FC Telemetry": {"Type": "None"}},
+            **({"Frame": {"Specifications": {"Frame class": frame_component}}} if frame_component is not None else {}),
+        },
+    }
+
+    # When
+    configuration.re_init("", "ArduPlane")
+    step = configuration.configuration_steps[filename]
+    deletions = configuration.compute_deletions(filename, step, variables)
+    configuration.compute_add_parameters(filename, step, variables, existing, deletions)
+
+    # Then
+    additions = configuration.add_parameters[filename]
+    assert {name: row.value for name, row in additions.items() if name.endswith(("_MIN", "_MAX"))} == {
+        "SERVO1_MAX": 2000,
+        "SERVO32_MIN": 1100,
+        "SERVO32_MAX": 1900,
+        **({} if tail_is_servo else {"SERVO16_MIN": 1000}),
+    }
+    assert deletions.intersection(existing) == ({"SERVO2_MAX", "SERVO16_MAX"} if tail_is_servo else {"SERVO2_MAX"})
+    assert ("SERVO16_FUNCTION" in additions) is not tail_is_servo
+    assert "without complementary 'if' guards" not in caplog.text
+
+
 @pytest.mark.parametrize("vehicle", ["ArduCopter", "ArduPlane", "Heli", "Rover"])
 def test_controller_servo_globals_are_autoimported_by_their_steps(vehicle: str) -> None:
     """
