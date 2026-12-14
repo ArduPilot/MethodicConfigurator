@@ -920,6 +920,7 @@ This step tunes QuadPlane hover throttle control when `Q_ENABLE` is nonzero (inc
 It does not tune conventional Plane throttle control.
 After a hover flight has correctly learned `Q_M_THST_HOVER`, connect the FC to AMC and review `28_throttle_controller.param`.
 Gains use the FC-provided hover thrust; an offline project cannot supply these measurements.
+An offline project with an explicit saved nonzero `Q_ENABLE` still requires review of this step.
 
 If `Q_ENABLE` changes while the step is open, navigate away and back to rebuild the recommendations.
 Cached FC parameters may be stale; refresh and verify the controller settings before reviewing the recommendations.

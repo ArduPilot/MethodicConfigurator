@@ -1080,6 +1080,7 @@
             "external_tool_text": "",
             "external_tool_url": "",
             "mandatory_text": "100% mandatory (0% optional)",
+            "mandatory_if": "fc_parameters.get('Q_ENABLE', 0) != 0 if is_fc_link_connected else saved_parameters.get('Q_ENABLE', 0) != 0",
             "auto_changed_by": "",
             "derived_parameters": {
                 "Q_A_THR_MIX_MAN": { "if": "fc_parameters.get('Q_ENABLE', 0) != 0", "New Value": "0.5", "Change Reason": "Because ALTHOLD flight mode was used for more than 30 seconds to correctly learn the Q_M_THST_HOVER value" },

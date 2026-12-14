@@ -614,6 +614,9 @@ def configuration_steps_descriptions() -> None:
     )
     _config_steps_descriptions = _("Optional Python expression; the parameter is only added when this evaluates to true")
     _config_steps_descriptions = _("Optional expression for the parameter value; if absent, the current FC value is used")
+    _config_steps_descriptions = _(
+        "Optional expression: when false, the step is optional. Uses fc_parameters, is_fc_link_connected and saved_parameters excluding firmware defaults. Evaluation errors log a warning and retain the declared mandatory status."
+    )
     _config_steps_descriptions = _("Optional instructions to display as a popup when entering this step")
     _config_steps_descriptions = _("Optional reason for the parameter value")
     _config_steps_descriptions = _(
