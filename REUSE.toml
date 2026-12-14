@@ -338,6 +338,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = [
+    "tests/fixtures/chimera7_2024_06_vehicle_components.json",
     "tests/fixtures/vehicle_templates_v1.json",
     "tests/fixtures/migration_configuration_steps.json",
     "tests/fixtures/versioned_migration_project.json",

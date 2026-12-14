@@ -11,7 +11,6 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from json import load as json_load
 from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
@@ -93,7 +92,10 @@ class VehicleProjectOpener:
             vehicle_type = project_type or connected_type or fallback_type
             # Migration can restore missing steps and must precede parameter loading.
             migrate_vehicle_project_if_needed(
-                vehicle_dir, fallback_vehicle_type=vehicle_type, require_step_files=not has_step_files
+                vehicle_dir,
+                fallback_vehicle_type=vehicle_type,
+                require_step_files=not has_step_files,
+                validate_components=None if has_step_files else self._validate_step_restoration,
             )
             loaded = self.local_filesystem.load_vehicle_project(vehicle_dir, vehicle_type)
         except (OSError, ValueError, ParseError, SystemExit) as error:
@@ -117,17 +119,6 @@ class VehicleProjectOpener:
             raise VehicleProjectNotFoundError(_("Invalid Vehicle Directory Selected"), error_msg)
 
         has_step_files = self.local_filesystem.vehicle_configuration_files_exist(vehicle_dir)
-        if not has_step_files:
-            with (Path(vehicle_dir) / filename).open(encoding="utf-8-sig") as file:
-                components = json_load(file).get("Components")
-                if not isinstance(components, dict) or not any(
-                    isinstance(data, dict) and data for data in components.values()
-                ):
-                    message = _("Invalid vehicle_components.json: expected a JSON object containing '{key}'.")
-                    raise VehicleProjectNotFoundError(
-                        _("Invalid Vehicle Directory Selected"), message.format(key="Components")
-                    )
-
         if self.local_filesystem.is_read_only_template(vehicle_dir):
             raise VehicleProjectOpenError(
                 _("Invalid Vehicle Directory Selected"),
@@ -137,3 +128,9 @@ class VehicleProjectOpener:
                 ),
             )
         return has_step_files
+
+    def _validate_step_restoration(self, data: dict) -> None:
+        """Validate the component document before migration restores missing steps."""
+        valid, message = self.local_filesystem.validate_vehicle_components(data)
+        if not valid:
+            raise VehicleProjectNotFoundError(_("Invalid Vehicle Directory Selected"), message)
