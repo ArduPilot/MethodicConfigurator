@@ -347,3 +347,10 @@ def test_separate_calibration_steps_preserve_the_existing_vehicle_settings(templ
     configuration = TEMPLATES_ROOT.parent / f"configuration_steps_{vehicle_type}.json"
     steps = json.loads(configuration.read_text(encoding="utf-8"))["steps"]
     assert {path.name for path in template_dir.glob("*.param")} - {"00_default.param"} <= set(steps)
+
+
+@pytest.mark.parametrize("template_name", ["normal_plane", "empty_4.7.x"])
+def test_generic_plane_initial_attitude_template_only_sets_common_filter(template_name: str) -> None:
+    """GIVEN a generic Plane template, WHEN reading Step 13, THEN only the common filter is preassigned."""
+    parameters = ParDict.from_file(str(TEMPLATES_ROOT / "ArduPlane" / template_name / "13_initial_atc.param"))
+    assert {name: par.value for name, par in parameters.items()} == {"INS_ACCEL_FILTER": 10}

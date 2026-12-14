@@ -591,7 +591,8 @@ Repeat the steps from [Section 6.1.1](#611-use-ardupilot-methodic-configurator-t
 
 ## 6.7 Initial attitude PID gains (vehicle size dependent)
 
-Propeller size has a big influence on the vehicle dynamics, this adapts controller response to it.
+The propeller-size tuning estimates apply only to QuadPlane when `Q_ENABLE` is nonzero (including 1 and 2).
+Conventional Plane gyro-filter selection should be informed by flight-log evidence; `INS_ACCEL_FILTER=10` remains common to both configurations.
 
 Repeat the steps from [Section 6.1.1](#611-use-ardupilot-methodic-configurator-to-edit-the-parameter-file-and-upload-it-to-the-flight-controller) to edit and upload the `13_initial_atc.param` file
 
