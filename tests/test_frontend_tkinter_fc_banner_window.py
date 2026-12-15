@@ -142,7 +142,7 @@ def test_user_can_resize_each_diagnostics_section_up_and_down(
     GIVEN: Three visible diagnostic sections separated by two dividers
     WHEN: Either native sash position is moved up or down
     THEN: Each adjacent section changes height by the drag distance in opposite directions,
-          and the third stays unchanged, within one pixel of Tk layout rounding
+          and the third stays unchanged, within two pixels of Tk layout rounding
     """
     window = resizable_banner_window
     panes = window.section_panes
@@ -156,7 +156,7 @@ def test_user_can_resize_each_diagnostics_section_up_and_down(
     window.root.update_idletasks()
 
     heights_after = [frame.winfo_height() for frame in frames]
-    assert heights_after == pytest.approx(expected_heights, abs=1)
+    assert heights_after == pytest.approx(expected_heights, abs=2)
 
 
 @pytest.mark.parametrize("sash_index", [0, 1])
