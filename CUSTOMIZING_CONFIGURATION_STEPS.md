@@ -82,23 +82,22 @@ development metadata. Snapshot families include Copter (also Heli), Plane, Rover
 SITL skips the snapshot fallback. Multi-digit components are preserved: for example, Plane `3.10.0` uses `Plane-3.10`.
 The standalone editor requires the exact release metadata and reports an error if it cannot be downloaded.
 
-Methodic Configurator records the cached XML's version in `Parameter metadata firmware version` in
-`vehicle_components.json`, separately from the controller firmware version. It reads a release tag in the XML when
-available. For untagged downloads, it records the release or major.minor snapshot identified by the download source.
-Older untagged project files use their recorded metadata version or, if absent, the saved component firmware version.
-If an XML download was saved before a JSON write failed, reopening reconciles the recorded metadata version from the XML.
+Methodic Configurator reads the release tag from `apm.pdef.xml`. For untagged downloads, it adds a comment to the
+XML identifying the release, major.minor snapshot or development source. Older untagged files use the saved
+controller firmware version unless `vehicle_components.json` contains a separate `Parameter metadata firmware version`.
+AMC keeps this field when the controller version changes and a failed refresh leaves an untagged cache in place.
+It removes the field once the XML identifies its own source.
 
 On a connected open, a missing or unusable XML file, a version mismatch, or a cache marked as development triggers a
 download. A snapshot with only a major.minor version matches controllers in that series. The application preserves
 usable cached XML when a connected refresh falls back to development metadata. If the project needs to save development
 XML, it marks the file for retry on the next connected open, including when the download happens without a controller.
-An untagged development download has an empty recorded metadata version.
 
 The project saves the connected controller's firmware version so derived parameters use its rules.
 If a refresh fails, Methodic Configurator can use the existing XML and keeps its metadata version for the next retry.
 Startup warns when fallback XML is incompatible with a connected ArduPilot 4.6 controller. Opening fails if the
 refresh and fallback sources yield no usable definitions or the application cannot save the component firmware data.
-Offline opens reuse cached metadata and can reconcile its recorded version.
+Offline opens reuse cached metadata.
 Bundled template metadata and component files are not updated when template editing is disabled.
 
 ## Intermediate Parameter Files

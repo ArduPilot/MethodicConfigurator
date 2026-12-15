@@ -10,7 +10,7 @@
     },
     "Parameter metadata firmware version": {
       "type": "string",
-      "description": "Cached apm.pdef.xml firmware release or major.minor snapshot. Empty if unknown."
+      "description": "Firmware version of untagged legacy apm.pdef.xml after a controller upgrade. Empty if unknown."
     },
     "Format version": {
       "type": "integer",

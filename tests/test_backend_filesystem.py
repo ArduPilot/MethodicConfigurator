@@ -148,7 +148,11 @@ def test_opening_project_refreshes_metadata_and_persists_firmware_once(
 
     saved_components = json.loads((firmware_project / "vehicle_components.json").read_text(encoding="utf-8"))
     assert saved_components["Components"]["Flight Controller"]["Firmware"]["Version"] == "4.7.2"
-    assert saved_components["Parameter metadata firmware version"] == ("4.7" if use_fallback else "4.7.2")
+    assert "Parameter metadata firmware version" not in saved_components
+    expected_version = "4.7" if use_fallback else "4.7.2"
+    assert f"<!-- AMC parameter metadata: Copter {expected_version} -->" in (firmware_project / "apm.pdef.xml").read_text(
+        encoding="utf-8"
+    )
     assert filesystem.doc_dict["NEW_PARAM"]["RebootRequired"] is True
     assert "New firmware metadata" in filesystem.doc_dict["NEW_PARAM"]["doc_tooltip"]
     assert "OLD_PARAM" not in filesystem.doc_dict
@@ -801,7 +805,7 @@ def test_failed_firmware_refresh_preserves_cached_version_and_can_be_retried(
     metadata_download.side_effect = download_on_retry
     opener.open_vehicle_directory(str(firmware_project))
     assert not filesystem.parameter_metadata_refresh_failed
-    assert json.loads(components_path.read_text(encoding="utf-8"))["Parameter metadata firmware version"] == version
+    assert "Parameter metadata firmware version" not in json.loads(components_path.read_text(encoding="utf-8"))
     assert filesystem.doc_dict["NEW_PARAM"]["RebootRequired"] is True
 
 
@@ -850,7 +854,7 @@ def test_standalone_component_save_after_failed_refresh_still_retries_on_reopen(
     assert "OLD_PARAM" not in reopened.doc_dict
     assert saved["Parameter metadata firmware version"] == "4.6.3"
     assert saved["Parameter files firmware version"] == "4.6.3"
-    assert json.loads(components_path.read_text(encoding="utf-8"))["Parameter metadata firmware version"] == version
+    assert "Parameter metadata firmware version" not in json.loads(components_path.read_text(encoding="utf-8"))
 
 
 def test_throttle_controller_uses_connected_firmware_after_failed_metadata_refresh(
@@ -958,7 +962,10 @@ def test_development_metadata_is_retried_on_reopen(
     metadata_download.return_value = False
     saved = json.loads(components_path.read_text(encoding="utf-8"))
     assert saved["Components"]["Flight Controller"]["Firmware"]["Version"] == version
-    assert saved["Parameter metadata firmware version"] == ("4.6.3" if cached_xml == "valid" else "")
+    if cached_xml == "valid":
+        assert saved["Parameter metadata firmware version"] == "4.6.3"
+    else:
+        assert "Parameter metadata firmware version" not in saved
     offline = LocalFilesystem(str(firmware_project), "ArduCopter", "", False, False)  # noqa: FBT003
     if cached_xml == "valid":
         assert xml_path.read_bytes() == original_xml
@@ -973,7 +980,7 @@ def test_development_metadata_is_retried_on_reopen(
     metadata_download.assert_called_once()
     assert "NEW_PARAM" in reopened.doc_dict
     assert "DEVELOPMENT_PARAM" not in reopened.doc_dict
-    assert json.loads(components_path.read_text(encoding="utf-8"))["Parameter metadata firmware version"] == version
+    assert "Parameter metadata firmware version" not in json.loads(components_path.read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize(
@@ -1026,7 +1033,9 @@ def test_failed_component_save_preserves_recorded_firmware_version(
     metadata_download.return_value = False
     offline = LocalFilesystem(str(firmware_project), "ArduCopter", "", False, False)  # noqa: FBT003
     saved = json.loads(components_path.read_text(encoding="utf-8"))
-    assert saved.get("Parameter metadata firmware version") == expected_version
+    assert components_path.read_bytes() == original_components
+    if expected_version is not None:
+        assert expected_version in xml_path.read_text(encoding="utf-8")
     assert saved["Components"]["Flight Controller"]["Firmware"]["Version"] == "4.6.3"
     assert ("NEW_PARAM" if downloaded_xml is not None else "OLD_PARAM") in offline.doc_dict
     metadata_download.assert_not_called()
@@ -1050,7 +1059,7 @@ def test_offline_development_download_retries_when_controller_connects(
     saved = json.loads(components_path.read_text(encoding="utf-8"))
     assert "DEVELOPMENT_PARAM" in offline.doc_dict
     assert saved["Components"]["Flight Controller"]["Firmware"]["Version"] == "4.6.3"
-    assert saved["Parameter metadata firmware version"] == ""
+    assert "Parameter metadata firmware version" not in saved
 
     def download_release(url: str, destination: str) -> bool:
         assert "stable-4.6.3/" in url
@@ -1062,7 +1071,7 @@ def test_offline_development_download_retries_when_controller_connects(
     connected = LocalFilesystem(str(firmware_project), "ArduCopter", "4.6.3", False, False)  # noqa: FBT003
     saved = json.loads(components_path.read_text(encoding="utf-8"))
     assert set(connected.doc_dict) == {"NEW_PARAM"}
-    assert saved["Parameter metadata firmware version"] == "4.6.3"
+    assert "Parameter metadata firmware version" not in saved
     metadata_download.assert_called_once()
 
 
@@ -1087,7 +1096,7 @@ def test_cached_release_must_match_controller_family(firmware_project: Path, tag
 
 @pytest.mark.parametrize("template", [True, False])
 def test_offline_metadata_recovery_respects_templates_and_read_only_projects(firmware_project: Path, template: bool) -> None:
-    """Open tagged XML even when its provenance cannot be saved."""
+    """Open tagged XML without attempting to write its version to the component file."""
     path = firmware_project / "apm.pdef.xml"
     path.write_text(
         REFRESHED_METADATA.replace("<paramfile>", '<paramfile><firmware git_tag="Copter-4.7.2"/>'), encoding="utf-8"
@@ -1100,7 +1109,7 @@ def test_offline_metadata_recovery_respects_templates_and_read_only_projects(fir
     ):
         filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", "", True, False)  # noqa: FBT003
 
-    assert save.call_count == int(not template)
+    save.assert_not_called()
     assert "NEW_PARAM" in filesystem.doc_dict
     assert components.read_bytes() == original
 
@@ -1216,6 +1225,45 @@ def test_firmware_upgrade_waits_for_reopen_after_concurrent_save(firmware_projec
     assert "ATC_ANGLE_MAX" in ParDict.from_file(str(step))
 
 
+@pytest.mark.parametrize("development_fallback", [False, True])
+def test_refresh_retries_after_another_writer_replaces_tagged_xml(
+    firmware_project: Path, metadata_download: MagicMock, development_fallback: bool
+) -> None:
+    """Keep the legacy version when another writer replaces tagged XML during a failed refresh."""
+    components_path = firmware_project / "vehicle_components.json"
+    data = json.loads(components_path.read_text(encoding="utf-8"))
+    data["Parameter metadata firmware version"] = "4.6.3"
+    components_path.write_text(json.dumps(data), encoding="utf-8")
+    xml_path = firmware_project / "apm.pdef.xml"
+    untagged = xml_path.read_text(encoding="utf-8")
+    xml_path.write_text(untagged.replace("<paramfile>", '<paramfile><firmware git_tag="Copter-4.6.3"/>'), encoding="utf-8")
+
+    def replace_during_download(url: str, destination: str) -> bool:
+        xml_path.write_text(untagged, encoding="utf-8")
+        if development_fallback and "stable-" not in url and "ParameterRepository" not in url:
+            Path(destination).write_text(REFRESHED_METADATA, encoding="utf-8")
+            return True
+        return False
+
+    metadata_download.side_effect = replace_during_download
+    filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
+    assert filesystem.parameter_metadata_refresh_failed
+    saved = json.loads(components_path.read_text(encoding="utf-8"))
+    assert saved["Components"]["Flight Controller"]["Firmware"]["Version"] == "4.7.2"
+    assert saved["Parameter metadata firmware version"] == "4.6.3"
+
+    def retry(_url: str, destination: str) -> bool:
+        Path(destination).write_text(REFRESHED_METADATA, encoding="utf-8")
+        return True
+
+    metadata_download.reset_mock()
+    metadata_download.side_effect = retry
+    reopened = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
+    metadata_download.assert_called_once()
+    assert "NEW_PARAM" in reopened.doc_dict
+    assert "Parameter metadata firmware version" not in json.loads(components_path.read_text(encoding="utf-8"))
+
+
 def test_cached_xml_release_tag_overrides_stale_json_version(firmware_project: Path, metadata_download: MagicMock) -> None:
     """Reuse tagged XML matching the controller even if the recorded XML version is older."""
     xml_path = firmware_project / "apm.pdef.xml"
@@ -1229,7 +1277,7 @@ def test_cached_xml_release_tag_overrides_stale_json_version(firmware_project: P
     filesystem = LocalFilesystem(str(firmware_project), "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
 
     saved = json.loads(components_path.read_text(encoding="utf-8"))
-    assert saved["Parameter metadata firmware version"] == "4.7.2"
+    assert "Parameter metadata firmware version" not in saved
     assert saved["Components"]["Flight Controller"]["Firmware"]["Version"] == "4.7.2"
     assert saved["Parameter files firmware version"] == "4.6.3"
     assert set(filesystem.doc_dict) == {"NEW_PARAM"}
@@ -1314,7 +1362,8 @@ def test_matching_project_downloads_snapshot_when_release_metadata_is_unusable(
     assert not filesystem.parameter_metadata_refresh_failed
     assert xml_path.read_text(encoding="utf-8").startswith(snapshot_xml)
     saved = json.loads((firmware_project / "vehicle_components.json").read_text(encoding="utf-8"))
-    assert saved["Parameter metadata firmware version"] == "4.6"
+    assert "Parameter metadata firmware version" not in saved
+    assert "<!-- AMC parameter metadata: Copter 4.6 -->" in xml_path.read_text(encoding="utf-8")
     assert len(requests) == 2
     assert str(requests[0].url) == release_url
     assert "/Copter-4.6/apm.pdef.xml" in str(requests[1].url)
