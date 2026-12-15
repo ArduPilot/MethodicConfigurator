@@ -346,15 +346,15 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:106
 msgid "Invalid vehicle_components.json: 'Format version' must be an integer."
-msgstr ""
+msgstr "Ungültige vehicle_components.json: 'Format version' muss eine Ganzzahl sein."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:114
 msgid "Invalid vehicle_components.json: '{key}' must be a JSON object."
-msgstr ""
+msgstr "Ungültige vehicle_components.json: '{key}' muss ein JSON-Objekt sein."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:118
 msgid "Invalid vehicle_components.json: the firmware version must be a string."
-msgstr ""
+msgstr "Ungültige vehicle_components.json: Die Firmware-Version muss eine Zeichenkette sein."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:122
 msgid "Invalid vehicle_components.json: the firmware type must be a string."
@@ -384,7 +384,7 @@ msgstr "Fahrzeugtyp konnte nicht erkannt werden. Standardmäßig auf %s gesetzt.
 msgid ""
 "Vehicle components changed on disk while opening the project. Please reopen "
 "it before upgrading."
-msgstr ""
+msgstr "Die Fahrzeugkomponenten wurden beim Öffnen des Projekts auf dem Datenträger geändert. Bitte öffnen Sie das Projekt vor der Aktualisierung erneut."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:436
 msgid ""
@@ -532,7 +532,7 @@ msgstr "Firmware-Version der Parameterdateien aus vehicle_components.json: %s"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:1306
 msgid ""
 "Pausing the parameter file upgrade because these loaded steps are missing: %s"
-msgstr ""
+msgstr "Die Aktualisierung der Parameterdateien wird pausiert, da diese geladenen Schritte fehlen: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:1527
 msgid ""
@@ -1029,7 +1029,7 @@ msgstr "Migration auf Formatversion %d abgeschlossen"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:101
 msgid ""
 "Parameter metadata tag {tag} does not match vehicle type {vehicle_type}."
-msgstr ""
+msgstr "Die Parameter-Metadatenkennung {tag} stimmt nicht mit dem Fahrzeugtyp {vehicle_type} überein."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:156
 msgid "Using cached parameter metadata after firmware refresh failed: %s"
@@ -1039,17 +1039,17 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:199
 msgid "Invalid parameter metadata for {name}."
-msgstr ""
+msgstr "Ungültige Parameter-Metadaten für {name}."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:212
 msgid ""
 "Using development parameter metadata for this session after firmware refresh "
 "failed."
-msgstr ""
+msgstr "Da die Firmware-Aktualisierung fehlgeschlagen ist, werden für diese Sitzung Entwicklungs-Parameter-Metadaten verwendet."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:239
 msgid "Ignoring unusable parameter metadata from %s: %s"
-msgstr ""
+msgstr "Nicht verwendbare Parameter-Metadaten von %s werden ignoriert: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:244
 msgid "Could not load parameter metadata for firmware {version}."
@@ -2944,7 +2944,7 @@ msgstr ""
 msgid ""
 "Configure the common accelerometer filter; for enabled QuadPlane, propeller "
 "size estimates initial gyro-filter and attitude-controller values"
-msgstr ""
+msgstr "Den gemeinsamen Beschleunigungssensorfilter konfigurieren; bei aktiviertem QuadPlane werden anhand der Propellergröße Anfangswerte für Gyroskopfilter und Lageregler geschätzt"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:37
 msgid ""
@@ -3647,7 +3647,7 @@ msgstr ""
 msgid ""
 "Configure initial filters before sensor calibration and tuning; conventional "
 "Plane gyro-filter selection should use flight-log evidence"
-msgstr ""
+msgstr "Anfangsfilter vor der Sensorkalibrierung und Abstimmung konfigurieren; die Auswahl des Gyroskopfilters für ein konventionelles Flugzeug sollte anhand von Flugprotokollen erfolgen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:134
 msgid ""
@@ -4163,7 +4163,7 @@ msgid ""
 "Configure the accelerometer filter and, for enabled QuadPlane, initial gyro-"
 "filter and attitude-controller values from propeller size. Review "
 "conventional Plane gyro filtering using flight logs"
-msgstr ""
+msgstr "Den Beschleunigungssensorfilter und bei aktiviertem QuadPlane anhand der Propellergröße Anfangswerte für Gyroskopfilter und Lageregler konfigurieren. Die Gyroskopfilterung eines konventionellen Flugzeugs anhand von Flugprotokollen überprüfen"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:206
 msgid "Configure the aircraft flight modes."
@@ -8182,7 +8182,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_project_opener.py:116
 msgid "Selected directory must contain a {filename} file."
-msgstr ""
+msgstr "Das ausgewählte Verzeichnis muss eine Datei {filename} enthalten."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_project_opener.py:117
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_project_opener.py:128
@@ -19736,7 +19736,7 @@ msgstr "Batteriechemie-Typ (z.B. LiPo, Li-Ion, LiFe)"
 msgid ""
 "Cached apm.pdef.xml firmware release or major.minor snapshot. Empty if "
 "unknown."
-msgstr ""
+msgstr "Zwischengespeicherte Firmware-Version oder Hauptversion.Nebenversion-Snapshot in apm.pdef.xml. Leer, falls unbekannt."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:78
 msgid "Collection of all components that make up the vehicle system"

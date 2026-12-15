@@ -317,15 +317,15 @@ msgstr "vehicle_components.json 无效：应为包含“{key}”的 JSON 对象�
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:106
 msgid "Invalid vehicle_components.json: 'Format version' must be an integer."
-msgstr ""
+msgstr "vehicle_components.json 无效：'Format version' 必须为整数。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:114
 msgid "Invalid vehicle_components.json: '{key}' must be a JSON object."
-msgstr ""
+msgstr "vehicle_components.json 无效：'{key}' 必须为 JSON 对象。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:118
 msgid "Invalid vehicle_components.json: the firmware version must be a string."
-msgstr ""
+msgstr "vehicle_components.json 无效：固件版本必须为字符串。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:122
 msgid "Invalid vehicle_components.json: the firmware type must be a string."
@@ -351,7 +351,7 @@ msgstr "无法检测载具类型，默认设置为 %s。"
 msgid ""
 "Vehicle components changed on disk while opening the project. Please reopen "
 "it before upgrading."
-msgstr ""
+msgstr "打开项目时，磁盘上的载具组件发生了更改。请重新打开项目后再升级。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:436
 msgid ""
@@ -484,7 +484,7 @@ msgstr "车辆组件文件 vehicle_components.json 中的参数文件固件版�
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:1306
 msgid ""
 "Pausing the parameter file upgrade because these loaded steps are missing: %s"
-msgstr ""
+msgstr "由于缺少以下已加载的步骤，参数文件升级已暂停：%s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:1527
 msgid ""
@@ -936,7 +936,7 @@ msgstr "迁移到格式版本 %d 完成"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:101
 msgid ""
 "Parameter metadata tag {tag} does not match vehicle type {vehicle_type}."
-msgstr ""
+msgstr "参数元数据标签 {tag} 与载具类型 {vehicle_type} 不匹配。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:156
 msgid "Using cached parameter metadata after firmware refresh failed: %s"
@@ -944,17 +944,17 @@ msgstr "固件参数元数据更新失败，正在使用缓存中的参数元数
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:199
 msgid "Invalid parameter metadata for {name}."
-msgstr ""
+msgstr "{name} 的参数元数据无效。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:212
 msgid ""
 "Using development parameter metadata for this session after firmware refresh "
 "failed."
-msgstr ""
+msgstr "固件刷新失败，本次会话将使用开发版参数元数据。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:239
 msgid "Ignoring unusable parameter metadata from %s: %s"
-msgstr ""
+msgstr "忽略来自 %s 的不可用参数元数据：%s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:244
 msgid "Could not load parameter metadata for firmware {version}."
@@ -2673,7 +2673,7 @@ msgstr "配置不属于更具体的飞行器设置步骤的参数。"
 msgid ""
 "Configure the common accelerometer filter; for enabled QuadPlane, propeller "
 "size estimates initial gyro-filter and attitude-controller values"
-msgstr ""
+msgstr "配置通用加速度计滤波器；对于已启用的 QuadPlane，根据螺旋桨尺寸估算陀螺仪滤波器和姿态控制器的初始值"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:37
 msgid ""
@@ -3226,7 +3226,7 @@ msgstr "只能在前面步骤中配置好连接和设备驱动后进行"
 msgid ""
 "Configure initial filters before sensor calibration and tuning; conventional "
 "Plane gyro-filter selection should use flight-log evidence"
-msgstr ""
+msgstr "在传感器校准和调参之前配置初始滤波器；传统固定翼飞机的陀螺仪滤波器选择应依据飞行日志"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:134
 msgid ""
@@ -3633,7 +3633,7 @@ msgid ""
 "Configure the accelerometer filter and, for enabled QuadPlane, initial gyro-"
 "filter and attitude-controller values from propeller size. Review "
 "conventional Plane gyro filtering using flight logs"
-msgstr ""
+msgstr "配置加速度计滤波器；对于已启用的 QuadPlane，根据螺旋桨尺寸配置陀螺仪滤波器和姿态控制器的初始值。使用飞行日志检查传统固定翼飞机的陀螺仪滤波设置"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:206
 msgid "Configure the aircraft flight modes."
@@ -7266,7 +7266,7 @@ msgstr "在所选目录中未找到中间参数文件: {vehicle_dir}"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_project_opener.py:116
 msgid "Selected directory must contain a {filename} file."
-msgstr ""
+msgstr "所选目录必须包含 {filename} 文件。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_project_opener.py:117
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_project_opener.py:128
@@ -17859,7 +17859,7 @@ msgstr "电池化学类型（如LiPo、锂离子、LiFe）"
 msgid ""
 "Cached apm.pdef.xml firmware release or major.minor snapshot. Empty if "
 "unknown."
-msgstr ""
+msgstr "缓存的 apm.pdef.xml 固件发布版本或主版本号.次版本号快照。未知时为空。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:78
 msgid "Collection of all components that make up the vehicle system"

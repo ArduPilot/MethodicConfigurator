@@ -339,15 +339,15 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:106
 msgid "Invalid vehicle_components.json: 'Format version' must be an integer."
-msgstr ""
+msgstr "無効な vehicle_components.json: 'Format version' は整数である必要があります。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:114
 msgid "Invalid vehicle_components.json: '{key}' must be a JSON object."
-msgstr ""
+msgstr "無効な vehicle_components.json: '{key}' は JSON オブジェクトである必要があります。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:118
 msgid "Invalid vehicle_components.json: the firmware version must be a string."
-msgstr ""
+msgstr "無効な vehicle_components.json: ファームウェアのバージョンは文字列である必要があります。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:122
 msgid "Invalid vehicle_components.json: the firmware type must be a string."
@@ -377,7 +377,7 @@ msgstr "機体タイプを検出できませんでした。デフォルトの%s�
 msgid ""
 "Vehicle components changed on disk while opening the project. Please reopen "
 "it before upgrading."
-msgstr ""
+msgstr "プロジェクトを開いている間にディスク上の機体コンポーネントが変更されました。アップグレードする前にプロジェクトを開き直してください。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:436
 msgid ""
@@ -525,7 +525,7 @@ msgstr ""
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:1306
 msgid ""
 "Pausing the parameter file upgrade because these loaded steps are missing: %s"
-msgstr ""
+msgstr "読み込み済みの次のステップが見つからないため、パラメータファイルのアップグレードを一時停止します: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem.py:1527
 msgid ""
@@ -1007,7 +1007,7 @@ msgstr "フォーマットバージョン%dへの移行が完了しました"
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:101
 msgid ""
 "Parameter metadata tag {tag} does not match vehicle type {vehicle_type}."
-msgstr ""
+msgstr "パラメータメタデータのタグ {tag} が機体タイプ {vehicle_type} と一致しません。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:156
 msgid "Using cached parameter metadata after firmware refresh failed: %s"
@@ -1017,17 +1017,17 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:199
 msgid "Invalid parameter metadata for {name}."
-msgstr ""
+msgstr "{name} のパラメータメタデータが無効です。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:212
 msgid ""
 "Using development parameter metadata for this session after firmware refresh "
 "failed."
-msgstr ""
+msgstr "ファームウェアの更新に失敗したため、このセッションでは開発版のパラメータメタデータを使用します。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:239
 msgid "Ignoring unusable parameter metadata from %s: %s"
-msgstr ""
+msgstr "%s の使用できないパラメータメタデータを無視します: %s"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/backend_filesystem_parameter_metadata.py:244
 msgid "Could not load parameter metadata for firmware {version}."
@@ -2869,7 +2869,7 @@ msgstr "より具体的な機体設定手順に該当しないパラメータを
 msgid ""
 "Configure the common accelerometer filter; for enabled QuadPlane, propeller "
 "size estimates initial gyro-filter and attitude-controller values"
-msgstr ""
+msgstr "共通の加速度計フィルタを設定します。QuadPlane が有効な場合は、プロペラサイズからジャイロフィルタと姿勢コントローラの初期値を推定します"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:37
 msgid ""
@@ -3511,7 +3511,7 @@ msgstr ""
 msgid ""
 "Configure initial filters before sensor calibration and tuning; conventional "
 "Plane gyro-filter selection should use flight-log evidence"
-msgstr ""
+msgstr "センサーのキャリブレーションとチューニングの前に初期フィルタを設定します。通常の Plane のジャイロフィルタは飛行ログの情報に基づいて選択してください"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:134
 msgid ""
@@ -3988,7 +3988,7 @@ msgid ""
 "Configure the accelerometer filter and, for enabled QuadPlane, initial gyro-"
 "filter and attitude-controller values from propeller size. Review "
 "conventional Plane gyro filtering using flight logs"
-msgstr ""
+msgstr "加速度計フィルタを設定します。QuadPlane が有効な場合は、プロペラサイズからジャイロフィルタと姿勢コントローラの初期値を設定します。通常の Plane のジャイロフィルタ設定は飛行ログを使用して確認してください"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:206
 msgid "Configure the aircraft flight modes."
@@ -7856,7 +7856,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_project_opener.py:116
 msgid "Selected directory must contain a {filename} file."
-msgstr ""
+msgstr "選択したディレクトリには {filename} ファイルが必要です。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_project_opener.py:117
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/data_model_vehicle_project_opener.py:128
@@ -19059,7 +19059,7 @@ msgstr "バッテリーの化学的タイプ（例：LiPo、Li-Ion、LiFe）"
 msgid ""
 "Cached apm.pdef.xml firmware release or major.minor snapshot. Empty if "
 "unknown."
-msgstr ""
+msgstr "キャッシュされた apm.pdef.xml のファームウェアリリースまたは major.minor スナップショット。不明な場合は空です。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:78
 msgid "Collection of all components that make up the vehicle system"
