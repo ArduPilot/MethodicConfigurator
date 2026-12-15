@@ -8,13 +8,8 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-# The facade coordinates the controller's connection and firmware lifecycles.
-# pylint: disable=too-many-lines
-
 from argparse import ArgumentParser
 from collections.abc import Callable, Sequence
-from functools import partial
-from logging import debug as logging_debug
 from logging import info as logging_info
 from logging import warning as logging_warning
 from os import path as os_path
@@ -32,17 +27,8 @@ from ardupilot_methodic_configurator.backend_filesystem_program_settings import 
 from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import (
     CancellationRequested,
     ConfirmationRequested,
-    DeviceResolver,
-    FlightControllerBootloaderBackend,
     ProgressCallback,
-    SerialDeviceIdentity,
     SerialFactory,
-    capture_serial_device_identity,
-    has_stable_bootloader_device_identity,
-    report_progress_safely,
-    resolve_bootloader_application_device,
-    resolve_bootloader_device,
-    resolve_bootloader_upload_device,
 )
 from ardupilot_methodic_configurator.backend_flightcontroller_commands import (
     CompassCalibrationUpdate,
@@ -60,6 +46,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     FlightControllerLogFile,
     LastLogDownloadResult,
 )
+from ardupilot_methodic_configurator.backend_flightcontroller_firmware import FirmwareUploadAttempt, FirmwareUploadOptions
 from ardupilot_methodic_configurator.backend_flightcontroller_params import FlightControllerParams
 from ardupilot_methodic_configurator.backend_flightcontroller_protocols import (
     FileUploadCheckStatus,
@@ -70,21 +57,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_protocols import (
     FlightControllerParamsProtocol,
     MavlinkConnection,
 )
-from ardupilot_methodic_configurator.data_model_firmware_upload import (
-    BootloaderInfo,
-    FirmwareBootloaderEntryUnconfirmedError,
-    FirmwareBootloaderRecoveryError,
-    FirmwareConfirmationError,
-    FirmwareConnectionError,
-    FirmwareIdentityError,
-    FirmwareImage,
-    FirmwareReconnectError,
-    FirmwareUploadCancelledError,
-    UploadStage,
-    parse_apj_board_id,
-    verify_expected_firmware_digest,
-    verify_reconnected_firmware,
-)
+from ardupilot_methodic_configurator.data_model_firmware_upload import BootloaderInfo, FirmwareConnectionError
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 
@@ -92,109 +65,6 @@ if TYPE_CHECKING:
     from pymavlink.dialects.v20.ardupilotmega import MAVLink_autopilot_version_message
 
 DEFAULT_REBOOT_TIME: int = 8
-FIRMWARE_RECONNECT_RESOLVE_TIMEOUT: float = 15.0
-
-
-class _BootloaderEntryCoordinator:  # pylint: disable=too-few-public-methods
-    """Enter bootloader mode and release the active MAVLink connection."""
-
-    def __init__(
-        self,
-        master_getter: Callable[[], MavlinkConnection | None],
-        reboot: Callable[[], tuple[bool, str]],
-        disconnect: Callable[[], None],
-        sleep: Callable[[float], None],
-    ) -> None:
-        self._master_getter = master_getter
-        self._reboot = reboot
-        self._disconnect = disconnect
-        self._sleep = sleep
-        self.entered = False
-
-    def __call__(self) -> None:
-        if self._master_getter() is None:
-            msg = _("flight-controller connection was lost before bootloader entry")
-            raise FirmwareConnectionError(msg)
-        try:
-            accepted, error_message = self._reboot()
-        except FirmwareBootloaderEntryUnconfirmedError as exc:
-            # The reboot may have removed the MAVLink port before its ACK arrived.
-            # Discovery is bound to the captured USB identity and flash still needs
-            # board validation and the user's separate confirmation.
-            logging_debug("%s; checking the controller's bootloader", exc)
-        else:
-            if not accepted:
-                msg = _("flight controller rejected bootloader entry: {error}").format(error=error_message)
-                raise FirmwareConnectionError(msg)
-        self.entered = True
-        self._sleep(0.3)  # Allow the MAVLink frame to leave before releasing the port.
-        self._disconnect()
-
-
-class _BootloaderOnlyRules:
-    """Upload rules that differ when the board already answers in its bootloader and has no MAVLink master."""
-
-    def __init__(self, active: bool) -> None:
-        self.active = active
-
-    def upload_resolver(self, board_id: int) -> DeviceResolver:
-        """Allow a USB serial change only when entering the bootloader from MAVLink."""
-        if self.active:
-            return resolve_bootloader_device
-        return partial(resolve_bootloader_upload_device, expected_board_id=board_id)
-
-    def application_resolver(self, board_id: int) -> DeviceResolver:
-        """Allow a USB serial change only when the upload starts in the bootloader."""
-        if self.active:
-            return partial(resolve_bootloader_application_device, expected_board_id=board_id)
-        return resolve_bootloader_device
-
-    def releases_link(self, *, bootloader_rebooted: bool) -> bool:
-        """Return whether the failed upload rebooted the board out of its bootloader, ending the connection's purpose."""
-        return self.active and bootloader_rebooted
-
-
-class _BootloaderReconnector:  # pylint: disable=too-few-public-methods
-    """Resolve and reconnect the flight controller after bootloader reboot."""
-
-    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        self,
-        device: str,
-        identity: SerialDeviceIdentity | None,
-        active_baudrate: Callable[[], int],
-        resolve_device: DeviceResolver,
-        connect: Callable[[str, int], str],
-        clock: Callable[[], float],
-        sleep: Callable[[float], None],
-    ) -> None:
-        self._device = device
-        self._identity = identity
-        self._active_baudrate = active_baudrate
-        self._resolve_device = resolve_device
-        self._connect = connect
-        self._clock = clock
-        self._sleep = sleep
-
-    def __call__(self) -> str:
-        deadline = self._clock() + FIRMWARE_RECONNECT_RESOLVE_TIMEOUT
-        last_error = ""
-        while self._clock() < deadline:
-            try:
-                reconnect_device = self._resolve_device(self._device, self._identity)
-            except OSError as exc:
-                last_error = str(exc)
-                self._sleep(0.1)
-                continue
-            # ``connect`` reports transient failures as strings rather than
-            # raising, so keep retrying until the deadline is exhausted.
-            connect_error = self._connect(reconnect_device, self._active_baudrate())
-            if not connect_error:
-                return ""
-            last_error = connect_error
-            self._sleep(0.1)
-        return _("cannot resolve the flight-controller serial device: {error}").format(error=last_error)
-
-
 # Re-export constants for backwards compatibility
 __all__ = [
     "DEFAULT_BAUDRATE",
@@ -514,7 +384,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         # Clear parameter cache via params manager
         self._params_manager.clear_parameters()
 
-    def upload_apj_firmware(  # pylint: disable=too-many-arguments,too-many-locals
+    def upload_apj_firmware(  # pylint: disable=too-many-arguments
         self,
         path: Path,
         *,
@@ -530,166 +400,32 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         """
         Flash an APJ through the active direct serial connection and reconnect.
 
-        This synchronous facade operation is intended for a worker thread.  It is
-        deliberately unavailable without the current MAVLink connection and its
-        directly-addressable serial device, so a UDP/TCP connection cannot be used
-        accidentally for bootloader flashing.
+        This synchronous operation supports a MAVLink or bootloader-only link and
+        is intended for a worker thread.
         """
-        device = self.comport_device
         if not self.can_flash_firmware:
             msg = _("firmware upload requires an active direct serial flight-controller connection")
             raise FirmwareConnectionError(msg)
-        if confirmation_requested is None:
-            msg = _("firmware upload requires explicit confirmation before entering the bootloader")
-            raise FirmwareConfirmationError(msg)
-        connected_board_id = parse_apj_board_id(self.info.apj_board_id)
-        if connected_board_id is None:
-            msg = _("firmware upload requires the connected flight controller APJ board_id")
-            raise FirmwareConnectionError(msg)
-        bootloader_only = _BootloaderOnlyRules(self.bootloader_only)
-        device_identity = (
-            self._connection_manager.bootloader_device_identity
-            if bootloader_only.active
-            else capture_serial_device_identity(device)
+        attempt = FirmwareUploadAttempt(
+            self._connection_manager,
+            self._params_manager,
+            self._commands_manager,
+            disconnect=self.disconnect,
+            remember_connection=self._remember_successful_connection,
+            clock=self._clock,
+            sleep=self._sleep,
         )
-        # A bootloader-only board is already in the bootloader: rebooting it would only drop the serial link
-        entry = (
-            None
-            if bootloader_only.active
-            else _BootloaderEntryCoordinator(
-                lambda: self.master,
-                self._commands_manager.reboot_to_bootloader,
-                self.disconnect,
-                self._sleep,
-            )
+        options = FirmwareUploadOptions(
+            baudrate=bootloader_baudrate,
+            timeout=bootloader_timeout,
+            full_erase=full_erase,
+            expected_sha256=expected_firmware_sha256,
+            serial_factory=serial_factory,
+            cancellation_requested=cancellation_requested,
+            confirmation_requested=confirmation_requested,
+            progress_callback=progress_callback,
         )
-        reconnector = _BootloaderReconnector(
-            device,
-            device_identity,
-            lambda: getattr(self._connection_manager, "active_baudrate", self.baudrate),
-            bootloader_only.application_resolver(connected_board_id),
-            lambda reconnect_device, baudrate: self._connection_manager.connect(
-                reconnect_device, log_errors=False, baudrate=baudrate
-            ),
-            self._clock,
-            self._sleep,
-        )
-
-        backend_kwargs: dict[str, Any] = {
-            "timeout": bootloader_timeout,
-            "enter_bootloader": entry,
-            "device_resolver": bootloader_only.upload_resolver(connected_board_id),
-            "device_identity": device_identity,
-            "sleep": self._sleep,
-        }
-        if serial_factory is not None:
-            backend_kwargs["serial_factory"] = serial_factory
-        backend = FlightControllerBootloaderBackend(
-            device,
-            bootloader_baudrate,
-            **backend_kwargs,
-        )
-        image = backend.inspect_firmware(path)
-        if expected_firmware_sha256 is None:
-            msg = _("firmware upload requires a trusted SHA-256 for the selected APJ payload")
-            raise FirmwareConfirmationError(msg)
-        verify_expected_firmware_digest(image, expected_firmware_sha256)
-        if not has_stable_bootloader_device_identity(device, device_identity):
-            msg = _("firmware upload requires a stable USB serial number or USB location")
-            raise FirmwareConnectionError(msg)
-        previous_parameters = self.fc_parameters.copy()
-        report_progress_safely(progress_callback, UploadStage.ENTERING_BOOTLOADER, 0, 1)
-        try:
-            info = backend.upload(
-                image,
-                full_erase=full_erase,
-                cancellation_requested=cancellation_requested,
-                confirmation_requested=confirmation_requested,
-                progress_callback=progress_callback,
-                connected_board_id=connected_board_id,
-            )
-        except Exception as exc:
-            if bootloader_only.releases_link(bootloader_rebooted=backend.bootloader_rebooted):
-                self.disconnect()
-                raise
-            self._recover_after_firmware_upload_abort(
-                exc,
-                bootloader_entered=entry is not None and entry.entered,
-                bootloader_rebooted=backend.bootloader_rebooted,
-                reconnect=reconnector,
-                connected_board_id=connected_board_id,
-                previous_parameters=previous_parameters,
-            )
-            raise
-        return self._reconnect_after_flash(reconnector, image, progress_callback, info)
-
-    def _reconnect_after_flash(
-        self,
-        reconnector: Callable[[], str],
-        image: FirmwareImage,
-        progress_callback: ProgressCallback | None,
-        info: BootloaderInfo,
-    ) -> BootloaderInfo:
-        """Reconnect after a successful flash and require the new firmware to match the selected image."""
-        # The bootloader link is gone even if the application port never resolves.
-        # A flashed image also invalidates every cached parameter.
-        if self.bootloader_only:
-            self.disconnect()
-        else:
-            self._params_manager.clear_parameters()
-        report_progress_safely(progress_callback, UploadStage.RECONNECTING, 0, 1)
-        reconnect_error = reconnector()
-        if reconnect_error:
-            msg = _(
-                "firmware was written and verified, but the flight controller could not be reconnected automatically: "
-                "{error}. Reconnect it manually before continuing."
-            ).format(error=reconnect_error)
-            raise FirmwareReconnectError(msg)
-        try:
-            verify_reconnected_firmware(image, board_id=self.info.apj_board_id)
-        except FirmwareIdentityError:
-            self.disconnect()
-            raise
-        self._remember_successful_connection()
-        report_progress_safely(progress_callback, UploadStage.RECONNECTING, 1, 1)
-        return info
-
-    def _recover_after_firmware_upload_abort(  # pylint: disable=too-many-arguments
-        self,
-        error: Exception,
-        *,
-        bootloader_entered: bool,
-        bootloader_rebooted: bool,
-        reconnect: Callable[[], str],
-        connected_board_id: int,
-        previous_parameters: dict[str, float],
-    ) -> None:
-        """Recover only a safely rebooted board; restore cached parameters only after safe cancellation."""
-        if isinstance(error, FirmwareBootloaderRecoveryError):
-            # A held bootloader without a successful reboot cannot return to MAVLink.
-            return
-        if not bootloader_entered or not bootloader_rebooted:
-            return
-        recovery_error = reconnect()
-        if recovery_error:
-            logging_warning(_("Unable to reconnect after safe firmware-upload abort: %s"), recovery_error)
-            if isinstance(error, FirmwareUploadCancelledError):
-                msg = _("Firmware upload was cancelled, but reconnection failed: {error}. Restart AMC to reconnect.").format(
-                    error=recovery_error
-                )
-                raise FirmwareConnectionError(msg) from error
-            return
-        # No erase occurred. The supplied reconnector is bound to the original
-        # USB identity; the returned board ID must also match before reusing state.
-        if self.info.apj_board_id != str(connected_board_id):
-            self.disconnect()
-            if isinstance(error, FirmwareUploadCancelledError):
-                msg = _("The reconnected board does not match the controller before cancellation. Restart AMC.")
-                raise FirmwareIdentityError(msg) from error
-            return
-        self._remember_successful_connection()
-        if isinstance(error, FirmwareUploadCancelledError):
-            self.fc_parameters.update(previous_parameters)
+        return attempt.upload(path, options)
 
     @property
     def banner_text_buffer(self) -> list[str]:

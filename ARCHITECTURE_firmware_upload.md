@@ -14,15 +14,19 @@ flowchart TD
     WINDOW[Firmware upload window] --> UPLOAD[backend_firmware_upload.py]
     UPLOAD --> CATALOG[Official firmware manifest]
     UPLOAD --> FACADE[backend_flightcontroller.py]
-    FACADE --> MAV[MAVLink connection]
-    FACADE --> BOOT[backend_flightcontroller_bootloader.py]
+    FACADE --> ATTEMPT[backend_flightcontroller_firmware.py]
+    ATTEMPT --> MAV[MAVLink connection]
+    ATTEMPT --> BOOT[backend_flightcontroller_bootloader.py]
     BOOT --> MODEL[data_model_firmware_upload.py]
     BOOT --> SERIAL[pyserial]
     BOOT --> FC[ArduPilot bootloader]
 ```
 
-- `backend_flightcontroller.py` owns `upload_apj_firmware()`, the active MAVLink
-  connection, bootloader entry, disconnection, reconnection, and post-flash identity.
+- `backend_flightcontroller.py` exposes `upload_apj_firmware()` and delegates the
+  firmware workflow after checking for a direct serial connection.
+- `backend_flightcontroller_firmware.py` owns the upload attempt: trusted digest
+  and USB identity checks, bootloader entry, verified application reconnect,
+  safe recovery, and parameter cache decisions.
 - `backend_flightcontroller_bootloader.py` owns APJ file I/O, serial discovery,
   bootloader protocol traffic, progress, retries, and cleanup.
 - `data_model_firmware_upload.py` contains APJ parsing, image normalization,
@@ -141,18 +145,19 @@ following implementation constraints:
 
 `FlightControllerBootloaderBackend` is an internal transport adapter. It loads the
 APJ, enters and discovers the held bootloader, and passes the image to
-`BootloaderClient`. The public facade performs trusted-digest and stable-USB-identity
+`BootloaderClient`. The upload attempt performs trusted-digest and stable-USB-identity
 policy checks before invoking it. The client handles protocol synchronization, board
 and capacity checks, erase/program/verify, reboot, and transport cleanup; the backend
 owns serial-open retries and their wall-clock budget. Discovery resolves the captured
 USB identity before each open, fails closed on zero or multiple matches, and shares
 injected clock and sleep functions with the client for bounded, testable timing.
+The client notifies the upload attempt only when a pre-erase reboot succeeds,
+including when discovery ends without identifying the bootloader.
 
-### `backend_flightcontroller.py`
+### `backend_flightcontroller_firmware.py`
 
-`FlightController.upload_apj_firmware()` validates the active connection, trusted
-digest, and pre-reboot board identity; delegates bootloader entry and post-reboot
-reconnection to dedicated collaborators; and verifies the returned
+`FirmwareUploadAttempt` validates the trusted digest and pre-reboot board
+identity, enters the bootloader as needed, and verifies the returned
 `AUTOPILOT_VERSION` board ID before saving the connection for startup. A missing
 or mismatched board ID closes the connection and preserves the previous startup port.
 After cancellation before erase, a successful identity-bound reconnect and board-ID
@@ -160,10 +165,10 @@ check restore the unchanged parameter cache in place, preserving shared referenc
 Cancellation before bootloader entry leaves the existing connection and cache alone.
 Failed cancellation recovery is reported as an upload failure, requiring an AMC
 restart rather than returning to an invalid configuration session.
-`_recover_after_firmware_upload_abort()` isolates that recovery boundary, accepting
-the identity-bound reconnect callback and the pre-upload board ID and parameter
-snapshot. It refuses reconnection without bootloader entry and a confirmed safe
-reboot, and never restores parameters for a non-cancellation failure.
+After an abort, a confirmed safe reboot releases a bootloader-only connection.
+If the attempt entered the bootloader from MAVLink, the same notification permits
+reconnect to the original board. Verified flash and abort both use the same
+reconnect and port persistence logic, but only safe cancellation restores parameters.
 
 ## Domain and error model
 

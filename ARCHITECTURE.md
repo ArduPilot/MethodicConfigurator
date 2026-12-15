@@ -74,6 +74,7 @@ their level of detail and sections vary.
    and reconnects to the flight controller. It is opened on demand from the project opener (sub-application 3)
    - [`frontend_tkinter_firmware_upload.py`](ardupilot_methodic_configurator/frontend_tkinter_firmware_upload.py)
      - [`backend_firmware_upload.py`](ardupilot_methodic_configurator/backend_firmware_upload.py)
+     - [`backend_flightcontroller_firmware.py`](ardupilot_methodic_configurator/backend_flightcontroller_firmware.py)
      - [`backend_flightcontroller_bootloader.py`](ardupilot_methodic_configurator/backend_flightcontroller_bootloader.py)
      - [`data_model_firmware_upload.py`](ardupilot_methodic_configurator/data_model_firmware_upload.py)
    - Standalone entry point: [`frontend_tkinter_firmware_upload.py`](ardupilot_methodic_configurator/frontend_tkinter_firmware_upload.py)
