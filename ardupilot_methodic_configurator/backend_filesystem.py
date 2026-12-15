@@ -370,16 +370,14 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         *,
         resolved_vehicle_type: str,
     ) -> None:
-        """Save known XML provenance and the project's firmware identity."""
+        """Save the firmware identity and preserve the version of untagged legacy XML."""
         firmware_changed = bool(connected_version) and not _firmware_versions_match(project_fw_version, connected_version)
         firmware = project_data.get("Components", {}).get("Flight Controller", {}).get("Firmware", {})
         type_missing = resolved_vehicle_type in self.supported_vehicles() and not firmware.get("Type")
         must_save_firmware = firmware_changed or bool(connected_version and type_missing)
-        metadata_changed = metadata_version is not None and metadata_version != project_data.get(
-            PARAMETER_METADATA_VERSION_KEY
-        )
+        remove_legacy_version = metadata_version is not None and PARAMETER_METADATA_VERSION_KEY in project_data
         if not must_save_firmware and (
-            not (type_missing or metadata_changed) or self._is_template_directory(self.vehicle_dir)
+            not (type_missing or remove_legacy_version) or self._is_template_directory(self.vehicle_dir)
         ):
             return
 
@@ -391,13 +389,13 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
             return
 
         data = deepcopy(project_data)
-        if metadata_changed:
-            data[PARAMETER_METADATA_VERSION_KEY] = metadata_version
-        if firmware_changed:
-            # Preserve the association of legacy XML before changing the recorded FC firmware.
+        if remove_legacy_version:
+            del data[PARAMETER_METADATA_VERSION_KEY]
+        elif firmware_changed and metadata_version is None:
+            # A failed refresh left untagged XML behind. Keep its old version for the next retry.
             data.setdefault(PARAMETER_METADATA_VERSION_KEY, project_fw_version)
-            if project_fw_version:
-                data.setdefault(PARAMETER_FILES_VERSION_KEY, project_fw_version)
+        if firmware_changed and project_fw_version:
+            data.setdefault(PARAMETER_FILES_VERSION_KEY, project_fw_version)
         if firmware_changed or type_missing:
             firmware = data.setdefault("Components", {}).setdefault("Flight Controller", {}).setdefault("Firmware", {})
             if firmware_changed:

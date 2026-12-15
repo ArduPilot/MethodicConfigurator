@@ -230,15 +230,16 @@ The `ProjectParameterMetadata` module reads the XML, selects download sources, a
 On a connected open it refreshes a missing or unusable cache, a development cache, or a firmware version mismatch.
 The download is staged inside the project, checked for usable definitions and compatibility, then published atomically.
 The module uses the XML's release tag when available and stores the source release or major.minor snapshot in the XML
-when the download lacks a tag. Untagged legacy cache files use the recorded metadata version or the original component
-firmware version. Newly cached development metadata is marked for retry and an untagged development cache has an
-empty version. When a connected refresh falls back to development metadata, the session uses the downloaded definitions
-and keeps usable project XML for offline opens. If downloads fail, the session can use existing definitions.
+when the download lacks a tag. Newly cached development metadata is marked for retry. When a connected refresh
+falls back to development metadata, the session uses the downloaded definitions and keeps usable project XML for
+offline opens. If downloads fail, the session can use existing definitions.
 
-`LocalFilesystem` saves the cached XML's version in `Parameter metadata firmware version` in
-`vehicle_components.json`. The connected controller's firmware version is saved separately for derived parameters,
-even when the XML refresh fails. An open can repair the cached XML's recorded version from the file after an
-interrupted save. Startup presents feedback when cached XML is incompatible with connected ArduPilot 4.6 firmware.
+`LocalFilesystem` saves the connected controller's firmware version for derived parameters even when the XML refresh
+fails. For untagged legacy XML, the cache version defaults to the saved controller version. Before changing that
+controller version, AMC preserves the old cache version in `Parameter metadata firmware version` in
+`vehicle_components.json` so the next connected open can retry. Once the XML identifies its own source, AMC removes
+the redundant field from writable projects. Startup presents feedback when cached XML is incompatible with connected
+ArduPilot 4.6 firmware.
 Opening fails when there is no usable fallback XML or saving the component firmware data fails.
 The original parameter-file firmware version is retained in `vehicle_components.json` while upgrades are pending,
 including when a new project was copied from an older template.

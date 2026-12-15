@@ -154,7 +154,16 @@ class ProjectParameterMetadata:
             if cached is None or not cached.definitions:
                 raise
             logging_warning(_("Using cached parameter metadata after firmware refresh failed: %s"), error)
-            return MetadataResolution(cached.definitions, cached.version, refresh_failed=True)
+            return self._fallback_resolution(path, vehicle_type, cached.definitions)
+
+    def _fallback_resolution(self, path: Path, vehicle_type: str, definitions: dict[str, Any]) -> MetadataResolution:
+        """Keep session definitions, but check whether another writer replaced the XML during the refresh."""
+        try:
+            version = self._read_cached(path, vehicle_type).version
+        except (OSError, ValueError, ParseError, DefusedXmlException):
+            # Preserve the legacy version if the replacement cannot establish its own provenance.
+            version = None
+        return MetadataResolution(definitions, version, refresh_failed=True)
 
     def check_compatibility(
         self, xml_dir: str, firmware_version: str, definitions: Mapping[str, Any], *, keep_cached: bool
@@ -211,7 +220,7 @@ class ProjectParameterMetadata:
             if connected and document.development:
                 logging_warning(_("Using development parameter metadata for this session after firmware refresh failed."))
                 if cached is not None and cached.definitions:
-                    return MetadataResolution(document.definitions, cached.version, refresh_failed=True)
+                    return self._fallback_resolution(path, vehicle_type, document.definitions)
 
             if mode is not MetadataOpenMode.READ_ONLY:
                 staged.replace(path)
@@ -253,7 +262,7 @@ class ProjectParameterMetadata:
         cached_version = document.version or (
             "" if development else _release_version(source_version or "", vehicle_type) or ""
         )
-        # Keep inferred provenance in the atomic XML replacement so the next open can repair the JSON.
+        # Publish the definitions and their source together in one atomic XML replacement.
         if (development and not document.development) or (not development and document.version is None):
             marker = "development" if development else cached_version or "unknown"
             staged.write_text(
