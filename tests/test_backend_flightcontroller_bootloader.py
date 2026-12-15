@@ -1527,6 +1527,7 @@ class _Connection:
     def __init__(self, device: str = "COM7") -> None:
         self.master = _Master()
         self.bootloader_only = False
+        self.bootloader_device_identity: bl.SerialDeviceIdentity | None = None
         self.comport = object()
         self.comport_device = device
         self.baudrate = 115200
@@ -2834,10 +2835,6 @@ def test_bootloader_only_upload_reconnects_to_reenumerated_application(
     firmware_port.serial_number = "FC-serial"
     ports = [bootloader_port]
     monkeypatch.setattr(bl.serial.tools.list_ports, "comports", lambda: ports)
-    monkeypatch.setattr(
-        "ardupilot_methodic_configurator.backend_flightcontroller.capture_serial_device_identity",
-        bl.capture_serial_device_identity,
-    )
 
     class ReenumeratingTransport(FakeBootloaderTransport):
         """The application port replaces the bootloader port once the board reboots."""
@@ -2866,6 +2863,7 @@ def test_bootloader_only_upload_reconnects_to_reenumerated_application(
     connection = ApplicationConnection(device=usb_transition.bootloader_device)
     connection.master = None  # type: ignore[assignment]
     connection.bootloader_only = True
+    connection.bootloader_device_identity = bl.capture_serial_device_identity(bootloader_port.device)
     connection.info.apj_board_id = str(usb_transition.board_id)
     controller = FlightController(
         connection_manager=connection,  # type: ignore[arg-type]
@@ -2900,21 +2898,22 @@ def test_bootloader_only_upload_reconnects_to_reenumerated_application(
     assert connection.reconnect_device == usb_transition.application_device
 
 
-def test_bootloader_only_upload_refuses_a_replacement_with_a_different_usb_serial(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("reconnect_after_swap", [False, True], ids=["retry", "explicit-reconnect"])
+def test_bootloader_only_retry_refuses_a_replacement_until_explicit_reconnect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reconnect_after_swap: bool
 ) -> None:
     """
-    A bootloader-only upload stays bound to the selected board's USB serial.
+    Bootloader-only uploads stay bound to the controller accepted at Connect.
 
-    GIVEN: The selected board is already in its legacy bootloader.
-    WHEN: A board of the same model with a different serial takes its USB location before discovery.
-    THEN: The replacement port is never opened for upload.
+    GIVEN: A bootloader-only controller is replaced by the same model on the same port during an upload.
+    WHEN: The uploader refuses the replacement and the user retries.
+    THEN: The replacement cannot reach confirmation unless the user explicitly connects to it first.
     """
     original = ListPortInfo("COM7")
     original.location = "1-3:x.0"
     original.serial_number = "original"
     original.vid, original.pid = (0x26AC, 0x0011)
-    replacement = ListPortInfo("COM9")
+    replacement = ListPortInfo(original.device)
     replacement.location = original.location
     replacement.serial_number = "replacement"
     replacement.vid, replacement.pid = original.vid, original.pid
@@ -2924,28 +2923,52 @@ def test_bootloader_only_upload_refuses_a_replacement_with_a_different_usb_seria
         "ardupilot_methodic_configurator.backend_flightcontroller.capture_serial_device_identity",
         bl.capture_serial_device_identity,
     )
-    connection = _Connection()
-    connection.master = None  # type: ignore[assignment]
-    connection.bootloader_only = True
-    controller = FlightController(connection_manager=connection, sleep=lambda _delay: None)  # type: ignore[arg-type]
+    connection = FlightControllerConnection(info=FlightControllerInfo(), serial_port_discovery=FakeSerialPortDiscovery())
+
+    def silent_mavlink_port(**_kwargs: object) -> str:
+        monkeypatch.setattr(connection, "_heartbeat_missing", True)
+        return "no heartbeat"
+
+    monkeypatch.setattr(connection, "create_connection_with_retry", silent_mavlink_port)
+    monkeypatch.setattr(
+        "ardupilot_methodic_configurator.backend_flightcontroller_connection.open_serial_transport",
+        lambda *_args: FakeBootloaderTransport(),
+    )
+    controller = FlightController(connection_manager=connection, sleep=lambda _delay: None)
+    assert controller.connect(original.device, allow_bootloader=True) == ""
     path = tmp_path / "firmware.apj"
     path.write_bytes(apj(b"abcd"))
-    serial_factory = MagicMock(return_value=FakeBootloaderTransport())
+    serial_factory = MagicMock(side_effect=lambda *_args: FakeBootloaderTransport())
+    confirm = MagicMock(return_value=False)
 
     def swap_boards(stage: fw.UploadStage, _completed: int, _total: int) -> None:
         if stage == fw.UploadStage.ENTERING_BOOTLOADER:
             ports[:] = [replacement]
 
-    with pytest.raises(fw.FirmwareBootloaderRecoveryError, match="cannot uniquely locate"):
+    def upload(progress_callback: bl.ProgressCallback | None = None) -> None:
         controller.upload_apj_firmware(
             path,
             expected_firmware_sha256=trusted_digest(b"abcd"),
             serial_factory=serial_factory,
-            confirmation_requested=lambda *_args: False,
-            progress_callback=swap_boards,
+            confirmation_requested=confirm,
+            progress_callback=progress_callback,
         )
 
+    with pytest.raises(fw.FirmwareBootloaderRecoveryError, match="cannot uniquely locate"):
+        upload(swap_boards)
     serial_factory.assert_not_called()
+    confirm.assert_not_called()
+
+    if reconnect_after_swap:
+        assert controller.connect(replacement.device, allow_bootloader=True) == ""
+        with pytest.raises(fw.FirmwareUploadCancelledError, match="not confirmed"):
+            upload()
+        confirm.assert_called_once()
+    else:
+        with pytest.raises(fw.FirmwareBootloaderRecoveryError, match="cannot uniquely locate"):
+            upload()
+        serial_factory.assert_not_called()
+        confirm.assert_not_called()
 
 
 def test_reconnect_timeout_clears_rebooted_bootloader_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

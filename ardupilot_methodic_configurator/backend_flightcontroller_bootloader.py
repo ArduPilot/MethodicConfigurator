@@ -181,12 +181,13 @@ DeviceResolver = Callable[[str, SerialDeviceIdentity | None], str]
 
 
 def capture_serial_device_identity(device: str) -> SerialDeviceIdentity | None:
-    """Capture stable USB location/serial metadata for the active serial port."""
+    """Capture stable USB metadata, requiring a unique serial when there is no location."""
     try:
         resolved_device = Path(device).resolve(strict=True)
     except OSError:
         resolved_device = None
-    for port in serial.tools.list_ports.comports():
+    ports = serial.tools.list_ports.comports()
+    for port in ports:
         if port.device != device and (
             resolved_device is None or not _serial_port_matches_device(port.device, resolved_device)
         ):
@@ -196,7 +197,12 @@ def capture_serial_device_identity(device: str) -> SerialDeviceIdentity | None:
             serial_number=str(getattr(port, "serial_number", "") or ""),
             interface=str(getattr(port, "interface", "") or ""),
         )
-        return identity if identity.location or identity.serial_number else None
+        if not identity.location and (
+            not identity.serial_number
+            or any(other is not port and other.serial_number == identity.serial_number for other in ports)
+        ):
+            return None
+        return identity
     return None
 
 

@@ -33,7 +33,11 @@ from serial.serialutil import SerialException
 from serial.tools.list_ports_common import ListPortInfo
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import BootloaderClient, open_serial_transport
+from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import (
+    BootloaderClient,
+    capture_serial_device_identity,
+    open_serial_transport,
+)
 from ardupilot_methodic_configurator.backend_flightcontroller_factory_mavlink import (
     MavlinkConnectionFactory,
     SystemMavlinkConnectionFactory,
@@ -49,6 +53,7 @@ from ardupilot_methodic_configurator.data_model_firmware_upload import FirmwareU
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 
 if TYPE_CHECKING:
+    from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import SerialDeviceIdentity
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import MavlinkConnection
 
 # pymavlink initializes this dialect module dynamically and types it as optional.
@@ -216,6 +221,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         self.comport: mavutil.SerialPort | serial.tools.list_ports_common.ListPortInfo | None = None
         # True when only a bootloader answered: no MAVLink master, but its serial port can be flashed
         self.bootloader_only = False
+        self.bootloader_device_identity: SerialDeviceIdentity | None = None
         # True when the last connection attempt opened the port but received no heartbeat
         self._heartbeat_missing = False
         self._baudrate = baudrate
@@ -396,6 +402,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
                 self.master.close()  # pyright: ignore[reportAttributeAccessIssue]
             self.master = None
         self.bootloader_only = False
+        self.bootloader_device_identity = None
         self._clear_diagnostics()
         self.info.reset()
 
@@ -502,6 +509,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         self._clear_diagnostics()
         self.info.reset()
         self.bootloader_only = False
+        self.bootloader_device_identity = None
 
         if device:
             if device == "none":
@@ -617,7 +625,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
 
     def _try_bootloader_connection(self, comport: mavutil.SerialPort | ListPortInfo) -> bool:
         """
-        Accept a serial port that answers only with the bootloader.
+        Accept a serial port that answers only with the bootloader and has a stable USB identity.
 
         The port is probed with the bootloader protocol at the bootloader's own baudrate and then
         released, so the firmware upload can open it again. On success the connection has no MAVLink
@@ -630,6 +638,14 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             bool: True if a bootloader answered and the connection state was set.
 
         """
+        try:
+            identity = capture_serial_device_identity(comport.device)
+        except OSError as exc:
+            logging_debug("Could not enumerate USB ports for bootloader probe on %s: %s", comport.device, exc)
+            return False
+        if identity is None:
+            logging_debug("No unique USB identity for bootloader probe on %s", comport.device)
+            return False
         try:
             transport = open_serial_transport(comport.device, self.BOOTLOADER_PROBE_BAUDRATE, self.BOOTLOADER_PROBE_TIMEOUT)
         except (SerialException, OSError) as exc:
@@ -646,6 +662,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         self.comport = comport
         self.info.apj_board_id = str(bootloader_info.board_id)
         self.info.firmware_type = str(",".join(APJ_BOARD_ID_NAME_DICT.get(bootloader_info.board_id, [_("Unknown")])))
+        self.bootloader_device_identity = identity
         self.bootloader_only = True
         logging_info(_("Bootloader-only flight controller detected on %s"), comport.device)
         return True
