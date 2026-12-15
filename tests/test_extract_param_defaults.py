@@ -10,8 +10,10 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import tempfile
 import unittest
 from collections.abc import Generator
+from pathlib import Path
 from unittest.mock import MagicMock, Mock, call, patch
 
 import pytest
@@ -22,6 +24,7 @@ from ardupilot_methodic_configurator.extract_param_defaults import (
     NO_DEFAULT_VALUES_MESSAGE,
     create_argument_parser,
     extract_parameter_values,
+    main,
     mavproxy_sort,
     missionplanner_sort,
     output_params,
@@ -85,6 +88,13 @@ class TestArgParseParameters(unittest.TestCase):  # pylint: disable=missing-clas
         assert args.sort == "qgcs"
         assert args.sysid == 7
         assert args.compid == 3
+        assert args.output is None
+
+        args = parse_arguments(["-o", "out.param", "dummy.bin"])
+        assert args.output == "out.param"
+
+        args = parse_arguments(["--output", "out.parm", "dummy.bin"])
+        assert args.output == "out.parm"
 
 
 @pytest.mark.usefixtures("mock_fast_indexer")
@@ -456,6 +466,32 @@ class TestOutputParams(unittest.TestCase):  # pylint: disable=missing-class-docs
         calls = mock_print.call_args_list
         assert "PARAM1,1.1" in str(calls[0])
         assert "PARAM2,2" in str(calls[1])
+
+    def test_output_params_to_file_utf8_lf(self) -> None:
+        defaults = sort_params({"PARAM2": 2.0, "PARAM1": 1.5}, "missionplanner")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "defaults.param"
+            output_params(defaults, "missionplanner", output_file=str(out_path))
+            assert out_path.read_bytes() == b"PARAM1,1.5\nPARAM2,2\n"
+
+    def test_output_params_to_unwritable_file_exits(self) -> None:
+        defaults = {"PARAM1": 1.0}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with pytest.raises(SystemExit) as excinfo:
+                output_params(defaults, "missionplanner", output_file=tmpdir)
+            assert "Error writing output file" in str(excinfo.value)
+
+    def test_main_rejects_output_same_as_input_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bin_path = Path(tmpdir) / "flight.bin"
+            bin_path.write_bytes(b"ORIGINAL_BIN_CONTENT")
+            with (
+                patch("sys.argv", ["extract_param_defaults", "-o", str(bin_path), str(bin_path)]),
+                pytest.raises(SystemExit) as excinfo,
+            ):
+                main()
+            assert "cannot be the same as input file" in str(excinfo.value)
+            assert bin_path.read_bytes() == b"ORIGINAL_BIN_CONTENT"
 
 
 class TestCreateArgumentParser:  # pylint: disable=too-few-public-methods

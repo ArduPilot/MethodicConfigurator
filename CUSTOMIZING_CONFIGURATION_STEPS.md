@@ -26,7 +26,7 @@ The ArduPilot Methodic Configurator relies on the following key files:
   If broken or missing regenerate with:
 
   ```bash
-  extract_param_defaults bin_log_file.bin > 00_default.param
+  extract_param_defaults bin_log_file.bin -o 00_default.param
   ```
 
 - **ArduPilot parameter documentation file** (`apm.pdef.xml`): Contains parameter documentation and metadata in XML format.

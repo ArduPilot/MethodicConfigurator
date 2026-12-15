@@ -185,7 +185,7 @@ To get the correct default values for your board (if it does not support MAVFTP)
 
 ```bash
 cd VehicleConfigurarationDirectory
-extract_param_defaults bin_log_file.bin > 00_default.param
+extract_param_defaults bin_log_file.bin -o 00_default.param
 ```
 
 ## Re-run the procedure after changing a vehicle component
