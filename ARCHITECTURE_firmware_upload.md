@@ -114,7 +114,8 @@ following implementation constraints:
   (7000, `3163:004c`). The location must have exactly one serial-port candidate,
   and bootloader board-ID checks and final confirmation still apply.
 - Uploads that start in the bootloader use strict USB identity to find the upload
-  port. After reboot, those same eight board IDs can fall back to the captured USB
+  port. The identity comes from Connect and stays fixed across upload retries.
+  After reboot, those same eight board IDs can fall back to the captured USB
   location only if no candidate there has the original serial. The resolver can
   use the original interface suffix to distinguish two CDC ports at that location.
   Uploads that start in MAVLink use strict USB identity for the application reconnect.

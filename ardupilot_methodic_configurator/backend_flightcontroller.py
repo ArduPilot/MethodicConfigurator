@@ -546,8 +546,12 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         if connected_board_id is None:
             msg = _("firmware upload requires the connected flight controller APJ board_id")
             raise FirmwareConnectionError(msg)
-        device_identity = capture_serial_device_identity(device)
         bootloader_only = _BootloaderOnlyRules(self.bootloader_only)
+        device_identity = (
+            self._connection_manager.bootloader_device_identity
+            if bootloader_only.active
+            else capture_serial_device_identity(device)
+        )
         # A bootloader-only board is already in the bootloader: rebooting it would only drop the serial link
         entry = (
             None
