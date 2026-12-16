@@ -227,6 +227,7 @@ only_mutate = [
     "ardupilot_methodic_configurator/data_model_par_dict.py",
     "ardupilot_methodic_configurator/backend_flightcontroller_bootloader.py",
     "ardupilot_methodic_configurator/backend_flightcontroller_firmware.py",
+    "ardupilot_methodic_configurator/backend_flightcontroller_firmware_usb.py",
     "ardupilot_methodic_configurator/data_model_vehicle_components_display.py",
     "ardupilot_methodic_configurator/data_model_vehicle_components_validation.py",
     "ardupilot_methodic_configurator/data_model_vehicle_components_base.py",

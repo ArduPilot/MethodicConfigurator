@@ -14,17 +14,14 @@ SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
 import struct
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from contextlib import suppress
-from dataclasses import dataclass
 from logging import debug as logging_debug
-from pathlib import Path
 from time import monotonic
 from time import sleep as time_sleep
 from typing import TYPE_CHECKING, Protocol, cast
 
 import serial
-import serial.tools.list_ports
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.data_model_firmware_upload import (
@@ -47,7 +44,7 @@ from ardupilot_methodic_configurator.data_model_firmware_upload import (
 )
 
 if TYPE_CHECKING:
-    from serial.tools.list_ports_common import ListPortInfo
+    from pathlib import Path
 
 # ArduPilot/PX4 bootloader protocol bytes, from Tools/scripts/uploader.py.
 INSYNC = b"\x12"
@@ -87,18 +84,6 @@ BOOTLOADER_OPEN_RETRIES = int(BOOTLOADER_ENUMERATION_TIMEOUT / BOOTLOADER_RETRY_
 # Recovery is best-effort; do not let an unresponsive held bootloader delay the
 # caller for longer than a normal bootloader command timeout.
 BOOTLOADER_ABORT_TIMEOUT = 2.0
-# The PX4 and MindPX IDs are listed as alternate bootloader IDs by ArduPilot:
-# https://github.com/ArduPilot/ardupilot/blob/ed3795bcb8b5fafa3ab88eb1af295391006e04cd/Tools/scripts/generate_manifest.py#L302-L335
-_LEGACY_BOOTLOADER_USB_IDS = {
-    9: (0x26AC, 0x0011),  # FMUv2/FMUv3
-    11: (0x26AC, 0x0012),  # FMUv4
-    13: (0x26AC, 0x0013),  # FMUv4 Pro
-    50: (0x26AC, 0x0032),  # FMUv5
-    53: (0x3185, 0x0035),  # Pixhawk6X
-    56: (0x3185, 0x0038),  # Pixhawk6C
-    88: (0x26AC, 0x0030),  # MindPX v2
-    7000: (0x3163, 0x004C),  # CUAV-7-Nano factory bootloader reports USB serial "0".
-}
 
 
 class BootloaderTransport(Protocol):
@@ -166,171 +151,6 @@ def _restore_transport_timeout(transport: BootloaderTransport, timeout: float) -
             transport.write_timeout = timeout  # pyright: ignore[reportAttributeAccessIssue]
     except (AttributeError, OSError, ValueError):
         pass
-
-
-@dataclass(frozen=True)
-class SerialDeviceIdentity:
-    """Stable USB attributes which survive a bootloader serial-port rename."""
-
-    location: str = ""
-    serial_number: str = ""
-    interface: str = ""
-
-
-DeviceResolver = Callable[[str, SerialDeviceIdentity | None], str]
-
-
-def capture_serial_device_identity(device: str) -> SerialDeviceIdentity | None:
-    """Capture stable USB metadata, requiring a unique serial when there is no location."""
-    try:
-        resolved_device = Path(device).resolve(strict=True)
-    except OSError:
-        resolved_device = None
-    ports = serial.tools.list_ports.comports()
-    for port in ports:
-        if port.device != device and (
-            resolved_device is None or not _serial_port_matches_device(port.device, resolved_device)
-        ):
-            continue
-        identity = SerialDeviceIdentity(
-            location=str(getattr(port, "location", "") or ""),
-            serial_number=str(getattr(port, "serial_number", "") or ""),
-            interface=str(getattr(port, "interface", "") or ""),
-        )
-        if not identity.location and (
-            not identity.serial_number
-            or any(other is not port and other.serial_number == identity.serial_number for other in ports)
-        ):
-            return None
-        return identity
-    return None
-
-
-def _serial_port_matches_device(port_device: str, resolved_device: Path) -> bool:
-    """Return whether a listed serial device resolves to the selected device."""
-    try:
-        return Path(port_device).resolve(strict=True) == resolved_device
-    except OSError:
-        return False
-
-
-def has_stable_bootloader_device_identity(device: str, identity: SerialDeviceIdentity | None) -> bool:
-    """Return whether reopening this serial target can be tied to physical hardware."""
-    del device  # The identity must have been captured before the reboot request.
-    return identity is not None and bool(identity.location or identity.serial_number)
-
-
-def _physical_usb_location(location: object) -> str:
-    """Return the USB device location without a platform interface suffix."""
-    return str(location or "").split(":", 1)[0]
-
-
-def resolve_bootloader_device(device: str, identity: SerialDeviceIdentity | None = None) -> str:
-    """
-    Resolve by captured USB identity after re-enumeration.
-
-    With a known USB identity this is fail-closed: a stale port is never opened
-    while the board is re-enumerating or the hardware match is ambiguous.
-    """
-    # A captured USB identity must take precedence over the old device path.
-    # During re-enumeration a generic path such as /dev/ttyACM0 may already
-    # belong to another controller, whereas the location or serial number
-    # identifies the controller that was connected before the reboot.
-    if identity is None:
-        return device
-    if not (identity.location or identity.serial_number):
-        msg = _("cannot uniquely locate the bootloader USB device")
-        raise OSError(msg)
-    return _match_bootloader_device(identity, serial.tools.list_ports.comports())
-
-
-def _match_bootloader_device(identity: SerialDeviceIdentity, ports: Sequence[ListPortInfo]) -> str:
-    """Resolve the captured USB identity within one enumeration of the available ports."""
-    matches = [
-        port
-        for port in ports
-        if all(
-            not expected
-            or (
-                _physical_usb_location(getattr(port, attribute, "")) == _physical_usb_location(expected)
-                if attribute == "location"
-                else getattr(port, attribute, "") == expected
-            )
-            for attribute, expected in (
-                ("location", identity.location),
-                ("serial_number", identity.serial_number),
-            )
-        )
-    ]
-    # Prefer the captured, interface-qualified location when application
-    # firmware exposes several CDC ports.  The bootloader commonly exposes
-    # only one port with a different suffix, so retain physical matches when
-    # there is no exact match.
-    if len(matches) > 1 and identity.location:
-        exact = [port for port in matches if str(getattr(port, "location", "") or "") == identity.location]
-        if len(exact) == 1:
-            matches = exact
-    # An application-port interface identifier need not be reproduced by the
-    # bootloader.  It can only disambiguate ports from one identified device;
-    # it must never eliminate a sole candidate or select between devices.
-    # Linux and Windows typically leave this field unset for ArduPilot CDC ports.
-    if len(matches) > 1 and identity.interface:
-        locations = {_physical_usb_location(getattr(port, "location", "")) for port in matches}
-        if len(locations) == 1 and locations != {""}:
-            narrowed = [port for port in matches if str(getattr(port, "interface", "") or "") == identity.interface]
-            if len(narrowed) == 1:
-                matches = narrowed
-    if len(matches) == 1:
-        return str(matches[0].device)
-    msg = _("cannot uniquely locate the bootloader USB device")
-    raise OSError(msg)
-
-
-def resolve_bootloader_upload_device(device: str, identity: SerialDeviceIdentity | None, *, expected_board_id: int) -> str:
-    """Resolve an upload port, allowing known legacy bootloaders to report a different USB serial."""
-    legacy_usb_id = _LEGACY_BOOTLOADER_USB_IDS.get(expected_board_id)
-    if legacy_usb_id is None or identity is None or not identity.location or not identity.serial_number:
-        return resolve_bootloader_device(device, identity)
-    ports = serial.tools.list_ports.comports()
-    try:
-        return _match_bootloader_device(identity, ports)
-    except OSError:
-        location = _physical_usb_location(identity.location)
-        if not location:
-            raise
-        matches = [port for port in ports if _physical_usb_location(getattr(port, "location", "")) == location]
-        if len(matches) == 1 and (matches[0].vid, matches[0].pid) == legacy_usb_id:
-            logging_debug("Found legacy bootloader port for board ID %d at the captured USB location", expected_board_id)
-            return str(matches[0].device)
-        raise
-
-
-def resolve_bootloader_application_device(
-    device: str, identity: SerialDeviceIdentity | None, *, expected_board_id: int
-) -> str:
-    """Find the running firmware when the original USB identity came from its bootloader."""
-    location = _physical_usb_location(identity.location) if identity else ""
-    if expected_board_id not in _LEGACY_BOOTLOADER_USB_IDS or identity is None or not location or not identity.serial_number:
-        return resolve_bootloader_device(device, identity)
-    ports = serial.tools.list_ports.comports()
-    try:
-        return _match_bootloader_device(identity, ports)
-    except OSError:
-        ports_at_location = [port for port in ports if _physical_usb_location(port.location) == location]
-        serial_numbers = {port.serial_number for port in ports_at_location if port.serial_number}
-        if identity.serial_number in serial_numbers or len(serial_numbers) > 1:
-            # Do not bypass an ambiguous strict match or use an interface to choose between boards.
-            raise
-        # The bootloader's serial may differ from the application's. Stay at the original
-        # USB location; the upload facade verifies the board ID once MAVLink reconnects.
-        # A bootloader can reuse the application's SLCAN suffix (e.g. CUAV-7-Nano on Windows).
-        application_ports = [
-            port for port in ports_at_location if "slcan" not in f"{port.interface} {port.description}".lower()
-        ]
-        application_identity = SerialDeviceIdentity(location=identity.location, interface=identity.interface)
-        reconnect_device = _match_bootloader_device(application_identity, application_ports)
-        logging_debug("Found application port for board ID %d at the captured USB location", expected_board_id)
-        return reconnect_device
 
 
 def report_progress_safely(progress_callback: ProgressCallback | None, stage: UploadStage, completed: int, total: int) -> None:
@@ -819,7 +639,7 @@ def open_serial_transport(device: str, baudrate: int, timeout: float) -> Bootloa
 
 class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-attributes
     """
-    Internal bootloader transport adapter with injectable entry and serial transport.
+    Internal bootloader adapter with injectable entry, port lookup and serial transport.
 
     The public upload workflow is ``FlightController.upload_apj_firmware``.  It
     performs the trusted-digest and stable-USB-identity checks before invoking
@@ -835,8 +655,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         timeout: float = 2.0,
         enter_bootloader: BootloaderEntry | None = None,
         serial_factory: SerialFactory = open_serial_transport,
-        device_resolver: DeviceResolver = resolve_bootloader_device,
-        device_identity: SerialDeviceIdentity | None = None,
+        device_resolver: Callable[[], str] | None = None,
         on_safe_reboot: Callable[[], None] | None = None,
         open_retries: int = BOOTLOADER_OPEN_RETRIES,
         retry_delay: float = BOOTLOADER_RETRY_DELAY,
@@ -848,7 +667,6 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
             raise ValueError(msg)
         self._device = device
         self._device_resolver = device_resolver
-        self._device_identity = device_identity
         self._baudrate = baudrate
         self._timeout = timeout
         self._enter_bootloader = enter_bootloader
@@ -971,7 +789,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         self, timeout: float | None = None
     ) -> tuple[BootloaderTransport | None, OSError | serial.SerialException | None]:
         try:
-            device = self._device_resolver(self._device, self._device_identity)
+            device = self._device_resolver() if self._device_resolver is not None else self._device
             logging_debug("Opening bootloader serial port %s at %d baud", device, self._baudrate)
             return self._serial_factory(device, self._baudrate, self._timeout if timeout is None else timeout), None
         except (OSError, serial.SerialException) as exc:

@@ -35,7 +35,6 @@ from serial.tools.list_ports_common import ListPortInfo
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import (
     BootloaderClient,
-    capture_serial_device_identity,
     open_serial_transport,
 )
 from ardupilot_methodic_configurator.backend_flightcontroller_factory_mavlink import (
@@ -46,6 +45,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_factory_serial imp
     SerialPortDiscovery,
     SystemSerialPortDiscovery,
 )
+from ardupilot_methodic_configurator.backend_flightcontroller_firmware_usb import capture_serial_device_identity
 from ardupilot_methodic_configurator.backend_radio_status import RadioStatusBackend
 from ardupilot_methodic_configurator.data_model_fc_diagnostics import StatusTextAssembler, message_source
 from ardupilot_methodic_configurator.data_model_fc_ids import APJ_BOARD_ID_NAME_DICT, VID_PID_PRODUCT_DICT, VID_VENDOR_DICT
@@ -53,7 +53,7 @@ from ardupilot_methodic_configurator.data_model_firmware_upload import FirmwareU
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 
 if TYPE_CHECKING:
-    from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import SerialDeviceIdentity
+    from ardupilot_methodic_configurator.backend_flightcontroller_firmware_usb import SerialDeviceIdentity
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import MavlinkConnection
 
 # pymavlink initializes this dialect module dynamically and types it as optional.

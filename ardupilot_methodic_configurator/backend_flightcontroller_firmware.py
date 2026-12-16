@@ -10,7 +10,6 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 from dataclasses import dataclass
 from enum import Enum, auto
-from functools import partial
 from logging import debug as logging_debug
 from logging import warning as logging_warning
 from typing import TYPE_CHECKING
@@ -18,14 +17,10 @@ from typing import TYPE_CHECKING
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import (
     FlightControllerBootloaderBackend,
-    capture_serial_device_identity,
-    has_stable_bootloader_device_identity,
     open_serial_transport,
     report_progress_safely,
-    resolve_bootloader_application_device,
-    resolve_bootloader_device,
-    resolve_bootloader_upload_device,
 )
+from ardupilot_methodic_configurator.backend_flightcontroller_firmware_usb import FirmwareUsbTarget
 from ardupilot_methodic_configurator.data_model_firmware_upload import (
     FirmwareBootloaderEntryUnconfirmedError,
     FirmwareBootloaderRecoveryError,
@@ -47,9 +42,7 @@ if TYPE_CHECKING:
     from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import (
         CancellationRequested,
         ConfirmationRequested,
-        DeviceResolver,
         ProgressCallback,
-        SerialDeviceIdentity,
         SerialFactory,
     )
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import (
@@ -74,28 +67,6 @@ class FirmwareUploadOptions:  # pylint: disable=too-many-instance-attributes
     cancellation_requested: "CancellationRequested | None"
     confirmation_requested: "ConfirmationRequested | None"
     progress_callback: "ProgressCallback | None"
-
-
-@dataclass(frozen=True)
-class _UploadTarget:
-    """USB identity and board ID captured before the connection can change."""
-
-    device: str
-    identity: "SerialDeviceIdentity | None"
-    board_id: int
-    bootloader_only: bool
-
-    def upload_resolver(self) -> "DeviceResolver":
-        """Allow a USB serial change only when entering the bootloader from MAVLink."""
-        if self.bootloader_only:
-            return resolve_bootloader_device
-        return partial(resolve_bootloader_upload_device, expected_board_id=self.board_id)
-
-    def application_resolver(self) -> "DeviceResolver":
-        """Allow a USB serial change only when the upload starts in the bootloader."""
-        if self.bootloader_only:
-            return partial(resolve_bootloader_application_device, expected_board_id=self.board_id)
-        return resolve_bootloader_device
 
 
 class _LinkState(Enum):
@@ -139,10 +110,9 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
             target.device,
             options.baudrate,
             timeout=options.timeout,
-            enter_bootloader=None if target.bootloader_only else self._enter_bootloader,
+            enter_bootloader=None if self._link_state is _LinkState.BOOTLOADER_ONLY else self._enter_bootloader,
             serial_factory=options.serial_factory if options.serial_factory is not None else open_serial_transport,
-            device_resolver=target.upload_resolver(),
-            device_identity=target.identity,
+            device_resolver=target.resolve_bootloader_port,
             on_safe_reboot=self._record_safe_reboot,
             sleep=self._sleep,
         )
@@ -151,7 +121,7 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
             msg = _("firmware upload requires a trusted SHA-256 for the selected APJ payload")
             raise FirmwareConfirmationError(msg)
         verify_expected_firmware_digest(image, options.expected_sha256)
-        if not has_stable_bootloader_device_identity(target.device, target.identity):
+        if not target.has_stable_identity:
             msg = _("firmware upload requires a stable USB serial number or USB location")
             raise FirmwareConnectionError(msg)
 
@@ -172,16 +142,17 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
         self._finish(target, image, options.progress_callback)
         return info
 
-    def _capture_target(self) -> _UploadTarget:
+    def _capture_target(self) -> FirmwareUsbTarget:
         board_id = parse_apj_board_id(self._connection.info.apj_board_id)
         if board_id is None:
             msg = _("firmware upload requires the connected flight controller APJ board_id")
             raise FirmwareConnectionError(msg)
-        device = self._connection.comport_device
-        bootloader_only = self._link_state is _LinkState.BOOTLOADER_ONLY
-        # A retry must use the identity accepted by Connect, not whoever now owns its port.
-        identity = self._connection.bootloader_device_identity if bootloader_only else capture_serial_device_identity(device)
-        return _UploadTarget(device, identity, board_id, bootloader_only)
+        return FirmwareUsbTarget.capture(
+            self._connection.comport_device,
+            board_id,
+            bootloader_only=self._link_state is _LinkState.BOOTLOADER_ONLY,
+            connected_identity=self._connection.bootloader_device_identity,
+        )
 
     def _enter_bootloader(self) -> None:
         if self._connection.master is None:
@@ -206,13 +177,12 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
         elif self._link_state is _LinkState.ENTERED_BOOTLOADER:
             self._link_state = _LinkState.REBOOTED_AFTER_ENTRY
 
-    def _reconnect(self, target: _UploadTarget) -> str:
-        resolve_device = target.application_resolver()
+    def _reconnect(self, target: FirmwareUsbTarget) -> str:
         deadline = self._clock() + FIRMWARE_RECONNECT_RESOLVE_TIMEOUT
         last_error = ""
         while self._clock() < deadline:
             try:
-                device = resolve_device(target.device, target.identity)
+                device = target.resolve_application_port()
             except OSError as exc:
                 last_error = str(exc)
             else:
@@ -223,7 +193,7 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
             self._sleep(0.1)
         return _("cannot resolve the flight-controller serial device: {error}").format(error=last_error)
 
-    def _finish(self, target: _UploadTarget, image: "FirmwareImage", progress: "ProgressCallback | None") -> None:
+    def _finish(self, target: FirmwareUsbTarget, image: "FirmwareImage", progress: "ProgressCallback | None") -> None:
         # A flashed image invalidates cached parameters even if reconnect fails.
         if self._connection.bootloader_only:
             self._disconnect()
@@ -241,7 +211,7 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
             raise FirmwareReconnectError(msg)
         report_progress_safely(progress, UploadStage.RECONNECTING, 1, 1)
 
-    def _recover(self, target: _UploadTarget, error: Exception, previous_parameters: dict[str, float]) -> None:
+    def _recover(self, target: FirmwareUsbTarget, error: Exception, previous_parameters: dict[str, float]) -> None:
         if self._link_state is _LinkState.REBOOTED_BOOTLOADER_ONLY:
             # The recovery reboot ended the bootloader-only connection, so the user must Connect again.
             self._disconnect()
@@ -264,7 +234,7 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
             self._parameters.fc_parameters.update(previous_parameters)
 
     def _reconnect_verified(
-        self, target: _UploadTarget, image: "FirmwareImage | None" = None
+        self, target: FirmwareUsbTarget, image: "FirmwareImage | None" = None
     ) -> str | FirmwareIdentityError | None:
         """Remember the port only after USB resolution and MAVLink board verification succeed."""
         reconnect_error = self._reconnect(target)

@@ -55,9 +55,9 @@ class FileUploadResult(Enum):
 
 
 if TYPE_CHECKING:
-    from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import SerialDeviceIdentity
     from ardupilot_methodic_configurator.backend_flightcontroller_commands import CompassCalibrationUpdate
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile, LastLogDownloadResult
+    from ardupilot_methodic_configurator.backend_flightcontroller_firmware_usb import SerialDeviceIdentity
 
 # Type alias for MAVLink connection to avoid type checker issues
 # We define MavlinkConnection as a protocol-like type to represent any MAVLink connection object
