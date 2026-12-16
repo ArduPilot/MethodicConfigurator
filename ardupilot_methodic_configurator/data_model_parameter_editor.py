@@ -1867,7 +1867,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             file_name = self.current_file
 
         # Check if the configuration step for the given file is optional
-        mandatory_text, _mandatory_url = self._local_filesystem.get_documentation_text_and_url(file_name, "mandatory")
+        mandatory_text, _mandatory_url = self.get_documentation_text_and_url("mandatory", file_name)
         # Extract percentage from mandatory_text like "80% mandatory (20% optional)"
         percentage = 0
         if mandatory_text:
@@ -2981,6 +2981,14 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     def get_documentation_text_and_url(self, key: str, filename: str | None = None) -> tuple[str, str]:
         if filename is None:
             filename = self.current_file
+        if key == "mandatory":
+            condition = self._local_filesystem.configuration_steps.get(filename, {}).get("mandatory_if")
+            if condition is not None:
+                try:
+                    if not bool(safe_evaluate(str(condition), self._get_condition_variables())):
+                        return _("0% mandatory (100% optional)"), ""
+                except ConfigurationStepEvalError as exc:
+                    logging_warning(_("Mandatory condition '%s' could not be evaluated: %s"), condition, exc)
         return self._local_filesystem.get_documentation_text_and_url(filename, key)
 
     def get_why_why_now_tooltip(self) -> str:
@@ -3030,6 +3038,16 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
     # plugin API begin
 
+    def _get_condition_variables(self) -> dict[str, Any]:
+        """Use the same live and explicit saved context for declarative UI conditions."""
+        variables = self._config_step_processor.variables.copy()
+        variables["fc_parameters"] = self.fc_parameters.copy()
+        variables["is_fc_link_connected"] = self.is_fc_link_connected
+        saved_parameters, _first_file = self._local_filesystem.compound_params(skip_default=True)
+        variables["saved_parameters"] = {name: parameter.value for name, parameter in saved_parameters.items()}
+
+        return variables
+
     def get_plugin(self, filename: str) -> dict | None:
         plugin = self._local_filesystem.get_plugin(filename)
         if plugin is None:
@@ -3039,11 +3057,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if condition is None:
             return plugin
 
-        variables = self._config_step_processor.variables.copy()
-        variables["fc_parameters"] = self.fc_parameters.copy()
-        variables["is_fc_link_connected"] = self.is_fc_link_connected
-        saved_parameters, _first_file = self._local_filesystem.compound_params(skip_default=True)
-        variables["saved_parameters"] = {name: parameter.value for name, parameter in saved_parameters.items()}
+        variables = self._get_condition_variables()
 
         try:
             if not bool(safe_evaluate(str(condition), variables)):

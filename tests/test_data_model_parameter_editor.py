@@ -77,6 +77,7 @@ def mock_local_filesystem() -> MagicMock:
     mock_fs.file_parameters = {"test_file.param": {"PARAM1": Par(1.0), "PARAM2": Par(3.0)}}
     mock_fs.param_default_dict = ParDict()
     mock_fs.doc_dict = {}
+    mock_fs.configuration_steps = {}
     mock_fs.forced_parameters = {}
     mock_fs.derived_parameters = {}
     mock_fs.export_to_param = MagicMock()
@@ -8719,3 +8720,53 @@ def test_user_can_capture_and_refresh_heli_autotune_results_from_empty_template(
     editor._export_current_file(annotate_doc=False)
     saved = ParDict.from_file(str(tmp_path / filename))
     assert {name: param.value for name, param in saved.items()} == pytest.approx(updated_values)
+
+
+@pytest.mark.parametrize(
+    ("connected", "live", "saved", "mandatory"),
+    [
+        (True, 0, 2, False),
+        (True, 1, 0, True),
+        (True, 2, None, True),
+        (True, None, 2, False),
+        (False, None, 2, True),
+        (False, None, None, False),
+    ],
+)
+def test_declarative_mandatory_status_matches_navigation(
+    parameter_editor: ParameterEditor, connected: bool, live: int | None, saved: int | None, mandatory: bool
+) -> None:
+    """GIVEN explicit live/saved context, WHEN reviewing a conditional step, THEN display and navigation agree."""
+    parameter_editor._config_step_processor.variables = {}
+    fs = parameter_editor._local_filesystem
+    condition = QUADPLANE_GATED_SERVO_OUT_PLUGIN["if"]
+    fs.configuration_steps = {"conditional.param": {"mandatory_if": condition}}
+    fs.file_parameters = {
+        "00_default.param": ParDict({"Q_ENABLE": Par(2)}),
+        "before.param": ParDict({"Q_ENABLE": Par(saved)}) if saved is not None else ParDict(),
+        "conditional.param": ParDict({"Q_A_THR_MIX_MAN": Par(0.37, "saved")}),
+        "after.param": ParDict(),
+    }
+    fs.get_documentation_text_and_url.side_effect = lambda *_: ("100% mandatory (0% optional)", "")
+    parameter_editor._flight_controller.master = object() if connected else None
+    parameter_editor._flight_controller.fc_parameters = {"Q_ENABLE": live} if live is not None else {}
+    text, _ = parameter_editor.get_documentation_text_and_url("mandatory", "conditional.param")
+    assert parameter_editor.parse_mandatory_level_percentage(text)[0] == (100 if mandatory else 0)
+    assert parameter_editor.is_configuration_step_optional("conditional.param") is not mandatory
+    assert parameter_editor.get_next_non_optional_file("before.param") == ("conditional.param" if mandatory else "after.param")
+    assert parameter_editor.get_previous_non_optional_file("after.param") == (
+        "conditional.param" if mandatory else "before.param"
+    )
+    assert parameter_editor.get_next_non_optional_file("before.param", "advanced") == "conditional.param"
+    assert parameter_editor.get_previous_non_optional_file("after.param", "advanced") == "conditional.param"
+    assert fs.file_parameters["conditional.param"]["Q_A_THR_MIX_MAN"].value == 0.37
+
+
+def test_invalid_mandatory_condition_preserves_declared_status(parameter_editor: ParameterEditor) -> None:
+    """GIVEN an invalid condition, WHEN checking applicability, THEN retain declared mandatory status."""
+    parameter_editor._config_step_processor.variables = {}
+    fs = parameter_editor._local_filesystem
+    fs.configuration_steps = {"conditional.param": {"mandatory_if": "invalid("}}
+    fs.get_documentation_text_and_url.side_effect = None
+    fs.get_documentation_text_and_url.return_value = ("100% mandatory (0% optional)", "")
+    assert not parameter_editor.is_configuration_step_optional("conditional.param")

@@ -527,8 +527,8 @@ def test_arduplane_configuration_steps_use_plane_parameter_names() -> None:
     assert "Q_TKOFF_RPM_MIN" in throttle_step["add_parameters"]
 
 
-def test_arduplane_4_7_throttle_controller_uses_scaled_quadplane_acceleration_gains() -> None:
-    """The renamed Plane 4.7 throttle gains retain the firmware conversion scale."""
+def test_arduplane_4_7_throttle_template_leaves_gains_unassigned() -> None:
+    """The generic template leaves learned QuadPlane gains for review with FC evidence."""
     parameter_file = (
         Path(__file__).parent.parent
         / "ardupilot_methodic_configurator"
@@ -544,8 +544,7 @@ def test_arduplane_4_7_throttle_controller_uses_scaled_quadplane_acceleration_ga
         for name, value in [line.split(",", maxsplit=1)]
     }
 
-    assert values["Q_P_D_ACC_I"] == pytest.approx(round(0.2 * PLANE_47_TEMPLATE_HOVER_THRUST, 6))
-    assert values["Q_P_D_ACC_P"] == pytest.approx(round(0.1 * PLANE_47_TEMPLATE_HOVER_THRUST, 6))
+    assert values == {}
 
 
 def test_arduplane_4_7_throttle_controller_formulas_scale_hover_thrust() -> None:
@@ -556,7 +555,7 @@ def test_arduplane_4_7_throttle_controller_formulas_scale_hover_thrust() -> None
     config = json.loads(configuration_steps_file.read_text(encoding="utf-8"))
     config_steps = ConfigurationSteps("vehicle_dir", "ArduPlane")
     variables = {
-        "fc_parameters": {"Q_M_THST_HOVER": PLANE_47_TEMPLATE_HOVER_THRUST},
+        "fc_parameters": {"Q_ENABLE": 2, "Q_M_THST_HOVER": PLANE_47_TEMPLATE_HOVER_THRUST},
         "vehicle_components": {"Flight Controller": {"Firmware": {"Version": "4.7.0"}}},
     }
 
@@ -581,7 +580,7 @@ def test_arduplane_4_7_throttle_controller_exports_six_decimal_gains(tmp_path: P
     config = json.loads(configuration_steps_file.read_text(encoding="utf-8"))
     config_steps = ConfigurationSteps("vehicle_dir", "ArduPlane")
     variables = {
-        "fc_parameters": {"Q_M_THST_HOVER": PLANE_47_TEMPLATE_HOVER_THRUST},
+        "fc_parameters": {"Q_ENABLE": 2, "Q_M_THST_HOVER": PLANE_47_TEMPLATE_HOVER_THRUST},
         "vehicle_components": {"Flight Controller": {"Firmware": {"Version": "4.7.0"}}},
     }
 
@@ -661,7 +660,7 @@ def test_arduplane_throttle_controller_uses_quadplane_parameters(
     throttle_step_file = "28_throttle_controller.param"
     throttle_step = config["steps"][throttle_step_file]
     variables = {
-        "fc_parameters": {"Q_M_THST_HOVER": 0.2},
+        "fc_parameters": {"Q_ENABLE": 1, "Q_M_THST_HOVER": 0.2},
         "vehicle_components": {"Flight Controller": {"Firmware": {"Version": firmware_version}}},
     }
     error = config_steps.compute_parameters(throttle_step_file, throttle_step, "derived", variables)
@@ -743,23 +742,9 @@ def test_arduplane_quadplane_only_steps_skip_missing_hover_thrust_without_warnin
     logging_warning.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("template_name", "expected_parameter_names"),
-    [
-        (
-            "normal_plane",
-            {"Q_A_THR_MIX_MAN", "Q_P_ACCZ_I", "Q_P_ACCZ_P"},
-        ),
-        (
-            "empty_4.7.x",
-            {"Q_A_THR_MIX_MAN", "Q_P_D_ACC_I", "Q_P_D_ACC_P"},
-        ),
-    ],
-)
-def test_arduplane_throttle_controller_templates_use_quadplane_parameters(
-    template_name: str, expected_parameter_names: set[str]
-) -> None:
-    """Plane throttle-controller templates use the parameter spelling matching their firmware generation."""
+@pytest.mark.parametrize("template_name", ["normal_plane", "empty_4.7.x"])
+def test_arduplane_throttle_templates_leave_hover_settings_unassigned(template_name: str) -> None:
+    """GIVEN generic Plane templates, WHEN reading Step 28, THEN no hover settings are preassigned."""
     parameter_file = (
         Path(__file__).parent.parent
         / "ardupilot_methodic_configurator"
@@ -770,7 +755,7 @@ def test_arduplane_throttle_controller_templates_use_quadplane_parameters(
     )
     parameter_names = {line.partition(",")[0] for line in parameter_file.read_text(encoding="utf-8").splitlines() if line}
 
-    assert parameter_names == expected_parameter_names
+    assert parameter_names == set()
 
 
 def find_json_files(directory) -> list[str]:
@@ -996,3 +981,14 @@ def test_plane_initial_attitude_requires_nonzero_quadplane_enable(fc_parameters:
         "INS_ACCEL_FILTER": 10
     }
     assert not rules.derived_parameters.get("13_initial_atc.param")
+
+
+@pytest.mark.parametrize("snapshot", [{"Q_ENABLE": 0, "Q_M_THST_HOVER": 0.2}, {"Q_FRAME_CLASS": 1}, {}, {"Q_ENABLE": 2}])
+def test_plane_hover_rules_require_enablement_and_hover_evidence(snapshot: dict[str, float]) -> None:
+    """GIVEN incomplete or disabled hover context, WHEN Step 28 evaluates, THEN no measured gains are invented."""
+    path = Path(__file__).parent.parent / "ardupilot_methodic_configurator" / "configuration_steps_ArduPlane.json"
+    step = json.loads(path.read_text(encoding="utf-8"))["steps"]["28_throttle_controller.param"]
+    rules = ConfigurationSteps("", "ArduPlane")
+    assert rules.compute_parameters("step", step, "derived", {"fc_parameters": snapshot}) == ""
+    expected = {"Q_A_THR_MIX_MAN"} if snapshot.get("Q_ENABLE", 0) else set()
+    assert set(rules.derived_parameters.get("step", {})) == expected
