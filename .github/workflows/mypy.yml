@@ -1,18 +1,20 @@
 name: mypy
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml' # Watch for changes in the pyproject.toml file
   push:
+    branches: [master]
     paths:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml' # Watch for changes in the pyproject.toml file
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{github.workflow}}-${{ github.ref }}
+  group: ci-mypy-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
