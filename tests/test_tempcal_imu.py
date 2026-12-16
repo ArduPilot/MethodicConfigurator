@@ -14,10 +14,13 @@ import os
 import tempfile
 import unittest
 from collections.abc import Generator
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 import pytest
+from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
 from pymavlink.rotmat import Vector3
 
 from ardupilot_methodic_configurator.tempcal_imu import (
@@ -25,6 +28,7 @@ from ardupilot_methodic_configurator.tempcal_imu import (
     POLY_ORDER,
     Coefficients,
     IMUData,
+    IMUfit,
     constrain,
     generate_calibration_file,
     generate_tempcal_accel_figures,
@@ -180,8 +184,7 @@ class TestIMUData(unittest.TestCase):
         assert len(self.data.gyro[0]["X"]) == 2
         assert self.data.gyro[0]["Y"][1] == 0.21
 
-    @patch("sys.exit")
-    def test_imus(self, mock_exit) -> None:
+    def test_imus(self) -> None:
         """Test getting IMU list."""
         # Add data for IMU 0
         self.data.add_accel(0, 25.0, 1.0, Vector3(1.0, 2.0, 3.0))
@@ -199,8 +202,8 @@ class TestIMUData(unittest.TestCase):
 
         # Test mismatched data
         del self.data.gyro[1]
-        imus = self.data.IMUs()
-        mock_exit.assert_called_once()
+        with pytest.raises(ValueError, match="doesn't match"):
+            self.data.IMUs()
 
     def test_moving_average(self) -> None:
         """Test moving average filter."""
@@ -246,11 +249,9 @@ class TestIMUData(unittest.TestCase):
         self.data.add_accel(0, 25.0, 2.0, Vector3(1.5, 2.5, 3.5))  # duplicate temperature
         self.data.add_accel(0, 30.0, 3.0, Vector3(2.0, 3.0, 4.0))
 
-        try:
-            value = self.data.accel_at_temp(0, "X", 25.0)
-            assert isinstance(value, float)
-        except ZeroDivisionError as e:
-            self.fail(f"accel_at_temp raised ZeroDivisionError with duplicate temperatures: {e}")
+        value = self.data.accel_at_temp(0, "X", 25.0)
+
+        assert isinstance(value, float)
 
     def test_gyro_at_temp_duplicate_temperature_does_not_crash(self) -> None:
         """
@@ -263,11 +264,9 @@ class TestIMUData(unittest.TestCase):
         self.data.add_gyro(0, 25.0, 2.0, Vector3(0.15, 0.25, 0.35))  # duplicate temperature
         self.data.add_gyro(0, 30.0, 3.0, Vector3(0.2, 0.3, 0.4))
 
-        try:
-            value = self.data.gyro_at_temp(0, "X", 25.0)
-            assert isinstance(value, float)
-        except ZeroDivisionError as e:
-            self.fail(f"gyro_at_temp raised ZeroDivisionError with duplicate temperatures: {e}")
+        value = self.data.gyro_at_temp(0, "X", 25.0)
+
+        assert isinstance(value, float)
 
 
 class TestUtilityFunctions(unittest.TestCase):
@@ -289,7 +288,9 @@ class TestUtilityFunctions(unittest.TestCase):
 def temp_output_file() -> Generator[str, None, None]:
     """Fixture to create a temporary output file."""
     with tempfile.NamedTemporaryFile(delete=False) as tmp:
-        yield tmp.name
+        pass
+    # closed before use: Windows cannot replace a file that is still open
+    yield tmp.name
     # Clean up after test
     if os.path.exists(tmp.name):
         os.unlink(tmp.name)
@@ -326,6 +327,94 @@ def test_generate_calibration_file(temp_output_file) -> None:  # pylint: disable
             for axis in AXES:
                 assert f"INS_TCAL1_ACC{p + 1}_{axis}" in content
                 assert f"INS_TCAL1_GYR{p + 1}_{axis}" in content
+
+
+def test_figures_for_a_gui_do_not_create_pyplot_windows(tmp_path) -> None:
+    """
+    A GUI gets figures that it can show in its own windows.
+
+    GIVEN: Calibration data and a figure factory that does not use pyplot
+    WHEN: The figures are generated
+    THEN: Both are returned and saved, and pyplot manages no window
+    """
+    data = IMUData()
+    for t in range(20, 41):
+        data.add_accel(0, t, t - 19, Vector3(t * 0.1, t * 0.2, t * 0.3))
+        data.add_gyro(0, t, t - 19, Vector3(t * 0.01, t * 0.02, t * 0.03))
+    c, clog = generate_calibration_file(str(tmp_path / "results.param"), None, data, Coefficients(), online=False)
+    plt.close("all")
+
+    gyro = generate_tempcal_gyro_figures(str(tmp_path), data, c, clog, 1, log_parm=False, new_figure=Figure)
+    accel = generate_tempcal_accel_figures(str(tmp_path), data, c, clog, 1, log_parm=False, new_figure=Figure)
+
+    assert isinstance(gyro, Figure)
+    assert isinstance(accel, Figure)
+    assert not plt.get_fignums()
+    assert (tmp_path / "tempcal_gyro.png").exists()
+    assert (tmp_path / "tempcal_acc.png").exists()
+
+
+def test_imufit_writes_parameters_from_a_log(tmp_path) -> None:
+    """
+    A log with IMU samples produces calibration parameters and reports progress.
+
+    GIVEN: A log with temperature dependent IMU samples
+    WHEN: The calibration runs without graphs
+    THEN: The parameters of that IMU are written and the progress reaches the fit
+    """
+    messages = [
+        SimpleNamespace(
+            get_type=lambda: "IMU",
+            I=0,
+            T=20 + t / 10,
+            TimeUS=t * 100000,
+            AccX=t * 0.001,
+            AccY=t * 0.002,
+            AccZ=t * 0.003,
+            GyrX=t * 0.0001,
+            GyrY=t * 0.0002,
+            GyrZ=t * 0.0003,
+        )
+        for t in range(200)
+    ]
+    queue = iter(messages)
+    log = SimpleNamespace(
+        recv_match=lambda **_kwargs: next(queue, None),
+        counts={0: 0, 1: len(messages)},
+        name_to_id={"PARM": 0, "IMU": 1},
+    )
+    outfile = tmp_path / "results.param"
+    progress: list[int] = []
+
+    with patch("pymavlink.mavutil.mavlink_connection", return_value=log):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, progress.append)  # noqa: FBT003
+
+    content = outfile.read_text(encoding="utf-8")
+    assert "INS_TCAL1_ENABLE 1" in content
+    assert "INS_TCAL1_GYR3_Z" in content
+    assert 200 in progress
+    assert 210 in progress
+
+
+def test_failed_calibration_keeps_previous_results_file(tmp_path) -> None:
+    """
+    A failed fit does not damage the existing results file.
+
+    GIVEN: A results file from an earlier calibration
+    WHEN: The polynomial fit fails
+    THEN: The file keeps its content and no temporary file is left behind
+    """
+    outfile = tmp_path / "results.param"
+    outfile.write_text("INS_TCAL1_ENABLE 1\n", encoding="utf-8")
+    data = IMUData()
+    data.add_accel(0, 25.0, 1.0, Vector3(1.0, 2.0, 3.0))
+    data.add_gyro(0, 25.0, 1.0, Vector3(0.1, 0.2, 0.3))
+
+    with patch("numpy.polyfit", side_effect=ValueError("fit failed")), pytest.raises(ValueError, match="fit failed"):
+        generate_calibration_file(str(outfile), None, data, Coefficients(), online=False)
+
+    assert outfile.read_text(encoding="utf-8") == "INS_TCAL1_ENABLE 1\n"
+    assert list(tmp_path.iterdir()) == [outfile]
 
 
 @patch("matplotlib.pyplot.show")
