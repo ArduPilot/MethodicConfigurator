@@ -1725,7 +1725,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 tempcal_imu_progress_window.update_progress_bar_300_pct(percent)
                 if percent >= 300:
                     # Only hide it: it must not stay on screen while the result graphs are open
-                    tempcal_imu_progress_window.progress_window.withdraw()
+                    with contextlib.suppress(tk.TclError):  # the user may have closed it
+                        tempcal_imu_progress_window.progress_window.withdraw()
 
             return hide_progress_window_when_complete
 
@@ -1745,7 +1746,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             progress_window = self._tempcal_imu_progress_window
             if progress_window is not None:
                 self._tempcal_imu_progress_window = None
-                progress_window.progress_window.withdraw()
+                with contextlib.suppress(tk.TclError):  # the user may have closed it
+                    progress_window.progress_window.withdraw()
                 # The calibration blocks the event loop for a long time. Destroying the window
                 # before the waiting events are handled crashes Tcl/Tk 9 on Windows. A timer
                 # runs after them. Do not call update() here: it would run queued clicks, such as

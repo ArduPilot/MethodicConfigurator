@@ -22,6 +22,7 @@ from copy import deepcopy
 from functools import partial
 from sys import platform as sys_platform
 from threading import Event, get_ident
+from time import monotonic, sleep
 from tkinter import font as tkfont
 from tkinter import ttk
 from types import SimpleNamespace
@@ -549,6 +550,15 @@ def synchronous_mock_editor(monkeypatch: pytest.MonkeyPatch) -> None:
 def parameter_editor_window(parameter_editor: MagicMock, _synchronous_mock_editor: None) -> ParameterEditorWindow:
     """Create a headless parameter editor instance."""
     return _create_editor(parameter_editor)
+
+
+def _run_events_until(root: tk.Misc, condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
+    """Handle Tk events until the condition holds, failing instead of hanging if it never does."""
+    deadline = monotonic() + timeout_s
+    while not condition():
+        assert monotonic() < deadline, "the expected event was never handled"
+        root.update()
+        sleep(0.01)
 
 
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
@@ -2913,15 +2923,15 @@ class TestTemperatureCalibrationWorkflows:
 
         parameter_editor_window._do_tempcal_imu("01_initial.param")
 
-    def test_queued_click_does_not_change_step_in_the_middle_of_the_calibration(
+    def test_progress_window_cleanup_does_not_run_queued_clicks(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock, tk_root: tk.Tk
     ) -> None:
         """
-        Clicks made while the application was busy wait for the step change to end.
+        Closing the progress window does not handle clicks still waiting in the queue.
 
-        GIVEN: The user clicked a navigation button while the calibration was running
-        WHEN: The calibration workflow finishes
-        THEN: The click is not handled before the workflow returns to the event loop
+        GIVEN: A navigation click still queued when the calibration workflow returns
+        WHEN: The progress window is cleaned up
+        THEN: The click is not handled before the step change returns to the event loop
         AND: The progress window is destroyed afterwards
         """
         parameter_editor_window.root = tk_root
@@ -2939,11 +2949,33 @@ class TestTemperatureCalibrationWorkflows:
         parameter_editor_window._do_tempcal_imu("01_initial.param")
 
         assert not clicks
-        done = tk.BooleanVar(master=tk_root)
-        tk_root.after(300, done.set, value=True)
-        tk_root.wait_variable(done)
+        _run_events_until(tk_root, lambda: progress_window.destroy.called)
         assert clicks == ["skip"]
         progress_window.destroy.assert_called_once_with()
+
+    def test_step_change_finishes_when_the_user_already_closed_the_progress_window(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        Closing the progress window does not abort the step change.
+
+        GIVEN: The user closed the progress window during the calibration
+        WHEN: The calibration finishes
+        THEN: The workflow completes without raising an error
+        """
+        progress_window = MagicMock()
+        progress_window.progress_window.withdraw.side_effect = tk.TclError("bad window path name")
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()(300)
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
 
     def test_user_closes_tempcal_window_even_when_workflow_errors(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
