@@ -1716,11 +1716,18 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 _("Please wait, this can take a long time"),
                 show_only_on_update,
             )
-            # Destroyed by the finally clause below instead: see the comment there
+            # Closed by hide_progress_window_when_complete() and the finally clause below instead
             tempcal_imu_progress_window.auto_close_on_complete = False
             # Store reference for cleanup
             self._tempcal_imu_progress_window = tempcal_imu_progress_window
-            return tempcal_imu_progress_window.update_progress_bar_300_pct
+
+            def hide_progress_window_when_complete(percent: int) -> None:
+                tempcal_imu_progress_window.update_progress_bar_300_pct(percent)
+                if percent >= 300:
+                    # Only hide it: it must not stay on screen while the result graphs are open
+                    tempcal_imu_progress_window.progress_window.withdraw()
+
+            return hide_progress_window_when_complete
 
         try:
             # Inject GUI callbacks into business logic workflow
@@ -1735,13 +1742,16 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
         finally:
             # Clean up progress window if it was created
-            if self._tempcal_imu_progress_window is not None:
-                # The calibration blocks the event loop for a long time. Destroying the window
-                # before the waiting events are handled crashes Tcl/Tk 9 on Windows.
-                with contextlib.suppress(tk.TclError):
-                    self.root.update()
-                self._tempcal_imu_progress_window.destroy()
+            progress_window = self._tempcal_imu_progress_window
+            if progress_window is not None:
                 self._tempcal_imu_progress_window = None
+                progress_window.progress_window.withdraw()
+                # The calibration blocks the event loop for a long time. Destroying the window
+                # before the waiting events are handled crashes Tcl/Tk 9 on Windows. A timer
+                # runs after them. Do not call update() here: it would run queued clicks, such as
+                # Skip, in the middle of this step change. after_idle() is not enough either:
+                # a later update_idletasks() would run it too early.
+                self.root.after(100, progress_window.destroy)
 
     def _handle_dialog_choice(self, result: list, dialog: tk.Toplevel, choice: ExperimentChoice) -> None:
         result.append(choice)
