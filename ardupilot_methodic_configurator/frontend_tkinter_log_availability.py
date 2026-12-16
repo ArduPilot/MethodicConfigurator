@@ -167,6 +167,18 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
             report=self.report,
         )
 
+    def _review_fixes_for_issues(self, issues: list[AvailabilityIssue]) -> None:
+        """Review fixes against the parameter values after any earlier uploads."""
+        fixes = self._fixes_for_issues(issues)
+        if fixes:
+            self._open_review_dialog(fixes)
+        else:
+            messagebox.showinfo(
+                _("Review Parameter Changes"),
+                _("There are no remaining parameter changes for this finding."),
+                parent=self.root,
+            )
+
     def _open_review_dialog(self, fixes: list[tuple[str, float, float, list[str]]]) -> None:
         dialog = tk.Toplevel(self.root)
         dialog.title(_("Review Parameter Changes"))
@@ -403,9 +415,8 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
             show_tooltip(issue_lbl, tooltip)
             show_tooltip(card, tooltip)
 
-            fixes = self._fixes_for_issues(result.issues)
-            if fixes:
-                fix_button = ttk.Button(card, text=_("Fix"), command=partial(self._open_review_dialog, fixes))
+            if self._fixes_for_issues(result.issues):
+                fix_button = ttk.Button(card, text=_("Fix"), command=partial(self._review_fixes_for_issues, result.issues))
                 fix_button.pack(side=tk.RIGHT, padx=(0, 8))
 
             step = result.related_step or self._first_config_step(result.issues)
