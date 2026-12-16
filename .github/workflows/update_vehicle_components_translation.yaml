@@ -2,10 +2,7 @@ name: Update Vehicle Components Strings
 
 on:
   push:
-    paths:
-      - 'ardupilot_methodic_configurator/vehicle_templates/**/vehicle_components.json'
-      - 'ardupilot_methodic_configurator/vehicle_components_schema.json'
-  pull_request:
+    branches: [master]
     paths:
       - 'ardupilot_methodic_configurator/vehicle_templates/**/vehicle_components.json'
       - 'ardupilot_methodic_configurator/vehicle_components_schema.json'
