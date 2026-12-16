@@ -6,15 +6,17 @@ on:
     paths:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml' # Watch for changes in the pyproject.toml file
+      - '.github/workflows/mypy.yml'
   push:
     branches: [master]
     paths:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml' # Watch for changes in the pyproject.toml file
+      - '.github/workflows/mypy.yml'
   workflow_dispatch:
 
 concurrency:
-  group: ci-mypy-${{ github.ref }}
+  group: ci-mypy-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

@@ -6,6 +6,10 @@ on:
     branches: [ master ]
     paths:
       - 'Dockerfile'
+      - '.dockerignore'
+      - '.coveragerc'
+      - '.pylintrc'
+      - 'pytest.ini'
       - 'docker-compose.yml'
       - '.github/workflows/docker-ci.yml'
       - 'ardupilot_methodic_configurator/**'
@@ -16,6 +20,10 @@ on:
     branches: [ master ]
     paths:
       - 'Dockerfile'
+      - '.dockerignore'
+      - '.coveragerc'
+      - '.pylintrc'
+      - 'pytest.ini'
       - 'docker-compose.yml'
       - '.github/workflows/docker-ci.yml'
       - 'ardupilot_methodic_configurator/**'

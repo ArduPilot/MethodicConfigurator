@@ -1,48 +1,104 @@
-name: PyPI Package
+name: GitHub Release and PyPI
 
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: Distribution channel to publish
+        type: choice
+        default: both
+        options:
+          - both
+          - installers
+          - pypi
   push:
     tags:
       - "v*.*.*"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  release-ref:
+    if: github.event.deleted != true
+    runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}
+    steps:
+      - name: Require a version tag
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag || ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Select a release tag of the form vX.Y.Z."
+            exit 1
+          fi
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Match the tag to the package version
+        shell: bash
+        run: |
+          version="$(cd windows && python3 return_version.py)"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Release tag $GITHUB_REF_NAME must match package version $version."
+            exit 1
+          fi
+
   # Run the same checks against the release ref before requesting PyPI credentials.
   ruff:
+    needs: release-ref
     uses: ./.github/workflows/ruff.yml
 
   pylint:
+    needs: release-ref
     uses: ./.github/workflows/pylint.yml
 
   mypy:
+    needs: release-ref
     uses: ./.github/workflows/mypy.yml
 
   pyright:
+    needs: release-ref
     uses: ./.github/workflows/pyright.yml
 
   pytest:
+    needs: release-ref
     uses: ./.github/workflows/pytest.yml
     permissions:
       contents: read
       checks: write
       pull-requests: write
-    secrets:
-      GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
 
   docker-ci:
+    needs: release-ref
     uses: ./.github/workflows/docker-ci.yml
 
   codeql:
+    needs: release-ref
     uses: ./.github/workflows/codeql.yml
     permissions:
       actions: read
       contents: read
       security-events: write
 
+  installers:
+    if: github.event_name == 'push' || inputs.channel == 'both' || inputs.channel == 'installers'
+    needs: [ruff, pylint, mypy, pyright, pytest, docker-ci, codeql]
+    uses: ./.github/workflows/build_windows_macos.yml
+    with:
+      publish-stable: true
+    permissions:
+      contents: write
+
   pypi_upload:
+    if: github.event_name == 'push' || inputs.channel == 'both' || inputs.channel == 'pypi'
     needs: [ruff, pylint, mypy, pyright, pytest, docker-ci, codeql]
 
     name: Upload release to PyPI
@@ -107,3 +163,6 @@ jobs:
 
     - name: Publish package distributions to PyPI
       uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+      with:
+        # A retry may find one of the distributions already published.
+        skip-existing: ${{ github.run_attempt > 1 || (github.event_name == 'workflow_dispatch' && inputs.channel == 'pypi') }}

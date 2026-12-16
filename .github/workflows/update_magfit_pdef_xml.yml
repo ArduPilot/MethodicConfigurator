@@ -3,6 +3,7 @@ name: Update MagFit parameter documentation
 on:
   workflow_dispatch:
   push:
+    branches: [master]
     paths:
     - '31_inflight_magnetometer_fit_setup.pdef.xml'
     - 'ardupilot_methodic_configurator/vehicle_templates/**'

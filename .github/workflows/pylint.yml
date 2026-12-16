@@ -6,15 +6,21 @@ on:
     paths:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml' # Watch for changes in the pyproject.toml file
+      - '.github/workflows/pylint.yml'
+      - '.pylintrc'
+      - 'ty.toml'
   push:
     branches: [master]
     paths:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml' # Watch for changes in the pyproject.toml file
+      - '.github/workflows/pylint.yml'
+      - '.pylintrc'
+      - 'ty.toml'
   workflow_dispatch:
 
 concurrency:
-  group: ci-pylint-${{ github.ref }}
+  group: ci-pylint-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
