@@ -23,6 +23,7 @@ from csv import writer as csv_writer
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
+from functools import partial
 from logging import error as logging_error
 from logging import exception as logging_exception
 from logging import info as logging_info
@@ -83,7 +84,7 @@ from ardupilot_methodic_configurator.data_model_safe_evaluator import Configurat
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
-from ardupilot_methodic_configurator.tempcal_imu import CalibrationError, IMUfit
+from ardupilot_methodic_configurator.tempcal_imu import CalibrationError, CalibrationResult, IMUfit
 
 _ENABLE_PARAMETER_SUFFIXES = ("_EN", "_ENABLE")
 _NO_SERIAL_PORT = "None"  # tells the rename plan that no port in the step file belongs to the component
@@ -515,6 +516,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         show_error: ShowErrorCallback,
         get_progress_callback: Callable[[], Callable | None] | None = None,
         show_figures: Callable[[list], None] | None = None,
+        run_in_background: Callable[[Callable[[], CalibrationResult]], CalibrationResult] | None = None,
     ) -> bool:
         """
         Complete IMU temperature calibration workflow with user interaction via callbacks.
@@ -531,6 +533,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             show_error: Callback function for showing error messages.
             get_progress_callback: Optional factory function that creates and returns a progress callback.
             show_figures: Optional callback that displays the result figures.
+            run_in_background: Optional callback that runs the slow calibration without blocking the GUI.
+                It must return the calibration result, only when the calibration is done, and re-raise its errors. The progress
+                callback and show_figures are then called from that background task.
 
         Returns:
             bool: True if calibration was performed successfully, False otherwise.
@@ -563,19 +568,21 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # Show warning using injected callback
         show_warning(
             _("IMU temperature calibration"),
-            _("Please wait, this can take a really long time and\nthe GUI will be unresponsive until it finishes."),
+            _("Please wait, this can take a really long time and\nthe application cannot be used until it finishes."),
         )
 
         # Perform the actual IMU temperature calibration
         result = None
+        calibrate = partial(
+            IMUfit,
+            logfile=log_file,
+            outfile=tempcal_imu_result_param_fullpath,
+            figpath=self._local_filesystem.vehicle_dir,
+            progress_callback=get_progress_callback() if get_progress_callback else None,
+            show_figures=show_figures,
+        )
         try:
-            result = IMUfit(
-                logfile=log_file,
-                outfile=tempcal_imu_result_param_fullpath,
-                figpath=self._local_filesystem.vehicle_dir,
-                progress_callback=get_progress_callback() if get_progress_callback else None,
-                show_figures=show_figures,
-            )
+            result = run_in_background(calibrate) if run_in_background else calibrate()
         except CalibrationError as e:
             show_error(_("Error while performing the calibration itself"), f"{e}")
         finally:

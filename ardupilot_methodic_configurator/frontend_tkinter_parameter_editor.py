@@ -110,6 +110,7 @@ if TYPE_CHECKING:
     from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
     from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
     from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginView
+    from ardupilot_methodic_configurator.tempcal_imu import CalibrationResult
 
 # pylint: disable=too-many-lines
 
@@ -1746,6 +1747,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         This method creates GUI-specific callback functions and injects them into
         the business logic workflow method, achieving proper separation of concerns.
         """
+        # The calibration runs in a background task, these callbacks bring its GUI work back to this thread
+        callbacks = TkThreadCallbacks()
 
         def select_file(title: str, filetypes: list[str]) -> Optional[str]:  # noqa: UP045
             """GUI callback for file selection dialog."""
@@ -1765,6 +1768,9 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             )
             # Closed by hide_progress_window_when_complete() and the finally clause below instead
             tempcal_imu_progress_window.auto_close_on_complete = False
+            # The calibration can not be cancelled: closing its progress window would only hide
+            # that it is still running
+            tempcal_imu_progress_window.progress_window.protocol("WM_DELETE_WINDOW", lambda: None)
             # Store reference for cleanup
             progress_windows.append(tempcal_imu_progress_window)
 
@@ -1775,7 +1781,17 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                     with contextlib.suppress(tk.TclError):  # the user may have closed it
                         tempcal_imu_progress_window.progress_window.withdraw()
 
-            return hide_progress_window_when_complete
+            report = callbacks.progress(lambda percent, _total: hide_progress_window_when_complete(percent))
+            return lambda percent: report(percent, 300)
+
+        def run_in_background(task: Callable[[], CalibrationResult]) -> CalibrationResult:
+            # Also lock step navigation: other windows, like the log report, can ask to change step
+            owner = object()
+            self.navigation_lock.acquire(owner)
+            try:
+                return callbacks.run(self.root, task)
+            finally:
+                self.navigation_lock.release(owner)
 
         try:
             # Inject GUI callbacks into business logic workflow
@@ -1786,7 +1802,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 show_warning=self.ui.show_warning,
                 show_error=self.ui.show_error,
                 get_progress_callback=get_progress_callback,
-                show_figures=self._show_tempcal_figures,
+                show_figures=callbacks.wrap(self._show_tempcal_figures),
+                run_in_background=run_in_background,
             )
 
         finally:
