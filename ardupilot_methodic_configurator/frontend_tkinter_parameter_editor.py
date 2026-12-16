@@ -30,7 +30,9 @@ from pathlib import Path
 from sys import exit as sys_exit
 from sys import platform as sys_platform
 from tkinter import filedialog, simpledialog, ttk
-from typing import TYPE_CHECKING, Concatenate, NamedTuple, Optional, ParamSpec, Protocol, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Concatenate, NamedTuple, Optional, ParamSpec, Protocol, TypeVar, cast
+
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk  # pyright: ignore[reportPrivateImportUsage]
 
 # from logging import critical as logging_critical
 from ardupilot_methodic_configurator import _, __version__
@@ -1741,6 +1743,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 show_warning=self.ui.show_warning,
                 show_error=self.ui.show_error,
                 get_progress_callback=get_progress_callback,
+                show_figures=self._show_tempcal_figures,
             )
 
         finally:
@@ -1754,6 +1757,16 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 # Skip, in the middle of this step change. after_idle() is not enough either:
                 # a later update_idletasks() would run it too early.
                 self.root.after(100, progress_window.destroy)
+
+    def _show_tempcal_figures(self, figures: list) -> None:
+        """Show each IMU temperature calibration figure in a window of this application."""
+        for figure in figures:
+            window = tk.Toplevel(self.root)
+            window.title(_("IMU temperature calibration"))
+            canvas = FigureCanvasTkAgg(figure, master=window)  # type: ignore[no-untyped-call]
+            NavigationToolbar2Tk(canvas, window)  # type: ignore[no-untyped-call] # adds zoom, pan and save
+            canvas.get_tk_widget().pack(fill="both", expand=True)  # type: ignore[no-untyped-call]
+            canvas.draw()  # type: ignore[no-untyped-call]
 
     def _handle_dialog_choice(self, result: list, dialog: tk.Toplevel, choice: ExperimentChoice) -> None:
         result.append(choice)
@@ -1945,7 +1958,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         return report_bytes
 
     @_with_fc_operation
-    def on_param_file_combobox_change(self, _event: Union[tk.Event, None], forced: bool = False) -> None:  # noqa: UP007
+    def on_param_file_combobox_change(self, _event: tk.Event | None, forced: bool = False) -> None:
         if self.navigation_lock.locked:
             self.file_selection_combobox.set(self.parameter_editor.current_file)
             return
@@ -2513,7 +2526,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             self.root.bind(sequence, self.on_export_fc_params_missing_or_different_shortcut, add="+")
 
     @_with_fc_operation
-    def on_export_fc_params_missing_or_different_shortcut(self, event: Union[tk.Event, None] = None) -> None:  # noqa: UP007
+    def on_export_fc_params_missing_or_different_shortcut(self, event: tk.Event | None = None) -> None:
         """Export the FC parameters that are missing or different in the AMC files up to the current step."""
         # Preserve Ctrl-E for moving to the end of the line in writable text fields.
         if event is not None:
@@ -2951,7 +2964,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         )
         self.previous_button.configure(state="normal" if previous_file is not None else "disabled")
 
-    def on_previous_click(self, _event: Union[tk.Event, None] = None) -> None:  # noqa: UP007
+    def on_previous_click(self, _event: tk.Event | None = None) -> None:
         """Select the preceding parameter file, saving any pending edits first."""
         if self.navigation_lock.locked:
             return
@@ -2965,7 +2978,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self.file_selection_combobox.set(previous_file)
         self.on_param_file_combobox_change(None)
 
-    def on_skip_click(self, _event: Union[tk.Event, None] = None) -> None:  # noqa: UP007
+    def on_skip_click(self, _event: tk.Event | None = None) -> None:
         if self.navigation_lock.locked:
             return
         self.write_changes_to_intermediate_parameter_file()

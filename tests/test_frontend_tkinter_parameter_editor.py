@@ -2858,6 +2858,7 @@ class TestTemperatureCalibrationWorkflows:
             show_warning: Callable[[str, str], None],
             show_error: Callable[[str, str], None],
             get_progress_callback: Callable[[], Callable | None],
+            show_figures: Callable[[list], None],  # noqa: ARG001
         ) -> bool:
             assert selected_file == "01_initial.param"
             assert ask_user_confirmation is parameter_editor_window.ui.ask_yesno
@@ -3031,6 +3032,7 @@ class TestTemperatureCalibrationWorkflows:
             show_warning: Callable[[str, str], None],
             show_error: Callable[[str, str], None],
             get_progress_callback: Callable[[], Callable | None],
+            show_figures: Callable[[list], None],  # noqa: ARG001
         ) -> bool:
             assert selected_file == "01_initial.param"
             assert ask_user_confirmation is parameter_editor_window.ui.ask_yesno

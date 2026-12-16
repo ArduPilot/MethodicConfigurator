@@ -3704,6 +3704,7 @@ class TestIMUTemperatureCalibrationMethods:
             tclr=False,
             figpath="/vehicle/dir",
             progress_callback=progress_callback_mock,
+            show_figures=None,
         )
         parameter_editor._local_filesystem.read_params_from_files.assert_called_once()
 
