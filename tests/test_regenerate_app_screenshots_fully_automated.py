@@ -13,10 +13,10 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
 import importlib.util
 import sys
-from collections.abc import Generator
+import tkinter as tk
+from collections.abc import Callable, Generator
 from contextlib import nullcontext
 from pathlib import Path
-from queue import SimpleQueue
 from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import ANY, MagicMock, call, patch
@@ -24,6 +24,9 @@ from unittest.mock import ANY, MagicMock, call, patch
 import pytest
 from PIL import Image
 
+from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
+from ardupilot_methodic_configurator.data_model_firmware_upload import UploadStage
+from ardupilot_methodic_configurator.frontend_tkinter_firmware_upload import FirmwareUploadWindow
 from ardupilot_methodic_configurator.plugins.plugin_constants import PLUGIN_MOTOR_TEST
 
 # pylint: disable=protected-access
@@ -153,45 +156,56 @@ def test_parameter_export_capture_always_releases_the_editor_and_connection(
         }
 
 
-def test_firmware_screenshot_capture_uses_sample_catalog_and_optional_progress(tmp_path) -> None:
+@pytest.mark.parametrize("show_progress", [False, True])
+def test_firmware_screenshot_capture_uses_sample_catalog_and_optional_progress(tmp_path: Path, show_progress: bool) -> None:
     """
-    Firmware screenshots use sample events without hardware, downloads, or a real display.
+    Firmware screenshots render the real window with sample data and no hardware.
 
-    GIVEN: A mocked firmware window and screenshot capture dependencies.
-    WHEN: Normal and progress screenshots are prepared.
-    THEN: Catalog and optional progress events are queued and the window is closed.
+    GIVEN: A real firmware window with the screenshot generator's sample catalog.
+    WHEN: The normal or progress screenshot is prepared.
+    THEN: The selected release and requested progress are visible before the window closes.
     """
-    window = MagicMock()
-    window.events = SimpleQueue()
-    window.catalog_request_id = 4
-    window.root.winfo_width.return_value = 750
-    window.root.winfo_reqheight.return_value = 500
+    windows: list[FirmwareUploadWindow] = []
+    output = tmp_path / "firmware.png"
+
+    def create_window(
+        controller: FlightController, *, worker_launcher: Callable[[Callable[[], None]], None]
+    ) -> FirmwareUploadWindow:
+        window = FirmwareUploadWindow(controller, worker_launcher=worker_launcher)
+        windows.append(window)
+        return window
+
+    def settle(_root: tk.Misc) -> None:
+        window = windows[0]
+        assert window._event_poll_id is not None
+        window.root.after_cancel(window._event_poll_id)
+        window._poll_events()
+
+    def check_frame(root: tk.Misc, _output: Path, _delay: float, _padding: int) -> None:
+        settle(root)
+        window = windows[0]
+        assert root is window.root
+        label = "4.6.0 (OFFICIAL, stable) — CubeBlack / arducopter.apj"
+        assert window.version_combo.cget("values") == (label,)
+        assert window.version.get() == label
+        assert float(window.progress_bars[UploadStage.ERASING].cget("value")) == (100 if show_progress else 0)
+        assert float(window.progress_bars[UploadStage.PROGRAMMING].cget("value")) == (65 if show_progress else 0)
+        assert str(window.refresh_button.cget("state")) == ("disabled" if show_progress else "normal")
 
     with (
-        patch.object(screenshot_generator, "FirmwareUploadWindow", return_value=window),
-        patch.object(screenshot_generator, "settle_tk"),
-        patch.object(screenshot_generator, "capture_widget") as capture,
+        patch.object(tk.Misc, "update"),
+        patch.object(tk.Misc, "update_idletasks"),
+        patch.object(tk.Tk, "destroy", autospec=True, side_effect=tk.Tk.destroy) as destroy,
+        patch.object(screenshot_generator, "FirmwareUploadWindow", side_effect=create_window),
+        patch.object(screenshot_generator, "settle_tk", side_effect=settle),
+        patch.object(screenshot_generator, "capture_widget", side_effect=check_frame) as capture,
         patch.object(screenshot_generator.pyautogui, "moveTo") as move_mouse,
     ):
-        screenshot_generator._capture_firmware_upload(tmp_path / "firmware.png", 0, 0, show_progress=False)
-        catalog_event = window.events.get_nowait()
+        screenshot_generator._capture_firmware_upload(output, 0, 0, show_progress=show_progress)
 
-        screenshot_generator._capture_firmware_upload(tmp_path / "firmware-progress.png", 0, 0, show_progress=True)
-        progress_events = [window.events.get_nowait() for _ in range(3)]
-
-    assert catalog_event[0:2] == ("catalog", 4)
-    assert len(catalog_event[2]) == 1
-    assert catalog_event[2][0].label == "4.6.0 (OFFICIAL, stable) — CubeBlack / arducopter.apj"
-    assert [event[0] for event in progress_events] == ["catalog", "progress", "progress"]
-    assert progress_events[1][1:] == (screenshot_generator.UploadStage.ERASING, 1, 1)
-    assert progress_events[2][1:] == (screenshot_generator.UploadStage.PROGRAMMING, 65, 100)
-    assert window.close.call_count == 2
-    assert [call.args[1] for call in capture.call_args_list] == [
-        tmp_path / "firmware.png",
-        tmp_path / "firmware-progress.png",
-    ]
-    assert capture.call_count == 2
-    assert move_mouse.call_args_list == [call(20, 20), call(20, 20)]
+    capture.assert_called_once_with(windows[0].root, output, 0, 0)
+    destroy.assert_called_once_with(windows[0].root)
+    move_mouse.assert_called_once_with(20, 20)
 
 
 def test_capture_target_routes_both_firmware_screenshot_actions(tmp_path) -> None:

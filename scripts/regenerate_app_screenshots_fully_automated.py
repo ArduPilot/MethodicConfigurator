@@ -35,7 +35,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from tkinter import simpledialog, ttk
+from tkinter import messagebox, simpledialog, ttk
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, patch
 
@@ -58,7 +58,7 @@ from ardupilot_methodic_configurator.data_model_data_telemetry import (
     TelemetryState,
 )
 from ardupilot_methodic_configurator.data_model_firmware_catalog import FirmwareRelease
-from ardupilot_methodic_configurator.data_model_firmware_upload import UploadStage
+from ardupilot_methodic_configurator.data_model_firmware_upload import FirmwareUploadCancelledError, UploadStage
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 from ardupilot_methodic_configurator.frontend_tkinter_about_popup_window import AboutWindow
@@ -1643,21 +1643,22 @@ def _capture_firmware_upload(output_path: Path, delay: float, padding: int, show
     release = FirmwareRelease(
         "Copter", "4.6.0", "OFFICIAL", "CubeBlack", "https://firmware.ardupilot.org/Copter/stable/CubeBlack/arducopter.apj", 9
     )
+    pending_workers: list[Callable[[], None]] = []
     with (
         patch.object(FirmwareUploadService, "connected_board_info", return_value=board),
-        patch.object(FirmwareUploadWindow, "refresh_versions"),
+        patch.object(FirmwareUploadService, "disconnect_if_serial_port_removed", return_value=False),
+        patch.object(FirmwareUploadService, "releases_for_connected_board", return_value=[release]),
     ):
-        window = FirmwareUploadWindow(controller)
+        window = FirmwareUploadWindow(controller, worker_launcher=pending_workers.append)
         try:
-            window.events.put(("catalog", window.catalog_request_id, [release]))
+            pending_workers.pop(0)()
             settle_tk(window.root)
             window.version.set(release.label)
             window.version_combo.event_generate("<<ComboboxSelected>>")
             if show_progress:
-                window.busy = True
-                window.uploading = True
-                for button in (window.refresh_button, window.upload_button, window.custom_button):
-                    button.configure(state="disabled")
+                # Enter the normal upload state, then leave the hardware worker deferred.
+                with patch.object(messagebox, "askyesno", return_value=True):
+                    window.start_upload()
                 window.events.put(("progress", UploadStage.ERASING, 1, 1))
                 window.events.put(("progress", UploadStage.PROGRAMMING, 65, 100))
             # Expand to the requested height so every action button is visible at this display's DPI.
@@ -1666,7 +1667,8 @@ def _capture_firmware_upload(output_path: Path, delay: float, padding: int, show
             pyautogui.moveTo(20, 20)  # Keep hover tooltips out of the documentation screenshots.
             capture_widget(window.root, output_path, delay, padding)
         finally:
-            window.uploading = False
+            # Release the simulated upload slot without running the deferred hardware worker.
+            window.workflow.finish_upload(FirmwareUploadCancelledError("Screenshot finished"))
             window.close()
 
 

@@ -47,8 +47,12 @@ from ardupilot_methodic_configurator.data_model_firmware_catalog import (
 from ardupilot_methodic_configurator.data_model_firmware_upload import (
     BootloaderInfo,
     FirmwareImage,
-    FirmwareUploadCancelledError,
     UploadStage,
+)
+from ardupilot_methodic_configurator.data_model_firmware_upload_workflow import (
+    CloseAction,
+    FirmwareUploadWorkflow,
+    UploadOutcome,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
 from ardupilot_methodic_configurator.frontend_tkinter_connection_selection import ConnectionSelectionWidgets
@@ -135,17 +139,9 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
         self.releases: list[FirmwareRelease] = []
         self.events: SimpleQueue[tuple] = SimpleQueue()
         self.cancelled = Event()
-        self.busy = False
-        self.uploading = False
-        # A later cancellation cannot clear a restart requirement from an upload, Connect or idle disconnect.
-        self.restart_required = False
-        # The upload result dialog already tells the user to restart AMC.
-        self.restart_notified = False
-        self.connecting = False
+        self.workflow = FirmwareUploadWorkflow()
         self._connection_timer_id: str | None = None
         self._event_poll_id: str | None = None
-        self.catalog_request_id = 0
-        self.board_id: int | None = None
         self._active_progress_stage: UploadStage | None = None
         self.root.title(_("Upload ArduPilot firmware"))
         window_height = 328
@@ -331,25 +327,29 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
             _show_firmware_tooltip(combo, text)
         selection_frame.columnconfigure(1, weight=1)
 
+    @property
+    def restart_required(self) -> bool:
+        """Report the workflow's restart requirement to the project opener."""
+        return self.workflow.restart_required
+
     def _refresh_board(self) -> None:
         """Read board identity from the existing MAVLink connection."""
         board_info = self.service.connected_board_info(self.flight_controller)
-        if board_info is None:
-            self.catalog_request_id += 1
-            self.busy = False
-            self._clear_catalog()
-        elif self.board_id != board_info.board_id:
-            self._clear_catalog()
-        self._render_board(board_info)
+        self._apply_board_observation(board_info)
         if board_info is None:
             self.status.set(_("Connect a flight controller to detect its board"))
             return
         self.refresh_versions()
 
+    def _apply_board_observation(self, board_info: FirmwareBoardInfo | None) -> None:
+        """Apply the observed board and render any resulting selection changes."""
+        if self.workflow.update_board(board_info.board_id if board_info is not None else None):
+            self._clear_catalog()
+        self._render_board(board_info)
+        self._render_actions()
+
     def _render_board(self, board_info: FirmwareBoardInfo | None) -> None:
-        """Render loaded board identity and connection controls without fetching a catalog."""
-        connected = board_info is not None
-        self.board_id = board_info.board_id if board_info is not None else None
+        """Render loaded board identity without fetching a catalog."""
         if board_info is None:
             self.board_text.set(_("No flight controller connected"))
         else:
@@ -367,24 +367,21 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
                     git_hash=git_hash,
                 )
             )
-        self.connect_button.configure(state="disabled" if connected else "normal")
-        self.refresh_button.configure(state="normal" if connected else "disabled")
-        self.custom_button.configure(state="normal" if connected else "disabled")
+
+    def _render_actions(self) -> None:
+        """Project the workflow's available actions into the buttons."""
+        self.connect_button.configure(state="normal" if self.workflow.can_connect else "disabled")
+        self.refresh_button.configure(state="normal" if self.workflow.can_use_catalog else "disabled")
+        self.custom_button.configure(state="normal" if self.workflow.can_upload_custom else "disabled")
+        self._version_selected()
 
     def _monitor_connection(self) -> None:
-        """
-        Record a sticky AMC restart requirement if a detected board is removed while idle.
-
-        Reconnecting or later cancelling safely does not clear the requirement.
-        """
+        """Check for removal when the workflow allows it and keep the timer running."""
         self._connection_timer_id = None
         try:
-            if not self.uploading and not self.connecting:
-                board_was_detected = self.board_id is not None
+            if self.workflow.can_monitor_connection:
                 removed = self.service.disconnect_if_serial_port_removed(self.flight_controller)
-                if board_was_detected and (removed or not self.flight_controller.has_firmware_link):
-                    # Closing later exits AMC even if the board is reconnected in this window.
-                    self.restart_required = True
+                if self.workflow.connection_lost(port_removed=removed, has_link=self.flight_controller.has_firmware_link):
                     self._refresh_board()
         finally:
             if self.root.winfo_exists():
@@ -392,53 +389,41 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
 
     def connect(self) -> None:
         """Use the existing connection selector when no FC is connected."""
-        if self.uploading or self.connecting:
+        if not self.workflow.begin_connect(has_link=self.flight_controller.has_firmware_link):
             return
-        connection_was_active = self.flight_controller.has_firmware_link
-        selector = _FirmwareConnectionSelector(self.root, self.flight_controller)
-        previous_grab = self.root.grab_current()  # type: ignore[no-untyped-call] # Tk stubs omit this return type.
-        self.connecting = True
-        self.connect_button.configure(state="disabled")
+        previous_grab = None
         try:
+            self._render_actions()
+            previous_grab = self.root.grab_current()  # type: ignore[no-untyped-call] # Tk stubs omit this return type.
+            selector = _FirmwareConnectionSelector(self.root, self.flight_controller)
             selector.root.grab_set()
             self.root.wait_window(selector.root)
         finally:
-            self.connecting = False
+            self.workflow.finish_connect(has_link=self.flight_controller.has_firmware_link)
             if self.root.winfo_exists():
                 if previous_grab is not None and previous_grab.winfo_exists():
                     previous_grab.grab_set()
-                self.connect_button.configure(state="normal")
                 self._refresh_board()
-                if not connection_was_active and self.flight_controller.has_firmware_link:
-                    # Let normal startup download parameters and defaults before configuration.
-                    self.restart_required = True
 
     def refresh_versions(self) -> None:
         """Fetch the firmware manifest without blocking the GUI."""
-        if self.board_id is None or self.busy:
+        request = self.workflow.begin_catalog()
+        if request is None:
             return
-        self.busy = True
-        self.refresh_button.configure(state="disabled")
-        self.upload_button.configure(state="disabled")
+        self._render_actions()
         self.status.set(_("Loading available firmware versions…"))
-        board_id = self.board_id
-        self.catalog_request_id += 1
-        request_id = self.catalog_request_id
 
         def worker() -> None:
             try:
-                releases = self.service.releases_for_connected_board(board_id)
-                self.events.put(("catalog", request_id, releases))
+                releases = self.service.releases_for_connected_board(request.board_id)
+                self.events.put(("catalog", request.request_id, releases))
             except Exception as exc:  # pylint: disable=broad-exception-caught # Relay worker failures to the UI.
-                self.events.put(("catalog_error", request_id, str(exc)))
+                self.events.put(("catalog_error", request.request_id, str(exc)))
 
         self.worker_launcher(worker)
 
     def _show_catalog(self, releases: list[FirmwareRelease]) -> None:
-        self.busy = False
         self.releases = releases
-        self.refresh_button.configure(state="normal")
-        self.custom_button.configure(state="normal")
         types = firmware_types(releases)
         self.type_combo.configure(values=types, state="readonly" if types else "disabled")
         if types:
@@ -454,6 +439,7 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
             self.version.set("")
             self.version_combo.configure(values=(), state="disabled")
             self.status.set(_("No APJ firmware is listed for this board ID"))
+        self._render_actions()
 
     def _clear_catalog(self) -> None:
         """Remove choices that belong to a previous or disconnected board."""
@@ -464,8 +450,6 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
         self.target_combo.configure(values=(), state="disabled")
         self.version.set("")
         self.version_combo.configure(values=(), state="disabled")
-        self.upload_button.configure(state="disabled")
-        self.custom_button.configure(state="disabled")
 
     def _update_targets(self, _event: tk.Event | None = None) -> None:
         """Show only platforms listed for this board and firmware type."""
@@ -483,7 +467,8 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
         self.upload_button.configure(state="disabled")
 
     def _version_selected(self, _event: tk.Event | None = None) -> None:
-        self.upload_button.configure(state="normal" if self._selected_release() is not None and not self.busy else "disabled")
+        enabled = self.workflow.can_use_catalog and self._selected_release() is not None
+        self.upload_button.configure(state="normal" if enabled else "disabled")
 
     def _selected_release(self) -> FirmwareRelease | None:
         return find_firmware_release(self.releases, self.vehicle_type.get(), self.target.get(), self.version.get())
@@ -491,7 +476,7 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
     def start_upload(self) -> None:
         """Download, validate, confirm and flash the selected release in a worker."""
         release = self._selected_release()
-        if release is None or self.busy:
+        if release is None or not self.workflow.can_use_catalog:
             return
         if not messagebox.askyesno(
             _("Upload ArduPilot firmware"),
@@ -507,11 +492,13 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
         self._start_upload(
             release.label,
             lambda callbacks: self.service.upload_release(self.flight_controller, release, callbacks=callbacks),
+            board_id=release.board_id,
+            official=True,
         )
 
     def select_custom_firmware(self, apj_path: Path | None = None) -> None:
         """Select a local APJ and upload it after the same two confirmations."""
-        if self.uploading:
+        if not self.workflow.can_upload_custom:
             return
         board_info = self.service.connected_board_info(self.flight_controller)
         if board_info is None:
@@ -542,19 +529,18 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
         self._start_upload(
             str(path),
             lambda callbacks: self.service.upload_custom_file(self.flight_controller, path, callbacks=callbacks),
+            board_id=board_info.board_id,
         )
 
-    def _start_upload(self, label: str, upload: Callable[[FirmwareUploadCallbacks], BootloaderInfo]) -> None:
+    def _start_upload(
+        self, label: str, upload: Callable[[FirmwareUploadCallbacks], BootloaderInfo], *, board_id: int, official: bool = False
+    ) -> None:
         """Run either firmware source through shared progress and confirmation UI."""
-        self.catalog_request_id += 1
+        if not self.root.winfo_exists() or not self.workflow.begin_upload(board_id, official=official):
+            return
         self.cancelled.clear()
-        self.busy = True
-        self.uploading = True
         self._reset_progress_bars()
-        self.refresh_button.configure(state="disabled")
-        self.upload_button.configure(state="disabled")
-        self.custom_button.configure(state="disabled")
-        self.connect_button.configure(state="disabled")
+        self._render_actions()
         self.cancel_button.configure(state="normal")
 
         def confirm(image: FirmwareImage, bootloader: BootloaderInfo) -> bool:
@@ -603,12 +589,12 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
         """Apply one worker event without depending on polling or timers."""
         kind = event[0]
         if kind in {"catalog", "catalog_error"}:
-            if event[1] != self.catalog_request_id or self.uploading:
+            if not self.workflow.finish_catalog(event[1]):
                 return
             if kind == "catalog":
                 self._show_catalog(event[2])
             else:
-                self._finish(event[2])
+                self._render_result(event[2])
                 _show_logged_error(_("Firmware catalog error"), event[2], parent=self.root)
         elif kind == "status":
             self.status.set(event[1])
@@ -645,35 +631,28 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
             reply.set()
 
     def _handle_upload_result(self, error: Exception | None) -> None:
-        """Record the sticky restart requirement before rendering the upload result."""
-        cancelled = isinstance(error, FirmwareUploadCancelledError)
-        if not cancelled:
-            self.restart_required = True
+        """Render the workflow's decision for an upload result."""
+        outcome = self.workflow.finish_upload(error)
+        if outcome is None:
+            return
         status = str(error) if error is not None else _("Firmware upload completed and flight controller reconnected")
-        self._finish(status)
-        if cancelled:
+        self._render_result(status)
+        if outcome is UploadOutcome.CANCELLED:
             messagebox.showinfo(_("Firmware upload cancelled"), status, parent=self.root)
         else:
-            self.restart_notified = True
+            self.workflow.showing_restart_notice()
             status += "\n\n" + _("Close this window and restart AMC before continuing configuration.")
-            if error is None:
+            if outcome is UploadOutcome.COMPLETED:
                 messagebox.showinfo(_("Upload ArduPilot firmware"), status, parent=self.root)
             else:
                 _show_logged_error(_("Firmware upload failed"), status, parent=self.root)
 
-    def _finish(self, status: str) -> None:
-        self.busy = False
-        self.uploading = False
+    def _render_result(self, status: str) -> None:
+        """Refresh the display without starting another catalog task."""
         self.status.set(status)
         self._stop_progress_animations()
         self.cancel_button.configure(state="disabled")
-        board_info = self.service.connected_board_info(self.flight_controller)
-        if board_info is None or self.board_id != board_info.board_id:
-            self._clear_catalog()
-        self._render_board(board_info)
-        self.upload_button.configure(
-            state="normal" if board_info is not None and self._selected_release() is not None else "disabled"
-        )
+        self._apply_board_observation(self.service.connected_board_info(self.flight_controller))
 
     @staticmethod
     def _stage_label(stage: UploadStage) -> str:
@@ -762,13 +741,13 @@ class FirmwareUploadWindow(BaseWindow):  # pylint: disable=too-many-instance-att
 
     def close(self) -> None:
         """Keep the window alive during a bootloader operation and announce a pending AMC exit."""
-        if self.uploading or self.connecting:
+        action = self.workflow.close_action(embedded=self.embedded)
+        if action is CloseAction.WAIT:
             message = _("Wait for the current operation to finish")
             logging_warning("%s", message)
             messagebox.showinfo(_("Upload ArduPilot firmware"), message, parent=self.root)
             return
-        if self.restart_required and self.embedded and not self.restart_notified:
-            # Connect or an idle unplug set the flag without telling the user, and closing now exits AMC.
+        if action is CloseAction.ANNOUNCE_RESTART:
             message = _("AMC will close now. Restart AMC to continue configuration.")
             logging_warning("%s", message)
             messagebox.showinfo(_("Upload ArduPilot firmware"), message, parent=self.root)

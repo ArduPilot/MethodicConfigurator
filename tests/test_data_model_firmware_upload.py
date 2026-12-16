@@ -21,8 +21,165 @@ import pytest
 
 from ardupilot_methodic_configurator import backend_flightcontroller_bootloader as bootloader
 from ardupilot_methodic_configurator import data_model_firmware_upload as fw
+from ardupilot_methodic_configurator.data_model_firmware_upload_workflow import (
+    CloseAction,
+    FirmwareUploadWorkflow,
+    UploadOutcome,
+)
 
 # pylint: disable=redefined-outer-name, too-few-public-methods, too-many-return-statements
+
+
+@pytest.mark.parametrize("board_after_disconnect", [9, 50])
+def test_catalog_reply_cannot_restore_choices_after_disconnection(board_after_disconnect: int) -> None:
+    """
+    Reconnecting starts a fresh catalog even for the same board ID.
+
+    GIVEN a catalog fetch for a connected board,
+    WHEN its port disappears and a board is connected afterwards,
+    THEN the old reply is ignored and only the new request can supply choices.
+    """
+    workflow = FirmwareUploadWorkflow()
+    workflow.update_board(9)
+    old_request = workflow.begin_catalog()
+    assert old_request is not None
+
+    assert not workflow.connection_lost(port_removed=False, has_link=True)
+    assert workflow.connection_lost(port_removed=True, has_link=False)
+    assert workflow.can_connect
+    assert not workflow.finish_catalog(old_request.request_id)
+    workflow.update_board(board_after_disconnect)
+    new_request = workflow.begin_catalog()
+    assert new_request is not None
+    assert new_request.board_id == board_after_disconnect
+
+    assert not workflow.finish_catalog(old_request.request_id)
+    assert not workflow.can_use_catalog
+    assert workflow.finish_catalog(new_request.request_id)
+    assert workflow.can_use_catalog
+    assert not workflow.finish_catalog(new_request.request_id)
+    assert workflow.close_action(embedded=True) is CloseAction.ANNOUNCE_RESTART
+
+
+def test_switching_boards_replaces_the_pending_catalog() -> None:
+    """
+    A previous board's catalog cannot block the current board's catalog.
+
+    GIVEN a catalog fetch still in flight,
+    WHEN a different board is observed,
+    THEN its catalog can start immediately and the old reply cannot end the new request.
+    """
+    workflow = FirmwareUploadWorkflow()
+    workflow.update_board(9)
+    old_request = workflow.begin_catalog()
+    assert old_request is not None
+
+    assert workflow.update_board(50)
+    current = workflow.begin_catalog()
+    assert current is not None
+    assert current.board_id == 50
+    assert not workflow.finish_catalog(old_request.request_id)
+    assert workflow.finish_catalog(current.request_id)
+
+
+def test_custom_upload_supersedes_catalog_and_blocks_close_until_completion() -> None:
+    """
+    Only the upload controls the window after it takes ownership of the board.
+
+    GIVEN a board loading the official catalog,
+    WHEN the user starts uploading a local APJ and tries to close the window,
+    THEN the catalog reply cannot interrupt the upload and closing waits for its result.
+    """
+    workflow = FirmwareUploadWorkflow()
+    workflow.update_board(9)
+    request = workflow.begin_catalog()
+    assert request is not None
+    assert workflow.close_action(embedded=True) is CloseAction.CLOSE
+    assert not workflow.begin_upload(9, official=True)
+
+    assert workflow.begin_upload(9, official=False)
+    assert workflow.close_action(embedded=True) is CloseAction.WAIT
+    assert not workflow.can_monitor_connection
+    assert not workflow.finish_catalog(request.request_id)
+    assert not workflow.begin_upload(9, official=False)
+    assert workflow.finish_upload(fw.FirmwareUploadCancelledError("cancelled")) is UploadOutcome.CANCELLED
+
+    assert not workflow.finish_catalog(request.request_id)
+    assert workflow.close_action(embedded=True) is CloseAction.CLOSE
+    assert not workflow.restart_required
+
+
+@pytest.mark.parametrize("was_connected", [False, True])
+def test_connect_then_safe_cancellation_preserves_restart_decision(was_connected: bool) -> None:
+    """
+    Safe cancellation cannot clear a restart required by Connect.
+
+    GIVEN the window opens the connection selector and then detects a board,
+    WHEN the user safely cancels an upload,
+    THEN only a newly established link requires restart, and standalone close stays silent.
+    """
+    workflow = FirmwareUploadWorkflow()
+    assert workflow.begin_connect(has_link=was_connected)
+    assert workflow.close_action(embedded=True) is CloseAction.WAIT
+    workflow.finish_connect(has_link=True)
+    workflow.update_board(9)
+
+    assert workflow.begin_upload(9, official=False)
+    assert workflow.finish_upload(fw.FirmwareUploadCancelledError("cancelled")) is UploadOutcome.CANCELLED
+
+    assert workflow.restart_required is not was_connected
+    assert workflow.close_action(embedded=False) is CloseAction.CLOSE
+    assert workflow.close_action(embedded=True) is (CloseAction.CLOSE if was_connected else CloseAction.ANNOUNCE_RESTART)
+
+
+@pytest.mark.parametrize(
+    ("error", "outcome"),
+    [
+        (None, UploadOutcome.COMPLETED),
+        (fw.FirmwareCompatibilityError("wrong board"), UploadOutcome.FAILED),
+        (fw.FirmwareBootloaderRecoveryError("recovery failed"), UploadOutcome.FAILED),
+    ],
+)
+def test_cancelling_retry_keeps_restart_required_without_repeating_notice(
+    error: Exception | None, outcome: UploadOutcome
+) -> None:
+    """
+    A safe retry cancellation leaves the previous upload's restart decision intact.
+
+    GIVEN a completed or failed upload that prompted the user to restart AMC,
+    WHEN a subsequent upload is safely cancelled,
+    THEN the window can close without another notice and AMC still needs restarting.
+    """
+    workflow = FirmwareUploadWorkflow()
+    workflow.update_board(9)
+    assert workflow.begin_upload(9, official=False)
+    assert workflow.finish_upload(error) is outcome
+    assert workflow.close_action(embedded=True) is CloseAction.ANNOUNCE_RESTART
+    workflow.showing_restart_notice()
+
+    assert workflow.begin_upload(9, official=False)
+    assert workflow.finish_upload(fw.FirmwareUploadCancelledError("cancelled")) is UploadOutcome.CANCELLED
+
+    assert workflow.restart_required
+    assert workflow.close_action(embedded=True) is CloseAction.CLOSE
+
+
+def test_upload_confirmation_for_a_previously_observed_board_is_rejected() -> None:
+    """
+    Preparation approval applies to the board ID shown in the dialog.
+
+    GIVEN the user is confirming firmware for a detected board,
+    WHEN that board is replaced while the dialog is open,
+    THEN the accepted dialog cannot start an upload for the previous board.
+    """
+    workflow = FirmwareUploadWorkflow()
+    workflow.update_board(9)
+    assert workflow.can_upload_custom
+
+    workflow.update_board(50)
+
+    assert not workflow.begin_upload(9, official=False)
+    assert workflow.begin_upload(50, official=False)
 
 
 def write_apj(tmp_path: Path, image: bytes, **overrides: object) -> Path:

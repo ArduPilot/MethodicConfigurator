@@ -11,6 +11,7 @@ instructions, see the [firmware upload user manual](USERMANUAL_firmware_upload.m
 
 ```mermaid
 flowchart TD
+    WINDOW[Firmware upload window] --> WORKFLOW[data_model_firmware_upload_workflow.py]
     WINDOW[Firmware upload window] --> UPLOAD[backend_firmware_upload.py]
     UPLOAD --> CATALOG[Official firmware manifest]
     UPLOAD --> FACADE[backend_flightcontroller.py]
@@ -32,9 +33,18 @@ flowchart TD
 - `data_model_firmware_upload.py` contains APJ parsing, image normalization,
   compatibility rules, upload stages, and typed errors. It does not access files,
   serial ports, MAVLink, or Tkinter.
+- `data_model_firmware_upload_workflow.py` owns the window's board and activity
+  state, catalog request freshness, and restart decisions. A disconnect, board
+  change, or upload start invalidates any pending catalog reply. Connecting or
+  uploading blocks close and pauses USB monitoring; a catalog fetch does neither
+  and still allows a local APJ upload. A successful or failed upload, a new
+  connection made with **Connect**, or idle removal of a detected board requires
+  an AMC restart. Reconnecting or later cancelling safely cannot clear that
+  requirement. The workflow also decides whether close needs to announce the
+  restart when an upload result hasn't done so already.
 - `frontend_tkinter_firmware_upload.py` provides the embedded and standalone
-  upload window. It presents the available releases, gathers confirmation and
-  displays upload progress without implementing catalog or flashing rules.
+  upload window. It renders board and catalog choices, shows progress and
+  dialogs, and schedules timers and worker delivery.
   Standalone startup reuses the shared connection bootstrap. Embedded callers pass
   their Tk parent and connected controller.
   Callers may inject the upload service and worker launcher; production defaults
@@ -44,34 +54,23 @@ flowchart TD
   final confirmation, and upload-result presentation are separate handlers, so
   presentation tests do not depend on timers. Confirmation always releases its
   waiting worker, including when the dialog fails.
-  Board identity and connection controls share a rendering helper that only uses
-  loaded board information. Catalog refresh remains an explicit operation;
-  finishing an upload preserves its result status and never downloads a catalog.
-  A missing or changed board ID clears stale selections before rendering.
+  Finishing an upload updates the board display and preserves the result status
+  without starting a catalog fetch.
   The project opener obtains that shared controller through `VehicleProjectManager`
   and waits for the modal child without destroying or hiding its own window.
   On Windows the owner is also disabled until the child closes. The upload window
   has 30% more height on Windows, before DPI scaling.
-  A successful or failed upload, connecting a board with Connect, or removal of a
-  previously detected board while idle, sets a sticky restart-required flag; reconnecting or a later safe cancellation cannot
-  clear it. Worker errors retain their exception type until rendered on the Tk thread.
-  Safe cancellation before erase does not set this flag on its own.
-  If no upload result dialog has already asked for a restart, closing the child with
-  this flag shows a notice first.
   When the child closes with restart required, the project opener disconnects the
   controller, destroys its window, and exits AMC. The user restarts AMC to load the
   current firmware state. No post-upload parameter/default download, project refresh,
   or persistence is performed. Closing without an upload attempt or after safe
   cancellation returns to project selection when no restart requirement was recorded.
-  Closing during an upload is refused.
 - `backend_firmware_upload.py` loads the official manifest, filters APJ releases
   by board ID, downloads and validates the selected image, then invokes the upload
   facade. Its progress and confirmation callbacks keep the service independent of Tk.
   It checks serial-port presence without reading MAVLink traffic and disconnects a
   retained connection when its USB port disappears. The frontend schedules this check
-  once per second, invalidates pending catalog results on disconnect, and enables
-  **Connect**. Monitoring is suspended while connecting or uploading so bootloader
-  re-enumeration is not mistaken for an unexpected disconnect.
+  once per second and asks the workflow whether it can run.
 - `data_model_firmware_catalog.py` validates manifest descriptors and accepts only
   HTTPS APJ URLs on the official firmware host for the connected board ID.
   Pure selection helpers supply firmware types, targets, version labels, preferred
@@ -183,7 +182,10 @@ serial discovery, erase/program/verify, cancellation/recovery, and reconnect fai
 ## Testing boundary
 
 Use pure tests for APJ parsing, image normalization, compatibility, CRCs, state
-transitions, and error classification. Use fake serial transports and fake MAVLink
+transitions, and error classification. Exercise the window workflow in process
+with sequences of board observations, catalog replies, and upload outcomes.
+Use Tk tests for widget projection, modal behavior, and confirmation delivery.
+Use fake serial transports and fake MAVLink
 connections for protocol framing, retries, erase/program/verify ordering, USB
 re-enumeration, cancellation, cleanup, reconnect, and post-flash identity checks.
 

@@ -27,13 +27,12 @@ from ardupilot_methodic_configurator.backend_firmware_upload import FirmwareBoar
 from ardupilot_methodic_configurator.data_model_firmware_catalog import FirmwareRelease
 from ardupilot_methodic_configurator.data_model_firmware_upload import (
     BootloaderInfo,
-    FirmwareBootloaderRecoveryError,
-    FirmwareCompatibilityError,
     FirmwareImage,
     FirmwareImageMetadata,
     FirmwareUploadCancelledError,
     UploadStage,
 )
+from ardupilot_methodic_configurator.data_model_firmware_upload_workflow import FirmwareUploadWorkflow
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
 from ardupilot_methodic_configurator.frontend_tkinter_progress_window import ProgressWindow
 
@@ -64,13 +63,7 @@ def _headless_firmware_window() -> firmware_upload.FirmwareUploadWindow:
     window.events = SimpleQueue()
     window.cancelled = Event()
     window.releases = []
-    window.board_id = None
-    window.catalog_request_id = 0
-    window.busy = False
-    window.uploading = False
-    window.connecting = False
-    window.restart_required = False
-    window.restart_notified = False
+    window.workflow = FirmwareUploadWorkflow()
     window.embedded = True
     window.owns_connection = False
     window._connection_timer_id = None
@@ -212,8 +205,7 @@ def test_window_refreshes_board_and_selects_a_matching_catalog_release_headlessl
     window.worker_launcher.side_effect = workers.append
 
     window._refresh_board()
-    assert window.board_id == 9
-    assert window.busy
+    window.refresh_button.configure.assert_called_with(state="disabled")  # pylint: disable=no-member
     workers.pop()()
     event = window.events.get_nowait()
     window._handle_event(event)
@@ -226,17 +218,16 @@ def test_window_refreshes_board_and_selects_a_matching_catalog_release_headlessl
     window.upload_button.configure.assert_called_with(state="normal")  # pylint: disable=no-member
 
 
-def test_catalog_worker_reports_failures_and_stale_results_are_ignored() -> None:
+def test_catalog_worker_reports_failure_without_requiring_restart() -> None:
     """
-    Catalog failures reach the user, while responses for an older request are discarded.
+    Catalog failures reach the user and allow a retry.
 
-    GIVEN: A catalog worker that fails and then a result from an earlier request.
-    WHEN: Both events reach the window.
-    THEN: Failure is reported without requiring restart and the stale result is ignored.
+    GIVEN: A connected board and a catalog worker that fails.
+    WHEN: Its failure reaches the window.
+    THEN: The error is displayed and refresh is available again.
     """
     window = _headless_firmware_window()
-    window.board_id = 9
-    window.catalog_request_id = 3
+    window.workflow.update_board(9)
     workers: list[Callable[[], None]] = []
     window.worker_launcher.side_effect = workers.append
     window.service.releases_for_connected_board.side_effect = RuntimeError("catalog offline")
@@ -247,15 +238,11 @@ def test_catalog_worker_reports_failures_and_stale_results_are_ignored() -> None
     failure = window.events.get_nowait()
     with patch.object(firmware_upload.messagebox, "showerror") as showerror:
         window._handle_event(failure)
-    assert failure == ("catalog_error", 4, "catalog offline")
+    assert failure[0] == "catalog_error"
     assert window.status.set.call_args.args == ("catalog offline",)
     showerror.assert_called_once_with(firmware_upload._("Firmware catalog error"), "catalog offline", parent=window.root)
     assert not window.restart_required
-    assert not window.busy
-
-    window._show_catalog = MagicMock()
-    window._handle_event(("catalog", 2, []))
-    window._show_catalog.assert_not_called()
+    window.refresh_button.configure.assert_called_with(state="normal")  # pylint: disable=no-member
 
 
 def test_upload_worker_relays_confirmation_progress_status_and_failure_events() -> None:
@@ -267,6 +254,7 @@ def test_upload_worker_relays_confirmation_progress_status_and_failure_events() 
     THEN: Confirmation, progress, status, and error events are queued in order.
     """
     window = _headless_firmware_window()
+    window.workflow.update_board(9)
     workers: list[Callable[[], None]] = []
     window.worker_launcher.side_effect = workers.append
     image = FirmwareImage(
@@ -293,7 +281,7 @@ def test_upload_worker_relays_confirmation_progress_status_and_failure_events() 
         message = "flash failed"
         raise RuntimeError(message)
 
-    window._start_upload("release", upload)
+    window._start_upload("release", upload, board_id=9)
     with patch.object(Event, "wait", return_value=False):
         workers.pop()()
     events = [window.events.get_nowait() for _ in range(4)]
@@ -307,29 +295,6 @@ def test_upload_worker_relays_confirmation_progress_status_and_failure_events() 
     assert failure[0] == "error"
     assert isinstance(failure[1], RuntimeError)
     assert str(failure[1]) == "flash failed"
-
-
-@pytest.mark.parametrize("board_present", [True, False])
-def test_connection_monitor_marks_restart_only_after_idle_board_removal(board_present: bool) -> None:
-    """
-    The USB monitor records board removal only when the window is idle.
-
-    GIVEN: An idle board that remains connected or disappears.
-    WHEN: The periodic connection check runs.
-    THEN: Restart is required only after removal and the next check is scheduled.
-    """
-    window = _headless_firmware_window()
-    window.board_id = 9
-    window.service.disconnect_if_serial_port_removed.return_value = not board_present
-    window.flight_controller.has_firmware_link = board_present
-    window._refresh_board = MagicMock()
-
-    window._monitor_connection()
-
-    assert window.restart_required is (not board_present)
-    if not board_present:
-        window._refresh_board.assert_called_once_with()
-    window.root.after.assert_called_once_with(1000, window._monitor_connection)
 
 
 def test_connection_selector_shares_parent_interpreter_and_stops_refresh_on_close() -> None:
@@ -390,7 +355,7 @@ def test_connect_marks_restart_when_a_new_board_is_connected() -> None:
         window.connect()
 
     assert window.restart_required
-    assert not window.connecting
+    assert window.workflow.can_monitor_connection
     selector_root.grab_set.assert_called_once_with()
     previous_grab.grab_set.assert_called_once_with()
     window._refresh_board.assert_called_once_with()
@@ -411,12 +376,10 @@ def test_empty_catalog_clears_firmware_choices_and_finish_refreshes_the_board() 
     assert window.version.get() == ""
     window.type_combo.configure.assert_called_with(values=[], state="disabled")  # pylint: disable=no-member
 
-    window.board_id = 9
+    window.workflow.update_board(9)
     window.service.connected_board_info.return_value = None
-    window._finish("disconnected")
-    assert not window.busy
-    assert not window.uploading
-    assert window.board_id is None
+    window._render_result("disconnected")
+    window.connect_button.configure.assert_called_with(state="normal")  # pylint: disable=no-member
     assert window.status.set.call_args.args == ("disconnected",)
 
 
@@ -451,16 +414,15 @@ def test_missing_board_clears_choices_and_monitor_reschedules_closed_windows() -
     THEN: Stale choices clear and no callback is scheduled for the dead window.
     """
     window = _headless_firmware_window()
-    window.board_id = 9
+    window.workflow.update_board(9)
     window.service.connected_board_info.return_value = None
     window._refresh_board()
-    assert window.board_id is None
+    window.connect_button.configure.assert_called_with(state="normal")  # pylint: disable=no-member
     assert window.vehicle_type.get() == ""
     assert window.status.set.call_args.args == ("Connect a flight controller to detect its board",)
 
     window.root.winfo_exists.return_value = False
-    window.board_id = 9
-    window.connecting = True
+    assert window.workflow.begin_connect(has_link=False)
     window.service.disconnect_if_serial_port_removed.reset_mock()
     window._monitor_connection()
     window.service.disconnect_if_serial_port_removed.assert_not_called()
@@ -483,7 +445,7 @@ def test_accepted_official_upload_runs_successful_worker_and_enables_retry() -> 
     window.vehicle_type.set("Plane")
     window.target.set("fmuv3")
     window.version.set(release.label)
-    window.board_id = 9
+    window.workflow.update_board(9)
     window.service.connected_board_info.return_value = FirmwareBoardInfo(9, "fmuv3", "COM3", "Plane")
     workers: list[Callable[[], None]] = []
     window.worker_launcher.side_effect = workers.append
@@ -564,7 +526,7 @@ def test_close_disconnects_owned_controller_and_cancels_pending_callbacks() -> N
     window.root.destroy.assert_called_once_with()
 
 
-@pytest.mark.parametrize("operation", ["uploading", "connecting"])
+@pytest.mark.parametrize("operation", ["upload", "connect"])
 def test_close_waits_until_the_owned_operation_finishes(operation: str) -> None:
     """
     Closing firmware upload cannot interrupt an active operation.
@@ -575,7 +537,11 @@ def test_close_waits_until_the_owned_operation_finishes(operation: str) -> None:
     """
     window = _headless_firmware_window()
     window.owns_connection = True
-    setattr(window, operation, True)
+    if operation == "upload":
+        window.workflow.update_board(9)
+        assert window.workflow.begin_upload(9, official=False)
+    else:
+        assert window.workflow.begin_connect(has_link=False)
     with patch.object(firmware_upload.messagebox, "showinfo") as notice:
         window.close()
     notice.assert_called_once()
@@ -600,7 +566,7 @@ def test_closing_firmware_during_connect_keeps_the_selector_task_running(
     window = _headless_firmware_window()
     window.root = tk.Toplevel(tk_root)
     window.owns_connection = True
-    window.connecting = True
+    assert window.workflow.begin_connect(has_link=False)
     selector = tk.Toplevel(window.root)
     release = Event()
     survived: list[bool] = []
@@ -625,52 +591,15 @@ def test_closing_firmware_during_connect_keeps_the_selector_task_running(
         window.root.destroy()
 
 
-@pytest.mark.parametrize(
-    ("restart_required", "embedded", "restart_notified", "notice_shown"),
-    [
-        (True, True, False, True),
-        (True, True, True, False),
-        (True, False, False, False),
-        (False, True, False, False),
-    ],
-)
-def test_close_announces_amc_exit_only_when_the_user_was_not_told(
-    restart_required: bool, embedded: bool, restart_notified: bool, notice_shown: bool
-) -> None:
+def test_connect_does_not_restore_grab_on_a_destroyed_window() -> None:
     """
-    Closing the embedded window says AMC will exit when nothing has said so yet.
+    A closed parent is not re-grabbed after selection.
 
-    GIVEN: An idle window whose restart flag came from Connect, an idle unplug or an upload.
-    WHEN: The user closes the window.
-    THEN: A notice appears only inside AMC and only if the upload result dialog did not already ask for a restart.
+    GIVEN: A selector whose parent closes.
+    WHEN: The selector returns.
+    THEN: The destroyed parent is left alone.
     """
     window = _headless_firmware_window()
-    window.restart_required = restart_required
-    window.embedded = embedded
-    window.restart_notified = restart_notified
-
-    with patch.object(firmware_upload.messagebox, "showinfo") as show_info:
-        window.close()
-
-    assert show_info.called is notice_shown
-    window.root.destroy.assert_called_once_with()
-
-
-def test_idle_connection_actions_handle_busy_states_and_optional_grabs() -> None:
-    """
-    Busy actions return early and a closed parent is not re-grabbed after selection.
-
-    GIVEN: An upload in progress followed by a selector whose parent closes.
-    WHEN: Connection and upload actions are requested.
-    THEN: Busy work is left alone and no destroyed parent receives a grab.
-    """
-    window = _headless_firmware_window()
-    window.uploading = True
-    with patch.object(firmware_upload, "_FirmwareConnectionSelector") as selector:
-        window.connect()
-    selector.assert_not_called()
-
-    window.uploading = False
     window.flight_controller.has_firmware_link = True
     window.root.grab_current.return_value = None
     window.root.winfo_exists.return_value = False
@@ -679,13 +608,6 @@ def test_idle_connection_actions_handle_busy_states_and_optional_grabs() -> None
         selector.return_value.root = MagicMock()
         window.connect()
     window._refresh_board.assert_not_called()
-
-    window._selected_release = MagicMock(return_value=None)
-    window.start_upload()
-    window.uploading = True
-    window.service.connected_board_info.reset_mock()
-    window.select_custom_firmware()
-    window.service.connected_board_info.assert_not_called()
 
 
 def test_event_status_and_erase_progress_disable_cancellation() -> None:
@@ -742,84 +664,6 @@ def test_default_worker_launcher_starts_a_daemon_thread() -> None:
     thread.assert_called_once_with(target=worker, daemon=True)
     thread.return_value.start.assert_called_once_with()
     worker.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("event", "restart_required"),
-    [
-        (("done",), True),
-        (("error", RuntimeError("upload failed")), True),
-        (("error", FirmwareCompatibilityError("wrong board")), True),
-        (("error", FirmwareBootloaderRecoveryError("recovery failed")), True),
-        (("error", FirmwareUploadCancelledError("cancelled")), False),
-    ],
-)
-def test_upload_result_selects_restart_or_return_to_amc(event: tuple, restart_required: bool) -> None:
-    """
-    Successful and failed uploads require restart, but safe cancellation does not.
-
-    GIVEN: A firmware worker result.
-    WHEN: The UI receives it.
-    THEN: Closing the window requires restart only for success or failure.
-    AND: Cancellation is presented as information rather than an upload failure.
-    """
-    window = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
-    window.root = MagicMock()
-    window.restart_required = False
-    window.restart_notified = False
-    window._finish = MagicMock()
-    with patch.object(firmware_upload, "messagebox") as dialogs:
-        window._handle_event(event)
-
-    assert window.restart_required is restart_required
-    assert window.restart_notified is restart_required
-    window.root.destroy.assert_not_called()
-    if not restart_required:
-        dialogs.showerror.assert_not_called()
-        dialogs.showinfo.assert_called_once_with("Firmware upload cancelled", "cancelled", parent=window.root)
-    else:
-        dialog = dialogs.showinfo if event[0] == "done" else dialogs.showerror
-        assert "restart AMC" in dialog.call_args.args[1]
-
-
-@pytest.mark.parametrize("first_result", [("done",), ("error", RuntimeError("upload failed"))])
-def test_cancelling_a_retry_does_not_clear_an_existing_restart_requirement(first_result: tuple) -> None:
-    """
-    A cancelled retry cannot make the application state valid again.
-
-    GIVEN: A completed or failed upload.
-    WHEN: A later upload is safely cancelled.
-    THEN: Closing the window still requires restarting AMC.
-    """
-    child = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
-    child.root = MagicMock()
-    child.restart_required = False
-    child._finish = MagicMock()
-    with patch.object(firmware_upload, "messagebox"):
-        child._handle_event(first_result)
-        child._handle_event(("error", FirmwareUploadCancelledError("cancelled")))
-    assert child.restart_required
-
-
-def test_catalog_failure_without_an_upload_does_not_require_restart() -> None:
-    """
-    Firmware catalog errors do not change the installed controller state.
-
-    GIVEN: An idle window loading the catalog without attempting an upload.
-    WHEN: The catalog download fails.
-    THEN: Closing the window can return to AMC without restarting.
-    """
-    window = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
-    window.root = MagicMock()
-    window.catalog_request_id = 1
-    window.uploading = False
-    window.restart_required = False
-    window._finish = MagicMock()
-    with patch.object(firmware_upload, "messagebox") as dialogs:
-        window._handle_event(("catalog_error", 1, "network error"))
-
-    assert not window.restart_required
-    dialogs.showerror.assert_called_once_with("Firmware catalog error", "network error", parent=window.root)
 
 
 @pytest.mark.parametrize("window_exists", [True, False])
@@ -879,14 +723,11 @@ def test_declining_upload_preparation_leaves_amc_open(action: str) -> None:
     WHEN: The user cancels the file picker or declines initial confirmation.
     THEN: No upload starts and closing the window does not require restart.
     """
-    window = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
-    window.root = MagicMock()
-    window.busy = False
-    window.uploading = False
-    window.restart_required = False
-    window.flight_controller = MagicMock()
-    window.service = MagicMock()
-    window._selected_release = MagicMock(return_value=MagicMock())
+    window = _headless_firmware_window()
+    window.workflow.update_board(9)
+    board = FirmwareBoardInfo(9, "fmuv3", "COM3", "Copter")
+    window.service.connected_board_info.return_value = board
+    window._selected_release = MagicMock(return_value=MagicMock(board_id=9))
     window._start_upload = MagicMock()
     with (
         patch.object(
@@ -901,27 +742,6 @@ def test_declining_upload_preparation_leaves_amc_open(action: str) -> None:
 
     window._start_upload.assert_not_called()
     assert not window.restart_required
-
-
-def test_closing_during_upload_waits_for_the_result() -> None:
-    """
-    An in-progress upload cannot be dismissed.
-
-    GIVEN: A running upload with an owned controller connection.
-    WHEN: The user closes the firmware window.
-    THEN: The window and connection remain alive until the result arrives.
-    """
-    window = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
-    window.root = MagicMock()
-    window.uploading = True
-    window.owns_connection = True
-    window.flight_controller = MagicMock()
-    with patch.object(firmware_upload.messagebox, "showinfo") as dialog:
-        window.close()
-
-    window.root.destroy.assert_not_called()
-    window.flight_controller.disconnect.assert_not_called()
-    dialog.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -972,12 +792,8 @@ def test_connect_selector_shares_firmware_window_and_closes_without_disconnect()
     """Given a running firmware window, its connection selector closes without stopping the owner."""
     root = tk.Tk()
     root.withdraw()
-    window = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
+    window = _headless_firmware_window()
     window.root = root
-    window.flight_controller = MagicMock()
-    window.connect_button = MagicMock()
-    window.uploading = False
-    window.connecting = False
     try:
         root.grab_set()
         with (
@@ -1018,7 +834,10 @@ def test_firmware_window_can_be_embedded_under_an_existing_tk_root() -> None:
 
 @pytest.mark.parametrize(("installed_type", "selected_index"), [("Copter", 0), ("Heli", 1)])
 def test_catalog_widgets_render_model_choices_and_require_explicit_version_selection(
-    connected_firmware_window: firmware_upload.FirmwareUploadWindow, installed_type: str, selected_index: int
+    connected_firmware_window: firmware_upload.FirmwareUploadWindow,
+    pending_workers: list[Callable[[], None]],
+    installed_type: str,
+    selected_index: int,
 ) -> None:
     """
     The frontend renders catalog choices without implicitly selecting firmware.
@@ -1037,7 +856,7 @@ def test_catalog_widgets_render_model_choices_and_require_explicit_version_selec
         ),
     ]
     window.service.connected_board_info = MagicMock(return_value=FirmwareBoardInfo(9, "fmuv3", "COM3", installed_type))
-    window._show_catalog(releases)
+    _deliver_catalog(window, pending_workers, releases)
     selected = releases[selected_index]
     assert window.type_combo.cget("values") == ("Copter - heli", "Copter - multicopter")
     assert window.vehicle_type.get() == selected.firmware_type_label
@@ -1060,7 +879,7 @@ def test_catalog_widgets_render_model_choices_and_require_explicit_version_selec
 
 
 def test_ambiguous_detected_board_leaves_target_and_upload_unselected(
-    connected_firmware_window: firmware_upload.FirmwareUploadWindow,
+    connected_firmware_window: firmware_upload.FirmwareUploadWindow, pending_workers: list[Callable[[], None]]
 ) -> None:
     """A board name shared by several catalog targets requires an explicit target choice."""
     window = connected_firmware_window
@@ -1077,7 +896,7 @@ def test_ambiguous_detected_board_leaves_target_and_upload_unselected(
     ]
     window.service.connected_board_info = MagicMock(return_value=FirmwareBoardInfo(9, "CubeBlack, fmuv3", "COM3", "Copter"))
 
-    window._show_catalog(releases)
+    _deliver_catalog(window, pending_workers, releases)
 
     assert window.target_combo.cget("values") == ("CubeBlack", "fmuv3")
     assert not window.target.get()
@@ -1101,12 +920,9 @@ def test_progress_stage_is_translated_before_it_is_displayed() -> None:
 
 def test_user_can_select_a_local_apj_for_the_connected_board() -> None:
     """The file picker passes the chosen local APJ to the custom upload path."""
-    window = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
-    window.busy = True  # The online catalog may still be loading.
-    window.uploading = False
-    window.root = MagicMock()
-    window.flight_controller = MagicMock()
-    window.service = MagicMock()
+    window = _headless_firmware_window()
+    window.workflow.update_board(50)
+    window.refresh_versions()  # The online catalog may still be loading.
     window.service.connected_board_info.return_value = FirmwareBoardInfo(50, "ExampleBoard", "/dev/ttyACM0", "Copter")
     window._start_upload = MagicMock()
 
@@ -1119,6 +935,7 @@ def test_user_can_select_a_local_apj_for_the_connected_board() -> None:
     assert picker.call_args.kwargs["filetypes"][0][1] == "*.apj"
     label, upload = window._start_upload.call_args.args
     assert label == str(firmware_upload.Path("/firmware/custom.apj"))
+    assert window._start_upload.call_args.kwargs == {"board_id": 50}
     callbacks = FirmwareUploadCallbacks(confirmation_requested=lambda *_args: True)
     upload(callbacks)
     window.service.upload_custom_file.assert_called_once_with(
@@ -1136,7 +953,7 @@ def test_user_can_select_a_local_apj_for_the_connected_board() -> None:
     ],
     ids=["known-firmware", "empty-firmware", "unknown-firmware"],
 )
-def test_board_rendering_only_updates_loaded_identity_and_connection_controls(
+def test_board_rendering_only_updates_loaded_identity(
     connected: bool,
     firmware_identity: tuple[str | None, str | None, str | None],
     expected_firmware_label: str,
@@ -1148,24 +965,18 @@ def test_board_rendering_only_updates_loaded_identity_and_connection_controls(
     WHEN: The board display is rendered directly.
     THEN: Board and firmware identity, including missing-value fallbacks, are shown without I/O.
     """
-    window = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
-    window.flight_controller = MagicMock()
+    window = _headless_firmware_window()
     window.flight_controller.info = SimpleNamespace(
         vehicle_type=firmware_identity[0],
         flight_sw_version=firmware_identity[1],
         flight_custom_version=firmware_identity[2],
     )
-    for name in ("board_text", "connect_button", "refresh_button", "custom_button", "status"):
-        setattr(window, name, MagicMock())
-    window.service = MagicMock()
-    window.worker_launcher = MagicMock()
     window.refresh_versions = MagicMock()
     window._clear_catalog = MagicMock()
     board_info = FirmwareBoardInfo(50, "ExampleBoard", "/dev/ttyACM1", "Copter") if connected else None
 
     window._render_board(board_info)
 
-    assert window.board_id == (50 if connected else None)
     expected_label = (
         firmware_upload._("{board_name} (APJ board ID {board_id}) — {device}\n{firmware_label}").format(
             board_name="ExampleBoard", board_id=50, device="/dev/ttyACM1", firmware_label=expected_firmware_label
@@ -1174,13 +985,6 @@ def test_board_rendering_only_updates_loaded_identity_and_connection_controls(
         else firmware_upload._("No flight controller connected")
     )
     cast("MagicMock", window.board_text.set).assert_called_once_with(expected_label)
-    cast("MagicMock", window.connect_button.configure).assert_called_once_with(state="disabled" if connected else "normal")
-    cast("MagicMock", window.refresh_button.configure).assert_called_once_with(  # pylint: disable=no-member
-        state="normal" if connected else "disabled"
-    )
-    cast("MagicMock", window.custom_button.configure).assert_called_once_with(  # pylint: disable=no-member
-        state="normal" if connected else "disabled"
-    )
     window.status.set.assert_not_called()
     assert not window.service.mock_calls
     window.worker_launcher.assert_not_called()
@@ -1202,29 +1006,26 @@ def test_finishing_upload_renders_board_without_fetching_a_catalog_or_replacing_
     THEN: The board display updates, stale choices are cleared, and no catalog task starts.
     """
     window = connected_firmware_window
-    pending_workers.clear()
     release = FirmwareRelease(
         "Copter", "4.6.0", "OFFICIAL", "fmuv3", "https://firmware.ardupilot.org/Copter/stable/fmuv3/arducopter.apj", 9
     )
-    window._show_catalog([release])
+    _deliver_catalog(window, pending_workers, [release])
     window.version.set(release.label)
-    window.busy = True
-    window.uploading = True
+    assert window.workflow.begin_upload(9, official=True)
     board_info = None
     if board_state != "disconnected":
         board_info = FirmwareBoardInfo(
             50 if board_state == "different" else 9, "fmuv3", "COM3" if board_state == "unchanged" else "COM13", "Copter"
         )
     service = cast("MagicMock", window.service)
+    service.releases_for_connected_board.reset_mock()
     service.connected_board_info.return_value = board_info
-    window._finish("Firmware upload completed")
+    with patch.object(firmware_upload.messagebox, "showinfo"):
+        window._handle_event(("done",))
 
-    assert not window.busy
-    assert not window.uploading
-    assert window.status.get() == "Firmware upload completed"
+    assert window.status.get() == "Firmware upload completed and flight controller reconnected"
     assert not pending_workers
     service.releases_for_connected_board.assert_not_called()
-    assert window.board_id == (board_info.board_id if board_info is not None else None)
     if board_info is None:
         assert window.board_text.get() == firmware_upload._("No flight controller connected")
     else:
@@ -1233,22 +1034,6 @@ def test_finishing_upload_renders_board_without_fetching_a_catalog_or_replacing_
     assert bool(window.releases) is valid_selection
     assert bool(window.version.get()) is valid_selection
     assert str(window.upload_button.cget("state")) == ("normal" if valid_selection else "disabled")
-
-
-@pytest.mark.parametrize(("request_id", "uploading"), [(1, False), (1, True), (2, True)])
-def test_old_or_busy_catalog_result_cannot_interrupt_custom_upload(request_id: int, uploading: bool) -> None:
-    """Superseded manifest responses and responses received during upload are ignored."""
-    window = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
-    window.root = MagicMock()
-    window.catalog_request_id = 2
-    window.uploading = uploading
-    window._show_catalog = MagicMock()
-    window._finish = MagicMock()
-    window._handle_event(("catalog", request_id, []))
-    window._handle_event(("catalog_error", request_id, "network error"))
-
-    window._show_catalog.assert_not_called()
-    window._finish.assert_not_called()
 
 
 def test_completed_progress_bar_keeps_its_value_when_next_stage_starts() -> None:
@@ -1337,7 +1122,7 @@ def test_upload_worker_stops_waiting_when_confirmation_ui_does_not_reply(
             raise FirmwareUploadCancelledError(message)
         return BootloaderInfo(5, 9, 0, 2048)
 
-    window._start_upload("Example release", upload)
+    window._start_upload("Example release", upload, board_id=9)
     assert len(pending_workers) == 1
     with patch.object(Event, "wait", return_value=False) as wait:
         pending_workers.pop()()
@@ -1354,6 +1139,15 @@ def test_upload_worker_stops_waiting_when_confirmation_ui_does_not_reply(
 def pending_workers_fixture() -> list[Callable[[], None]]:
     """Hold submitted tasks until the test explicitly runs them."""
     return []
+
+
+def _deliver_catalog(
+    window: firmware_upload.FirmwareUploadWindow, pending_workers: list[Callable[[], None]], releases: list[FirmwareRelease]
+) -> None:
+    """Deliver the initial catalog through the same event path as the real worker."""
+    cast("MagicMock", window.service.releases_for_connected_board).return_value = releases
+    pending_workers.pop(0)()
+    window._handle_event(window.events.get_nowait())
 
 
 @pytest.fixture(name="connected_firmware_window")
@@ -1393,12 +1187,11 @@ def firmware_window_fixture(
         try:
             yield window
         finally:
-            window.uploading = False
-            window.connecting = False
-            # Teardown must not block on the real AMC exit notice.
-            window.restart_notified = True
+            window.workflow.finish_connect(has_link=False)
+            window.workflow.finish_upload(FirmwareUploadCancelledError("test teardown"))
             if window.root.winfo_exists():
-                window.close()
+                with patch.object(firmware_upload.messagebox, "showinfo"):
+                    window.close()
             owner.destroy()
 
 
@@ -1432,7 +1225,8 @@ def test_standalone_window_is_not_embedded_and_closes_without_amc_notice() -> No
         window = firmware_upload.FirmwareUploadWindow(controller, service=service, worker_launcher=lambda _task: None)
     try:
         assert not window.embedded
-        window.restart_required = True
+        assert window.workflow.begin_connect(has_link=False)
+        window.workflow.finish_connect(has_link=True)
         with patch.object(firmware_upload.messagebox, "showinfo") as show_info:
             window.close()
         show_info.assert_not_called()
@@ -1460,21 +1254,21 @@ def test_catalog_task_uses_the_injected_service_and_waits_for_ui_delivery(
         service.releases_for_connected_board.side_effect = RuntimeError("catalog unavailable")
     else:
         service.releases_for_connected_board.return_value = []
-    assert window.busy
+    assert str(window.refresh_button.cget("state")) == "disabled"
     assert len(pending_workers) == 1
     service.releases_for_connected_board.assert_not_called()
 
     pending_workers.pop(0)()
 
     service.releases_for_connected_board.assert_called_once_with(9)
-    assert window.busy
+    assert str(window.refresh_button.cget("state")) == "disabled"
     assert not window.restart_required
     event = window.events.get_nowait()
     assert event[0] == ("catalog_error" if catalog_fails else "catalog")
     with patch.object(firmware_upload.messagebox, "showerror") as error_dialog:
         window._handle_event(event)
 
-    assert not window.busy
+    assert str(window.refresh_button.cget("state")) == "normal"
     assert not window.restart_required
     assert error_dialog.call_count == int(catalog_fails)
 
@@ -1494,11 +1288,10 @@ def test_upload_sources_use_the_injected_service_and_deferred_launcher(
     """
     window = connected_firmware_window
     service = cast("MagicMock", window.service)
-    pending_workers.clear()
     release = FirmwareRelease(
         "Copter", "4.6.0", "OFFICIAL", "fmuv3", "https://firmware.ardupilot.org/Copter/stable/fmuv3/arducopter.apj", 9
     )
-    window._show_catalog([release])
+    _deliver_catalog(window, pending_workers, [release])
     window.version.set(release.label)
     window._version_selected()
     service.upload_release.return_value = BootloaderInfo(5, 9, 0, 2048)
@@ -1513,7 +1306,7 @@ def test_upload_sources_use_the_injected_service_and_deferred_launcher(
             window.custom_button.invoke()
     service.upload_release.assert_not_called()
     service.upload_custom_file.assert_not_called()
-    assert window.uploading
+    assert str(window.cancel_button.cget("state")) == "normal"
     assert not window.restart_required
     assert len(pending_workers) == 1
 
@@ -1530,15 +1323,66 @@ def test_upload_sources_use_the_injected_service_and_deferred_launcher(
     assert callbacks.cancellation_requested() is True
     assert callbacks.progress_callback is not None
     assert callbacks.status_callback is not None
-    assert window.uploading  # Worker completion alone must not touch Tk state.
+    assert str(window.cancel_button.cget("state")) == "normal"  # The result has not reached Tk yet.
     assert not window.restart_required
     event = window.events.get_nowait()
     assert event == ("done",)
     with patch.object(firmware_upload.messagebox, "showinfo"):
         window._handle_event(event)
 
-    assert not window.uploading
+    assert str(window.cancel_button.cget("state")) == "disabled"
     assert window.restart_required
+
+    with patch.object(firmware_upload.messagebox, "showinfo") as notice:
+        window.close()
+    notice.assert_not_called()
+
+
+@pytest.mark.parametrize("catalog_fails", [False, True])
+@pytest.mark.parametrize("interruption", ["disconnect", "local_upload"])
+def test_late_catalog_reply_cannot_change_the_window_after_disconnect_or_upload(
+    connected_firmware_window: firmware_upload.FirmwareUploadWindow,
+    pending_workers: list[Callable[[], None]],
+    interruption: str,
+    catalog_fails: bool,
+) -> None:
+    """
+    Stale catalog successes and failures cannot update the window.
+
+    GIVEN: The initial catalog reply is queued for the detected board.
+    WHEN: The USB monitor detects removal or the user starts a local upload before delivery.
+    THEN: The late reply cannot display choices, report an error, or reset the current activity.
+    """
+    window = connected_firmware_window
+    catalog = cast("MagicMock", window.service.releases_for_connected_board)
+    if catalog_fails:
+        catalog.side_effect = RuntimeError("catalog unavailable")
+    else:
+        catalog.return_value = [
+            FirmwareRelease(
+                "Copter", "4.6.0", "OFFICIAL", "fmuv3", "https://firmware.ardupilot.org/Copter/stable/fmuv3/arducopter.apj", 9
+            )
+        ]
+    pending_workers.pop(0)()
+
+    if interruption == "disconnect":
+        window.flight_controller.get_serial_ports.return_value = []
+        window.root.after_cancel(window._connection_timer_id)
+        window._monitor_connection()
+    else:
+        with patch.object(firmware_upload.messagebox, "askyesno", return_value=True):
+            window.select_custom_firmware(Path("custom.apj"))
+        assert len(pending_workers) == 1
+    status = window.status.get()
+
+    with patch.object(firmware_upload.messagebox, "showerror") as show_error:
+        window._handle_event(window.events.get_nowait())
+
+    show_error.assert_not_called()
+    assert window.status.get() == status
+    assert str(window.type_combo.cget("state")) == "disabled"
+    assert str(window.refresh_button.cget("state")) == "disabled"
+    assert str(window.cancel_button.cget("state")) == ("normal" if interruption == "local_upload" else "disabled")
 
 
 @pytest.mark.parametrize("cancelled", [False, True])
@@ -1565,20 +1409,25 @@ def test_injected_worker_relays_progress_status_and_typed_failure_without_touchi
         callbacks.progress_callback(UploadStage.IDENTIFYING, 1, 1)
         raise error
 
-    window._start_upload("Example release", upload)
+    window._start_upload("Example release", upload, board_id=9)
     pending_workers.pop(0)()
 
-    assert window.uploading
+    assert str(window.cancel_button.cget("state")) == "normal"
     assert not window.restart_required
     assert window.events.get_nowait() == ("status", "Preparing")
     assert window.events.get_nowait() == ("progress", UploadStage.IDENTIFYING, 1, 1)
     result = window.events.get_nowait()
     assert result[0] == "error"
     assert result[1] is error
-    with patch.object(firmware_upload, "messagebox"):
+    with patch.object(firmware_upload, "messagebox") as dialogs:
         window._handle_event(result)
 
-    assert not window.uploading
+    if cancelled:
+        dialogs.showerror.assert_not_called()
+        dialogs.showinfo.assert_called_once_with("Firmware upload cancelled", "cancelled", parent=window.root)
+    else:
+        assert "restart AMC" in dialogs.showerror.call_args.args[1]
+    assert str(window.cancel_button.cget("state")) == "disabled"
     assert window.restart_required is not cancelled
 
 
@@ -1613,7 +1462,7 @@ def test_usb_removal_waits_for_window_close_before_exiting_amc(
     assert not window.root.winfo_exists()
 
 
-@pytest.mark.parametrize("operation", ["uploading", "connecting"])
+@pytest.mark.parametrize("operation", ["upload", "connect"])
 def test_usb_monitor_leaves_connection_alone_during_owned_operations(
     connected_firmware_window: firmware_upload.FirmwareUploadWindow, operation: str
 ) -> None:
@@ -1625,7 +1474,11 @@ def test_usb_monitor_leaves_connection_alone_during_owned_operations(
     THEN: It does not disconnect the board or interrupt the operation.
     """
     window = connected_firmware_window
-    setattr(window, operation, True)
+    if operation == "upload":
+        assert window.workflow.begin_upload(9, official=False)
+    else:
+        window.workflow.update_board(None)
+        assert window.workflow.begin_connect(has_link=False)
     window.flight_controller.get_serial_ports.return_value = []
     window.root.after_cancel(window._connection_timer_id)
 
@@ -1633,12 +1486,11 @@ def test_usb_monitor_leaves_connection_alone_during_owned_operations(
 
     window.flight_controller.get_serial_ports.assert_not_called()
     window.flight_controller.disconnect.assert_not_called()
-    assert window.board_id == 9
     assert window._connection_timer_id is not None
 
 
 def test_usb_monitor_preserves_catalog_while_board_remains_connected(
-    connected_firmware_window: firmware_upload.FirmwareUploadWindow,
+    connected_firmware_window: firmware_upload.FirmwareUploadWindow, pending_workers: list[Callable[[], None]]
 ) -> None:
     """
     A present USB board retains its ongoing catalog request.
@@ -1648,13 +1500,13 @@ def test_usb_monitor_preserves_catalog_while_board_remains_connected(
     THEN: It neither restarts the catalog download nor releases the connection.
     """
     window = connected_firmware_window
-    request_id = window.catalog_request_id
+    worker = pending_workers[0]
     window.root.after_cancel(window._connection_timer_id)
 
     window._monitor_connection()
 
-    assert window.catalog_request_id == request_id
-    assert window.busy
+    assert pending_workers == [worker]
+    assert str(window.refresh_button.cget("state")) == "disabled"
     window.flight_controller.disconnect.assert_not_called()
 
 

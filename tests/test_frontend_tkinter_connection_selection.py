@@ -19,6 +19,7 @@ import pytest
 from ardupilot_methodic_configurator.backend_flightcontroller import SUPPORTED_BAUDRATES
 from ardupilot_methodic_configurator.backend_flightcontroller_connection import FlightControllerConnection
 from ardupilot_methodic_configurator.backend_flightcontroller_factory_serial import FakeSerialPortDiscovery
+from ardupilot_methodic_configurator.data_model_firmware_upload_workflow import FirmwareUploadWorkflow
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 from ardupilot_methodic_configurator.frontend_tkinter_connection_selection import (
     ConnectionSelectionWidgets,
@@ -481,13 +482,13 @@ class TestConnectionSelectionWindow:
         firmware_window = FirmwareUploadWindow.__new__(FirmwareUploadWindow)
         firmware_window.root = MagicMock()
         firmware_window.flight_controller = MagicMock()
-        firmware_window.connect_button = MagicMock()
-        firmware_window.uploading = False
-        firmware_window.connecting = False
+        firmware_window.flight_controller.has_firmware_link = False
+        firmware_window.workflow = FirmwareUploadWorkflow()
         with (
             patch(
                 "ardupilot_methodic_configurator.frontend_tkinter_firmware_upload._FirmwareConnectionSelector"
             ) as selector_class,
+            patch.object(FirmwareUploadWindow, "_render_actions"),
             patch.object(FirmwareUploadWindow, "_refresh_board") as refresh_board,
         ):
             firmware_window.connect()

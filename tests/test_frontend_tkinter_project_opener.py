@@ -154,11 +154,11 @@ def test_completed_or_failed_upload_exits_amc_only_when_modal_closes(
     child.root = MagicMock()
     child.events = SimpleQueue()
     child.cancelled = Event()
-    child.catalog_request_id = 0
-    child.restart_required = False
+    child.workflow = firmware_upload.FirmwareUploadWorkflow()
+    child.workflow.update_board(9)
     child.worker_launcher = lambda worker: worker()
     child._reset_progress_bars = MagicMock()
-    child._finish = MagicMock()
+    child._render_result = MagicMock()
     child.status = MagicMock()
     for name in ("refresh_button", "upload_button", "custom_button", "connect_button", "cancel_button"):
         setattr(child, name, MagicMock())
@@ -169,7 +169,7 @@ def test_completed_or_failed_upload_exits_amc_only_when_modal_closes(
             raise error_type(message)
         return BootloaderInfo(5, 9, 0, 2048)
 
-    child._start_upload("Plane", upload)
+    child._start_upload("Plane", upload, board_id=9)
     with patch.object(firmware_upload, "messagebox"):
         child._poll_events()
 
@@ -209,8 +209,10 @@ def test_cancelled_upload_returns_to_project_selection(
     child = firmware_upload.FirmwareUploadWindow.__new__(firmware_upload.FirmwareUploadWindow)
     child.root = MagicMock()
     child.events = SimpleQueue()
-    child.restart_required = False
-    child._finish = MagicMock()
+    child.workflow = firmware_upload.FirmwareUploadWorkflow()
+    child.workflow.update_board(9)
+    assert child.workflow.begin_upload(9, official=False)
+    child._render_result = MagicMock()
     child.events.put(("error", FirmwareUploadCancelledError("cancelled")))
     with patch.object(firmware_upload, "messagebox"):
         child._poll_events()
