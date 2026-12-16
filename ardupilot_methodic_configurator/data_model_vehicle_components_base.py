@@ -47,6 +47,11 @@ _LEGACY_NUMERIC_SPECIFICATIONS: dict[str, dict[str, type[int] | type[float]]] = 
 
 def _normalize_legacy_specifications(components: ComponentData) -> None:
     """Upgrade specifications written by early templates."""
+    controller = components.get("Flight Controller")
+    controller_specs = controller.get("Specifications") if isinstance(controller, dict) else None
+    if isinstance(controller_specs, dict):
+        _normalize_numeric_text(controller_specs, "MCU Series")
+
     frame = components.get("Frame")
     frame_specifications = frame.get("Specifications") if isinstance(frame, dict) else None
     if isinstance(frame_specifications, dict):

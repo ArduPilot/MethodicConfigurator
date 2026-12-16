@@ -314,6 +314,8 @@ def test_open_restores_missing_steps_with_early_template_specifications(tmp_path
 @pytest.mark.parametrize(
     ("field_path", "value", "expected"),
     [
+        (("Flight Controller", "Specifications", "MCU Series"), 743, "743"),
+        (("Flight Controller", "Specifications", "MCU Series"), True, None),
         (("RC Receiver", "Firmware", "Type"), 7, "7"),
         (("Telemetry", "Firmware", "Type"), 915.5, "915.5"),
         (("RC Receiver", "Firmware", "Type"), True, None),
@@ -324,7 +326,7 @@ def test_open_restores_missing_steps_with_early_template_specifications(tmp_path
 def test_step_restoration_validates_legacy_field_types(
     tmp_path: Path, field_path: tuple[str, str, str], value: str | float, expected: str | None
 ) -> None:
-    """Restore numeric peripheral firmware names while rejecting invalid types without changing the project."""
+    """Restore numeric legacy text fields while rejecting invalid types without changing the project."""
     _write_project(tmp_path, "ArduCopter", "LEGACY_PARAM")
     (tmp_path / "01_project.param").unlink()
     path = tmp_path / "vehicle_components.json"
