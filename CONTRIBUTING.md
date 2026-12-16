@@ -468,6 +468,9 @@ The review includes both automated checks and manual inspection.
 4. **Final Approval**: Maintainers approve and merge the changes
 5. **Post-Merge**: Automated deployment and monitoring ensure stability
 
+When a workflow opens or updates an automated PR and its checks are waiting for approval, a maintainer
+reviews the proposed changes, then approves the workflow runs from the pull request.
+
 ### Automated Checks
 
 * **CI/CD Workflows**: All changes are automatically tested against our

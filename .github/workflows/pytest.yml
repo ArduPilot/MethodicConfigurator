@@ -4,14 +4,15 @@ name: Pytest
 
 on:
   workflow_call:
-    secrets:
-      GIST_TOKEN:
-        required: false
   pull_request:
     paths:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml'  # Watch for changes in the pyproject.toml file
       - '.github/workflows/pytest.yml'
+      - '.coveragerc'
+      - 'pytest.ini'
+      - 'ardupilot_methodic_configurator/**'
+      - 'tests/**'
   push:
     branches:
       - master           # Only run on push to master branch
@@ -19,6 +20,10 @@ on:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml'  # Watch for changes in the pyproject.toml file
       - '.github/workflows/pytest.yml'
+      - '.coveragerc'
+      - 'pytest.ini'
+      - 'ardupilot_methodic_configurator/**'
+      - 'tests/**'
   workflow_dispatch:
 
 permissions:
@@ -266,9 +271,13 @@ jobs:
             include-hidden-files: true
             retention-days: 1
 
+      - name: Enforce minimum coverage
+        if: matrix.os == (vars.UBUNTU_RUNNER || 'ubuntu-24.04') && matrix.python-version == '3.11'
+        run: uv run coverage report --fail-under=89
+
       - name: Upload coverage to Coveralls (parallel)
         # https://docs.coveralls.io/parallel-builds
-        if: always() && github.repository == 'ArduPilot/MethodicConfigurator' && !startsWith(matrix.os, 'macos-')
+        if: always() && github.ref == 'refs/heads/master' && github.repository == 'ArduPilot/MethodicConfigurator' && !startsWith(matrix.os, 'macos-')
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -277,7 +286,7 @@ jobs:
           files: tests/coverage.xml
 
   upload_coverage_to_coveralls:
-    if: always() && github.repository == 'ArduPilot/MethodicConfigurator'
+    if: always() && github.ref == 'refs/heads/master' && github.repository == 'ArduPilot/MethodicConfigurator'
     runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}
     needs: pytest
 
@@ -295,10 +304,10 @@ jobs:
           parallel-finished: true
           carryforward: "run-${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}-py3.11,run-${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}-py3.15.2,run-windows-latest-py3.15.2"
 
-      # TODO: create a badge that presents the result of the Upload coverage xml report step
-
   publish-test-results:
-    if: always()
+    if: >-
+      always() && (github.ref == 'refs/heads/master' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     name: "Publish Tests Results"
     runs-on: ${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}
     needs: pytest  # This will ensure this job runs after 'pytest'
@@ -330,7 +339,7 @@ jobs:
           files: "artifacts/**/results-junit.xml"
 
       - name: Set badge color
-        if: always()
+        if: always() && github.ref == 'refs/heads/master'
         shell: bash
         run: |
           case ${{ fromJSON( steps.test-results.outputs.json ).conclusion }} in
@@ -346,7 +355,7 @@ jobs:
           esac
 
       - name: Create badge
-        if: always()
+        if: always() && github.ref == 'refs/heads/master'
         uses: emibcn/badge-action@f9150fde070fcca0c4e832437611b44838fcd325
         with:
           label: Tests
@@ -355,46 +364,12 @@ jobs:
           path: badge.svg
 
       - name: Upload badge to Gist
-        # Upload only for master branch
-        if: >
-          always() && (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'master' ||
-          github.event_name != 'workflow_run' && github.ref == 'refs/heads/master')
+        if: always() && github.ref == 'refs/heads/master'
         uses: andymckay/append-gist-action@ab30bf28df67017c7ad696500b218558c7c04db3
         with:
           token: ${{ secrets.GIST_TOKEN }}
           gistURL: https://gist.githubusercontent.com/amilcarlucas/81b511dc0ff92b8072613d1cd100832e
           file: badge.svg
-
-      - name: Download coverage report
-        if: needs.pytest.result != 'skipped'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: coverage-${{ vars.UBUNTU_RUNNER || 'ubuntu-24.04' }}-3.11
-
-      # https://docs.astral.sh/uv/guides/integration/github/
-      - name: Install uv and set the Python version
-        if: needs.pytest.result != 'skipped'
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          python-version: '3.11'  # Match with the coverage report Python version
-          activate-environment: true
-          enable-cache: true
-          cache-dependency-glob: "pyproject.toml"
-
-      - name: Install coverage
-        if: needs.pytest.result != 'skipped'
-        run: uv pip install ".[dev]"
-
-      - name: Check coverage
-        if: needs.pytest.result != 'skipped'
-        shell: bash
-        run: |
-          # Check if pytest job failed
-          if [ "${{ needs.pytest.result }}" == "failure" ]; then
-            echo "Pytest failed - failing coverage check"
-            exit 1
-          fi
-          coverage report --fail-under=89
 
   add_coverage_to_pullrequest:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (success() || failure())

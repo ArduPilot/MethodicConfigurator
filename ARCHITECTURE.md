@@ -449,6 +449,15 @@ The release process is automated.
 To do a release navigate to the [bump_version_and_tag workflow](https://github.com/ArduPilot/MethodicConfigurator/actions/workflows/bump_version_and_tag.yml)
 and select `Run Workflow` enter the version and the description and press the green `Run Workflow` button.
 
+The resulting `vX.Y.Z` tag starts the [GitHub Release and PyPI workflow](.github/workflows/python-publish.yml).
+It checks that the tag matches the package version and validates the tagged commit before
+starting the installer and Python package builds. Each channel publishes after its build succeeds.
+
+If a release run fails, open that run and select **Re-run failed jobs** to preserve successful
+publishing jobs. To start a new run for a channel that still needs to publish, select the existing
+release tag and choose `installers` or `pypi` in the workflow's **Distribution channel to publish** field.
+PyPI skips existing distributions when you rerun a job or dispatch the `pypi` channel by itself.
+
 ![bump_version_and_tag workflow](images/bump_version_and_tag.png)
 
 <!-- Gurubase Widget -->

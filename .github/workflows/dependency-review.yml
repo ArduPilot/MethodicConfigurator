@@ -12,8 +12,7 @@ on:
     paths:
       - 'pyproject.toml'
       - 'renovate.json'
-  release:
-    types: [published]
+      - '.github/workflows/dependency-review.yml'
 
 permissions:
   contents: read

@@ -1,12 +1,18 @@
 name: Markdown
 
 on:
-  push:
+  pull_request:
     paths:
-      - '**/*.md'        # Watch for changes in any markdown files
+      - '**/*.md'
+      - '.markdownlint.yaml'
+      - '.github/workflows/markdown-lint.yml'
+  push:
+    branches: [master]
+    paths:
+      - '**/*.md'
+      - '.markdownlint.yaml'
+      - '.github/workflows/markdown-lint.yml'
   workflow_dispatch:
-  release:
-    types: [published]
 
 permissions:
   contents: read

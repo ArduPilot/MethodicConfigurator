@@ -1,12 +1,18 @@
 name: Markdown links
 
 on:
-  push:
+  pull_request:
     paths:
-      - '**/*.md'        # Watch for changes in any markdown files
+      - '**/*.md'
+      - '.markdown-link-check.json'
+      - '.github/workflows/markdown-link-check.yml'
+  push:
+    branches: [master]
+    paths:
+      - '**/*.md'
+      - '.markdown-link-check.json'
+      - '.github/workflows/markdown-link-check.yml'
   workflow_dispatch:
-  release:
-    types: [published]
 
 permissions:
   contents: read

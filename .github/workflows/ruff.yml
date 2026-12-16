@@ -6,15 +6,17 @@ on:
     paths:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml' # Watch for changes in the pyproject.toml file
+      - '.github/workflows/ruff.yml'
   push:
     branches: [master]
     paths:
       - '**/*.py'        # Watch for changes in any Python files
       - 'pyproject.toml' # Watch for changes in the pyproject.toml file
+      - '.github/workflows/ruff.yml'
   workflow_dispatch:
 
 concurrency:
-  group: ci-ruff-${{ github.ref }}
+  group: ci-ruff-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
