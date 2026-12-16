@@ -19686,7 +19686,7 @@ msgstr "Controlador Eletrónico de Velocidade para os motores"
 msgid ""
 "Firmware version of untagged legacy apm.pdef.xml after a controller upgrade. "
 "Empty if unknown."
-msgstr ""
+msgstr "Versão do firmware do ficheiro apm.pdef.xml antigo sem etiqueta após uma atualização do controlador. Vazio se desconhecida."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/vehicle_components.py:94
 msgid "Flight controller component that runs the ArduPilot firmware"
