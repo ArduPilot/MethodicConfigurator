@@ -1168,6 +1168,7 @@ def firmware_window_fixture(
             flight_sw_version="4.6.0",
             flight_custom_version="12345678",
         ),
+        bootloader_device_identity=None,
         get_serial_ports=MagicMock(return_value=[SimpleNamespace(device="COM3")]),
         disconnect=MagicMock(),
     )
@@ -1214,6 +1215,7 @@ def test_standalone_window_is_not_embedded_and_closes_without_amc_notice() -> No
             flight_sw_version="4.6.0",
             flight_custom_version="12345678",
         ),
+        bootloader_device_identity=None,
         get_serial_ports=MagicMock(return_value=[]),
         disconnect=MagicMock(),
     )

@@ -38,6 +38,7 @@ def _capture_target(
     original.location = identity.location
     original.serial_number = identity.serial_number
     original.interface = identity.interface
+    original.vid, original.pid = identity.usb_id
     capturing = True
     target = FirmwareUsbTarget.capture(
         device,
@@ -414,7 +415,11 @@ def test_bootloader_port_prefers_usb_identity_over_reused_linux_device_path() ->
     assert target.resolve_bootloader_port() == reenumerated.device
 
 
-@pytest.mark.parametrize("identity", [None, SerialDeviceIdentity()], ids=["absent", "empty"])
+@pytest.mark.parametrize(
+    "identity",
+    [None, SerialDeviceIdentity(), SerialDeviceIdentity(location="1-3:x.0")],
+    ids=["absent", "empty", "location-only"],
+)
 def test_bootloader_upload_requires_usb_metadata(identity: SerialDeviceIdentity | None) -> None:
     """The firmware upload target rejects missing metadata instead of trusting the old path."""
     enumerate_ports = Mock(side_effect=AssertionError("must not enumerate an unidentified bootloader"))
@@ -427,6 +432,63 @@ def test_bootloader_upload_requires_usb_metadata(identity: SerialDeviceIdentity 
         target.resolve_bootloader_port()
     with pytest.raises(OSError, match="cannot uniquely locate"):
         target.resolve_application_port()
+
+
+def test_bootloader_serial_alone_works_only_while_unique() -> None:
+    """
+    A reported USB serial can identify a bootloader even when location is unavailable.
+
+    GIVEN: A bootloader with a unique serial and no USB location.
+    WHEN: Its port changes, then another device reports the same serial.
+    THEN: Resolution follows the bootloader until the serial becomes ambiguous.
+    """
+    original = ListPortInfo("COM7")
+    original.serial_number = "FC-123"
+    ports = [original]
+    identity = capture_serial_device_identity(original.device, enumerate_ports=lambda: ports)
+    assert identity == SerialDeviceIdentity(serial_number="FC-123")
+    target = FirmwareUsbTarget.capture(
+        original.device, 9, bootloader_only=True, connected_identity=identity, enumerate_ports=lambda: ports
+    )
+
+    renamed = ListPortInfo("COM11")
+    renamed.serial_number = original.serial_number
+    ports[:] = [renamed]
+    assert target.resolve_bootloader_port() == "COM11"
+
+    duplicate = ListPortInfo("COM12")
+    duplicate.serial_number = original.serial_number
+    ports.append(duplicate)
+    with pytest.raises(OSError, match="cannot uniquely locate"):
+        target.resolve_bootloader_port()
+    assert capture_serial_device_identity(renamed.device, enumerate_ports=lambda: ports) is None
+
+
+@pytest.mark.parametrize("usb_id", [(0x26AC, 0x0033), (0x3185, 0x0032)], ids=["different-product", "different-vendor"])
+def test_probed_bootloader_requires_same_usb_ids(usb_id: tuple[int, int]) -> None:
+    """
+    An upload bound to a bootloader also checks the captured USB vendor and product.
+
+    GIVEN: An FMUv5 bootloader connected with a known USB serial, location and VID/PID.
+    WHEN: A port at that location reports the serial but a different USB vendor or product.
+    THEN: The uploader cannot reopen it as the probed bootloader.
+    """
+    original = _px4_fmuv5_port(serial_number="PX4-serial")
+    ports = [original]
+    identity = capture_serial_device_identity(original.device, enumerate_ports=lambda: ports)
+    assert identity is not None
+    assert identity.usb_id == (original.vid, original.pid)
+    target = FirmwareUsbTarget.capture(
+        original.device, 50, bootloader_only=True, connected_identity=identity, enumerate_ports=lambda: ports
+    )
+    assert target.resolve_bootloader_port() == original.device
+
+    replacement = _px4_fmuv5_port(serial_number="PX4-serial")
+    replacement.vid, replacement.pid = usb_id
+    ports[:] = [replacement]
+
+    with pytest.raises(OSError, match="cannot uniquely locate"):
+        target.resolve_bootloader_port()
 
 
 def test_bootloader_port_refuses_a_different_usb_serial() -> None:

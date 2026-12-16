@@ -45,7 +45,10 @@ from ardupilot_methodic_configurator.backend_flightcontroller_factory_serial imp
     SerialPortDiscovery,
     SystemSerialPortDiscovery,
 )
-from ardupilot_methodic_configurator.backend_flightcontroller_firmware_usb import capture_serial_device_identity
+from ardupilot_methodic_configurator.backend_flightcontroller_firmware_usb import (
+    capture_serial_device_identity,
+    resolve_probed_bootloader_port,
+)
 from ardupilot_methodic_configurator.backend_radio_status import RadioStatusBackend
 from ardupilot_methodic_configurator.data_model_fc_diagnostics import StatusTextAssembler, message_source
 from ardupilot_methodic_configurator.data_model_fc_ids import APJ_BOARD_ID_NAME_DICT, VID_PID_PRODUCT_DICT, VID_VENDOR_DICT
@@ -625,7 +628,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
 
     def _try_bootloader_connection(self, comport: mavutil.SerialPort | ListPortInfo) -> bool:
         """
-        Accept a serial port that answers only with the bootloader and has a stable USB identity.
+        Accept a bootloader bound to a USB serial number.
 
         The port is probed with the bootloader protocol at the bootloader's own baudrate and then
         released, so the firmware upload can open it again. On success the connection has no MAVLink
@@ -638,22 +641,24 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             bool: True if a bootloader answered and the connection state was set.
 
         """
+        enumerate_ports = self._serial_port_discovery.get_available_ports
+        device = _connection_device_key(comport.device)
         try:
-            identity = capture_serial_device_identity(comport.device)
-        except OSError as exc:
-            logging_debug("Could not enumerate USB ports for bootloader probe on %s: %s", comport.device, exc)
-            return False
-        if identity is None:
-            logging_debug("No unique USB identity for bootloader probe on %s", comport.device)
-            return False
-        try:
+            ports = enumerate_ports()
+            identity = capture_serial_device_identity(comport.device, enumerate_ports=lambda: ports)
+            if _connection_device_key(resolve_probed_bootloader_port(identity, ports)) != device:
+                return False
             transport = open_serial_transport(comport.device, self.BOOTLOADER_PROBE_BAUDRATE, self.BOOTLOADER_PROBE_TIMEOUT)
         except (SerialException, OSError) as exc:
             logging_debug(_("Bootloader probe could not open %s: %s"), comport.device, exc)
             return False
         client = BootloaderClient(transport, timeout=self.BOOTLOADER_PROBE_TIMEOUT)
         try:
+            if _connection_device_key(resolve_probed_bootloader_port(identity, enumerate_ports())) != device:
+                return False
             bootloader_info = client.identify()
+            if _connection_device_key(resolve_probed_bootloader_port(identity, enumerate_ports())) != device:
+                return False
         except (FirmwareUploadError, SerialException, OSError) as exc:
             logging_debug(_("No bootloader answered on %s: %s"), comport.device, exc)
             return False

@@ -47,6 +47,7 @@ class SerialDeviceIdentity:
     location: str = ""
     serial_number: str = ""
     interface: str = ""
+    usb_id: tuple[int | None, int | None] = (None, None)
 
     @property
     def is_stable(self) -> bool:
@@ -58,28 +59,29 @@ def capture_serial_device_identity(
     device: str, *, enumerate_ports: Callable[[], Sequence[ListPortInfo]] = _system_ports
 ) -> SerialDeviceIdentity | None:
     """Capture stable USB metadata, requiring a unique serial when there is no location."""
-    try:
-        resolved_device = Path(device).resolve(strict=True)
-    except OSError:
-        resolved_device = None
     ports = enumerate_ports()
-    for port in ports:
-        if port.device != device and (
-            resolved_device is None or not _serial_port_matches_device(port.device, resolved_device)
-        ):
-            continue
-        identity = SerialDeviceIdentity(
-            location=str(getattr(port, "location", "") or ""),
-            serial_number=str(getattr(port, "serial_number", "") or ""),
-            interface=str(getattr(port, "interface", "") or ""),
-        )
-        if not identity.location and (
-            not identity.serial_number
-            or any(other is not port and other.serial_number == identity.serial_number for other in ports)
-        ):
+    matches = [port for port in ports if port.device == device]
+    if not matches:
+        try:
+            resolved_device = Path(device).resolve(strict=True)
+        except OSError:
             return None
-        return identity
-    return None
+        matches = [port for port in ports if _serial_port_matches_device(port.device, resolved_device)]
+    if len(matches) != 1:
+        return None
+    port = matches[0]
+    identity = SerialDeviceIdentity(
+        location=port.location or "",
+        serial_number=port.serial_number or "",
+        interface=port.interface or "",
+        usb_id=(port.vid, port.pid),
+    )
+    if not identity.location and (
+        not identity.serial_number
+        or any(other is not port and other.serial_number == identity.serial_number for other in ports)
+    ):
+        return None
+    return identity
 
 
 def _serial_port_matches_device(port_device: str, resolved_device: Path) -> bool:
@@ -137,6 +139,16 @@ def _match_usb_device(identity: SerialDeviceIdentity, ports: Sequence[ListPortIn
     raise OSError(msg)
 
 
+def resolve_probed_bootloader_port(identity: SerialDeviceIdentity | None, ports: Sequence[ListPortInfo]) -> str:
+    """Find the probed device in the same USB mode; a physical location alone is insufficient."""
+    if identity is None or not identity.serial_number:
+        msg = _("cannot uniquely locate the bootloader USB device")
+        raise OSError(msg)
+    vid, pid = identity.usb_id
+    candidates = [port for port in ports if (vid is None or port.vid == vid) and (pid is None or port.pid == pid)]
+    return _match_usb_device(identity, candidates)
+
+
 @dataclass(frozen=True)
 class FirmwareUsbTarget:
     """Resolve each phase against the USB evidence captured for one upload."""
@@ -167,11 +179,12 @@ class FirmwareUsbTarget:
     @property
     def has_stable_identity(self) -> bool:
         """Return whether the captured target carries USB evidence for upload."""
-        return self._identity is not None and self._identity.is_stable
+        identity = self._identity
+        return identity is not None and (bool(identity.serial_number) if self._bootloader_only else identity.is_stable)
 
     def _require_identity(self) -> SerialDeviceIdentity:
         identity = self._identity
-        if identity is None or not identity.is_stable:
+        if identity is None or not self.has_stable_identity:
             msg = _("cannot uniquely locate the bootloader USB device")
             raise OSError(msg)
         return identity
@@ -180,12 +193,14 @@ class FirmwareUsbTarget:
         """Locate the bootloader, allowing a changed serial only on a known transition from MAVLink."""
         identity = self._require_identity()
         ports = self._enumerate_ports()
+        if self._bootloader_only:
+            return resolve_probed_bootloader_port(identity, ports)
         try:
             return _match_usb_device(identity, ports)
         except OSError:
             legacy_usb_id = _LEGACY_BOOTLOADER_USB_IDS.get(self.board_id)
             location = _physical_usb_location(identity.location)
-            if self._bootloader_only or legacy_usb_id is None or not location or not identity.serial_number:
+            if legacy_usb_id is None or not location or not identity.serial_number:
                 raise
             matches = [port for port in ports if _physical_usb_location(getattr(port, "location", "")) == location]
             if len(matches) != 1 or (matches[0].vid, matches[0].pid) != legacy_usb_id:

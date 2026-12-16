@@ -72,9 +72,9 @@ flowchart TD
 - `backend_firmware_upload.py` loads the official manifest, filters APJ releases
   by board ID, downloads and validates the selected image, then invokes the upload
   facade. Its progress and confirmation callbacks keep the service independent of Tk.
-  It checks serial-port presence without reading MAVLink traffic and disconnects a
-  retained connection when its USB port disappears. The frontend schedules this check
-  once per second and asks the workflow whether it can run.
+  It checks serial-port presence without reading MAVLink traffic. For a bootloader-only
+  connection, monitoring follows the captured USB identity across port-name changes.
+  The frontend schedules this check once per second and asks the workflow whether it can run.
 - `data_model_firmware_catalog.py` validates manifest descriptors and accepts only
   HTTPS APJ URLs on the official firmware host for the connected board ID.
   Pure selection helpers supply firmware types, targets, version labels, preferred
@@ -86,9 +86,11 @@ adapter may close and recreate that connection, but does not keep a second long-
 connection state.
 
 Bootloader-only connections are opt-in. Only the firmware window passes
-`allow_bootloader=True` to `connect`. The connection manager then probes serial ports
-with the bootloader protocol after MAVLink attempts fail, and records the board ID with
-`bootloader_only` set and no MAVLink master. Other callers keep rejecting such ports.
+`allow_bootloader=True` to `connect`. The connection manager probes serial ports
+with the bootloader protocol after MAVLink attempts fail. It requires a USB serial
+number and checks the identity before opening, after opening, and after identification
+before it records the board ID with `bootloader_only` set and no MAVLink master.
+Other callers keep rejecting such ports.
 Upload then runs without a bootloader-entry command, since the controller is already in
 its bootloader. Bootloader-only connections are not saved as the last successful connection.
 
@@ -120,8 +122,11 @@ following implementation constraints:
   Pixhawk6C (56, `3185:0038`), MindPX v2 (88, `26ac:0030`), and CUAV-7-Nano
   (7000, `3163:004c`). The location must have exactly one serial-port candidate,
   and bootloader board-ID checks and final confirmation still apply.
-- Uploads that start in the bootloader use strict USB identity to find the upload
-  port. The identity comes from Connect and stays fixed across upload retries.
+- Uploads that start in the bootloader require the serial number and any USB location,
+  vendor ID, and product ID captured at Connect. The service checks this binding before
+  and after an official release download. The adapter resolves the identity before
+  and after each serial open, and closes a mismatched port before sending any commands.
+  The identity stays fixed across upload retries until the user connects again.
   After reboot, those same eight board IDs can fall back to the captured USB
   location only if no candidate there has the original serial and the remaining
   serial numbers do not conflict. The fallback filters out SLCAN ports and can

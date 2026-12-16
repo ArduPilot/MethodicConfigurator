@@ -64,6 +64,8 @@ from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 if TYPE_CHECKING:
     from pymavlink.dialects.v20.ardupilotmega import MAVLink_autopilot_version_message
 
+    from ardupilot_methodic_configurator.backend_flightcontroller_firmware_usb import SerialDeviceIdentity
+
 DEFAULT_REBOOT_TIME: int = 8
 # Re-export constants for backwards compatibility
 __all__ = [
@@ -253,6 +255,11 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         return self._connection_manager.bootloader_only
 
     @property
+    def bootloader_device_identity(self) -> "SerialDeviceIdentity | None":
+        """Return the USB identity accepted during bootloader-only Connect."""
+        return self._connection_manager.bootloader_device_identity
+
+    @property
     def has_firmware_link(self) -> bool:
         """True for a MAVLink connection or a bootloader-only serial connection."""
         return self.master is not None or self.bootloader_only
@@ -384,7 +391,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         # Clear parameter cache via params manager
         self._params_manager.clear_parameters()
 
-    def upload_apj_firmware(  # pylint: disable=too-many-arguments
+    def upload_apj_firmware(  # noqa: PLR0913 # pylint: disable=too-many-arguments
         self,
         path: Path,
         *,
@@ -392,6 +399,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         bootloader_timeout: float = 2.0,
         full_erase: bool = False,
         expected_firmware_sha256: str | None = None,
+        expected_bootloader_identity: "SerialDeviceIdentity | None" = None,
         serial_factory: SerialFactory | None = None,
         cancellation_requested: CancellationRequested | None = None,
         confirmation_requested: ConfirmationRequested | None = None,
@@ -425,7 +433,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             confirmation_requested=confirmation_requested,
             progress_callback=progress_callback,
         )
-        return attempt.upload(path, options)
+        return attempt.upload(path, options, expected_bootloader_identity=expected_bootloader_identity)
 
     @property
     def banner_text_buffer(self) -> list[str]:

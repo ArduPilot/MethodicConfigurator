@@ -656,6 +656,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         enter_bootloader: BootloaderEntry | None = None,
         serial_factory: SerialFactory = open_serial_transport,
         device_resolver: Callable[[], str] | None = None,
+        verify_device_after_open: bool = False,
         on_safe_reboot: Callable[[], None] | None = None,
         open_retries: int = BOOTLOADER_OPEN_RETRIES,
         retry_delay: float = BOOTLOADER_RETRY_DELAY,
@@ -667,6 +668,7 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
             raise ValueError(msg)
         self._device = device
         self._device_resolver = device_resolver
+        self._verify_device_after_open = verify_device_after_open
         self._baudrate = baudrate
         self._timeout = timeout
         self._enter_bootloader = enter_bootloader
@@ -789,9 +791,20 @@ class FlightControllerBootloaderBackend:  # pylint:disable=too-many-instance-att
         self, timeout: float | None = None
     ) -> tuple[BootloaderTransport | None, OSError | serial.SerialException | None]:
         try:
-            device = self._device_resolver() if self._device_resolver is not None else self._device
+            resolve_device = self._device_resolver
+            device = resolve_device() if resolve_device is not None else self._device
             logging_debug("Opening bootloader serial port %s at %d baud", device, self._baudrate)
-            return self._serial_factory(device, self._baudrate, self._timeout if timeout is None else timeout), None
+            transport = self._serial_factory(device, self._baudrate, self._timeout if timeout is None else timeout)
+            if self._verify_device_after_open and resolve_device is not None:
+                try:
+                    if resolve_device() != device:
+                        msg = _("cannot uniquely locate the bootloader USB device")
+                        raise OSError(msg)
+                except OSError:
+                    with suppress(Exception):
+                        transport.close()
+                    raise
+            return transport, None
         except (OSError, serial.SerialException) as exc:
             logging_debug("Unable to open bootloader serial port for %s: %s", self._device, exc)
             return None, exc

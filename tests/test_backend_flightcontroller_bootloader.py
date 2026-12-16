@@ -25,6 +25,7 @@ import pytest
 import serial
 from serial.tools.list_ports_common import ListPortInfo
 
+from ardupilot_methodic_configurator import backend_firmware_upload
 from ardupilot_methodic_configurator import backend_flightcontroller_bootloader as bl
 from ardupilot_methodic_configurator import data_model_firmware_upload as fw
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
@@ -36,6 +37,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_firmware_usb impor
     SerialDeviceIdentity,
     capture_serial_device_identity,
 )
+from ardupilot_methodic_configurator.data_model_firmware_catalog import FirmwareRelease
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 
 # pylint: disable=too-many-instance-attributes,too-few-public-methods,protected-access,too-many-lines
@@ -2861,28 +2863,20 @@ def test_bootloader_only_upload_reconnects_to_reenumerated_application(
     assert connection.reconnect_device == usb_transition.application_device
 
 
-@pytest.mark.parametrize("reconnect_after_swap", [False, True], ids=["retry", "explicit-reconnect"])
-def test_bootloader_only_retry_refuses_a_replacement_until_explicit_reconnect(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reconnect_after_swap: bool
-) -> None:
-    """
-    Bootloader-only uploads stay bound to the controller accepted at Connect.
+def _bootloader_usb_port(device: str = "COM7", serial_number: str = "original") -> ListPortInfo:
+    port = ListPortInfo(device)
+    port.location = "1-3:x.0"
+    port.serial_number = serial_number
+    port.vid, port.pid = (0x26AC, 0x0011)
+    return port
 
-    GIVEN: A bootloader-only controller is replaced by the same model on the same port during an upload.
-    WHEN: The uploader refuses the replacement and the user retries.
-    THEN: The replacement cannot reach confirmation unless the user explicitly connects to it first.
-    """
-    original = ListPortInfo("COM7")
-    original.location = "1-3:x.0"
-    original.serial_number = "original"
-    original.vid, original.pid = (0x26AC, 0x0011)
-    replacement = ListPortInfo(original.device)
-    replacement.location = original.location
-    replacement.serial_number = "replacement"
-    replacement.vid, replacement.pid = original.vid, original.pid
-    ports = [original]
+
+@pytest.fixture
+def probed_bootloader(monkeypatch: pytest.MonkeyPatch) -> tuple[FlightController, list[ListPortInfo]]:
+    """Connect to a bootloader through simulated USB inventory and serial traffic."""
+    ports = [_bootloader_usb_port()]
     monkeypatch.setattr("serial.tools.list_ports.comports", lambda: ports)
-    connection = FlightControllerConnection(info=FlightControllerInfo(), serial_port_discovery=FakeSerialPortDiscovery())
+    connection = FlightControllerConnection(info=FlightControllerInfo(), network_ports=[])
 
     def silent_mavlink_port(**_kwargs: object) -> str:
         monkeypatch.setattr(connection, "_heartbeat_missing", True)
@@ -2894,7 +2888,23 @@ def test_bootloader_only_retry_refuses_a_replacement_until_explicit_reconnect(
         lambda *_args: FakeBootloaderTransport(),
     )
     controller = FlightController(connection_manager=connection, sleep=lambda _delay: None)
-    assert controller.connect(original.device, allow_bootloader=True) == ""
+    assert controller.connect(ports[0].device, allow_bootloader=True) == ""
+    return controller, ports
+
+
+@pytest.mark.parametrize("reconnect_after_swap", [False, True], ids=["retry", "explicit-reconnect"])
+def test_bootloader_only_retry_refuses_a_replacement_until_explicit_reconnect(
+    tmp_path: Path, probed_bootloader: tuple[FlightController, list[ListPortInfo]], reconnect_after_swap: bool
+) -> None:
+    """
+    Bootloader-only uploads stay bound to the controller accepted at Connect.
+
+    GIVEN: A bootloader-only controller is replaced by the same model on the same port during an upload.
+    WHEN: The uploader refuses the replacement and the user retries.
+    THEN: The replacement cannot reach confirmation unless the user explicitly connects to it first.
+    """
+    controller, ports = probed_bootloader
+    replacement = _bootloader_usb_port(serial_number="replacement")
     path = tmp_path / "firmware.apj"
     path.write_bytes(apj(b"abcd"))
     serial_factory = MagicMock(side_effect=lambda *_args: FakeBootloaderTransport())
@@ -2928,6 +2938,121 @@ def test_bootloader_only_retry_refuses_a_replacement_until_explicit_reconnect(
             upload()
         serial_factory.assert_not_called()
         confirm.assert_not_called()
+
+
+@pytest.mark.parametrize("same_board", [True, False], ids=["original-moved", "replacement"])
+def test_bootloader_monitor_tracks_identity_instead_of_port_name(
+    probed_bootloader: tuple[FlightController, list[ListPortInfo]], same_board: bool
+) -> None:
+    """
+    A bootloader can change ports without losing its identity.
+
+    GIVEN: A bootloader accepted at Connect.
+    WHEN: Monitoring sees the original at a new port, or a replacement at the old port.
+    THEN: Only the original remains connected.
+    """
+    controller, ports = probed_bootloader
+    ports[:] = [_bootloader_usb_port("COM9") if same_board else _bootloader_usb_port(serial_number="replacement")]
+
+    removed = backend_firmware_upload.FirmwareUploadService.disconnect_if_serial_port_removed(controller)
+
+    assert removed is not same_board
+    assert controller.has_firmware_link is same_board
+
+
+@pytest.mark.parametrize("reconnect", [False, True], ids=["usb-replaced", "different-board-connected"])
+def test_release_upload_rejects_replacement_board_during_download(
+    probed_bootloader: tuple[FlightController, list[ListPortInfo]], monkeypatch: pytest.MonkeyPatch, reconnect: bool
+) -> None:
+    """
+    An official download stays bound to the controller selected at its start.
+
+    GIVEN: A release is downloading for a bootloader accepted at Connect.
+    WHEN: A board of the same model replaces it at the same port and location.
+    THEN: No firmware is passed to the uploader, even if the replacement is connected.
+    """
+    controller, ports = probed_bootloader
+    release = FirmwareRelease(
+        "Copter", "4.6.3", "OFFICIAL", "fmuv3", "https://firmware.ardupilot.org/Copter/stable/fmuv3/arducopter.apj", 9
+    )
+
+    def download(_release: FirmwareRelease, destination: Path, _cancel: bl.CancellationRequested | None) -> str:
+        destination.write_bytes(apj(b"abcd"))
+        replacement = _bootloader_usb_port(serial_number="replacement")
+        ports[:] = [replacement]
+        if reconnect:
+            assert controller.connect(replacement.device, allow_bootloader=True) == ""
+        return trusted_digest(b"abcd")
+
+    monkeypatch.setattr(backend_firmware_upload, "download_firmware", download)
+    callbacks = backend_firmware_upload.FirmwareUploadCallbacks(confirmation_requested=lambda *_args: True)
+    with (
+        patch.object(controller, "upload_apj_firmware", wraps=controller.upload_apj_firmware) as flash,
+        pytest.raises(fw.FirmwareConnectionError, match="connection changed"),
+    ):
+        backend_firmware_upload.FirmwareUploadService.upload_release(controller, release, callbacks=callbacks)
+    flash.assert_not_called()
+
+
+def test_custom_upload_cannot_switch_to_a_replacement_during_inspection(
+    probed_bootloader: tuple[FlightController, list[ListPortInfo]], tmp_path: Path
+) -> None:
+    """
+    The identity selected by the service is enforced at the start of the upload attempt.
+
+    GIVEN: A local APJ is selected for the probed bootloader.
+    WHEN: A replacement with the same board ID is connected before the attempt starts.
+    THEN: The upload is rejected before bootloader discovery or confirmation.
+    """
+    controller, ports = probed_bootloader
+    path = tmp_path / "firmware.apj"
+    path.write_bytes(apj(b"abcd"))
+    confirmation = MagicMock(return_value=False)
+
+    def switch_controller(_status: str) -> None:
+        replacement = _bootloader_usb_port(serial_number="replacement")
+        ports[:] = [replacement]
+        assert controller.connect(replacement.device, allow_bootloader=True) == ""
+
+    callbacks = backend_firmware_upload.FirmwareUploadCallbacks(
+        confirmation_requested=confirmation, status_callback=switch_controller
+    )
+    with pytest.raises(fw.FirmwareConnectionError, match="bootloader connection changed"):
+        backend_firmware_upload.FirmwareUploadService.upload_custom_file(controller, path, callbacks=callbacks)
+    confirmation.assert_not_called()
+
+
+def test_bootloader_replacement_while_opening_is_rejected_before_protocol_commands(
+    probed_bootloader: tuple[FlightController, list[ListPortInfo]], tmp_path: Path
+) -> None:
+    """
+    A serial open cannot silently transfer the upload to a different board.
+
+    GIVEN: The bootloader matched the saved USB identity just before opening.
+    WHEN: The old port is opened after a replacement takes it over.
+    THEN: The transport closes before any bootloader protocol commands are sent.
+    """
+    controller, ports = probed_bootloader
+    path = tmp_path / "firmware.apj"
+    path.write_bytes(apj(b"abcd"))
+    replacement = FakeBootloaderTransport()
+    confirmation = MagicMock(return_value=False)
+
+    def open_replacement(_device: str, _baudrate: int, _timeout: float) -> FakeBootloaderTransport:
+        ports[:] = [_bootloader_usb_port(serial_number="replacement")]
+        return replacement
+
+    with pytest.raises(fw.FirmwareBootloaderRecoveryError, match="cannot open the held bootloader"):
+        controller.upload_apj_firmware(
+            path,
+            expected_firmware_sha256=trusted_digest(b"abcd"),
+            serial_factory=open_replacement,
+            confirmation_requested=confirmation,
+        )
+
+    assert replacement.closed
+    assert not replacement.requests
+    confirmation.assert_not_called()
 
 
 def test_reconnect_timeout_clears_rebooted_bootloader_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

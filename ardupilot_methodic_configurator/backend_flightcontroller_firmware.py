@@ -45,6 +45,7 @@ if TYPE_CHECKING:
         ProgressCallback,
         SerialFactory,
     )
+    from ardupilot_methodic_configurator.backend_flightcontroller_firmware_usb import SerialDeviceIdentity
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import (
         FlightControllerCommandsProtocol,
         FlightControllerConnectionProtocol,
@@ -100,12 +101,14 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
         self._sleep = sleep
         self._link_state = _LinkState.BOOTLOADER_ONLY if connection.bootloader_only else _LinkState.MAVLINK
 
-    def upload(self, path: "Path", options: FirmwareUploadOptions) -> "BootloaderInfo":
+    def upload(
+        self, path: "Path", options: FirmwareUploadOptions, *, expected_bootloader_identity: "SerialDeviceIdentity | None"
+    ) -> "BootloaderInfo":
         """Flash the trusted APJ and reconnect, or recover only after a safe reboot."""
         if options.confirmation_requested is None:
             msg = _("firmware upload requires explicit confirmation before entering the bootloader")
             raise FirmwareConfirmationError(msg)
-        target = self._capture_target()
+        target = self._capture_target(expected_bootloader_identity)
         backend = FlightControllerBootloaderBackend(
             target.device,
             options.baudrate,
@@ -113,6 +116,7 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
             enter_bootloader=None if self._link_state is _LinkState.BOOTLOADER_ONLY else self._enter_bootloader,
             serial_factory=options.serial_factory if options.serial_factory is not None else open_serial_transport,
             device_resolver=target.resolve_bootloader_port,
+            verify_device_after_open=self._link_state is _LinkState.BOOTLOADER_ONLY,
             on_safe_reboot=self._record_safe_reboot,
             sleep=self._sleep,
         )
@@ -142,16 +146,23 @@ class FirmwareUploadAttempt:  # pylint: disable=too-few-public-methods,too-many-
         self._finish(target, image, options.progress_callback)
         return info
 
-    def _capture_target(self) -> FirmwareUsbTarget:
+    def _capture_target(self, expected_bootloader_identity: "SerialDeviceIdentity | None") -> FirmwareUsbTarget:
         board_id = parse_apj_board_id(self._connection.info.apj_board_id)
         if board_id is None:
             msg = _("firmware upload requires the connected flight controller APJ board_id")
             raise FirmwareConnectionError(msg)
+        bootloader_only = self._link_state is _LinkState.BOOTLOADER_ONLY
+        connected_identity = self._connection.bootloader_device_identity
+        if expected_bootloader_identity is not None and (
+            not bootloader_only or connected_identity != expected_bootloader_identity
+        ):
+            msg = _("The detected bootloader connection changed. Reconnect the flight controller before uploading firmware.")
+            raise FirmwareConnectionError(msg)
         return FirmwareUsbTarget.capture(
             self._connection.comport_device,
             board_id,
-            bootloader_only=self._link_state is _LinkState.BOOTLOADER_ONLY,
-            connected_identity=self._connection.bootloader_device_identity,
+            bootloader_only=bootloader_only,
+            connected_identity=connected_identity,
         )
 
     def _enter_bootloader(self) -> None:

@@ -3614,7 +3614,7 @@ class TestBootloaderOnlyConnection:
         assert error == ""
         assert connection.bootloader_only
 
-    @pytest.mark.parametrize("problem", ["duplicate-serial", "missing-port", "enumeration-error"])
+    @pytest.mark.parametrize("problem", ["duplicate-serial", "missing-port", "enumeration-error", "location-only"])
     def test_bootloader_connect_can_be_retried_after_usb_identity_is_unavailable(
         self, bootloader_port: ListPortInfo, problem: str
     ) -> None:
@@ -3632,11 +3632,16 @@ class TestBootloaderOnlyConnection:
             first_enumeration = [bootloader_port, other_port]
         elif problem == "enumeration-error":
             first_enumeration = OSError("enumeration unavailable")
+        elif problem == "location-only":
+            other_port.device = bootloader_port.device
+            other_port.serial_number = None
+            other_port.location = "1-2.3"
+            first_enumeration = [other_port]
 
         connection = FlightControllerConnection(info=FlightControllerInfo())
         _client, client_factory = self._bootloader_answering(9)
         with (
-            patch("serial.tools.list_ports.comports", side_effect=[first_enumeration, [bootloader_port]]),
+            patch("serial.tools.list_ports.comports", side_effect=[first_enumeration, *([[bootloader_port]] * 3)]),
             patch.object(
                 connection,
                 "create_connection_with_retry",
@@ -3655,6 +3660,33 @@ class TestBootloaderOnlyConnection:
             assert connection.connect(device=bootloader_port.device, allow_bootloader=True) == ""
             assert connection.bootloader_only
             assert connection.bootloader_device_identity is not None
+
+    @pytest.mark.parametrize("swap_during_open", [True, False], ids=["during-open", "during-identification"])
+    def test_bootloader_probe_rejects_a_replacement(self, bootloader_port: ListPortInfo, swap_during_open: bool) -> None:
+        """
+        Connect cannot bind the board if the original controller disappears during the probe.
+
+        GIVEN: A bootloader with a known USB serial number.
+        WHEN: Another controller takes its port while it is opened or identified.
+        THEN: Connect rejects the replacement and closes the probe transport.
+        """
+        connection = FlightControllerConnection(info=FlightControllerInfo())
+        replacement = ListPortInfo(bootloader_port.device)
+        replacement.serial_number = "replacement"
+        snapshots = [[bootloader_port]] if swap_during_open else [[bootloader_port], [bootloader_port]]
+        client, client_factory = self._bootloader_answering(9)
+        with (
+            patch("serial.tools.list_ports.comports", side_effect=[*snapshots, [replacement]]),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.open_serial_transport"),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_connection.BootloaderClient", client_factory),
+        ):
+            accepted = connection._try_bootloader_connection(bootloader_port)
+
+        assert not accepted
+        assert connection.bootloader_device_identity is None
+        assert not connection.bootloader_only
+        assert client.identify.called is not swap_during_open
+        client.close.assert_called_once()
 
     def test_explicit_device_rejects_bootloader_only_by_default(self) -> None:
         """
