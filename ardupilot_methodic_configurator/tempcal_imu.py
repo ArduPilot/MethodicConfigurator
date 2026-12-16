@@ -25,7 +25,7 @@ from typing import IO, Any
 import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
-from pymavlink import mavutil
+from pymavlink import DFReader, mavutil
 from pymavlink.rotmat import Vector3
 
 from ardupilot_methodic_configurator import _
@@ -482,9 +482,27 @@ def _select_figure_factory(show_figures: Callable[[list[Figure]], None] | None) 
     return Figure if show_figures else plt.figure
 
 
+class _BinLogWithoutClock(DFReader.DFReader_binary):  # type: ignore[misc]  # pymavlink has no types
+    """
+    Binary log reader that does not work out the wall-clock time of the log.
+
+    The calibration only uses TimeUS. Without a GPS time, as on a bench, pymavlink parses every
+    message of the log looking for one before the reading starts, and reports no progress meanwhile.
+    """
+
+    def init_clock(self) -> None:
+        self.clock = DFReader.DFReaderClock_usec()
+
+
+def _open_log(logfile: str, progress_callback: Callable[[int], None] | None) -> Any:  # noqa: ANN401
+    if logfile.lower().endswith(".bin"):
+        return _BinLogWithoutClock(logfile, progress_callback=progress_callback)
+    return mavutil.mavlink_connection(logfile, progress_callback=progress_callback)
+
+
 def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None] | None) -> tuple[IMUData, Coefficients]:
     """Read the IMU samples and the parameters of a log, raising ValueError if it has no usable data."""
-    mlog = mavutil.mavlink_connection(logfile, progress_callback=progress_callback)
+    mlog = _open_log(logfile, progress_callback)
 
     data = IMUData()
     c = Coefficients()
