@@ -3708,6 +3708,38 @@ class TestIMUTemperatureCalibrationMethods:
         )
         parameter_editor._local_filesystem.read_params_from_files.assert_called_once()
 
+    def test_calibration_runs_inside_the_provided_background_runner(self, parameter_editor) -> None:
+        """
+        The user interface decides where the slow calibration runs.
+
+        GIVEN: A user interface that can run slow work in the background
+        WHEN: The user runs the IMU temperature calibration and it fails there
+        THEN: The calibration only starts when the background runner starts it
+        AND: The error is shown to the user
+        """
+        with patch("ardupilot_methodic_configurator.data_model_parameter_editor.IMUfit") as mock_imufit:
+            filesystem = parameter_editor._local_filesystem
+            filesystem.tempcal_imu_result_param_tuple.return_value = ("03_imu.param", "/vehicle/03_imu.param")
+            mock_imufit.side_effect = ValueError("No data found")
+            show_error = MagicMock()
+
+            def run_in_background(task: Callable[[], None]) -> None:
+                mock_imufit.assert_not_called()
+                task()
+
+            result = parameter_editor.handle_imu_temperature_calibration_workflow(
+                "03_imu.param",
+                ask_user_confirmation=MagicMock(return_value=True),
+                select_file=MagicMock(return_value="flight.bin"),
+                show_warning=MagicMock(),
+                show_error=show_error,
+                run_in_background=run_in_background,
+            )
+
+            assert result is False
+            mock_imufit.assert_called_once()
+            show_error.assert_called_once()
+
     def test_handle_imu_temperature_calibration_workflow_user_declines_confirmation(self, parameter_editor) -> None:
         """
         User declines IMU calibration confirmation.

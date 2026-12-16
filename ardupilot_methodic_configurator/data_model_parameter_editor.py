@@ -23,6 +23,7 @@ from csv import writer as csv_writer
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
+from functools import partial
 from logging import error as logging_error
 from logging import exception as logging_exception
 from logging import info as logging_info
@@ -480,6 +481,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         show_error: ShowErrorCallback,
         get_progress_callback: Callable[[], Callable | None] | None = None,
         show_figures: Callable[[list], None] | None = None,
+        run_in_background: Callable[[Callable[[], None]], None] | None = None,
     ) -> bool:
         """
         Complete IMU temperature calibration workflow with user interaction via callbacks.
@@ -496,6 +498,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             show_error: Callback function for showing error messages.
             get_progress_callback: Optional factory function that creates and returns a progress callback.
             show_figures: Optional callback that displays the result figures.
+            run_in_background: Optional callback that runs the slow calibration without blocking the GUI.
+                It must return only when the calibration is done and re-raise its errors. The progress
+                callback and show_figures are then called from that background task.
 
         Returns:
             bool: True if calibration was performed successfully, False otherwise.
@@ -528,7 +533,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # Show warning using injected callback
         show_warning(
             _("IMU temperature calibration"),
-            _("Please wait, this can take a really long time and\nthe GUI will be unresponsive until it finishes."),
+            _("Please wait, this can take a really long time and\nthe application cannot be used until it finishes."),
         )
 
         # Get progress callback from factory if provided
@@ -536,18 +541,23 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # Perform the actual IMU temperature calibration
         calibrated = True
+        calibrate = partial(
+            IMUfit,
+            logfile=log_file,
+            outfile=tempcal_imu_result_param_fullpath,
+            no_graph=False,
+            log_parm=False,
+            online=False,
+            tclr=False,
+            figpath=self._local_filesystem.vehicle_dir,
+            progress_callback=progress_callback,
+            show_figures=show_figures,
+        )
         try:
-            IMUfit(
-                logfile=log_file,
-                outfile=tempcal_imu_result_param_fullpath,
-                no_graph=False,
-                log_parm=False,
-                online=False,
-                tclr=False,
-                figpath=self._local_filesystem.vehicle_dir,
-                progress_callback=progress_callback,
-                show_figures=show_figures,
-            )
+            if run_in_background:
+                run_in_background(calibrate)
+            else:
+                calibrate()
         except (ValueError, KeyError, OSError, ZeroDivisionError) as e:
             show_error(_("Error while performing the calibration itself"), f"{e}")
             calibrated = False
