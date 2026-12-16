@@ -1716,6 +1716,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 _("Please wait, this can take a long time"),
                 show_only_on_update,
             )
+            # Destroyed by the finally clause below instead: see the comment there
+            tempcal_imu_progress_window.auto_close_on_complete = False
             # Store reference for cleanup
             self._tempcal_imu_progress_window = tempcal_imu_progress_window
             return tempcal_imu_progress_window.update_progress_bar_300_pct
@@ -1734,6 +1736,10 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         finally:
             # Clean up progress window if it was created
             if self._tempcal_imu_progress_window is not None:
+                # The calibration blocks the event loop for a long time. Destroying the window
+                # before the waiting events are handled crashes Tcl/Tk 9 on Windows.
+                with contextlib.suppress(tk.TclError):
+                    self.root.update()
                 self._tempcal_imu_progress_window.destroy()
                 self._tempcal_imu_progress_window = None
 

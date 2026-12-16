@@ -2860,6 +2860,33 @@ class TestTemperatureCalibrationWorkflows:
         progress_window.destroy.assert_called_once()
         assert parameter_editor_window._tempcal_imu_progress_window is None
 
+    def test_progress_window_is_destroyed_only_after_pending_events_are_handled(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        The application survives closing the progress window after a long calibration.
+
+        GIVEN: A calibration that blocked the event loop while showing progress
+        WHEN: The workflow finishes
+        THEN: Pending events are handled before the progress window is destroyed
+        AND: The progress window does not destroy itself on reaching 100%
+        """
+        calls = MagicMock()
+        progress_window = calls.progress_window
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+        parameter_editor_window.root.update = calls.update
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        assert progress_window.auto_close_on_complete is False
+        assert calls.mock_calls[-2:] == [mock_call.update(), mock_call.progress_window.destroy()]
+
     def test_user_closes_tempcal_window_even_when_workflow_errors(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
     ) -> None:
