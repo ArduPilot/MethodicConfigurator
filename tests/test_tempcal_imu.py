@@ -11,6 +11,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import os
+import struct
 import tempfile
 import unittest
 from collections.abc import Generator
@@ -21,14 +22,17 @@ import numpy as np
 import pytest
 from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
+from pymavlink import DFReader
 from pymavlink.rotmat import Vector3
 
+from ardupilot_methodic_configurator.backend_bin_log import close_log
 from ardupilot_methodic_configurator.tempcal_imu import (
     AXES,
     POLY_ORDER,
     Coefficients,
     IMUData,
     IMUfit,
+    _open_log,
     constrain,
     generate_calibration_file,
     generate_tempcal_accel_figures,
@@ -388,7 +392,7 @@ def test_imufit_writes_parameters_from_a_log(tmp_path) -> None:
     outfile = tmp_path / "results.param"
     progress: list[int] = []
 
-    with patch("pymavlink.mavutil.mavlink_connection", return_value=log):
+    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
         IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, progress.append)  # noqa: FBT003
 
     content = outfile.read_text(encoding="utf-8")
@@ -550,7 +554,7 @@ def test_log_without_usable_imu_data_is_reported_and_closed(tmp_path, message_ty
     outfile = tmp_path / "results.param"
 
     with (
-        patch("pymavlink.mavutil.mavlink_connection", return_value=log),
+        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
         pytest.raises(ValueError, match="no usable IMU data"),
     ):
         IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
@@ -575,3 +579,40 @@ def test_command_line_reports_an_unusable_log_without_a_traceback() -> None:
         main()
 
     assert exit_info.value.code == 1
+
+
+def _dataflash_log_without_gps(samples: int) -> bytes:
+    """Build a minimal binary log holding IMU messages and no GPS message."""
+    header = b"\xa3\x95"
+    fmt_layout = "<BB4s16s64s"
+    fmt_fmt = header + bytes([128]) + struct.pack(fmt_layout, 128, 89, b"FMT", b"BBnNZ", b"Type,Length,Name,Format,Columns")
+    imu_fmt = header + bytes([128]) + struct.pack(fmt_layout, 129, 12, b"IMU", b"QB", b"TimeUS,I")
+    imu = b"".join(header + bytes([129]) + struct.pack("<QB", 1000 * i, 0) for i in range(samples))
+    return fmt_fmt + imu_fmt + imu
+
+
+def test_binary_log_without_gps_is_opened_without_reading_every_message(tmp_path) -> None:
+    """
+    The reading starts, with its progress, as soon as the log is indexed.
+
+    GIVEN: A binary log without any GPS message, as recorded on a bench
+    WHEN: The log is opened for calibration
+    THEN: No message is parsed while opening it
+    AND: All messages can then be read with their TimeUS
+    """
+    logfile = tmp_path / "bench.bin"
+    logfile.write_bytes(_dataflash_log_without_gps(50))
+
+    with patch.object(DFReader.DFReader_binary, "recv_msg", return_value=None) as recv_msg:
+        close_log(_open_log(str(logfile), None))
+    recv_msg.assert_not_called()
+
+    log = _open_log(str(logfile), None)
+    try:
+        times = []
+        while (message := log.recv_match(type=["IMU"])) is not None:
+            times.append(message.TimeUS)
+    finally:
+        close_log(log)
+
+    assert times == [1000 * i for i in range(50)]
