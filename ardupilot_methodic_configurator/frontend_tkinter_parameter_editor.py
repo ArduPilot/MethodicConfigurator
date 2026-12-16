@@ -408,7 +408,6 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self.current_plugin_view: PluginView | None = None
         self.parameter_area_paned: tk.PanedWindow | None = None
         self.parameter_container: ttk.Frame
-        self._tempcal_imu_progress_window: ProgressWindow | None = None
         self.file_upload_progress_window: ProgressWindow | None = None
         self._configured_upload_active = False
         self._param_file_change_active = False
@@ -1707,18 +1706,30 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             """GUI callback for file selection dialog."""
             return self.ui.askopenfilename(title=title, filetypes=[(_("ArduPilot binary log files"), filetypes)])
 
-        def get_progress_callback() -> Callable | None:
+        # Showing the graphs can start a nested calibration with its own window.
+        progress_window: ProgressWindow | None = None
+
+        def get_progress_callback() -> Callable[[int], None]:
             """Create and return progress window callback only when calibration will actually happen."""
+            nonlocal progress_window
             show_only_on_update = True
-            tempcal_imu_progress_window = self.ui.create_progress_window(
+            window = self.ui.create_progress_window(
                 self.root,
                 _("Reading IMU calibration messages"),
                 _("Please wait, this can take a long time"),
                 show_only_on_update,
             )
-            # Store reference for cleanup
-            self._tempcal_imu_progress_window = tempcal_imu_progress_window
-            return tempcal_imu_progress_window.update_progress_bar_300_pct
+            window.auto_close_on_complete = False
+            progress_window = window
+
+            def hide_progress_window_when_complete(percent: int) -> None:
+                window.update_progress_bar_300_pct(percent)
+                if percent >= 300:
+                    # Only hide it: it must not stay on screen while the result graphs are open
+                    with contextlib.suppress(tk.TclError):  # the user may have closed it
+                        window.progress_window.withdraw()
+
+            return hide_progress_window_when_complete
 
         try:
             # Inject GUI callbacks into business logic workflow
@@ -1732,10 +1743,15 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             )
 
         finally:
-            # Clean up progress window if it was created
-            if self._tempcal_imu_progress_window is not None:
-                self._tempcal_imu_progress_window.destroy()
-                self._tempcal_imu_progress_window = None
+            if progress_window is not None:
+                with contextlib.suppress(tk.TclError):  # the user may have closed it
+                    progress_window.progress_window.withdraw()
+                # The calibration blocks the event loop for a long time. Destroying the window
+                # before the waiting events are handled crashes Tcl/Tk 9 on Windows. A timer
+                # runs after them. Do not call update() here: it would run queued clicks, such as
+                # Skip, in the middle of this step change. after_idle() is not enough either:
+                # a later update_idletasks() would run it too early.
+                self.root.after(100, progress_window.destroy)
 
     def _handle_dialog_choice(self, result: list, dialog: tk.Toplevel, choice: ExperimentChoice) -> None:
         result.append(choice)

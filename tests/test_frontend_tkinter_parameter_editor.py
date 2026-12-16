@@ -22,6 +22,7 @@ from copy import deepcopy
 from functools import partial
 from sys import platform as sys_platform
 from threading import Event, get_ident
+from time import monotonic, sleep
 from tkinter import font as tkfont
 from tkinter import ttk
 from types import SimpleNamespace
@@ -395,7 +396,6 @@ def _create_editor(parameter_editor: MagicMock) -> ParameterEditorWindow:  # noq
     editor._param_file_change_active = False
     editor._close_after_configured_upload = False
     editor._close_pending = False
-    editor._tempcal_imu_progress_window = None
     _configure_layout_stubs(editor)
     parameter_area_container = _build_parameter_area_container()
     editor.parameter_area_container = parameter_area_container
@@ -549,6 +549,15 @@ def synchronous_mock_editor(monkeypatch: pytest.MonkeyPatch) -> None:
 def parameter_editor_window(parameter_editor: MagicMock, _synchronous_mock_editor: None) -> ParameterEditorWindow:
     """Create a headless parameter editor instance."""
     return _create_editor(parameter_editor)
+
+
+def _run_events_until(root: tk.Misc, condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
+    """Handle Tk events until the condition holds, failing instead of hanging if it never does."""
+    deadline = monotonic() + timeout_s
+    while not condition():
+        assert monotonic() < deadline, "the expected event was never handled"
+        root.update()
+        sleep(0.01)
 
 
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
@@ -2847,9 +2856,9 @@ class TestTemperatureCalibrationWorkflows:
             assert show_warning is parameter_editor_window.ui.show_warning
             assert callable(show_error)
             callback = get_progress_callback()
-            assert callback is progress_window.update_progress_bar_300_pct
             assert callback is not None
-            callback(10, 30)
+            callback(10)
+            progress_window.update_progress_bar_300_pct.assert_called_once_with(10)
             return True
 
         parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = fake_workflow
@@ -2857,8 +2866,145 @@ class TestTemperatureCalibrationWorkflows:
         parameter_editor_window._do_tempcal_imu("01_initial.param")
 
         parameter_editor_window.ui.create_progress_window.assert_called_once()
-        progress_window.destroy.assert_called_once()
-        assert parameter_editor_window._tempcal_imu_progress_window is None
+        parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
+
+    def test_progress_window_is_destroyed_later_by_the_event_loop(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        The application survives closing the progress window after a long calibration.
+
+        GIVEN: A calibration that blocked the event loop while showing progress
+        WHEN: The workflow finishes
+        THEN: The progress window is hidden and left for the event loop to destroy
+        AND: The progress window does not destroy itself on reaching 100%
+        """
+        progress_window = MagicMock()
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        assert progress_window.auto_close_on_complete is False
+        progress_window.progress_window.withdraw.assert_called_once_with()
+        progress_window.destroy.assert_not_called()
+        parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
+        parameter_editor_window.root.update.assert_not_called()
+
+    def test_progress_window_is_hidden_while_the_result_graphs_are_open(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        A finished progress bar does not cover the result graphs.
+
+        GIVEN: A calibration that shows its result graphs before returning
+        WHEN: The progress reaches its end
+        THEN: The progress window is hidden before the calibration returns
+        """
+        progress_window = MagicMock()
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            report = callbacks["get_progress_callback"]()
+            report(290)
+            progress_window.progress_window.withdraw.assert_not_called()
+            report(300)
+            progress_window.progress_window.withdraw.assert_called_once_with()
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+    def test_nested_calibrations_each_schedule_their_own_progress_window_for_destruction(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        A nested calibration leaves the first window available for cleanup.
+
+        GIVEN: The first calibration has hidden its progress window to show the graphs
+        WHEN: The user runs another calibration before closing the graphs
+        THEN: Both progress windows are scheduled for destruction exactly once
+        """
+        first, second = MagicMock(), MagicMock()
+        parameter_editor_window.ui.create_progress_window = MagicMock(side_effect=[first, second])
+
+        def workflow(selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()(300)
+            if parameter_editor.handle_imu_temperature_calibration_workflow.call_count == 1:
+                parameter_editor_window._do_tempcal_imu(selected_file)
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        assert parameter_editor_window.root.after.call_args_list == [
+            mock_call(100, second.destroy),
+            mock_call(100, first.destroy),
+        ]
+
+    def test_progress_window_cleanup_does_not_run_queued_clicks(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        Closing the progress window does not handle clicks still waiting in the queue.
+
+        GIVEN: A navigation click still queued when the calibration workflow returns
+        WHEN: The progress window is cleaned up
+        THEN: The click is not handled before the step change returns to the event loop
+        AND: The progress window is destroyed afterwards
+        """
+        # Tcl provides real timers without creating a native window.
+        interpreter = tk.Tcl()
+        parameter_editor_window.root = interpreter
+        progress_window = MagicMock()
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+        events: list[str] = []
+        progress_window.destroy.side_effect = lambda: events.append("destroy")
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()
+            interpreter.after(0, events.append, "skip")
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        assert not events
+        _run_events_until(interpreter, lambda: progress_window.destroy.called)
+        assert events == ["skip", "destroy"]
+        progress_window.destroy.assert_called_once_with()
+
+    def test_step_change_finishes_when_the_user_already_closed_the_progress_window(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        Closing the progress window does not abort the step change.
+
+        GIVEN: The user closed the progress window during the calibration
+        WHEN: The calibration finishes
+        THEN: The workflow completes without raising an error
+        """
+        progress_window = MagicMock()
+        progress_window.progress_window.withdraw.side_effect = tk.TclError("bad window path name")
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()(300)
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
 
     def test_user_closes_tempcal_window_even_when_workflow_errors(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
@@ -2883,9 +3029,8 @@ class TestTemperatureCalibrationWorkflows:
             assert show_warning is parameter_editor_window.ui.show_warning
             assert callable(show_error)
             callback = get_progress_callback()
-            assert callback is progress_window.update_progress_bar_300_pct
             assert callback is not None
-            callback(1, 3)
+            callback(1)
             msg = "boom"
             raise RuntimeError(msg)
 
@@ -2894,8 +3039,7 @@ class TestTemperatureCalibrationWorkflows:
         with pytest.raises(RuntimeError):
             parameter_editor_window._do_tempcal_imu("01_initial.param")
 
-        progress_window.destroy.assert_called_once()
-        assert parameter_editor_window._tempcal_imu_progress_window is None
+        parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
 
 
 class TestFileUploadHelpers:
