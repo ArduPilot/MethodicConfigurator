@@ -2811,7 +2811,7 @@ msgid ""
 "QuadPlane hover throttle-controller gains use the learned hover thrust to "
 "control vertical movement; these settings do not tune conventional Plane "
 "throttle control."
-msgstr ""
+msgstr "QuadPlane 悬停油门控制器增益使用已学习的悬停推力来控制垂直运动；这些设置不会调整常规固定翼的油门控制。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:59
 msgid ""
@@ -3254,7 +3254,7 @@ msgstr ""
 msgid ""
 "For enabled QuadPlane, review after the first hover flight has correctly "
 "learned Q_M_THST_HOVER and before further altitude-controller tuning"
-msgstr ""
+msgstr "对于已启用的 QuadPlane，请在首次悬停飞行正确学习 Q_M_THST_HOVER 之后、进一步调整高度控制器之前进行检查"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:138
 msgid "It con only be done after optical flow sensor calibration setup"
@@ -3793,7 +3793,7 @@ msgstr "MAGFit飞行前飞行中VTOL-quicktune lua脚本PID结果"
 msgid ""
 "Review QuadPlane hover throttle tuning using FC-provided Q_M_THST_HOVER. "
 "Conventional Plane throttle control is configured separately"
-msgstr ""
+msgstr "使用飞控提供的 Q_M_THST_HOVER 检查 QuadPlane 悬停油门调校。常规固定翼的油门控制需单独配置"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:238
 msgid "Review motor thrust scaling and spin limits"

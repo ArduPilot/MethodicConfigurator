@@ -3154,7 +3154,7 @@ msgid ""
 "QuadPlane hover throttle-controller gains use the learned hover thrust to "
 "control vertical movement; these settings do not tune conventional Plane "
 "throttle control."
-msgstr ""
+msgstr "I guadagni del regolatore del gas in hovering di QuadPlane utilizzano la spinta di hovering appresa per controllare il movimento verticale; queste impostazioni non regolano il controllo del gas convenzionale di Plane."
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:59
 msgid ""
@@ -3709,7 +3709,7 @@ msgstr ""
 msgid ""
 "For enabled QuadPlane, review after the first hover flight has correctly "
 "learned Q_M_THST_HOVER and before further altitude-controller tuning"
-msgstr ""
+msgstr "Se QuadPlane è abilitato, verificare dopo che il primo volo in hovering ha consentito di apprendere correttamente Q_M_THST_HOVER e prima di effettuare ulteriori regolazioni del controllore di altitudine"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:138
 msgid "It con only be done after optical flow sensor calibration setup"
@@ -4387,7 +4387,7 @@ msgstr ""
 msgid ""
 "Review QuadPlane hover throttle tuning using FC-provided Q_M_THST_HOVER. "
 "Conventional Plane throttle control is configured separately"
-msgstr ""
+msgstr "Verificare la regolazione del gas in hovering di QuadPlane usando Q_M_THST_HOVER fornito dal controllore di volo. Il controllo del gas convenzionale di Plane viene configurato separatamente"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:238
 msgid "Review motor thrust scaling and spin limits"

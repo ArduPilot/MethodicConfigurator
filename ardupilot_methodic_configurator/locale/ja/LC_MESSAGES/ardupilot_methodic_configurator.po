@@ -3044,7 +3044,7 @@ msgid ""
 "QuadPlane hover throttle-controller gains use the learned hover thrust to "
 "control vertical movement; these settings do not tune conventional Plane "
 "throttle control."
-msgstr ""
+msgstr "QuadPlaneのホバリング用スロットルコントローラーのゲインは、学習済みのホバリング推力を使用して垂直方向の動きを制御します。これらの設定は通常のPlaneのスロットル制御を調整するものではありません。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:59
 msgid ""
@@ -3555,7 +3555,7 @@ msgstr ""
 msgid ""
 "For enabled QuadPlane, review after the first hover flight has correctly "
 "learned Q_M_THST_HOVER and before further altitude-controller tuning"
-msgstr ""
+msgstr "QuadPlaneが有効な場合、初回のホバリング飛行でQ_M_THST_HOVERが正しく学習された後、さらに高度コントローラーを調整する前に確認してください"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:138
 msgid "It con only be done after optical flow sensor calibration setup"
@@ -4175,7 +4175,7 @@ msgstr "MAGFit飛行前の飛行中VTOL-quicktuneルアスクリプトPIDの結�
 msgid ""
 "Review QuadPlane hover throttle tuning using FC-provided Q_M_THST_HOVER. "
 "Conventional Plane throttle control is configured separately"
-msgstr ""
+msgstr "FCから提供されるQ_M_THST_HOVERを使用して、QuadPlaneのホバリング用スロットルの調整を確認してください。通常のPlaneのスロットル制御は別途設定します"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/configuration_steps_strings.py:238
 msgid "Review motor thrust scaling and spin limits"
