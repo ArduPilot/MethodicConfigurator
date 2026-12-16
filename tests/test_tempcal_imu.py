@@ -33,6 +33,7 @@ from ardupilot_methodic_configurator.tempcal_imu import (
     generate_calibration_file,
     generate_tempcal_accel_figures,
     generate_tempcal_gyro_figures,
+    main,
 )
 
 
@@ -382,6 +383,7 @@ def test_imufit_writes_parameters_from_a_log(tmp_path) -> None:
         recv_match=lambda **_kwargs: next(queue, None),
         counts={0: 0, 1: len(messages)},
         name_to_id={"PARM": 0, "IMU": 1},
+        close=lambda: None,
     )
     outfile = tmp_path / "results.param"
     progress: list[int] = []
@@ -517,3 +519,59 @@ def test_generate_tempcal_figures_multiple_imus() -> None:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize(
+    ("message_types", "samples"),
+    [
+        ({"PARM": 0}, 0),  # no IMU message in the log
+        ({"PARM": 0, "IMU": 1}, 0),
+        ({"PARM": 0, "IMU": 1}, 1),  # too few samples to filter and fit
+    ],
+)
+def test_log_without_usable_imu_data_is_reported_and_closed(tmp_path, message_types, samples) -> None:
+    """
+    An unusable log gives a readable error.
+
+    GIVEN: A log without enough IMU data to calibrate from
+    WHEN: The calibration runs
+    THEN: It raises an error that explains the problem
+    AND: The log is closed and no results file is written
+    """
+    message = SimpleNamespace(get_type=lambda: "IMU", I=0, T=20.0, TimeUS=0, AccX=0, AccY=0, AccZ=0, GyrX=0, GyrY=0, GyrZ=0)
+    queue = iter([message] * samples)
+    closed: list[bool] = []
+    log = SimpleNamespace(
+        recv_match=lambda **_kwargs: next(queue, None),
+        counts={0: 0, 1: samples},
+        name_to_id=message_types,
+        close=lambda: closed.append(True),
+    )
+    outfile = tmp_path / "results.param"
+
+    with (
+        patch("pymavlink.mavutil.mavlink_connection", return_value=log),
+        pytest.raises(ValueError, match="no usable IMU data"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+
+    assert closed == [True]
+    assert not outfile.exists()
+
+
+def test_command_line_reports_an_unusable_log_without_a_traceback() -> None:
+    """
+    The command line tool exits cleanly on an unusable log.
+
+    GIVEN: A log that cannot be calibrated from
+    WHEN: The command line tool runs
+    THEN: It exits with status 1
+    """
+    with (
+        patch("sys.argv", ["tempcal_imu.py", "log.bin"]),
+        patch("ardupilot_methodic_configurator.tempcal_imu.IMUfit", side_effect=ValueError("no data")),
+        pytest.raises(SystemExit) as exit_info,
+    ):
+        main()
+
+    assert exit_info.value.code == 1

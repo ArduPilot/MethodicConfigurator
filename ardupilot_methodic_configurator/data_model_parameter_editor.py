@@ -506,7 +506,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             else False
         )
 
-    def handle_imu_temperature_calibration_workflow(  # pylint: disable=too-many-arguments, too-many-positional-arguments
+    def handle_imu_temperature_calibration_workflow(  # pylint: disable=too-many-arguments, too-many-positional-arguments, too-many-locals
         self,
         selected_file: str,
         ask_user_confirmation: AskConfirmationCallback,
@@ -570,6 +570,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         progress_callback = get_progress_callback() if get_progress_callback else None
 
         # Perform the actual IMU temperature calibration
+        calibrated = True
         try:
             IMUfit(
                 logfile=log_file,
@@ -584,12 +585,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             )
         except (ValueError, KeyError, OSError, ZeroDivisionError) as e:
             show_error(_("Error while performing the calibration itself"), f"{e}")
-            return False
+            calibrated = False
 
+        # Reload even after a failure: saving a graph can fail after the results file was written
         try:
             # Reload parameter files after calibration
             self._local_filesystem.file_parameters = self._local_filesystem.read_params_from_files()
-            return True
+            return calibrated
         except ParamFileError as exp:
             show_error(_("Fatal error reading parameter files"), f"{exp}")
             raise

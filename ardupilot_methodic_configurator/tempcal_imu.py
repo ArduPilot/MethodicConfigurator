@@ -16,17 +16,21 @@ import logging
 import math
 import os
 import re
+import sys
 from argparse import ArgumentParser
 from collections.abc import Callable, Generator, Iterable
-from contextlib import contextmanager
 from functools import partial
-from typing import Any, TextIO
+from typing import IO, Any
 
 import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
 from pymavlink import mavutil
 from pymavlink.rotmat import Vector3
+
+from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator.backend_bin_log import close_log
+from ardupilot_methodic_configurator.backend_safe_file_io import safe_write
 
 # fit an order 3 polynomial
 POLY_ORDER = 3
@@ -119,7 +123,7 @@ class Coefficients:  # pylint: disable=too-many-instance-attributes
 
     def correction(self, coeff: dict, imu: int, temperature: float, axis: str, cal_temp: float) -> float:
         """Calculate correction from temperature calibration from log data using parameters."""
-        if not np.isclose(self.enable[imu], 1.0, rtol=1e-09, atol=1e-09):
+        if self.enable[imu] != 1:  # called once per sample, np.isclose() is too slow here
             return 0.0
         if cal_temp < -80:
             return 0.0
@@ -478,6 +482,41 @@ def _select_figure_factory(show_figures: Callable[[list[Figure]], None] | None) 
     return Figure if show_figures else plt.figure
 
 
+def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None] | None) -> tuple[IMUData, Coefficients]:
+    """Read the IMU samples and the parameters of a log, raising ValueError if it has no usable data."""
+    mlog = mavutil.mavlink_connection(logfile, progress_callback=progress_callback)
+
+    data = IMUData()
+    c = Coefficients()
+    orientation = 0
+    stop_capture = [False] * 3
+    messages = _select_messages(tclr)
+    error = _("The log file has no usable IMU data")
+
+    try:
+        if any(mtype not in mlog.name_to_id for mtype in messages):
+            raise ValueError(error)
+        total_msgs = sum(mlog.counts[mlog.name_to_id[mtype]] for mtype in messages)
+        logging.info("Found %d messages", total_msgs)
+
+        report_progress = _make_progress_reporter(total_msgs, progress_callback)
+
+        while True:
+            msg = mlog.recv_match(type=messages)
+            if msg is None:
+                break
+            report_progress()
+            orientation = _process_message(msg, tclr, c, data, stop_capture, orientation)
+    finally:
+        close_log(mlog)
+
+    # the filter and the fit need at least two samples of each sensor
+    if not data.IMUs() or any(len(sensor[imu]["T"]) < 2 for sensor in (data.accel, data.gyro) for imu in data.IMUs()):
+        raise ValueError(error)
+
+    return data, c
+
+
 def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positional-arguments, too-many-locals
     logfile: str,
     outfile: str,
@@ -495,32 +534,7 @@ def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positio
     A GUI passes show_figures to display the figures in its own windows.
     """
     logging.info("Processing log %s", logfile)
-    mlog = mavutil.mavlink_connection(logfile, progress_callback=progress_callback)
-
-    data = IMUData()
-    c = Coefficients()
-    orientation = 0
-    stop_capture = [False] * 3
-    messages = _select_messages(tclr)
-
-    total_msgs = 0
-    for mtype in messages:
-        total_msgs += mlog.counts[mlog.name_to_id[mtype]]
-    logging.info("Found %d messages", total_msgs)
-
-    report_progress = _make_progress_reporter(total_msgs, progress_callback)
-
-    while True:
-        msg = mlog.recv_match(type=messages)
-        if msg is None:
-            break
-        report_progress()
-        orientation = _process_message(msg, tclr, c, data, stop_capture, orientation)
-
-    if len(data.IMUs()) == 0:
-        error = "No data found"
-        logging.critical(error)
-        raise ValueError(error)
+    data, c = _read_log(logfile, tclr, progress_callback)
 
     logging.info("Loaded %d accel and %d gyro samples", len(data.accel[0]["T"]), len(data.gyro[0]["T"]))
 
@@ -547,20 +561,6 @@ def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positio
         show_figures([gyro_figure, accel_figure])
     else:
         plt.show()
-
-
-@contextmanager
-def _replace_on_success(outfile: str) -> Generator[TextIO, None, None]:
-    """Write to a temporary file and replace outfile only if nothing failed."""
-    tmpfile = f"{outfile}.tmp"
-    try:
-        with open(tmpfile, "w", encoding="utf-8") as file:
-            yield file
-        os.replace(tmpfile, outfile)
-    finally:
-        # only still present if something failed before the replace
-        if os.path.exists(tmpfile):
-            os.remove(tmpfile)
 
 
 def _make_fit_reporter(callback: Callable[[int], None] | None, num_fits: int) -> Callable[[], None]:
@@ -602,15 +602,6 @@ def _fit_imu(  # pylint: disable=too-many-arguments, too-many-positional-argumen
         report_fit()
 
 
-def _flush_to_disk(file: TextIO) -> None:
-    """Ensure all data is written to disk, so that other processes can safely read it without race conditions."""
-    file.flush()
-    if hasattr(os, "fdatasync"):
-        os.fdatasync(file.fileno())
-    else:
-        os.fsync(file.fileno())  # Use fsync as a fallback
-
-
 def generate_calibration_file(
     outfile: str, progress_callback: Callable[[int], None] | None, data: IMUData, c: Coefficients, online: bool
 ) -> tuple[Coefficients, Coefficients]:
@@ -618,13 +609,15 @@ def generate_calibration_file(
     c = Coefficients()
 
     report_fit = _make_fit_reporter(progress_callback, len(data.IMUs()) * len(AXES))
-    with _replace_on_success(outfile) as calfile:
+
+    def write_parameters(calfile: IO[str]) -> None:
         for imu in data.IMUs():
             _fit_imu(data, c, clog, imu, online, report_fit)
             params = c.param_string(imu)
             print(params)  # noqa: T201
             calfile.write(params)
-        _flush_to_disk(calfile)
+
+    safe_write(outfile, write_parameters)
 
     logging.info("Calibration written to %s", outfile)
     return c, clog
@@ -747,7 +740,11 @@ def main() -> None:
     args = parser.parse_args()
 
     logging.basicConfig(level="INFO", format="%(asctime)s - %(levelname)s - %(message)s")
-    IMUfit(args.log, args.outfile, args.no_graph, args.log_parm, args.online, args.tclr, None, None)
+    try:
+        IMUfit(args.log, args.outfile, args.no_graph, args.log_parm, args.online, args.tclr, None, None)
+    except ValueError as e:
+        logging.critical("%s", e)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
