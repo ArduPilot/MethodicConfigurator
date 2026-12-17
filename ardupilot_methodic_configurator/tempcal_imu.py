@@ -441,7 +441,7 @@ def _handle_imu_message(
         acc = acc.rotate_by_inverse_id(orientation)
         gyr = gyr.rotate_by_inverse_id(orientation)
     if acc is None or gyr is None:
-        error = f"Invalid AHRS_ORIENTATION: {orientation}"
+        error = _("Invalid AHRS_ORIENTATION: {}").format(orientation)
         logging.critical(error)
         raise ValueError(error)
 
