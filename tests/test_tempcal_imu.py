@@ -32,6 +32,7 @@ from ardupilot_methodic_configurator.tempcal_imu import (
     Coefficients,
     IMUData,
     IMUfit,
+    _draw_figure,
     _open_log,
     constrain,
     generate_calibration_file,
@@ -521,10 +522,6 @@ def test_generate_tempcal_figures_multiple_imus() -> None:
         # No assertions needed - just verifying it doesn't crash
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @pytest.mark.parametrize(
     ("message_types", "samples"),
     [
@@ -561,6 +558,56 @@ def test_log_without_usable_imu_data_is_reported_and_closed(tmp_path, message_ty
 
     assert closed == [True]
     assert not outfile.exists()
+
+
+def test_log_with_too_few_temperatures_is_rejected_before_writing_results(tmp_path) -> None:
+    """
+    A fit that cannot be determined never replaces the results.
+
+    GIVEN: A log whose temperature never changes
+    WHEN: The calibration runs
+    THEN: It raises an error that explains the problem
+    AND: No results file is written
+    """
+    messages = [
+        SimpleNamespace(
+            get_type=lambda: "IMU", I=0, T=25.0, TimeUS=t * 100000, AccX=0.0, AccY=0.0, AccZ=0.0, GyrX=0.0, GyrY=0.0, GyrZ=0.0
+        )
+        for t in range(200)
+    ]
+    queue = iter(messages)
+    log = SimpleNamespace(
+        recv_match=lambda **_kwargs: next(queue, None),
+        counts={0: 0, 1: len(messages)},
+        name_to_id={"PARM": 0, "IMU": 1},
+        close=lambda: None,
+    )
+    outfile = tmp_path / "results.param"
+
+    with (
+        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
+        pytest.raises(ValueError, match="different temperatures"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+
+    assert not outfile.exists()
+
+
+def test_figures_are_drawn_for_imus_with_gaps_in_their_numbers() -> None:
+    """
+    The figure has one panel per IMU, whatever the IMU numbers are.
+
+    GIVEN: A log with IMU 0 and IMU 2 only
+    WHEN: The figure is drawn
+    THEN: It has one panel for each of them, titled with its IMU number
+    """
+    time = np.arange(5.0)
+    samples = {imu: {"time": time, "T": time + 20.0, "X": time} for imu in (0, 2)}
+
+    figure = _draw_figure(samples, lambda imu: [("X", samples[imu]["X"])], "Gyro", 2, Figure, None)
+
+    titles = [ax.get_title() for ax in figure.get_axes() if ax.get_title()]
+    assert titles == ["IMU[0] Gyro", "IMU[2] Gyro"]
 
 
 def test_command_line_reports_an_unusable_log_without_a_traceback() -> None:
@@ -616,3 +663,7 @@ def test_binary_log_without_gps_is_opened_without_reading_every_message(tmp_path
         close_log(log)
 
     assert times == [1000 * i for i in range(50)]
+
+
+if __name__ == "__main__":
+    unittest.main()

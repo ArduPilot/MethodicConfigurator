@@ -535,6 +535,16 @@ def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None]
     return data, c
 
 
+def _check_enough_temperatures(data: IMUData) -> None:
+    """Raise ValueError if a sensor has too few different temperatures for the polynomial fit."""
+    for sensor in (data.accel, data.gyro):
+        for imu in data.IMUs():
+            if len(np.unique(sensor[imu]["T"])) <= POLY_ORDER:
+                error = _("The log file does not have enough different temperatures to calibrate the IMU")
+                logging.critical(error)
+                raise ValueError(error)
+
+
 def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positional-arguments, too-many-locals
     logfile: str,
     outfile: str,
@@ -559,6 +569,7 @@ def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positio
     _report_progress(progress_callback, 210)
     if not tclr:
         data.filter(2)  # apply moving average filter with 2s width
+    _check_enough_temperatures(data)
 
     c, clog = generate_calibration_file(outfile, progress_callback, data, c, online)
 
@@ -700,14 +711,15 @@ def _draw_figure(  # pylint: disable=too-many-arguments, too-many-positional-arg
     if num_imus == 1:
         axs = [axs]
 
-    for imu, imu_samples in samples.items():
+    # one subplot per IMU, by position: the IMU numbers of a log can have gaps
+    for ax, (imu, imu_samples) in zip(axs, samples.items(), strict=True):
         for label, values in lines(imu):
-            axs[imu].plot(imu_samples["time"], values, label=label)
-        ax2 = axs[imu].twinx()
+            ax.plot(imu_samples["time"], values, label=label)
+        ax2 = ax.twinx()
         ax2.plot(imu_samples["time"], imu_samples["T"], label="Temperature(C)", color="black")
         ax2.legend(loc="upper right")
-        axs[imu].legend(loc="upper left")
-        axs[imu].set_title(f"IMU[{imu}] {title}")
+        ax.legend(loc="upper left")
+        ax.set_title(f"IMU[{imu}] {title}")
 
     if filepath:
         figure.savefig(filepath)
