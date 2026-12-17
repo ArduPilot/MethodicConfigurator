@@ -40,9 +40,12 @@ The proxy tests use in-memory streams to exercise these cases without a running 
 
 ## Files and reports
 
-`allowed_local_path` rejects UNC and device paths before filesystem resolution, then checks resolved
+`LocalPathPolicy` rejects UNC and device paths before filesystem resolution, then checks resolved
 paths against the vehicle directory and configured roots.
-The standalone log window also allows its selected file.
+The standalone log window also allows its selected file. The policy snapshots configured directories
+when the window binds and checks each request against the current project directory.
+`WindowContext` owns this policy and the window's report cache. Each call gets a new `OperationContext`
+with its own confirmation, cancellation, progress and worker callbacks.
 Downloads use temporary files, check CRC when available and publish new files without replacing a competing destination.
 Analysis uses a snapshot of the project and the existing binary log reader.
 The analysis tool advertises `openWorldHint` because a vehicle mismatch can trigger a metadata download.

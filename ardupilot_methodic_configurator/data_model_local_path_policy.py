@@ -8,18 +8,34 @@ SPDX-FileCopyrightText: 2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError
 
 
-def allowed_local_path(value: str, vehicle_dir: str, allowed_dirs: list[str]) -> Path:
-    # Resolving a Windows UNC or device path can contact a remote host.
-    if value.replace("\\", "/").startswith("//"):
-        raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Network and device paths are not allowed.")
-    root = Path(vehicle_dir).resolve(strict=True)
-    path = (root / value).resolve()
-    roots = [root, *(Path(item).expanduser().resolve() for item in allowed_dirs if Path(item).expanduser().is_absolute())]
-    if not any(path.is_relative_to(base) for base in roots):
-        raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "The path is outside the configured directories.")
-    return path
+@dataclass(frozen=True, slots=True)
+class LocalPathPolicy:
+    """Capture additional permissions for one window without broadening the selected file to its directory."""
+
+    directories: tuple[Path, ...] = ()
+    selected_file: Path | None = None
+
+    @classmethod
+    def for_window(cls, configured: Iterable[str], selected_log: str | None = None) -> "LocalPathPolicy":
+        directories = (Path(item).expanduser() for item in configured)
+        return cls(
+            tuple(path.resolve() for path in directories if path.is_absolute()),
+            Path(selected_log).resolve() if selected_log is not None else None,
+        )
+
+    def resolve(self, value: str, vehicle_dir: str) -> Path:
+        # Resolving a Windows UNC or device path can contact a remote host.
+        if value.replace("\\", "/").startswith("//"):
+            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Network and device paths are not allowed.")
+        root = Path(vehicle_dir).resolve(strict=True)
+        path = (root / value).resolve()
+        if path != self.selected_file and not any(path.is_relative_to(base) for base in (root, *self.directories)):
+            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "The path is outside the configured directories.")
+        return path

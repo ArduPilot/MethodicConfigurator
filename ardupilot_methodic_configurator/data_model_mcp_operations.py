@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import os
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
 from shutil import copyfileobj
@@ -23,7 +24,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     is_safe_local_entry_name,
     normalize_remote_path,
 )
-from ardupilot_methodic_configurator.data_model_local_path_policy import allowed_local_path
+from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
@@ -44,32 +45,51 @@ class RunWorker(Protocol):  # pylint: disable=too-few-public-methods
     def __call__(self, work: Callable[[], T]) -> T: ...
 
 
-class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
+@dataclass(frozen=True, slots=True)
+class WindowContext:
+    """Capabilities and analysis cache shared only while this project window is bound."""
+
+    editor: "ParameterEditor"
+    paths: LocalPathPolicy = field(default_factory=LocalPathPolicy)
+    show_report: Callable[[LogSummary], object] = lambda _summary: None
+    log_cache: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class OperationContext:
+    """Callbacks and cancellation state for exactly one invocation."""
+
+    window: WindowContext
+    run_worker: RunWorker
+    check_request: Callable[[], None]
+    ask_user: Callable[[str], bool]
+    progress: Callable[[int, int], None] | None = None
+
+    def confirm(self, message: str) -> None:
+        self.check_request()
+        accepted = self.ask_user(message)
+        self.check_request()
+        if not accepted:
+            raise McpRequestError(McpErrorCode.USER_DECLINED, "The user declined in AMC.")
+
+    def report_progress(self, current: int, total: int) -> None:
+        self.check_request()
+        if self.progress is not None:
+            self.progress(current, total)
+
+
+@dataclass(frozen=True, slots=True)
+class AmcMcpOperations:
     """Handle tool requests against the current project and optional controller."""
 
-    def __init__(  # pylint: disable=too-many-arguments
-        self,
-        editor: "ParameterEditor",
-        *,
-        confirm: Callable[[str], None],
-        run_worker: RunWorker,
-        check_request: Callable[[], None],
-        progress: Callable[[int, int], None] | None,
-        allowed_dirs: list[str],
-        log_cache: dict[str, Any],
-        show_report: Callable[[LogSummary], object],
-    ) -> None:
-        self.editor = editor
-        self.confirm = confirm
-        self.run_worker = run_worker
-        self.check_request = check_request
-        self.progress = progress
-        self.allowed_dirs = allowed_dirs
-        self.log_cache = log_cache
-        self.show_report = show_report
+    context: OperationContext
+
+    @property
+    def editor(self) -> "ParameterEditor":
+        return self.context.window.editor
 
     def _local(self, path: str) -> Path:
-        return allowed_local_path(path, self.editor.get_vehicle_directory(), self.allowed_dirs)
+        return self.context.window.paths.resolve(path, self.editor.get_vehicle_directory())
 
     def _remote(self, path: str, *, root: bool = False) -> str:
         if not self.editor.is_fc_link_connected:
@@ -86,10 +106,10 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
 
     def _transfer(self, operation: Callable[[], T]) -> T:
         def transfer() -> T:
-            self.check_request()
+            self.context.check_request()
             return operation()
 
-        result = self.run_worker(transfer)
+        result = self.context.run_worker(transfer)
         if result is None or result is False:
             raise McpRequestError(McpErrorCode.REMOTE_ERROR, "The flight controller did not acknowledge the operation.")
         return result
@@ -108,13 +128,13 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
     def amc_ftp_list(self, remote_dir: str = "/") -> WireResult:
         """List a remote directory on the connected controller."""
         path = self._remote(remote_dir, root=True)
-        files = self.run_worker(partial(self._list_remote_files, path))
+        files = self.context.run_worker(partial(self._list_remote_files, path))
         return WireResult.success(entries=files[:1000], truncated=len(files) > 1000)
 
     def amc_ftp_mkdir(self, remote_dir: str) -> WireResult:
         """Create a controller directory after confirmation in AMC."""
         path = self._remote(remote_dir)
-        self.confirm(f"{_('New remote directory')}\n\n{path}")
+        self.context.confirm(f"{_('New remote directory')}\n\n{path}")
         self._transfer(partial(self.editor.make_remote_directory, path))
         return WireResult.success(remote_path=path)
 
@@ -122,7 +142,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         """Delete a file or empty directory after confirmation in AMC. Deletion is non-recursive."""
         path = self._remote(remote_path)
         entry_type = _("Directory") if is_directory else _("File")
-        self.confirm(f"{_('Delete remote entries?')}\n\n{entry_type}\n{path}")
+        self.context.confirm(f"{_('Delete remote entries?')}\n\n{entry_type}\n{path}")
         self._transfer(partial(self.editor.delete_remote_path, path, is_directory))
         return WireResult.success(remote_path=path)
 
@@ -131,7 +151,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         old, new = self._remote(remote_path), self._remote(new_remote_path)
         if PurePosixPath(old).parent != PurePosixPath(new).parent:
             raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Rename within one directory.")
-        self.confirm(f"{_('Rename remote entry')}\n\n{old} → {new}")
+        self.context.confirm(f"{_('Rename remote entry')}\n\n{old} → {new}")
         self._transfer(partial(self.editor.rename_remote_path, old, new))
         return WireResult.success(remote_path=new)
 
@@ -140,7 +160,9 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         local, remote = self._local(local_path), self._remote(remote_path)
         if not local.is_file():
             raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Local file is missing.")
-        return WireResult.success(verified=self.run_worker(partial(self.editor.verify_remote_file, remote, str(local))))
+        return WireResult.success(
+            verified=self.context.run_worker(partial(self.editor.verify_remote_file, remote, str(local)))
+        )
 
     def amc_ftp_upload(self, local_path: str, remote_path: str, overwrite: bool = False) -> WireResult:
         """Upload a local file to the controller after confirmation in AMC."""
@@ -150,7 +172,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         message = f"{_('Upload file to FC')}\n\n{local} → {remote}"
         if overwrite:
             message += f"\n\n{_('Uploading may overwrite remote files. Continue?')}"
-        self.confirm(message)
+        self.context.confirm(message)
 
         def transfer() -> WireResult:
             target = PurePosixPath(remote)
@@ -159,8 +181,8 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             target_name = target.name.casefold()
             if any(f.name.casefold() == target_name and (f.is_directory or not overwrite) for f in files):
                 raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Destination already exists.")
-            self.check_request()
-            if not self.editor.upload_file_to_fc(str(local), remote, self.progress):
+            self.context.check_request()
+            if not self.editor.upload_file_to_fc(str(local), remote, self.context.progress):
                 raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Upload failed.")
             verified = self.editor.verify_remote_file(remote, str(local))
             if verified is False:
@@ -197,7 +219,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             if replace:
                 if not overwrite or not destination.is_file():
                     raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Destination already exists.")
-                self.confirm(f"{_('Overwrite existing local entries?')}\n\n{destination}")
+                self.context.confirm(f"{_('Overwrite existing local entries?')}\n\n{destination}")
             plan.append((remote, destination, replace))
 
         destinations = [destination for _, destination, _ in plan]
@@ -208,7 +230,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             root.mkdir(parents=True, exist_ok=True)
             files = []
             for remote, destination, replace in plan:
-                self.check_request()
+                self.context.check_request()
                 try:
                     file = self._download_one(remote, destination, replace=replace, verify_crc=verify_crc)
                 except (McpRequestError, OSError) as exc:
@@ -233,14 +255,14 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         with NamedTemporaryFile(dir=destination.parent, delete=False) as temp:
             tmp = Path(temp.name)
         try:
-            if not self.editor.download_remote_file(remote, str(tmp), self.progress):
+            if not self.editor.download_remote_file(remote, str(tmp), self.context.progress):
                 raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Download failed.")
-            self.check_request()
+            self.context.check_request()
             verified = self.editor.verify_remote_file(remote, str(tmp)) if verify_crc else None
             if verified is False:
                 raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Downloaded CRC mismatch.")
             size = tmp.stat().st_size
-            self.check_request()
+            self.context.check_request()
             if replace:
                 tmp.replace(destination)
             else:
@@ -284,8 +306,8 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             with NamedTemporaryFile(prefix="flight-", suffix=".bin", dir=directory, delete=False) as temp:
                 path = Path(temp.name)
             try:
-                outcome = self.editor.download_last_flight_log(str(path), self.progress)
-                self.check_request()
+                outcome = self.editor.download_last_flight_log(str(path), self.context.progress)
+                self.context.check_request()
                 if outcome != LastLogDownloadResult.SUCCESS:
                     raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Last flight log could not be downloaded.")
             except BaseException:
@@ -312,15 +334,10 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         inputs = self.editor.get_log_analysis_context_inputs()
         vehicle_dir = self.editor.get_vehicle_directory()
 
-        def progress(current: int, total: int) -> None:
-            self.check_request()
-            if self.progress is not None:
-                self.progress(current, total)
-
         def analyze() -> tuple[LogSummary, WireResult]:
-            self.check_request()
-            data = extract_log(str(local), progress)
-            self.check_request()
+            self.context.check_request()
+            data = extract_log(str(local), self.context.report_progress)
+            self.context.check_request()
             doc = inputs.apm_doc
             if data.vehicle_type is None or data.firmware_version is None:
                 raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.")
@@ -332,14 +349,14 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
                 if not allow_vehicle_mismatch:
                     raise McpRequestError(McpErrorCode.LOG_MISMATCH, str(exc)) from exc
                 with TemporaryDirectory(dir=vehicle_dir or None) as temp_dir:
-                    self.check_request()
+                    self.context.check_request()
                     doc = load_apm_pdef(
                         temp_dir,
                         data.vehicle_type,
                         ".".join(map(str, data.firmware_version)),
-                        check_cancelled=self.check_request,
+                        check_cancelled=self.context.check_request,
                     )
-            self.check_request()
+            self.context.check_request()
             summary = analyze_log_data(
                 data,
                 project_vehicle_type=inputs.project_vehicle_type,
@@ -348,37 +365,38 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
                 configuration_steps=inputs.configuration_steps,
                 apm_doc=doc,
                 validate_project=False,
-                check_cancelled=self.check_request,
+                check_cancelled=self.context.check_request,
             )
-            self.check_request()
+            self.context.check_request()
             report = summary_to_dict(
                 summary, path=local, vehicle_type=data.vehicle_type, firmware_version=data.firmware_version, detail=detail
             )
-            return summary, WireResult.log_report(report, detail=detail, check_request=self.check_request)
+            return summary, WireResult.log_report(report, detail=detail, check_request=self.context.check_request)
 
         try:
-            summary, result = self.run_worker(analyze)
+            summary, result = self.context.run_worker(analyze)
         except (OSError, ValueError, SystemExit) as exc:
             if isinstance(exc, McpRequestError):
                 raise
             raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, str(exc)) from exc
-        self.check_request()
-        self.log_cache.update(path=local, mtime=stat.st_mtime_ns, size=stat.st_size, summary=summary)
+        self.context.check_request()
+        self.context.window.log_cache.update(path=local, mtime=stat.st_mtime_ns, size=stat.st_size, summary=summary)
         if show_report_in_gui:
-            self.show_report(summary)
+            self.context.window.show_report(summary)
         return result
 
     def amc_get_log_analysis_details(self, analysis_key: str) -> WireResult:
         """Read full outcomes from the most recent analysis of the current log file."""
-        if not self.log_cache:
+        cache = self.context.window.log_cache
+        if not cache:
             raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Analyze a log first.")
         try:
-            stat = self.log_cache["path"].stat()
+            stat = cache["path"].stat()
         except FileNotFoundError as exc:
             raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "The analyzed log no longer exists.") from exc
-        if (stat.st_mtime_ns, stat.st_size) != (self.log_cache["mtime"], self.log_cache["size"]):
+        if (stat.st_mtime_ns, stat.st_size) != (cache["mtime"], cache["size"]):
             raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Log changed; analyze it again.")
-        for result in self.log_cache["summary"].analysis_results:
+        for result in cache["summary"].analysis_results:
             if result.subsystem_key == analysis_key:
                 return WireResult.success(analysis=result)
         raise McpRequestError(McpErrorCode.INVALID_VALUE, "Unknown analysis key.")

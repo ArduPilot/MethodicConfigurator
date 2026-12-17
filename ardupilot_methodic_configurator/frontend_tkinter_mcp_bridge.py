@@ -17,7 +17,6 @@ from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
 from queue import Empty, Full, Queue
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -25,8 +24,9 @@ from typing import TYPE_CHECKING, Any
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
+from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
-from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, T
+from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, OperationContext, T, WindowContext
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import Tool, ToolKind
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import ask_yesno_popup
 
@@ -74,10 +74,8 @@ class TkMcpBridge:
         selected_log: str | None = None,
     ) -> Generator[None, None, None]:
         """Associate requests with this window for the lifetime of its event loop."""
-        allowed_dirs = ProgramSettings.mcp_allowed_log_dirs()
-        if selected_log is not None:
-            allowed_dirs.append(str(Path(selected_log).resolve()))
-        log_cache: dict[str, Any] = {}
+        paths = LocalPathPolicy.for_window(ProgramSettings.mcp_allowed_log_dirs(), selected_log)
+        window = WindowContext(editor, paths, show_report)
         after: str
 
         def poll() -> None:
@@ -92,17 +90,14 @@ class TkMcpBridge:
                         self.active = True
                         request.check_deadline()
                         with operation(request.tool.policy.kind):
-                            services = AmcMcpOperations(
-                                editor,
-                                confirm=partial(self._confirm, request),
+                            context = OperationContext(
+                                window=window,
+                                ask_user=partial(ask_yesno_popup, _("MCP file operation")),
                                 run_worker=partial(self._run_worker, root),
                                 check_request=request.check_deadline,
                                 progress=request.progress,
-                                allowed_dirs=allowed_dirs,
-                                log_cache=log_cache,
-                                show_report=show_report,
                             )
-                            result = request.tool.invoke(services, request.arguments)
+                            result = request.tool.invoke(AmcMcpOperations(context), request.arguments)
                         request.result.set_result(result)
                     except Exception as exc:  # pylint: disable=broad-exception-caught
                         # Forward callback failures to the HTTP handler.
@@ -146,14 +141,6 @@ class TkMcpBridge:
         except TimeoutError as exc:
             request.cancelled.set()
             raise McpRequestError(McpErrorCode.TIMEOUT, "AMC did not respond in time.") from exc
-
-    @staticmethod
-    def _confirm(request: Request, message: str) -> None:
-        request.check_deadline()
-        accepted = ask_yesno_popup(_("MCP file operation"), message)
-        request.check_deadline()
-        if not accepted:
-            raise McpRequestError(McpErrorCode.USER_DECLINED, "The user declined in AMC.")
 
     @staticmethod
     def _run_worker(root: tk.Tk | tk.Toplevel, work: Callable[[], T]) -> T:

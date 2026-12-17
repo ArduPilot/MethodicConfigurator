@@ -36,9 +36,9 @@ from ardupilot_methodic_configurator import (
 )
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
-from ardupilot_methodic_configurator.data_model_local_path_policy import allowed_local_path
+from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
-from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations
+from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, OperationContext, WindowContext
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
 from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session
@@ -177,18 +177,9 @@ def test_declined_file_deletion_leaves_the_controller_untouched() -> None:
     editor = create_autospec(ParameterEditor, instance=True)
     editor.is_fc_link_connected = True
     editor.is_mavftp_supported = True
-    confirm = Mock(side_effect=McpRequestError(McpErrorCode.USER_DECLINED, "Declined"))
+    confirm = Mock(return_value=False)
     worker = Mock()
-    services = AmcMcpOperations(
-        editor,
-        confirm=confirm,
-        run_worker=worker,
-        check_request=Mock(),
-        progress=None,
-        allowed_dirs=[],
-        log_cache={},
-        show_report=Mock(),
-    )
+    services = AmcMcpOperations(OperationContext(WindowContext(editor), worker, Mock(), confirm))
 
     with pytest.raises(McpRequestError) as failed:
         services.amc_ftp_delete("/example")
@@ -206,7 +197,7 @@ def test_network_paths_are_rejected_before_filesystem_access(
     resolve = Mock(side_effect=AssertionError("A network path reached filesystem resolution"))
     monkeypatch.setattr(Path, "resolve", resolve)
     with pytest.raises(McpRequestError) as failed:
-        allowed_local_path(value, str(tmp_path), [])
+        LocalPathPolicy().resolve(value, str(tmp_path))
     assert failed.value.code == McpErrorCode.PATH_NOT_ALLOWED
     resolve.assert_not_called()
 
@@ -243,20 +234,12 @@ def test_cancelled_log_analysis_stops_before_next_stage(
     monkeypatch.setattr(data_model_mcp_operations, "extract_log", extract)
     monkeypatch.setattr(annotate_params, "download_parameter_metadata", download_metadata)
     monkeypatch.setattr(data_model_mcp_operations, "analyze_log_data", analyze)
-    services = AmcMcpOperations(
-        editor,
-        confirm=Mock(),
-        run_worker=lambda work: work(),
-        check_request=check,
-        progress=Mock(),
-        allowed_dirs=[],
-        log_cache={},
-        show_report=Mock(),
-    )
+    window = WindowContext(editor)
+    services = AmcMcpOperations(OperationContext(window, lambda work: work(), check, Mock(), progress=Mock()))
     with pytest.raises(McpRequestError) as failed:
         services.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
     assert failed.value is expired
-    assert not services.log_cache
+    assert not window.log_cache
 
 
 def test_partial_download_failure_preserves_file_results_in_both_representations() -> None:
@@ -300,3 +283,38 @@ def test_oversized_log_report_retains_identity_and_fits_the_wire_budget() -> Non
     assert result.data["log"] == report["log"]
     assert len(result.text.encode()) <= 500_000
     assert json.loads(result.text) == result.data
+
+
+def test_selected_log_does_not_grant_access_to_its_directory(tmp_path: Path) -> None:
+    project = tmp_path / "vehicle"
+    project.mkdir()
+    selected = tmp_path / "selected.bin"
+    selected.touch()
+    configured = [str(tmp_path / "archive")]
+    paths = LocalPathPolicy.for_window(configured, str(selected))
+    configured.append(str(tmp_path))
+    assert paths.resolve("log.bin", str(project)) == project / "log.bin"
+    assert paths.resolve(str(selected), str(project)) == selected
+    assert paths.resolve(str(tmp_path / "archive" / "other.bin"), str(project)) == tmp_path / "archive" / "other.bin"
+    for denied in (tmp_path / "sibling.bin", selected / "child"):
+        with pytest.raises(McpRequestError) as failed:
+            paths.resolve(str(denied), str(project))
+        assert failed.value.code == McpErrorCode.PATH_NOT_ALLOWED
+
+
+def test_expired_confirmation_cannot_authorize_deletion() -> None:
+    editor = create_autospec(ParameterEditor, instance=True)
+    editor.is_fc_link_connected = True
+    editor.is_mavftp_supported = True
+    check = Mock()
+
+    def accept_late(_message: str) -> bool:
+        check.side_effect = McpRequestError(McpErrorCode.TIMEOUT, "Expired")
+        return True
+
+    worker = Mock()
+    services = AmcMcpOperations(OperationContext(WindowContext(editor), worker, check, accept_late))
+    with pytest.raises(McpRequestError) as failed:
+        services.amc_ftp_delete("/example")
+    assert failed.value.code == McpErrorCode.TIMEOUT
+    worker.assert_not_called()
