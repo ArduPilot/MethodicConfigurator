@@ -1181,7 +1181,7 @@ def test_magfit_documentation_refreshes_each_templates_actual_setup_step(
         sidecar = step.with_suffix(".pdef.xml")
         sidecar.write_text("stale metadata", encoding="utf-8")
         sidecars.append(sidecar)
-    source = tmp_path / "31_inflight_magnetometer_fit_setup.pdef.xml"
+    source = tmp_path / "35_inflight_magnetometer_fit_setup.pdef.xml"
     monkeypatch.chdir(tmp_path)
 
     for content in ("<parameters>first</parameters>", "<parameters>refreshed</parameters>"):

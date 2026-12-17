@@ -48,7 +48,7 @@
                 <field name="Range">0 3600</field>
                 <field name="Default">0</field>
             </param>
-            <param name="WAYPT_BUZZ_ENABLE" humanName="Waypoint buzzer enable" documentation="Enable audio feedback for waypoint proximity (increasing pitch/frequency as waypoint distance closes).">
+            <param name="WAYPT_BUZ_ENABLE" humanName="Waypoint buzzer enable" documentation="Enable audio feedback for waypoint proximity (increasing pitch/frequency as waypoint distance closes).">
                 <field name="Range">0 1</field>
                 <field name="Default">0</field>
             </param>
