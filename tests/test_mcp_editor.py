@@ -124,6 +124,7 @@ def test_authenticated_client_can_use_the_tools_offered_by_its_window(
     root = Mock()
     root.after.side_effect = lambda _delay, callback: callbacks.put(callback)
     bridge = TkMcpBridge()
+    monkeypatch.setattr(ProgramSettings, "_user_config_dir", lambda: str(tmp_path))
     monkeypatch.setattr(ProgramSettings, "mcp_allowed_log_dirs", list)
     monkeypatch.setattr(bridge, "_run_worker", lambda _root, work: work())
     server = AmcMcpServer(bridge, frozenset(kinds), 0)
@@ -133,23 +134,25 @@ def test_authenticated_client_can_use_the_tools_offered_by_its_window(
     try:
         log_records = {record.msg: record for record in caplog.records if record.levelno == logging.INFO}
         assert log_records["MCP server URL: %s"].args == (server.url,)
-        token_record = log_records["MCP authentication token: %s"]
-        assert isinstance(token_record.args, tuple)
-        (token,) = token_record.args
-        assert isinstance(token, str)
+        credential = ProgramSettings.mcp_token_path(server.port)
+        assert log_records["MCP authentication token file: %s"].args == (credential,)
+        token = credential.read_text(encoding="ascii")
         assert len(token) >= 40
+        assert token not in caplog.text
 
         with bridge.bind(root, editor), ThreadPoolExecutor(max_workers=1) as pool:
-            result = pool.submit(
-                asyncio.run,
-                asyncio.wait_for(use_tools(server.url, token, kinds, log), timeout=12),
-                loop_factory=asyncio.SelectorEventLoop,
-            )
+
+            def run_client() -> None:
+                with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+                    runner.run(asyncio.wait_for(use_tools(server.url, token, kinds, log), timeout=12))
+
+            result = pool.submit(run_client)
             while not wait([result], timeout=0.01).done:
                 callbacks.get(timeout=2)()
             result.result()
     finally:
         server.stop()
+    assert not credential.exists()
 
 
 def test_declined_file_deletion_leaves_the_controller_untouched() -> None:

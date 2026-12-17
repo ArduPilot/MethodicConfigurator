@@ -746,7 +746,7 @@ class TestArgumentParser:
         """
         with (
             patch.object(amc_main.sys, "argv", ["amc.exe", "--validate-tkinter"]),
-            patch.object(amc_main, "Tk", side_effect=TclError("Missing Tcl/Tk library data")),
+            patch("tkinter.Tk", side_effect=TclError("Missing Tcl/Tk library data")),
             patch.object(amc_main, "create_argument_parser", side_effect=AssertionError("Must not start the application")),
             pytest.raises(TclError, match="Missing Tcl/Tk library data"),
         ):

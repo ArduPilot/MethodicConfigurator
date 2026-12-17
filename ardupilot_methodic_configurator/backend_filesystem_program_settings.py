@@ -585,6 +585,11 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
                 logging_error(_("Usage popup type '%s' not found in settings dictionary"), ptype)
 
     @staticmethod
+    def mcp_token_path(port: int) -> Path:
+        """Locate the session credential for the listener on this port."""
+        return Path(ProgramSettings._user_config_dir()) / f"mcp_token_{port}"
+
+    @staticmethod
     def mcp_allowed_log_dirs() -> list[str]:
         value = ProgramSettings._get_settings_as_dict().get("mcp_allowed_log_dirs", [])
         return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
