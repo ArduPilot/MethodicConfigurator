@@ -8,7 +8,6 @@ SPDX-FileCopyrightText: 2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-import json
 import os
 from collections.abc import Callable
 from functools import partial
@@ -25,7 +24,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     normalize_remote_path,
 )
 from ardupilot_methodic_configurator.data_model_local_path_policy import allowed_local_path
-from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, to_jsonable
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
@@ -36,7 +35,6 @@ if TYPE_CHECKING:
     from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 
 T = TypeVar("T")
-Result = dict[str, Any]
 MAX_LOG_SIZE_BYTES = 2 * 1024**3
 
 
@@ -58,7 +56,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         check_request: Callable[[], None],
         progress: Callable[[int, int], None] | None,
         allowed_dirs: list[str],
-        log_cache: Result,
+        log_cache: dict[str, Any],
         show_report: Callable[[LogSummary], object],
     ) -> None:
         self.editor = editor
@@ -107,47 +105,44 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Directory listing failed.", remote_dir=directory)
         return files
 
-    def amc_ftp_list(self, remote_dir: str = "/") -> Result:
+    def amc_ftp_list(self, remote_dir: str = "/") -> WireResult:
         """List a remote directory on the connected controller."""
         path = self._remote(remote_dir, root=True)
         files = self.run_worker(partial(self._list_remote_files, path))
-        return {"ok": True, "entries": to_jsonable(files[:1000]), "truncated": len(files) > 1000}
+        return WireResult.success(entries=files[:1000], truncated=len(files) > 1000)
 
-    def amc_ftp_mkdir(self, remote_dir: str) -> Result:
+    def amc_ftp_mkdir(self, remote_dir: str) -> WireResult:
         """Create a controller directory after confirmation in AMC."""
         path = self._remote(remote_dir)
         self.confirm(f"{_('New remote directory')}\n\n{path}")
         self._transfer(partial(self.editor.make_remote_directory, path))
-        return {"ok": True, "remote_path": path}
+        return WireResult.success(remote_path=path)
 
-    def amc_ftp_delete(self, remote_path: str, is_directory: bool = False) -> Result:
+    def amc_ftp_delete(self, remote_path: str, is_directory: bool = False) -> WireResult:
         """Delete a file or empty directory after confirmation in AMC. Deletion is non-recursive."""
         path = self._remote(remote_path)
         entry_type = _("Directory") if is_directory else _("File")
         self.confirm(f"{_('Delete remote entries?')}\n\n{entry_type}\n{path}")
         self._transfer(partial(self.editor.delete_remote_path, path, is_directory))
-        return {"ok": True, "remote_path": path}
+        return WireResult.success(remote_path=path)
 
-    def amc_ftp_rename(self, remote_path: str, new_remote_path: str) -> Result:
+    def amc_ftp_rename(self, remote_path: str, new_remote_path: str) -> WireResult:
         """Rename one remote entry within its directory after confirmation in AMC."""
         old, new = self._remote(remote_path), self._remote(new_remote_path)
         if PurePosixPath(old).parent != PurePosixPath(new).parent:
             raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Rename within one directory.")
         self.confirm(f"{_('Rename remote entry')}\n\n{old} → {new}")
         self._transfer(partial(self.editor.rename_remote_path, old, new))
-        return {"ok": True, "remote_path": new}
+        return WireResult.success(remote_path=new)
 
-    def amc_ftp_verify(self, local_path: str, remote_path: str) -> Result:
+    def amc_ftp_verify(self, local_path: str, remote_path: str) -> WireResult:
         """Compare a local file with the controller file's CRC."""
         local, remote = self._local(local_path), self._remote(remote_path)
         if not local.is_file():
             raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Local file is missing.")
-        return {
-            "ok": True,
-            "verified": self.run_worker(partial(self.editor.verify_remote_file, remote, str(local))),
-        }
+        return WireResult.success(verified=self.run_worker(partial(self.editor.verify_remote_file, remote, str(local))))
 
-    def amc_ftp_upload(self, local_path: str, remote_path: str, overwrite: bool = False) -> Result:
+    def amc_ftp_upload(self, local_path: str, remote_path: str, overwrite: bool = False) -> WireResult:
         """Upload a local file to the controller after confirmation in AMC."""
         local, remote = self._local(local_path), self._remote(remote_path)
         if not local.is_file():
@@ -157,7 +152,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             message += f"\n\n{_('Uploading may overwrite remote files. Continue?')}"
         self.confirm(message)
 
-        def transfer() -> Result:
+        def transfer() -> WireResult:
             target = PurePosixPath(remote)
             files = self._list_remote_files(str(target.parent))
             # The controller may use a case-insensitive filesystem.
@@ -176,7 +171,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
                     uploaded=True,
                     verified=False,
                 )
-            return {"ok": True, "remote_path": remote, "verified": verified}
+            return WireResult.success(remote_path=remote, verified=verified)
 
         return self._transfer(transfer)
 
@@ -186,7 +181,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         local_dir: str = "logs",
         overwrite: bool = False,
         verify_crc: bool = True,
-    ) -> Result:
+    ) -> WireResult:
         """Download remote files into an allowed directory. Existing files require explicit overwrite."""
         root = self._local(local_dir)
         if not 1 <= len(remote_paths) <= 50:
@@ -209,7 +204,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         if len(set(destinations)) != len(destinations):
             raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Multiple downloads have the same local filename.")
 
-        def transfer() -> Result:
+        def transfer() -> WireResult:
             root.mkdir(parents=True, exist_ok=True)
             files = []
             for remote, destination, replace in plan:
@@ -217,7 +212,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
                 try:
                     file = self._download_one(remote, destination, replace=replace, verify_crc=verify_crc)
                 except (McpRequestError, OSError) as exc:
-                    if isinstance(exc, McpRequestError) and exc.result["code"] == McpErrorCode.TIMEOUT:
+                    if isinstance(exc, McpRequestError) and exc.code == McpErrorCode.TIMEOUT:
                         raise
                     file = {
                         "remote_path": remote,
@@ -229,18 +224,12 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
                     }
                 files.append(file)
             if any(file["status"] == "error" for file in files):
-                return {
-                    "ok": False,
-                    "code": McpErrorCode.REMOTE_ERROR,
-                    "message": "One or more downloads failed.",
-                    "details": {},
-                    "files": files,
-                }
-            return {"ok": True, "files": files}
+                return WireResult.failure(McpErrorCode.REMOTE_ERROR, "One or more downloads failed.", files=files)
+            return WireResult.success(files=files)
 
         return self._transfer(transfer)
 
-    def _download_one(self, remote: str, destination: Path, *, replace: bool, verify_crc: bool) -> Result:
+    def _download_one(self, remote: str, destination: Path, *, replace: bool, verify_crc: bool) -> dict[str, Any]:
         with NamedTemporaryFile(dir=destination.parent, delete=False) as temp:
             tmp = Path(temp.name)
         try:
@@ -285,12 +274,12 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
                     destination.unlink(missing_ok=True)
                     raise
 
-    def amc_ftp_download_last_log(self, local_dir: str = "logs") -> Result:
+    def amc_ftp_download_last_log(self, local_dir: str = "logs") -> WireResult:
         """Download the most recent flight log using a new local filename."""
         self._remote("/", root=True)
         directory = self._local(local_dir)
 
-        def transfer() -> Result:
+        def transfer() -> WireResult:
             directory.mkdir(parents=True, exist_ok=True)
             with NamedTemporaryFile(prefix="flight-", suffix=".bin", dir=directory, delete=False) as temp:
                 path = Path(temp.name)
@@ -302,28 +291,9 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             except BaseException:
                 path.unlink(missing_ok=True)
                 raise
-            return {"ok": True, "local_path": str(path)}
+            return WireResult.success(local_path=str(path))
 
         return self._transfer(transfer)
-
-    def _limit_log_report(self, result: Result) -> Result:
-        if len(json.dumps(result)) > 500_000:
-            result["truncated"] = True
-            result.pop("hardware", None)
-            result.pop("related_parameter_values", None)
-            for entry in result["analysis"]:
-                entry["outcomes"] = entry["outcomes"][:5]
-            result["suggested_parameter_changes"] = result["suggested_parameter_changes"][:100]
-            # Prefer retaining a few entries from each section to dropping an entire subsystem.
-            while len(json.dumps(result)) > 500_000:
-                self.check_request()
-                sections = [v for v in result.values() if isinstance(v, list) and v]
-                if not sections:
-                    result = {"ok": True, "log": result["log"], "truncated": True}
-                    break
-                largest = max(sections, key=lambda section: len(json.dumps(section)))
-                del largest[len(largest) // 2 :]
-        return result
 
     def amc_analyze_bin_log(
         self,
@@ -331,7 +301,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
         allow_vehicle_mismatch: bool = False,
         detail: Literal["summary", "full"] = "summary",
         show_report_in_gui: bool = False,
-    ) -> Result:
+    ) -> WireResult:
         """Analyze a local binary flight log and return subsystem availability and findings."""
         local = self._local(path)
         if not local.is_file():
@@ -347,7 +317,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             if self.progress is not None:
                 self.progress(current, total)
 
-        def analyze() -> tuple[LogSummary, Result]:
+        def analyze() -> tuple[LogSummary, WireResult]:
             self.check_request()
             data = extract_log(str(local), progress)
             self.check_request()
@@ -381,12 +351,10 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
                 check_cancelled=self.check_request,
             )
             self.check_request()
-            result = summary_to_dict(summary, detail=detail)
-            result["log"].update(
-                path=str(local), vehicle_type=data.vehicle_type, firmware_version=".".join(map(str, data.firmware_version))
+            report = summary_to_dict(
+                summary, path=local, vehicle_type=data.vehicle_type, firmware_version=data.firmware_version, detail=detail
             )
-            result["ok"] = True
-            return summary, self._limit_log_report(result)
+            return summary, WireResult.log_report(report, detail=detail, check_request=self.check_request)
 
         try:
             summary, result = self.run_worker(analyze)
@@ -400,7 +368,7 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             self.show_report(summary)
         return result
 
-    def amc_get_log_analysis_details(self, analysis_key: str) -> Result:
+    def amc_get_log_analysis_details(self, analysis_key: str) -> WireResult:
         """Read full outcomes from the most recent analysis of the current log file."""
         if not self.log_cache:
             raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Analyze a log first.")
@@ -412,5 +380,5 @@ class AmcMcpOperations:  # pylint: disable=too-many-instance-attributes
             raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Log changed; analyze it again.")
         for result in self.log_cache["summary"].analysis_results:
             if result.subsystem_key == analysis_key:
-                return {"ok": True, "analysis": to_jsonable(result)}
+                return WireResult.success(analysis=result)
         raise McpRequestError(McpErrorCode.INVALID_VALUE, "Unknown analysis key.")

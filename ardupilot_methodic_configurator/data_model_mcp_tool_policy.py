@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
 
-from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, Result
+from ardupilot_methodic_configurator.data_model_mcp_dto import WireResult
+from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations
 
 
 class ToolKind(Enum):
@@ -39,10 +40,10 @@ class Tool:
     """Bind the public MCP identifier to the exact method used for schema and dispatch."""
 
     name: str
-    method: Callable[..., Result]
+    method: Callable[..., WireResult]
     policy: ToolPolicy
 
-    def invoke(self, operations: AmcMcpOperations, arguments: dict[str, Any]) -> Result:
+    def invoke(self, operations: AmcMcpOperations, arguments: dict[str, Any]) -> WireResult:
         return self.method(operations, **arguments)
 
 

@@ -42,7 +42,10 @@ The standalone log window also allows its selected file.
 Downloads use temporary files, check CRC when available and publish new files without replacing a competing destination.
 Analysis uses a snapshot of the project and the existing binary log reader.
 The analysis tool advertises `openWorldHint` because a vehicle mismatch can trigger a metadata download.
-`summary_to_dict` serializes findings and suggested changes. Detail requests check the cached file's size
+`summary_to_dict` projects findings and suggested changes into report fields.
+`WireResult` builds success and failure envelopes, normalizes values and supplies matching JSON text
+and structured content to the server. Its report constructor applies summary and size limits to a copy.
+Detail requests check the cached file's size
 and modification time before returning subsystem outcomes.
 
 ## Packaging checks

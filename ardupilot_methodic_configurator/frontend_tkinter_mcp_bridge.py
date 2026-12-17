@@ -25,8 +25,8 @@ from typing import TYPE_CHECKING, Any
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
-from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, to_jsonable
-from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, Result, T
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
+from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, T
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import Tool, ToolKind
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import ask_yesno_popup
 
@@ -45,7 +45,7 @@ class Request:
     arguments: dict[str, Any]
     deadline: float
     progress: Callable[[int, int], None]
-    result: Future[Result] = field(default_factory=Future)
+    result: Future[WireResult] = field(default_factory=Future)
     cancelled: threading.Event = field(default_factory=threading.Event)
 
     def check_deadline(self) -> None:
@@ -77,7 +77,7 @@ class TkMcpBridge:
         allowed_dirs = ProgramSettings.mcp_allowed_log_dirs()
         if selected_log is not None:
             allowed_dirs.append(str(Path(selected_log).resolve()))
-        log_cache: Result = {}
+        log_cache: dict[str, Any] = {}
         after: str
 
         def poll() -> None:
@@ -103,7 +103,7 @@ class TkMcpBridge:
                                 show_report=show_report,
                             )
                             result = request.tool.invoke(services, request.arguments)
-                        request.result.set_result(to_jsonable(result))
+                        request.result.set_result(result)
                     except Exception as exc:  # pylint: disable=broad-exception-caught
                         # Forward callback failures to the HTTP handler.
                         request.result.set_exception(exc)
@@ -126,7 +126,7 @@ class TkMcpBridge:
             with suppress(tk.TclError):
                 root.after_cancel(after)
 
-    async def call(self, tool: Tool, arguments: dict[str, Any], progress: Callable[[int, int], None]) -> Result:
+    async def call(self, tool: Tool, arguments: dict[str, Any], progress: Callable[[int, int], None]) -> WireResult:
         """Wait for a Tk request and propagate client cancellation to its worker."""
         timeout = tool.policy.timeout_seconds
         request = Request(tool, arguments, monotonic() + timeout, progress)

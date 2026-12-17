@@ -12,7 +12,6 @@ import argparse
 import asyncio
 import hmac
 import inspect
-import json
 import logging
 import os
 import secrets
@@ -39,7 +38,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
-from ardupilot_methodic_configurator.data_model_mcp_dto import McpRequestError
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, Tool, ToolKind
 
 if TYPE_CHECKING:
@@ -49,7 +48,7 @@ if TYPE_CHECKING:
 class ToolDispatcher(Protocol):  # pylint: disable=too-few-public-methods
     """Dispatch an SDK tool request to the active window."""
 
-    async def call(self, tool: Tool, arguments: dict[str, Any], progress: Callable[[int, int], None]) -> dict[str, Any]: ...
+    async def call(self, tool: Tool, arguments: dict[str, Any], progress: Callable[[int, int], None]) -> WireResult: ...
 
 
 class LocalAuthorization:  # pylint: disable=too-few-public-methods
@@ -136,16 +135,11 @@ class AmcMcpServer:
             except Exception:  # pylint: disable=broad-exception-caught
                 # Preserve the JSON-RPC response even if an editor callback fails unexpectedly.
                 logging.exception("MCP tool failed: %s", name)
-                result = {
-                    "ok": False,
-                    "code": "INTERNAL_ERROR",
-                    "message": "AMC could not complete this operation.",
-                    "details": {},
-                }
+                result = WireResult.failure(McpErrorCode.INTERNAL_ERROR, "AMC could not complete this operation.")
             return CallToolResult(
-                content=[TextContent(type="text", text=json.dumps(result, allow_nan=False))],
-                structured_content=result,
-                is_error=not result["ok"],
+                content=[TextContent(type="text", text=result.text)],
+                structured_content=result.data,
+                is_error=result.is_error,
             )
 
         update_wrapper(handler, method)

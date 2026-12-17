@@ -11,6 +11,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import asyncio
 import inspect
+import json
 import logging
 from argparse import ArgumentParser, Namespace
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -24,6 +25,7 @@ import httpx2
 import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp_types import TextContent
 
 from ardupilot_methodic_configurator import (
     __main__,
@@ -35,7 +37,7 @@ from ardupilot_methodic_configurator import (
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
 from ardupilot_methodic_configurator.data_model_local_path_policy import allowed_local_path
-from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
@@ -107,7 +109,10 @@ async def use_tools(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path
             assert files.structured_content == {"ok": True, "entries": [], "truncated": False}
         if ToolKind.LOG_ANALYSIS in kinds:
             expected.update({"amc_analyze_bin_log", "amc_get_log_analysis_details"})
-            report = (await session.call_tool("amc_analyze_bin_log", {"path": log.name})).structured_content
+            reply = await session.call_tool("amc_analyze_bin_log", {"path": log.name})
+            report = reply.structured_content
+            assert isinstance(reply.content[0], TextContent)
+            assert json.loads(reply.content[0].text) == report
             assert report is not None
             assert report["ok"], report
             assert report["log"]["total_messages"] > 0
@@ -184,7 +189,7 @@ def test_declined_file_deletion_leaves_the_controller_untouched() -> None:
     with pytest.raises(McpRequestError) as failed:
         services.amc_ftp_delete("/example")
 
-    assert failed.value.result["code"] == McpErrorCode.USER_DECLINED
+    assert failed.value.code == McpErrorCode.USER_DECLINED
     confirm.assert_called_once()
     worker.assert_not_called()
     editor.delete_remote_path.assert_not_called()
@@ -198,7 +203,7 @@ def test_network_paths_are_rejected_before_filesystem_access(
     monkeypatch.setattr(Path, "resolve", resolve)
     with pytest.raises(McpRequestError) as failed:
         allowed_local_path(value, str(tmp_path), [])
-    assert failed.value.result["code"] == McpErrorCode.PATH_NOT_ALLOWED
+    assert failed.value.code == McpErrorCode.PATH_NOT_ALLOWED
     resolve.assert_not_called()
 
 
@@ -248,3 +253,46 @@ def test_cancelled_log_analysis_stops_before_next_stage(
         services.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
     assert failed.value is expired
     assert not services.log_cache
+
+
+def test_partial_download_failure_preserves_file_results_in_both_representations() -> None:
+    result = WireResult.failure(
+        McpErrorCode.REMOTE_ERROR, "Download failed", files=[{"path": Path("log.bin"), "size": float("nan")}]
+    )
+    assert result.is_error
+    assert (
+        json.loads(result.text)
+        == result.data
+        == {
+            "ok": False,
+            "code": "REMOTE_ERROR",
+            "message": "Download failed",
+            "details": {},
+            "files": [{"path": "log.bin", "size": None}],
+        }
+    )
+
+
+@pytest.mark.parametrize(("detail", "count"), [("summary", 20), ("full", 21)])
+def test_report_limits_preserve_full_analysis_for_detail_requests(detail: str, count: int) -> None:
+    outcomes = [{"message": str(index)} for index in range(21)]
+    report = {"log": {}, "analysis": [{"outcomes": outcomes}], "suggested_parameter_changes": []}
+    result = WireResult.log_report(report, detail=detail, check_request=Mock())
+    assert result.data["analysis"][0]["outcomes"] == outcomes[:count]
+    assert result.data["truncated"] is (count < len(outcomes))
+    assert json.loads(result.text) == result.data
+    assert len(outcomes) == 21
+
+
+def test_oversized_log_report_retains_identity_and_fits_the_wire_budget() -> None:
+    report = {
+        "log": {"path": "flight.bin"},
+        "hardware": "x" * 500_000,
+        "analysis": [{"outcomes": [{"message": "x" * 500_000}]}],
+        "suggested_parameter_changes": [],
+    }
+    result = WireResult.log_report(report, detail="full", check_request=Mock())
+    assert result.data["truncated"]
+    assert result.data["log"] == report["log"]
+    assert len(result.text.encode()) <= 500_000
+    assert json.loads(result.text) == result.data
