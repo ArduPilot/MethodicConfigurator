@@ -38,7 +38,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_esc im
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_fft import FftLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_gnss import GPSLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_imu import ImuLogAnalysis, ImuLogAvailabilityModel
-from ardupilot_methodic_configurator.log_analysis.data_model_availability_mode import ModeLogAvailabilityModel
+from ardupilot_methodic_configurator.log_analysis.data_model_availability_mode import ModeLogAnalysis, ModeLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_plane_landing import (
     PlaneLandingAnalysis,
     PlaneLandingAvailabilityModel,
@@ -112,7 +112,7 @@ LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
     LogAnalysisModelSpec("err", ErrLogAvailabilityModel, ErrLogAnalysis),
     LogAnalysisModelSpec("pm", PmLogAvailabilityModel),
     LogAnalysisModelSpec("arm", ArmLogAvailabilityModel, ArmLogAnalysis),
-    LogAnalysisModelSpec("mode", ModeLogAvailabilityModel),
+    LogAnalysisModelSpec("mode", ModeLogAvailabilityModel, ModeLogAnalysis),
     LogAnalysisModelSpec("plane_landing", PlaneLandingAvailabilityModel, PlaneLandingAnalysis),
     LogAnalysisModelSpec("rangefinder", RangefinderLogAvailabilityModel, RangefinderLogAnalysis, ("Rangefinder",)),
 )

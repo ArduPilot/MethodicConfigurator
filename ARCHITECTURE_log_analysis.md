@@ -226,7 +226,7 @@ The availability and analysis model registry is defined in [`data_model_log_anal
 | ERR                     | Errors and failsafes              |
 | PM                      | None                              |
 | ARM                     | Arming and safety                 |
-| MODE                    | None                              |
+| MODE                    | Flight mode changes               |
 | Plane landing           | Plane landing                     |
 | Rangefinder             | Rangefinder                       |
 
@@ -268,7 +268,7 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
 
 8. **FFT** - Provides an availability model. An analysis model is not currently registered.
 
-9. **PM, MODE** - Provide availability checks without currently registered analysis models.
+9. **PM** - Provides an availability check without a currently registered analysis model.
 
 10. **Automatic dynamic notch** - Fits the first harmonic notch from pre-filter gyro batches using ESC RPM or average-throttle tracking.
 
@@ -337,6 +337,23 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
     Armed time comes from `ARM`, corrected for logs that start armed; without `ARM`, from bit 2 of `POWR.Safety`;
     with neither, the analysis is unavailable.
     No configuration step lists `RFND`, so findings link the step that sets `RNGFND1_TYPE`.
+
+16. **MODE** - `data_model_availability_mode.py` provides an availability model and an analysis model.
+    `MODE` is written by
+    [`AP_Logger_Backend::Write_Mode()`](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_Logger/LogFile.cpp#L472-L483)
+    as a critical block, with no `LOG_BITMASK` bit.
+    The vehicles also write the current mode again when a log starts, and Copter does when it arms,
+    so a record whose `ModeNum` equals the previous record's is not a change.
+    `Rsn` is decoded with the `ModeReason` enum of
+    [ModeReason.h](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_Vehicle/ModeReason.h#L19-L76),
+    which all vehicles share (Plane since 4.0.4, Rover since 4.0.0) and to which values are only ever appended.
+    Only changes made while armed are analysed: the state at a change is that of the last `ARM` record at or before it,
+    and a log whose first `ARM` record is a disarm started armed. Without `ARM`, every change is used and the summary says so.
+    Changes commanded by the pilot or a ground station (radio, auxiliary switch, ground station, FrSky or DDS) are only counted.
+    Every other change is a finding that names both modes and the reason:
+    a warning for failsafe and protective responses, informational otherwise.
+    ERR reports what triggered a failsafe; this analysis reports what the vehicle did in response.
+    Mode names come from the `FLTMODE1` or `MODE1` parameter documentation through `BaseLogModel.flight_mode_name()`, which ERR also uses.
 
 ## Automatic Dynamic Notch Analysis
 
@@ -716,7 +733,8 @@ The current implementation provides:
 * ERR subsystem error and failsafe analysis
 * Arming and safety configuration analysis
 * Plane landing-attempt analysis for ArduPlane 4.7.x
-* Additional availability checks for PM and MODE
+* Flight mode change analysis
+* Additional availability checks for PM
 * Configuration-step validation
 * Hardware report extraction
 * Tuning report parsing

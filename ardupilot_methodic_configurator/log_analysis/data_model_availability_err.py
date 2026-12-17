@@ -148,9 +148,6 @@ _FENCE_TYPES = (
     (8, _("minimum altitude")),
 )
 
-# Flight-mode parameters whose documented values name the vehicle's flight modes
-_FLIGHT_MODE_NAME_PARAMS = ("FLTMODE1", "MODE1")
-
 
 class ErrLogAvailabilityModel(BaseLogAvailabilityModel):
     """
@@ -311,7 +308,7 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
 
     def _describe_code(self, subsystem: int, code: int, definition: ErrSubsystem) -> str:
         if subsystem == _FLIGHT_MODE_SUBSYSTEM:
-            return _("could not enter {mode}").format(mode=self._flight_mode_name(code))
+            return _("could not enter {mode}").format(mode=self.flight_mode_name(code))
         if subsystem == _EKF_PRIMARY_SUBSYSTEM:
             return _("lane {lane} is now primary").format(lane=code)
         if subsystem == _FENCE_SUBSYSTEM:
@@ -323,14 +320,6 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
             return _("error code {code}").format(code=code)
         return description
 
-    def _flight_mode_name(self, mode_number: int) -> str:
-        if self.apm_doc:
-            for param_name in _FLIGHT_MODE_NAME_PARAMS:
-                mode_names = self.apm_doc.get(param_name, {}).get("values", {})
-                if isinstance(mode_names, dict) and str(mode_number) in mode_names:
-                    return str(mode_names[str(mode_number)])
-        return _("mode {number}").format(number=mode_number)
-
     def _flight_mode_at(self, time_s: float) -> str | None:
         """Return the name of the flight mode active at time_s, or None when it is not known."""
         if not (self.field_available("MODE", "TimeUS") and self.field_available("MODE", "ModeNum")):
@@ -341,4 +330,4 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
         index = int(np.searchsorted(mode_time[order], time_s, side="right")) - 1
         if index < 0 or not np.isfinite(mode_number[order][index]):
             return None
-        return self._flight_mode_name(int(mode_number[order][index]))
+        return self.flight_mode_name(int(mode_number[order][index]))
