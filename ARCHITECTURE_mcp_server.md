@@ -17,9 +17,13 @@ The listener binds to IPv4 loopback. After binding, AMC publishes a random crede
 including when the caller requests port zero. Shutdown removes the credential.
 `LocalAuthorization` checks the Host header, any supplied Origin and the bearer token before SDK dispatch.
 
-The stdio entry point starts before GUI imports. `ProxyConnection` forwards JSON-RPC messages over
-Streamable HTTP, including progress and cancellation. It reads the token for the selected port on connection.
-It can replay initialization after a lost session. An unavailable server returns a JSON-RPC error to the client.
+The stdio entry point starts before GUI imports. It supplies client streams and a session factory to
+`forward_messages`. The `backend_mcp_proxy_transport` adapter reads the current token on each connection
+and isolates SDK stream types, HTTP headers, cancellation identifiers and session errors.
+`ProxyConnection` forwards progress and cancellation while calls are pending.
+After a lost session it replays initialization and retries only the request rejected by the server.
+Other pending requests receive errors because their completion is unknown.
+The proxy tests use in-memory streams to exercise these cases without a running GUI.
 
 ## Request lifetime
 

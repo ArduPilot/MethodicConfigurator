@@ -74,6 +74,19 @@ def test_server_is_opt_in(caplog: pytest.LogCaptureFixture) -> None:
     assert "MCP server URL" not in caplog.text
 
 
+async def check_log_report(session: ClientSession, log: Path) -> None:
+    reply = await session.call_tool("amc_analyze_bin_log", {"path": log.name})
+    report = reply.structured_content
+    assert isinstance(reply.content[0], TextContent)
+    assert json.loads(reply.content[0].text) == report
+    assert report is not None
+    assert report["ok"], report
+    assert report["log"]["total_messages"] > 0
+    details = await session.call_tool("amc_get_log_analysis_details", {"analysis_key": report["analysis"][0]["key"]})
+    assert details.structured_content is not None
+    assert details.structured_content["ok"]
+
+
 async def use_tools(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path) -> None:
     async with httpx2.AsyncClient(trust_env=False) as unauthorized:
         response = await unauthorized.post(url)
@@ -109,17 +122,13 @@ async def use_tools(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path
             assert files.structured_content == {"ok": True, "entries": [], "truncated": False}
         if ToolKind.LOG_ANALYSIS in kinds:
             expected.update({"amc_analyze_bin_log", "amc_get_log_analysis_details"})
-            reply = await session.call_tool("amc_analyze_bin_log", {"path": log.name})
-            report = reply.structured_content
-            assert isinstance(reply.content[0], TextContent)
-            assert json.loads(reply.content[0].text) == report
-            assert report is not None
-            assert report["ok"], report
-            assert report["log"]["total_messages"] > 0
-            details = await session.call_tool("amc_get_log_analysis_details", {"analysis_key": report["analysis"][0]["key"]})
-            assert details.structured_content is not None
-            assert details.structured_content["ok"]
+            await check_log_report(session, log)
         assert available == expected
+
+
+def run_client(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path) -> None:
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        runner.run(asyncio.wait_for(use_tools(url, token, kinds, log), timeout=12))
 
 
 @pytest.mark.parametrize("kinds", [(ToolKind.FILE_TRANSFER,), (ToolKind.LOG_ANALYSIS,), tuple(ToolKind)])
@@ -155,12 +164,7 @@ def test_authenticated_client_can_use_the_tools_offered_by_its_window(
         assert token not in caplog.text
 
         with bridge.bind(root, editor), ThreadPoolExecutor(max_workers=1) as pool:
-
-            def run_client() -> None:
-                with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
-                    runner.run(asyncio.wait_for(use_tools(server.url, token, kinds, log), timeout=12))
-
-            result = pool.submit(run_client)
+            result = pool.submit(run_client, server.url, token, kinds, log)
             while not wait([result], timeout=0.01).done:
                 callbacks.get(timeout=2)()
             result.result()
