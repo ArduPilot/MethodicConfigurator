@@ -1,0 +1,52 @@
+# Local MCP server
+
+The [user guide](USERMANUAL_mcp.md) describes the two transports and the tools available in each window.
+Both transports reach the same HTTP listener and the same confirmation dialogs.
+
+## Startup and discovery
+
+The main application passes both tool families to `mcp_session`. The standalone file browser passes
+`FILE_TRANSFER` and the standalone log report passes `LOG_ANALYSIS`.
+`AmcMcpServer` registers only matching entries from `TOOL_POLICIES`.
+Method signatures and docstrings on `AmcMcpOperations` supply the SDK schemas and descriptions.
+
+The listener binds to IPv4 loopback. After binding, AMC publishes a random credential in
+`mcp_token_<port>` in the user's configuration directory. The port comes from the bound socket,
+including when the caller requests port zero. Shutdown removes the credential.
+`LocalAuthorization` checks the Host header, any supplied Origin and the bearer token before SDK dispatch.
+
+The stdio entry point starts before GUI imports. `ProxyConnection` forwards JSON-RPC messages over
+Streamable HTTP, including progress and cancellation. It reads the token for the selected port on connection.
+It can replay initialization after a lost session. An unavailable server returns a JSON-RPC error to the client.
+
+## Request lifetime
+
+1. The HTTP thread submits a request to the bounded queue in `TkMcpBridge`.
+   An unbound window returns `NO_ACTIVE_EDITOR`. A full queue returns `BUSY`.
+2. The Tk event loop takes one request at a time. The editor or file browser reserves its controls
+   and checks for conflicting operations. Confirmations run on the Tk thread.
+3. Workers perform controller I/O and log analysis while Tk processes events.
+   Log extraction checks cancellation on progress updates. Analysis checks deadlines and cancellation
+   before and after metadata retrieval and between subsystems. An in-flight network request can still finish.
+   An operation already sent to the controller can still complete after a timeout.
+4. The bridge returns JSON-compatible results. Unbinding rejects queued requests and discards
+   the window's analysis cache.
+
+## Files and reports
+
+`allowed_local_path` rejects UNC and device paths before filesystem resolution, then checks resolved
+paths against the vehicle directory and configured roots.
+The standalone log window also allows its selected file.
+Downloads use temporary files, check CRC when available and publish new files without replacing a competing destination.
+Analysis uses a snapshot of the project and the existing binary log reader.
+The analysis tool advertises `openWorldHint` because a vehicle mismatch can trigger a metadata download.
+`summary_to_dict` serializes findings and suggested changes. Detail requests check the cached file's size
+and modification time before returning subsystem outcomes.
+
+## Packaging checks
+
+All three PyInstaller specs collect the MCP SDK and Uvicorn modules.
+`scripts/verify_packaged_mcp.py` runs the frozen executable with `--validate-mcp`.
+The validator starts an ephemeral listener, checks tool discovery and calls one tool per family
+over HTTP and through a child stdio proxy. Both calls must report the missing window.
+The script also checks that the offline proxy returns a JSON-RPC error on stdout.
