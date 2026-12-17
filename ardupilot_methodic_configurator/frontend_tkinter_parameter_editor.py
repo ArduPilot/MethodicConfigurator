@@ -1740,6 +1740,13 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             report = callbacks.progress(lambda percent, _total: hide_progress_window_when_complete(percent))
             return lambda percent: report(percent, 300)
 
+        def show_figures(figures: list) -> None:
+            # The graphs must not open before the progress window is out of the way
+            for progress_window in progress_windows:
+                with contextlib.suppress(tk.TclError):  # the user may have closed it
+                    progress_window.progress_window.withdraw()
+            self._show_tempcal_figures(figures)
+
         def run_in_background(task: Callable[[], None]) -> None:
             # Also lock step navigation: other windows, like the log report, can ask to change step
             owner = object()
@@ -1758,7 +1765,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 show_warning=self.ui.show_warning,
                 show_error=self.ui.show_error,
                 get_progress_callback=get_progress_callback,
-                show_figures=callbacks.wrap(self._show_tempcal_figures),
+                show_figures=callbacks.wrap(show_figures),
                 run_in_background=run_in_background,
             )
 

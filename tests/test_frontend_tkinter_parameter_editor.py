@@ -22,6 +22,7 @@ from copy import deepcopy
 from functools import partial
 from sys import platform as sys_platform
 from threading import Event, get_ident
+from time import monotonic, sleep
 from tkinter import font as tkfont
 from tkinter import ttk
 from types import SimpleNamespace
@@ -568,6 +569,15 @@ class _FakeEventQueue:
         while self._queue:
             callback, args = self._queue.pop(0)
             callback(*args)
+
+
+def _run_events_until(root: tk.Misc, condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
+    """Handle Tk events until the condition holds, failing instead of hanging if it never does."""
+    deadline = monotonic() + timeout_s
+    while not condition():
+        assert monotonic() < deadline, "the expected event was never handled"
+        root.update()
+        sleep(0.01)
 
 
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
@@ -2933,6 +2943,33 @@ class TestTemperatureCalibrationWorkflows:
 
         parameter_editor_window._do_tempcal_imu("01_initial.param")
 
+    def test_progress_window_is_hidden_before_the_result_graphs_open(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        The result graphs never open in front of a progress window that is still showing.
+
+        GIVEN: A calibration whose progress window was not hidden yet
+        WHEN: The calibration shows its result graphs
+        THEN: The progress window is hidden before the graphs are created
+        """
+        events: list[str] = []
+        progress_window = MagicMock()
+        progress_window.progress_window.withdraw.side_effect = lambda: events.append("hidden")
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()
+            callbacks["show_figures"]([])
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        with patch.object(parameter_editor_window, "_show_tempcal_figures", side_effect=lambda _: events.append("graphs")):
+            parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        assert events[:2] == ["hidden", "graphs"]
+
     def test_progress_window_cleanup_does_not_run_queued_clicks(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
     ) -> None:
@@ -3076,14 +3113,18 @@ class TestTemperatureCalibrationWorkflows:
         THEN: The progress window stays open
         """
         parameter_editor_window.root = tk_root
-        parameter_editor_window.ui.create_progress_window = ProgressWindow
+        created: list[ProgressWindow] = []
+
+        def create_progress_window(*args: object, **kwargs: object) -> ProgressWindow:
+            created.append(ProgressWindow(*args, **kwargs))  # type: ignore[arg-type]
+            return created[-1]
+
+        parameter_editor_window.ui.create_progress_window = create_progress_window
         still_open: list[int] = []
 
         def workflow(_selected_file: str, **callbacks) -> bool:
             callbacks["get_progress_callback"]()
-            progress_window = parameter_editor_window._tempcal_imu_progress_window
-            assert progress_window is not None
-            window = progress_window.progress_window
+            window = created[-1].progress_window
             tk_root.tk.call(window.protocol("WM_DELETE_WINDOW"))
             still_open.append(window.winfo_exists())
             return True
