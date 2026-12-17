@@ -25,7 +25,7 @@ from mcp.shared.jsonrpc_dispatcher import cancelled_request_id_from_params
 from mcp.shared.message import ClientMessageMetadata, SessionMessage
 from mcp_types import INVALID_REQUEST, PROTOCOL_VERSION_META_KEY, ErrorData, JSONRPCError, JSONRPCNotification, JSONRPCRequest
 
-from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
+from ardupilot_methodic_configurator.backend_mcp_session import read_token
 
 ReadStream = _transport.ReadStream
 WriteStream = _transport.WriteStream
@@ -89,7 +89,7 @@ def cancellation_id(message: JSONRPCNotification) -> int | str | None:
 @asynccontextmanager
 async def open_loopback(port: int) -> AsyncGenerator[TransportStreams, None]:
     """Read the current session credential on each connection, including reconnects."""
-    token = ProgramSettings.mcp_token_path(port).read_text(encoding="ascii").strip()
+    token = read_token(port)
     async with (
         httpx2.AsyncClient(
             transport=LoopbackTransport(),

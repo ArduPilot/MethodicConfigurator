@@ -14,14 +14,11 @@ import hmac
 import inspect
 import logging
 import os
-import secrets
 import socket
 import sys
 import threading
 from collections.abc import Callable
 from functools import update_wrapper
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -37,7 +34,7 @@ from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
+from ardupilot_methodic_configurator.backend_mcp_session import DEFAULT_MCP_PORT, SessionToken
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, Tool, ToolKind
 
@@ -97,7 +94,7 @@ class AmcMcpServer:
                 "Ask the user to check AMC for file operation confirmations. Analysis suggestions are advisory."
             ),
         )
-        self._credential: Path | None = None
+        self._credential: SessionToken | None = None
         self._http: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
         for tool in TOOLS:
@@ -154,7 +151,6 @@ class AmcMcpServer:
         return f"http://127.0.0.1:{self.port}/mcp"
 
     def start(self) -> str:
-        token = secrets.token_urlsafe(32)
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             if os.name == "posix":
@@ -162,7 +158,10 @@ class AmcMcpServer:
             listener.bind(("127.0.0.1", self.port))
             listener.listen()
             self.port = listener.getsockname()[1]
-            authorization = LocalAuthorization(self.sdk.streamable_http_app(json_response=False), self.port, token)
+            self._credential = SessionToken.issue(self.port)
+            authorization = LocalAuthorization(
+                self.sdk.streamable_http_app(json_response=False), self.port, self._credential.value
+            )
             self._http = uvicorn.Server(
                 uvicorn.Config(authorization, access_log=False, log_config=None, ws="none", timeout_graceful_shutdown=2)
             )
@@ -173,15 +172,10 @@ class AmcMcpServer:
                     server.run(sockets=[listener])
 
             self._thread = threading.Thread(target=serve, name="AMC MCP HTTP", daemon=True)
-            path = ProgramSettings.mcp_token_path(self.port)
-            with NamedTemporaryFile(mode="w", encoding="ascii", dir=path.parent, delete=False) as credential:
-                self._credential = Path(credential.name)
-                credential.write(token)
-            self._credential = self._credential.replace(path)
             self._thread.start()
             logging.info(_("MCP server URL: %s"), self.url)
-            logging.info(_("MCP authentication token file: %s"), path)
-            return token
+            logging.info(_("MCP authentication token file: %s"), self._credential.path)
+            return self._credential.value
         except BaseException:
             self._remove_credential()
             listener.close()
@@ -189,10 +183,7 @@ class AmcMcpServer:
 
     def _remove_credential(self) -> None:
         if self._credential is not None:
-            try:
-                self._credential.unlink(missing_ok=True)
-            except OSError:
-                logging.exception("Cannot remove the MCP session token file.")
+            self._credential.remove()
             self._credential = None
 
     def stop(self) -> None:
@@ -205,7 +196,9 @@ class AmcMcpServer:
     @staticmethod
     def add_argparse_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         parser.add_argument("--mcp-server", action="store_true", help=_("Start the local MCP server."))
-        parser.add_argument("--mcp-port", type=int, default=8735, help=_("Local MCP HTTP port (default %(default)s)."))
+        parser.add_argument(
+            "--mcp-port", type=int, default=DEFAULT_MCP_PORT, help=_("Local MCP HTTP port (default %(default)s).")
+        )
         return parser
 
 

@@ -36,6 +36,7 @@ from ardupilot_methodic_configurator.backend_mcp_proxy_transport import (
     session_lost,
     stamp_request,
 )
+from ardupilot_methodic_configurator.backend_mcp_session import DEFAULT_MCP_PORT
 
 
 class ProxyConnection:  # pylint: disable=too-many-instance-attributes
@@ -198,7 +199,7 @@ async def run_proxy(port: int) -> None:
 
 def create_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Bridge MCP stdio to the running AMC file transfer or log analysis server.")
-    parser.add_argument("--mcp-port", type=int, default=8735)
+    parser.add_argument("--mcp-port", type=int, default=DEFAULT_MCP_PORT)
     parser.add_argument("--loglevel", default="WARNING", choices=("DEBUG", "INFO", "WARNING", "ERROR"))
     argcomplete.autocomplete(parser)
     return parser

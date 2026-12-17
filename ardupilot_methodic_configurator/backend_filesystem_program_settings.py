@@ -549,8 +549,7 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
 
     @staticmethod
     def get_vehicles_default_dir() -> Path:
-        settings_directory = Path(ProgramSettings._user_config_dir())
-        return settings_directory / "vehicles"
+        return ProgramSettings.user_config_directory() / "vehicles"
 
     @staticmethod
     def get_recently_used_dirs() -> tuple[str, str, str]:
@@ -585,9 +584,9 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
                 logging_error(_("Usage popup type '%s' not found in settings dictionary"), ptype)
 
     @staticmethod
-    def mcp_token_path(port: int) -> Path:
-        """Locate the session credential for the listener on this port."""
-        return Path(ProgramSettings._user_config_dir()) / f"mcp_token_{port}"
+    def user_config_directory() -> Path:
+        """Return the existing per-user application configuration directory."""
+        return Path(ProgramSettings._user_config_dir())
 
     @staticmethod
     def mcp_allowed_log_dirs() -> list[str]:

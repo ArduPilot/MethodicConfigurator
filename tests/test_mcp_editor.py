@@ -37,6 +37,8 @@ from ardupilot_methodic_configurator import (
 )
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
+from ardupilot_methodic_configurator.backend_mcp_session import SessionToken, read_token, token_path
+from ardupilot_methodic_configurator.backend_mcp_stdio_proxy import create_argument_parser as proxy_parser
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, OperationContext, WindowContext
@@ -63,7 +65,9 @@ if TYPE_CHECKING:
 )
 def test_entry_points_accept_mcp_flag(parser_factory: "Callable[[], ArgumentParser]") -> None:
     assert parser_factory().parse_args(["--mcp-server", "--mcp-port", "0"]).mcp_server
-    assert not parser_factory().parse_args([]).mcp_server
+    defaults = parser_factory().parse_args([])
+    assert not defaults.mcp_server
+    assert defaults.mcp_port == proxy_parser().parse_args([]).mcp_port == 8735
 
 
 def test_public_tool_names_are_unique_and_cover_the_operations() -> None:
@@ -174,7 +178,7 @@ def test_authenticated_client_can_use_the_tools_offered_by_its_window(
     try:
         log_records = {record.msg: record for record in caplog.records if record.levelno == logging.INFO}
         assert log_records["MCP server URL: %s"].args == (server.url,)
-        credential = ProgramSettings.mcp_token_path(server.port)
+        credential = token_path(server.port)
         assert log_records["MCP authentication token file: %s"].args == (credential,)
         token = credential.read_text(encoding="ascii")
         assert len(token) >= 40
@@ -372,3 +376,28 @@ def test_bridge_reports_busy_without_starting_a_controller_operation() -> None:
         asyncio.run(call_busy_window())
     editor.get_remote_files.assert_not_called()
     assert not bridge.active
+
+
+def test_rotating_a_credential_preserves_other_listeners(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ProgramSettings, "user_config_directory", lambda: tmp_path)
+    old = SessionToken.issue(8735)
+    other = SessionToken.issue(8736)
+    assert old.value not in repr(old)
+    assert read_token(8735) == old.value
+    current = SessionToken.issue(8735)
+    old.remove()
+    assert read_token(8735) == current.value != old.value
+    assert read_token(8736) == other.value
+    current.remove()
+    current.remove()
+    other.remove()
+    assert not list(tmp_path.iterdir())
+
+
+def test_failed_credential_publication_cleans_up_temporary_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ProgramSettings, "user_config_directory", lambda: tmp_path)
+    destination = token_path(8735)
+    destination.mkdir()
+    with pytest.raises((IsADirectoryError, PermissionError, FileExistsError)):
+        SessionToken.issue(8735)
+    assert list(tmp_path.iterdir()) == [destination]

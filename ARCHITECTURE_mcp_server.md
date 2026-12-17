@@ -12,9 +12,11 @@ Each entry binds a public name, policy and method. The server passes that entry 
 which invokes the registered method on the current request's operations object.
 Method signatures and docstrings on `AmcMcpOperations` supply the SDK schemas and descriptions.
 
-The listener binds to IPv4 loopback. After binding, AMC publishes a random credential in
+The listener binds to IPv4 loopback. The server and proxy share the default port and credential
+convention in `backend_mcp_session`. After binding, `SessionToken.issue` publishes a random credential in
 `mcp_token_<port>` in the user's configuration directory. The port comes from the bound socket,
-including when the caller requests port zero. Shutdown removes the credential.
+including when the caller requests port zero. The proxy reads the current token on every reconnect.
+Shutdown removes the listener's credential. A stale token object leaves a replacement credential in place.
 `LocalAuthorization` checks the Host header, any supplied Origin and the bearer token before SDK dispatch.
 
 The stdio entry point starts before GUI imports. It supplies client streams and a session factory to
