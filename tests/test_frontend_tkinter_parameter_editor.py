@@ -22,7 +22,6 @@ from copy import deepcopy
 from functools import partial
 from sys import platform as sys_platform
 from threading import Event, get_ident
-from time import monotonic, sleep
 from tkinter import font as tkfont
 from tkinter import ttk
 from types import SimpleNamespace
@@ -396,7 +395,6 @@ def _create_editor(parameter_editor: MagicMock) -> ParameterEditorWindow:  # noq
     editor._param_file_change_active = False
     editor._close_after_configured_upload = False
     editor._close_pending = False
-    editor._tempcal_imu_progress_window = None
     _configure_layout_stubs(editor)
     parameter_area_container = _build_parameter_area_container()
     editor.parameter_area_container = parameter_area_container
@@ -552,13 +550,23 @@ def parameter_editor_window(parameter_editor: MagicMock, _synchronous_mock_edito
     return _create_editor(parameter_editor)
 
 
-def _run_events_until(root: tk.Misc, condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
-    """Handle Tk events until the condition holds, failing instead of hanging if it never does."""
-    deadline = monotonic() + timeout_s
-    while not condition():
-        assert monotonic() < deadline, "the expected event was never handled"
-        root.update()
-        sleep(0.01)
+class _FakeEventQueue:
+    """Hold the callbacks given to after() until run(), like a Tk event loop that is busy."""
+
+    def __init__(self) -> None:
+        self._queue: list[tuple[Callable[..., object], tuple[object, ...]]] = []
+
+    def after(self, _delay_ms: int, callback: Callable[..., object], *args: object) -> None:
+        self._queue.append((callback, args))
+
+    def update(self) -> None:
+        msg = "update() must not be called: it would handle the queued clicks"
+        raise AssertionError(msg)
+
+    def run(self) -> None:
+        while self._queue:
+            callback, args = self._queue.pop(0)
+            callback(*args)
 
 
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
@@ -2868,7 +2876,6 @@ class TestTemperatureCalibrationWorkflows:
 
         parameter_editor_window.ui.create_progress_window.assert_called_once()
         parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
-        assert parameter_editor_window._tempcal_imu_progress_window is None
 
     def test_progress_window_is_destroyed_later_by_the_event_loop(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
@@ -2924,7 +2931,7 @@ class TestTemperatureCalibrationWorkflows:
         parameter_editor_window._do_tempcal_imu("01_initial.param")
 
     def test_progress_window_cleanup_does_not_run_queued_clicks(
-        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock, tk_root: tk.Tk
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
     ) -> None:
         """
         Closing the progress window does not handle clicks still waiting in the queue.
@@ -2934,14 +2941,15 @@ class TestTemperatureCalibrationWorkflows:
         THEN: The click is not handled before the step change returns to the event loop
         AND: The progress window is destroyed afterwards
         """
-        parameter_editor_window.root = tk_root
+        events = _FakeEventQueue()
+        parameter_editor_window.root = events  # type: ignore[assignment]
         progress_window = MagicMock()
         parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
         clicks: list[str] = []
 
         def workflow(_selected_file: str, **callbacks) -> bool:
             callbacks["get_progress_callback"]()
-            tk_root.after(0, clicks.append, "skip")
+            events.after(0, clicks.append, "skip")
             return True
 
         parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
@@ -2949,9 +2957,39 @@ class TestTemperatureCalibrationWorkflows:
         parameter_editor_window._do_tempcal_imu("01_initial.param")
 
         assert not clicks
-        _run_events_until(tk_root, lambda: progress_window.destroy.called)
+        progress_window.destroy.assert_not_called()
+        events.run()
         assert clicks == ["skip"]
         progress_window.destroy.assert_called_once_with()
+
+    def test_nested_step_change_does_not_leave_the_first_progress_window_open(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        Each calibration cleans up its own progress window.
+
+        GIVEN: A second calibration started while the first one was still finishing
+        WHEN: Both calibrations finish
+        THEN: Both progress windows are destroyed
+        """
+        first_window, second_window = MagicMock(), MagicMock()
+        parameter_editor_window.ui.create_progress_window = MagicMock(side_effect=[first_window, second_window])
+        calls: list[str] = []
+
+        def workflow(selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()
+            if not calls:
+                calls.append(selected_file)
+                parameter_editor_window._do_tempcal_imu("02_second.param")
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        scheduled = [call.args[1] for call in parameter_editor_window.root.after.call_args_list]
+        assert first_window.destroy in scheduled
+        assert second_window.destroy in scheduled
 
     def test_step_change_finishes_when_the_user_already_closed_the_progress_window(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
@@ -3011,7 +3049,6 @@ class TestTemperatureCalibrationWorkflows:
             parameter_editor_window._do_tempcal_imu("01_initial.param")
 
         parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
-        assert parameter_editor_window._tempcal_imu_progress_window is None
 
 
 class TestFileUploadHelpers:

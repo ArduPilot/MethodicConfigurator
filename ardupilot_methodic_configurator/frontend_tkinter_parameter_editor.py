@@ -408,7 +408,6 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self.current_plugin_view: PluginView | None = None
         self.parameter_area_paned: tk.PanedWindow | None = None
         self.parameter_container: ttk.Frame
-        self._tempcal_imu_progress_window: ProgressWindow | None = None
         self.file_upload_progress_window: ProgressWindow | None = None
         self._configured_upload_active = False
         self._param_file_change_active = False
@@ -1707,6 +1706,9 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             """GUI callback for file selection dialog."""
             return self.ui.askopenfilename(title=title, filetypes=[(_("ArduPilot binary log files"), filetypes)])
 
+        # Local to this call: a nested step change has its own progress window
+        progress_windows: list[ProgressWindow] = []
+
         def get_progress_callback() -> Callable | None:
             """Create and return progress window callback only when calibration will actually happen."""
             show_only_on_update = True
@@ -1719,7 +1721,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             # Closed by hide_progress_window_when_complete() and the finally clause below instead
             tempcal_imu_progress_window.auto_close_on_complete = False
             # Store reference for cleanup
-            self._tempcal_imu_progress_window = tempcal_imu_progress_window
+            progress_windows.append(tempcal_imu_progress_window)
 
             def hide_progress_window_when_complete(percent: int) -> None:
                 tempcal_imu_progress_window.update_progress_bar_300_pct(percent)
@@ -1743,9 +1745,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
         finally:
             # Clean up progress window if it was created
-            progress_window = self._tempcal_imu_progress_window
-            if progress_window is not None:
-                self._tempcal_imu_progress_window = None
+            for progress_window in progress_windows:
                 with contextlib.suppress(tk.TclError):  # the user may have closed it
                     progress_window.progress_window.withdraw()
                 # The calibration blocks the event loop for a long time. Destroying the window
