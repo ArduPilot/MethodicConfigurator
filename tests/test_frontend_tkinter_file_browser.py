@@ -817,6 +817,20 @@ class TestFileBrowserWindow:
             with contextlib.suppress(tk.TclError):
                 window.root.destroy()
 
+    def test_external_transfer_cannot_interrupt_a_browser_task(self) -> None:
+        window = _bare_window()
+        window.root = MagicMock()
+        window._task_runner = MagicMock(active=True)
+        bind = MagicMock(return_value=contextlib.nullcontext())
+
+        window.run(bind)
+
+        reserve = bind.call_args.args[0]
+        with reserve() as available:
+            assert not available
+        window.root.mainloop.assert_called_once_with()
+        assert window._task_runner.active
+
     def test_close_is_disabled_during_remote_listing(self) -> None:
         """The browser stays open and explains why it cannot close during a listing."""
         window = _bare_window()

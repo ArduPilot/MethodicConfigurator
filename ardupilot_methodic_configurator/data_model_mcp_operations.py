@@ -33,7 +33,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_report_json imp
 
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
-    from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
+    from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
 
 T = TypeVar("T")
 MAX_LOG_SIZE_BYTES = 2 * 1024**3
@@ -49,7 +49,9 @@ class RunWorker(Protocol):  # pylint: disable=too-few-public-methods
 class WindowContext:
     """Capabilities and analysis cache shared only while this project window is bound."""
 
-    editor: "ParameterEditor"
+    vehicle_directory: Callable[[], str]
+    analysis_inputs: Callable[[], "LogAnalysisInputs"]
+    editor: "ParameterEditor | None" = None
     paths: LocalPathPolicy = field(default_factory=LocalPathPolicy)
     show_report: Callable[[LogSummary], object] = lambda _summary: None
     log_cache: dict[str, Any] = field(default_factory=dict)
@@ -86,10 +88,13 @@ class AmcMcpOperations:
 
     @property
     def editor(self) -> "ParameterEditor":
-        return self.context.window.editor
+        editor = self.context.window.editor
+        if editor is None:
+            raise McpRequestError(McpErrorCode.FC_NOT_CONNECTED, "No controller is available in this window.")
+        return editor
 
     def _local(self, path: str) -> Path:
-        return self.context.window.paths.resolve(path, self.editor.get_vehicle_directory())
+        return self.context.window.paths.resolve(path, self.context.window.vehicle_directory())
 
     def _remote(self, path: str, *, root: bool = False) -> str:
         if not self.editor.is_fc_link_connected:
@@ -331,8 +336,8 @@ class AmcMcpOperations:
         stat = local.stat()
         if local.suffix.lower() != ".bin" or stat.st_size > MAX_LOG_SIZE_BYTES:
             raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {MAX_LOG_SIZE_BYTES} bytes.")
-        inputs = self.editor.get_log_analysis_context_inputs()
-        vehicle_dir = self.editor.get_vehicle_directory()
+        inputs = self.context.window.analysis_inputs()
+        vehicle_dir = self.context.window.vehicle_directory()
 
         def analyze() -> tuple[LogSummary, WireResult]:
             self.context.check_request()

@@ -15,6 +15,7 @@ import json
 import logging
 from argparse import ArgumentParser, Namespace
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from pathlib import Path
 from queue import Queue
 from shutil import copyfile
@@ -41,7 +42,12 @@ from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, Mcp
 from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, OperationContext, WindowContext
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
-from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import (
+    TkMcpBridge,
+    editor_context,
+    mcp_session,
+    report_context,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -131,18 +137,29 @@ def run_client(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path) -> 
         runner.run(asyncio.wait_for(use_tools(url, token, kinds, log), timeout=12))
 
 
+def window_for_tools(kinds: tuple[ToolKind, ...], log: Path) -> WindowContext:
+    if kinds == (ToolKind.LOG_ANALYSIS,):
+        filesystem = Mock(vehicle_dir=str(log.parent), vehicle_type="", fw_version="", configuration_steps={}, doc_dict={})
+        filesystem.vehicle_components_fs.data = {}
+        window = report_context(filesystem, str(log), Mock())
+        assert window.editor is None
+        return window
+
+    editor = create_autospec(ParameterEditor, instance=True)
+    editor.get_vehicle_directory.return_value = str(log.parent)
+    editor.is_fc_link_connected = True
+    editor.is_mavftp_supported = True
+    editor.get_remote_files.return_value = []
+    editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs("", "", {}, {}, None)
+    return editor_context(editor)
+
+
 @pytest.mark.parametrize("kinds", [(ToolKind.FILE_TRANSFER,), (ToolKind.LOG_ANALYSIS,), tuple(ToolKind)])
 def test_authenticated_client_can_use_the_tools_offered_by_its_window(
     kinds: tuple[ToolKind, ...], tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     log = tmp_path / "flight.bin"
     copyfile(Path(__file__).parent / "fixtures" / "backend_log_80k.bin", log)
-    editor = create_autospec(ParameterEditor, instance=True)
-    editor.get_vehicle_directory.return_value = str(tmp_path)
-    editor.is_fc_link_connected = True
-    editor.is_mavftp_supported = True
-    editor.get_remote_files.return_value = []
-    editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs("", "", {}, {}, None)
     callbacks: Queue[Callable[[], None]] = Queue()
     root = Mock()
     root.after.side_effect = lambda _delay, callback: callbacks.put(callback)
@@ -163,7 +180,7 @@ def test_authenticated_client_can_use_the_tools_offered_by_its_window(
         assert len(token) >= 40
         assert token not in caplog.text
 
-        with bridge.bind(root, editor), ThreadPoolExecutor(max_workers=1) as pool:
+        with bridge.bind(root, window_for_tools(kinds, log)), ThreadPoolExecutor(max_workers=1) as pool:
             result = pool.submit(run_client, server.url, token, kinds, log)
             while not wait([result], timeout=0.01).done:
                 callbacks.get(timeout=2)()
@@ -179,7 +196,14 @@ def test_declined_file_deletion_leaves_the_controller_untouched() -> None:
     editor.is_mavftp_supported = True
     confirm = Mock(return_value=False)
     worker = Mock()
-    services = AmcMcpOperations(OperationContext(WindowContext(editor), worker, Mock(), confirm))
+    services = AmcMcpOperations(
+        OperationContext(
+            WindowContext(editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor),
+            worker,
+            Mock(),
+            confirm,
+        )
+    )
 
     with pytest.raises(McpRequestError) as failed:
         services.amc_ftp_delete("/example")
@@ -234,7 +258,7 @@ def test_cancelled_log_analysis_stops_before_next_stage(
     monkeypatch.setattr(data_model_mcp_operations, "extract_log", extract)
     monkeypatch.setattr(annotate_params, "download_parameter_metadata", download_metadata)
     monkeypatch.setattr(data_model_mcp_operations, "analyze_log_data", analyze)
-    window = WindowContext(editor)
+    window = WindowContext(editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor)
     services = AmcMcpOperations(OperationContext(window, lambda work: work(), check, Mock(), progress=Mock()))
     with pytest.raises(McpRequestError) as failed:
         services.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
@@ -313,8 +337,38 @@ def test_expired_confirmation_cannot_authorize_deletion() -> None:
         return True
 
     worker = Mock()
-    services = AmcMcpOperations(OperationContext(WindowContext(editor), worker, check, accept_late))
+    services = AmcMcpOperations(
+        OperationContext(
+            WindowContext(editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor),
+            worker,
+            check,
+            accept_late,
+        )
+    )
     with pytest.raises(McpRequestError) as failed:
         services.amc_ftp_delete("/example")
     assert failed.value.code == McpErrorCode.TIMEOUT
     worker.assert_not_called()
+
+
+def test_bridge_reports_busy_without_starting_a_controller_operation() -> None:
+    bridge = TkMcpBridge()
+    editor = create_autospec(ParameterEditor, instance=True)
+    window = WindowContext(editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor)
+    root = Mock()
+    callbacks: Queue[Callable[[], None]] = Queue()
+    root.after.side_effect = lambda _delay, callback: callbacks.put(callback)
+    tool = next(entry for entry in TOOLS if entry.name == "amc_ftp_list")
+
+    async def call_busy_window() -> None:
+        pending = asyncio.create_task(bridge.call(tool, {}, Mock()))
+        await asyncio.sleep(0)
+        callbacks.get_nowait()()
+        with pytest.raises(McpRequestError) as failed:
+            await asyncio.wait_for(pending, 2)
+        assert failed.value.code == McpErrorCode.BUSY
+
+    with bridge.bind(root, window, {ToolKind.FILE_TRANSFER: lambda: nullcontext(enter_result=False)}):
+        asyncio.run(call_busy_window())
+    editor.get_remote_files.assert_not_called()
+    assert not bridge.active

@@ -41,8 +41,6 @@ from ardupilot_methodic_configurator.backend_filesystem_program_settings import 
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
 from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import FlightControllerReconnect
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
-from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError
-from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import (
     ComponentEditorDeps,
     ExperimentChoice,
@@ -418,7 +416,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self._close_pending = False
         self._param_download_progress_window: ProgressWindow | None = None
         self._log_availability_report_window: LogAvailabilityReportWindow | None = None
-        self._mcp_active = False
+        self._external_operation_active = False
         self._log_analysis_running = False
         self._file_browser_window: FileBrowserWindow | None = None
         self._log_report_return_pending: bool = False
@@ -538,36 +536,37 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         return True
 
     @contextlib.contextmanager
-    def mcp_operation(self, kind: ToolKind) -> Generator[None]:
+    def reserve_operation(self, *, uses_controller: bool) -> Generator[bool]:
         """Reserve the editor and controller while a tool uses the project."""
         recovery = self._connection_recovery
-        if recovery is not None and recovery.operation_active:
-            raise McpRequestError(McpErrorCode.BUSY, "The flight controller is in use.")
+        controller_busy = recovery is not None and recovery.operation_active
         if (
-            self._close_pending
+            controller_busy
+            or self._close_pending
             or self._param_file_change_active
             or self._log_analysis_running
             or self._connection_reader_busy()
         ):
-            raise McpRequestError(McpErrorCode.BUSY, "The editor is performing another operation.")
+            yield False
+            return
 
         owner = object()
-        self._mcp_active = True
+        self._external_operation_active = True
         self.navigation_lock.acquire(owner)
         try:
             with contextlib.ExitStack() as cleanup:
-                if kind is ToolKind.FILE_TRANSFER:
+                if uses_controller:
                     if recovery is not None:
                         cleanup.enter_context(recovery.operation())
                     cleanup.callback(self._lock_connection_plugin(owner))
                     cleanup.callback(self._pause_plugin_receiver())
                 else:
                     self._log_analysis_running = True
-                yield
+                yield True
         finally:
             self._log_analysis_running = False
             self.navigation_lock.release(owner)
-            self._mcp_active = False
+            self._external_operation_active = False
 
     def _connection_reader_busy(self) -> bool:
         """Open sub-applications and nested editor operations retain exclusive reception."""
@@ -3041,7 +3040,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def _finish_pending_close(self) -> None:
         """Wait for recovery through one retry chain, then offer to save once."""
-        if getattr(self, "_mcp_active", False) or not self._stop_parameter_presence_check():
+        if getattr(self, "_external_operation_active", False) or not self._stop_parameter_presence_check():
             self.root.after(25, self._finish_pending_close)
             return
         if not self._stop_connection_monitor():

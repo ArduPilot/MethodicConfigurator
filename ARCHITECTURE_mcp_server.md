@@ -29,8 +29,10 @@ The proxy tests use in-memory streams to exercise these cases without a running 
 
 1. The HTTP thread submits a request to the bounded queue in `TkMcpBridge`.
    An unbound window returns `NO_ACTIVE_EDITOR`. A full queue returns `BUSY`.
-2. The Tk event loop takes one request at a time. The editor or file browser reserves its controls
-   and checks for conflicting operations. Confirmations run on the Tk thread.
+2. The Tk event loop takes one request at a time. Each entry point maps tool families to window reservations.
+   Windows report availability and manage their own locks. The bridge translates a failed reservation to
+   `BUSY` and runs confirmations on the Tk thread. The standalone report takes a project snapshot directly
+   from its filesystem and requires no parameter editor or flight controller.
 3. Workers perform controller I/O and log analysis while Tk processes events.
    Log extraction checks cancellation on progress updates. Analysis checks deadlines and cancellation
    before and after metadata retrieval and between subsystems. An in-flight network request can still finish.

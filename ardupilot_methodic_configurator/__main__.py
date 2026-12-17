@@ -75,7 +75,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_connectio
 )
 from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_info import FlightControllerInfoWindow
 from ardupilot_methodic_configurator.frontend_tkinter_log_analysis import LogAnalysisReportWindow
-from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, editor_context, mcp_session
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorAction, ParameterEditorWindow
 from ardupilot_methodic_configurator.frontend_tkinter_project_opener import VehicleProjectOpenerWindow
 from ardupilot_methodic_configurator.frontend_tkinter_show import (
@@ -812,9 +812,11 @@ def parameter_editor_and_uploader(state: ApplicationState, mcp: TkMcpBridge | No
         binding = (
             mcp.bind(
                 window.root,
-                parameter_editor,
-                operation=window.mcp_operation,
-                show_report=partial(LogAnalysisReportWindow, window.root),
+                editor_context(parameter_editor, partial(LogAnalysisReportWindow, window.root)),
+                {
+                    ToolKind.FILE_TRANSFER: partial(window.reserve_operation, uses_controller=True),
+                    ToolKind.LOG_ANALYSIS: partial(window.reserve_operation, uses_controller=False),
+                },
             )
             if mcp is not None
             else nullcontext()

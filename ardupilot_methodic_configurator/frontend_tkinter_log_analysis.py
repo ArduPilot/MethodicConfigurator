@@ -22,17 +22,15 @@ from typing import Any
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_bin_log import extract_log
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
-from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
 from ardupilot_methodic_configurator.backend_internet import webbrowser_open_url
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
 from ardupilot_methodic_configurator.data_model_par_dict import Par
-from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 from ardupilot_methodic_configurator.formatting import format_elapsed_time
 from ardupilot_methodic_configurator.frontend_tkinter_autoresize_combobox import AutoResizeCombobox
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
-from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session, report_context
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
@@ -513,8 +511,7 @@ def _run_standalone_report(args: Namespace, mcp: TkMcpBridge | None) -> None:
         LogAnalysisReportWindow(window.root, new_summary)
 
     window.root.protocol("WM_DELETE_WINDOW", close)
-    editor = ParameterEditor("", FlightController(), filesystem)
-    with mcp.bind(window.root, editor, show_report=show_report, selected_log=logfile):
+    with mcp.bind(window.root, report_context(filesystem, logfile, show_report)):
         window.run()
 
 

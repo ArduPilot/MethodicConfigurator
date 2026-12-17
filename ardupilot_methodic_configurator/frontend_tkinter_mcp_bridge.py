@@ -12,7 +12,7 @@ import asyncio
 import logging
 import threading
 import tkinter as tk
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
@@ -28,13 +28,43 @@ from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPa
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, OperationContext, T, WindowContext
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import Tool, ToolKind
+from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import ask_yesno_popup
 
 if TYPE_CHECKING:
     from argparse import Namespace
 
+    from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
     from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
     from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
+
+
+Reservation = Callable[[], AbstractContextManager[bool]]
+
+
+def editor_context(
+    editor: "ParameterEditor", show_report: Callable[["LogSummary"], object] = lambda _summary: None
+) -> WindowContext:
+    """Expose the current project and controller to the editor or standalone browser."""
+    return WindowContext(
+        vehicle_directory=editor.get_vehicle_directory,
+        analysis_inputs=editor.get_log_analysis_context_inputs,
+        editor=editor,
+        paths=LocalPathPolicy.for_window(ProgramSettings.mcp_allowed_log_dirs()),
+        show_report=show_report,
+    )
+
+
+def report_context(
+    filesystem: "LocalFilesystem", selected_log: str, show_report: Callable[["LogSummary"], object]
+) -> WindowContext:
+    """Expose the standalone report's project and selected file without a controller."""
+    return WindowContext(
+        vehicle_directory=lambda: filesystem.vehicle_dir,
+        analysis_inputs=partial(LogAnalysisInputs.from_filesystem, filesystem),
+        paths=LocalPathPolicy.for_window(ProgramSettings.mcp_allowed_log_dirs(), selected_log),
+        show_report=show_report,
+    )
 
 
 @dataclass
@@ -67,16 +97,26 @@ class TkMcpBridge:
     def bind(
         self,
         root: tk.Tk | tk.Toplevel,
-        editor: "ParameterEditor",
-        *,
-        show_report: Callable[["LogSummary"], object] = lambda _summary: None,
-        operation: Callable[[ToolKind], AbstractContextManager[None]] = lambda _kind: nullcontext(),
-        selected_log: str | None = None,
+        window: WindowContext,
+        reservations: Mapping[ToolKind, Reservation] | None = None,
     ) -> Generator[None, None, None]:
         """Associate requests with this window for the lifetime of its event loop."""
-        paths = LocalPathPolicy.for_window(ProgramSettings.mcp_allowed_log_dirs(), selected_log)
-        window = WindowContext(editor, paths, show_report)
         after: str
+
+        def dispatch(request: Request) -> WireResult:
+            request.check_deadline()
+            reserve = reservations[request.tool.policy.kind] if reservations is not None else None
+            with reserve() if reserve is not None else nullcontext(enter_result=True) as available:
+                if not available:
+                    raise McpRequestError(McpErrorCode.BUSY, "The window is performing another operation.")
+                context = OperationContext(
+                    window=window,
+                    ask_user=partial(ask_yesno_popup, _("MCP file operation")),
+                    run_worker=partial(self._run_worker, root),
+                    check_request=request.check_deadline,
+                    progress=request.progress,
+                )
+                return request.tool.invoke(AmcMcpOperations(context), request.arguments)
 
         def poll() -> None:
             nonlocal after
@@ -88,17 +128,7 @@ class TkMcpBridge:
                 if request.result.set_running_or_notify_cancel():
                     try:
                         self.active = True
-                        request.check_deadline()
-                        with operation(request.tool.policy.kind):
-                            context = OperationContext(
-                                window=window,
-                                ask_user=partial(ask_yesno_popup, _("MCP file operation")),
-                                run_worker=partial(self._run_worker, root),
-                                check_request=request.check_deadline,
-                                progress=request.progress,
-                            )
-                            result = request.tool.invoke(AmcMcpOperations(context), request.arguments)
-                        request.result.set_result(result)
+                        request.result.set_result(dispatch(request))
                     except Exception as exc:  # pylint: disable=broad-exception-caught
                         # Forward callback failures to the HTTP handler.
                         request.result.set_exception(exc)
