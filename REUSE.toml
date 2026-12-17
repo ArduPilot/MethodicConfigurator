@@ -36,7 +36,7 @@ SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
-path = ["31_inflight_magnetometer_fit_setup.pdef.xml", "REUSE.toml", "SECURITY.md", "SetupDeveloperPC.bat", "SetupDeveloperPC.sh", "renovate-config.json", "renovate.json"]
+path = ["35_inflight_magnetometer_fit_setup.pdef.xml", "REUSE.toml", "SECURITY.md", "SetupDeveloperPC.bat", "SetupDeveloperPC.sh", "renovate-config.json", "renovate.json"]
 SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 

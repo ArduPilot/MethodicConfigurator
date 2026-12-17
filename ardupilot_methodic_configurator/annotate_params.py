@@ -646,7 +646,7 @@ def main() -> None:
             "ArduPlane": LUA_PARAM_DEFINITION_XML_FILE,
             "Heli": "56_inflight_magnetometer_fit_setup.pdef.xml",
             "Rover": LUA_PARAM_DEFINITION_XML_FILE,
-        }.get(args.vehicle_type, "31_inflight_magnetometer_fit_setup.pdef.xml")
+        }.get(args.vehicle_type, "35_inflight_magnetometer_fit_setup.pdef.xml")
         target = os_path.join(xml_dir, xml_file.replace(".pdef.xml", ".param"))
         if os_path.isfile(os_path.join(xml_dir, xml_file)):
             doc_dict = parse_parameter_metadata(xml_url, xml_dir, xml_file, args.vehicle_type, args.max_line_length)

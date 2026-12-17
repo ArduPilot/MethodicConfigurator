@@ -17,7 +17,7 @@ import sys
 
 # Define the source directory and the file to be copied
 BASE_TARGET_DIR = os.path.join("ardupilot_methodic_configurator", "vehicle_templates")
-FILE_TO_COPY = "31_inflight_magnetometer_fit_setup.pdef.xml"
+FILE_TO_COPY = "35_inflight_magnetometer_fit_setup.pdef.xml"
 
 logging.basicConfig(level="INFO", format="%(asctime)s - %(levelname)s - %(message)s")
 
