@@ -7,7 +7,9 @@ Both transports reach the same HTTP listener and the same confirmation dialogs.
 
 The main application passes both tool families to `mcp_session`. The standalone file browser passes
 `FILE_TRANSFER` and the standalone log report passes `LOG_ANALYSIS`.
-`AmcMcpServer` registers only matching entries from `TOOL_POLICIES`.
+`AmcMcpServer` registers only matching entries from `TOOLS`.
+Each entry binds a public name, policy and method. The server passes that entry to the Tk bridge,
+which invokes the registered method on the current request's operations object.
 Method signatures and docstrings on `AmcMcpOperations` supply the SDK schemas and descriptions.
 
 The listener binds to IPv4 loopback. After binding, AMC publishes a random credential in

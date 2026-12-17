@@ -27,7 +27,7 @@ from ardupilot_methodic_configurator.backend_filesystem_program_settings import 
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, to_jsonable
 from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, Result, T
-from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOL_POLICIES, ToolKind
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import Tool, ToolKind
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import ask_yesno_popup
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 class Request:
     """A tool call waiting for or running on the Tk thread."""
 
-    name: str
+    tool: Tool
     arguments: dict[str, Any]
     deadline: float
     progress: Callable[[int, int], None]
@@ -91,7 +91,7 @@ class TkMcpBridge:
                     try:
                         self.active = True
                         request.check_deadline()
-                        with operation(TOOL_POLICIES[request.name].kind):
+                        with operation(request.tool.policy.kind):
                             services = AmcMcpOperations(
                                 editor,
                                 confirm=partial(self._confirm, request),
@@ -102,7 +102,7 @@ class TkMcpBridge:
                                 log_cache=log_cache,
                                 show_report=show_report,
                             )
-                            result = getattr(services, request.name)(**request.arguments)
+                            result = request.tool.invoke(services, request.arguments)
                         request.result.set_result(to_jsonable(result))
                     except Exception as exc:  # pylint: disable=broad-exception-caught
                         # Forward callback failures to the HTTP handler.
@@ -126,10 +126,10 @@ class TkMcpBridge:
             with suppress(tk.TclError):
                 root.after_cancel(after)
 
-    async def call(self, name: str, arguments: dict[str, Any], progress: Callable[[int, int], None]) -> Result:
+    async def call(self, tool: Tool, arguments: dict[str, Any], progress: Callable[[int, int], None]) -> Result:
         """Wait for a Tk request and propagate client cancellation to its worker."""
-        timeout = TOOL_POLICIES[name].timeout_seconds
-        request = Request(name, arguments, monotonic() + timeout, progress)
+        timeout = tool.policy.timeout_seconds
+        request = Request(tool, arguments, monotonic() + timeout, progress)
         with self._lock:
             if not self._bound:
                 raise McpRequestError(McpErrorCode.NO_ACTIVE_EDITOR, "The AMC window is unavailable.")

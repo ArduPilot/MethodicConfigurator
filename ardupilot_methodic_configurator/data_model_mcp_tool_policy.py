@@ -8,9 +8,12 @@ SPDX-FileCopyrightText: 2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
-from types import MappingProxyType
+from typing import Any
+
+from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, Result
 
 
 class ToolKind(Enum):
@@ -31,22 +34,36 @@ class ToolPolicy:
     open_world: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class Tool:
+    """Bind the public MCP identifier to the exact method used for schema and dispatch."""
+
+    name: str
+    method: Callable[..., Result]
+    policy: ToolPolicy
+
+    def invoke(self, operations: AmcMcpOperations, arguments: dict[str, Any]) -> Result:
+        return self.method(operations, **arguments)
+
+
 _FILE_QUERY = ToolPolicy(ToolKind.FILE_TRANSFER)
 _FILE_WRITE = ToolPolicy(ToolKind.FILE_TRANSFER, read_only=False)
 _FILE_REPLACE = ToolPolicy(ToolKind.FILE_TRANSFER, read_only=False, destructive=True)
 _LOG_QUERY = ToolPolicy(ToolKind.LOG_ANALYSIS, open_world=True)
 
-TOOL_POLICIES = MappingProxyType(
-    {
-        "amc_ftp_delete": _FILE_REPLACE,
-        "amc_ftp_download": _FILE_REPLACE,
-        "amc_ftp_download_last_log": _FILE_WRITE,
-        "amc_ftp_list": _FILE_QUERY,
-        "amc_ftp_mkdir": _FILE_WRITE,
-        "amc_ftp_rename": _FILE_REPLACE,
-        "amc_ftp_upload": _FILE_REPLACE,
-        "amc_ftp_verify": _FILE_QUERY,
-        "amc_analyze_bin_log": _LOG_QUERY,
-        "amc_get_log_analysis_details": ToolPolicy(ToolKind.LOG_ANALYSIS, timeout_seconds=30),
-    }
+TOOLS = (
+    Tool("amc_ftp_delete", AmcMcpOperations.amc_ftp_delete, _FILE_REPLACE),
+    Tool("amc_ftp_download", AmcMcpOperations.amc_ftp_download, _FILE_REPLACE),
+    Tool("amc_ftp_download_last_log", AmcMcpOperations.amc_ftp_download_last_log, _FILE_WRITE),
+    Tool("amc_ftp_list", AmcMcpOperations.amc_ftp_list, _FILE_QUERY),
+    Tool("amc_ftp_mkdir", AmcMcpOperations.amc_ftp_mkdir, _FILE_WRITE),
+    Tool("amc_ftp_rename", AmcMcpOperations.amc_ftp_rename, _FILE_REPLACE),
+    Tool("amc_ftp_upload", AmcMcpOperations.amc_ftp_upload, _FILE_REPLACE),
+    Tool("amc_ftp_verify", AmcMcpOperations.amc_ftp_verify, _FILE_QUERY),
+    Tool("amc_analyze_bin_log", AmcMcpOperations.amc_analyze_bin_log, _LOG_QUERY),
+    Tool(
+        "amc_get_log_analysis_details",
+        AmcMcpOperations.amc_get_log_analysis_details,
+        ToolPolicy(ToolKind.LOG_ANALYSIS, timeout_seconds=30),
+    ),
 )

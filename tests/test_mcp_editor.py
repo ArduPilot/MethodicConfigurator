@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import asyncio
+import inspect
 import logging
 from argparse import ArgumentParser, Namespace
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -36,7 +37,7 @@ from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
 from ardupilot_methodic_configurator.data_model_local_path_policy import allowed_local_path
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError
 from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations
-from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
 from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session
 
@@ -55,6 +56,14 @@ if TYPE_CHECKING:
 def test_entry_points_accept_mcp_flag(parser_factory: "Callable[[], ArgumentParser]") -> None:
     assert parser_factory().parse_args(["--mcp-server", "--mcp-port", "0"]).mcp_server
     assert not parser_factory().parse_args([]).mcp_server
+
+
+def test_public_tool_names_are_unique_and_cover_the_operations() -> None:
+    assert len({tool.name for tool in TOOLS}) == len(TOOLS)
+    operations = {
+        method for name, method in inspect.getmembers(AmcMcpOperations, inspect.isfunction) if name.startswith("amc_")
+    }
+    assert {tool.method for tool in TOOLS} == operations
 
 
 def test_server_is_opt_in(caplog: pytest.LogCaptureFixture) -> None:

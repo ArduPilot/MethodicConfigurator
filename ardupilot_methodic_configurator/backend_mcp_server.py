@@ -40,8 +40,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpRequestError
-from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations
-from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOL_POLICIES, ToolKind, ToolPolicy
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, Tool, ToolKind
 
 if TYPE_CHECKING:
     from concurrent.futures import Future
@@ -50,7 +49,7 @@ if TYPE_CHECKING:
 class ToolDispatcher(Protocol):  # pylint: disable=too-few-public-methods
     """Dispatch an SDK tool request to the active window."""
 
-    async def call(self, name: str, arguments: dict[str, Any], progress: Callable[[int, int], None]) -> dict[str, Any]: ...
+    async def call(self, tool: Tool, arguments: dict[str, Any], progress: Callable[[int, int], None]) -> dict[str, Any]: ...
 
 
 class LocalAuthorization:  # pylint: disable=too-few-public-methods
@@ -102,11 +101,12 @@ class AmcMcpServer:
         self._credential: Path | None = None
         self._http: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
-        for name, policy in TOOL_POLICIES.items():
-            if policy.kind in kinds:
-                self._register(name, getattr(AmcMcpOperations, name), policy)
+        for tool in TOOLS:
+            if tool.policy.kind in kinds:
+                self._register(tool)
 
-    def _register(self, name: str, method: Callable, policy: ToolPolicy) -> None:
+    def _register(self, tool: Tool) -> None:
+        name, method, policy = tool.name, tool.method, tool.policy
         signature = inspect.signature(method)
         annotations = ToolAnnotations(
             read_only_hint=policy.read_only,
@@ -128,7 +128,7 @@ class AmcMcpServer:
                     pending = asyncio.run_coroutine_threadsafe(context.report_progress(current, total), loop)
 
             try:
-                result = await self.bridge.call(name, arguments, progress)
+                result = await self.bridge.call(tool, arguments, progress)
                 if pending is not None:
                     await asyncio.gather(asyncio.wrap_future(pending), return_exceptions=True)
             except McpRequestError as exc:
@@ -221,11 +221,12 @@ def validate_mcp_runtime(bridge: ToolDispatcher) -> None:
 
     async def check_tools(client: Client) -> None:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-        if tools.keys() != TOOL_POLICIES.keys():
+        expected = {tool.name: tool.policy for tool in TOOLS}
+        if tools.keys() != expected.keys():
             message = f"Unexpected MCP tool catalogue: {tools.keys()!r}"
             raise RuntimeError(message)
         for name, tool in tools.items():
-            if tool.annotations is None or tool.annotations.open_world_hint != TOOL_POLICIES[name].open_world:
+            if tool.annotations is None or tool.annotations.open_world_hint != expected[name].open_world:
                 message = f"Missing or incorrect openWorldHint for {name}"
                 raise RuntimeError(message)
         for name, arguments in (("amc_ftp_list", {}), ("amc_analyze_bin_log", {"path": "flight.bin"})):
