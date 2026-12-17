@@ -430,45 +430,47 @@ def test_availability_fixes_preserve_logging_bits_from_earlier_uploads(tk_root: 
     window.summary = MagicMock(spec=LogSummary, related_parameter_values={"LOG_BITMASK": 1.0})
     window.upload_callback = MagicMock(return_value=True)
     cards = ttk.Frame(tk_root)
-    for name, suggestion in (("IMU", 129.0), ("Power monitor", 513.0), ("Battery", 513.0)):
-        issue = AvailabilityIssue(f"Enable {name} logging", param_name="LOG_BITMASK", suggested_value=suggestion)
-        result = LogAvailabilityResult(
-            available=False, state=LogAvailabilityState.WARNING, reason=issue.message, issues=[issue], name=name
-        )
-        window._availability_result_card(cards, result, [])  # pylint: disable=protected-access
+    try:
+        for name, suggestion in (("IMU", 129.0), ("Power monitor", 513.0), ("Battery", 513.0)):
+            issue = AvailabilityIssue(f"Enable {name} logging", param_name="LOG_BITMASK", suggested_value=suggestion)
+            result = LogAvailabilityResult(
+                available=False, state=LogAvailabilityState.WARNING, reason=issue.message, issues=[issue], name=name
+            )
+            window._availability_result_card(cards, result, [])  # pylint: disable=protected-access
 
-    imu_fix, power_fix, battery_fix = [
-        button
-        for card in cards.winfo_children()
-        for button in card.winfo_children()
-        if isinstance(button, ttk.Button) and button.cget("text") == "Fix"
-    ]
-
-    def open_toplevels() -> set[tk.Toplevel]:
-        return {child for child in tk_root.winfo_children() if isinstance(child, tk.Toplevel)}
-
-    for fix in (imu_fix, power_fix):
-        existing_toplevels = open_toplevels()
-        fix.invoke()
-        (dialog,) = open_toplevels() - existing_toplevels
-        upload_button = next(
+        imu_fix, power_fix, battery_fix = [
             button
-            for frame in dialog.winfo_children()
-            for button in frame.winfo_children()
-            if isinstance(button, ttk.Button) and button.cget("text") == "Apply & Upload"
-        )
-        upload_button.invoke()
-        assert dialog not in open_toplevels()
+            for card in cards.winfo_children()
+            for button in card.winfo_children()
+            if isinstance(button, ttk.Button) and button.cget("text") == "Fix"
+        ]
 
-    assert [upload.args[0]["LOG_BITMASK"].value for upload in window.upload_callback.call_args_list] == [129.0, 641.0]
-    assert window.summary.related_parameter_values["LOG_BITMASK"] == 641.0
-    existing_toplevels = open_toplevels()
-    with patch("ardupilot_methodic_configurator.frontend_tkinter_log_availability.messagebox.showinfo") as show_info:
-        battery_fix.invoke()
+        def open_toplevels() -> set[tk.Toplevel]:
+            return {child for child in tk_root.winfo_children() if isinstance(child, tk.Toplevel)}
 
-    show_info.assert_called_once()
-    assert window.upload_callback.call_count == 2
-    assert not (open_toplevels() - existing_toplevels)
+        for fix in (imu_fix, power_fix):
+            existing_toplevels = open_toplevels()
+            fix.invoke()
+            (dialog,) = open_toplevels() - existing_toplevels
+            next(
+                button
+                for frame in dialog.winfo_children()
+                for button in frame.winfo_children()
+                if isinstance(button, ttk.Button) and button.cget("text") == "Apply & Upload"
+            ).invoke()
+            assert dialog not in open_toplevels()
+
+        assert [upload.args[0]["LOG_BITMASK"].value for upload in window.upload_callback.call_args_list] == [129.0, 641.0]
+        assert window.summary.related_parameter_values["LOG_BITMASK"] == 641.0
+        existing_toplevels = open_toplevels()
+        with patch("ardupilot_methodic_configurator.frontend_tkinter_log_availability.messagebox.showinfo") as show_info:
+            battery_fix.invoke()
+
+        show_info.assert_called_once()
+        assert window.upload_callback.call_count == 2
+        assert open_toplevels() <= existing_toplevels
+    finally:
+        cards.destroy()
 
 
 def test_continue_to_analysis_warns_about_subsystems_without_results() -> None:
