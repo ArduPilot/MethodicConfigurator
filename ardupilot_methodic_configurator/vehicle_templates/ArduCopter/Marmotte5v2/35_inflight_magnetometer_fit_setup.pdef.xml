@@ -50,7 +50,7 @@
             </param>
             <param name="WAYPT_BUZ_ENABLE" humanName="Waypoint buzzer enable" documentation="Enable audio feedback for waypoint proximity (increasing pitch/frequency as waypoint distance closes).">
                 <field name="Range">0 1</field>
-                <field name="Default">0</field>
+                <field name="Default">1</field>
             </param>
         </parameters>
     </vehicles>
