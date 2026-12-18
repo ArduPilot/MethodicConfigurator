@@ -356,7 +356,7 @@ jobs:
 
       - name: Create badge
         if: always() && github.ref == 'refs/heads/master'
-        uses: emibcn/badge-action@f9150fde070fcca0c4e832437611b44838fcd325
+        uses: emibcn/badge-action@f9150fde070fcca0c4e832437611b44838fcd325 # v2.0.4
         with:
           label: Tests
           status: '${{ fromJSON( steps.test-results.outputs.json ).formatted.stats.tests }} tests, ${{ fromJSON( steps.test-results.outputs.json ).formatted.stats.runs }} runs: ${{ fromJSON( steps.test-results.outputs.json ).conclusion }}'
@@ -365,7 +365,7 @@ jobs:
 
       - name: Upload badge to Gist
         if: always() && github.ref == 'refs/heads/master'
-        uses: andymckay/append-gist-action@ab30bf28df67017c7ad696500b218558c7c04db3
+        uses: andymckay/append-gist-action@ab30bf28df67017c7ad696500b218558c7c04db3 # 0.3
         with:
           token: ${{ secrets.GIST_TOKEN }}
           gistURL: https://gist.githubusercontent.com/amilcarlucas/81b511dc0ff92b8072613d1cd100832e

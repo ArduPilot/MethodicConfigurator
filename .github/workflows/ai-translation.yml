@@ -84,8 +84,8 @@ jobs:
           fi
 
           if [ -z "$PYTHON_GETTEXT_VERSION" ]; then
-            echo "::warning::Could not detect python-gettext version in pyproject.toml; falling back to 5.0."
             PYTHON_GETTEXT_INSTALL="python-gettext==5.0"
+            echo "::warning::Could not detect python-gettext version in pyproject.toml; falling back to $PYTHON_GETTEXT_INSTALL."
             WARNINGS=1
           else
             echo "Will install python-gettext version $PYTHON_GETTEXT_VERSION."
@@ -453,8 +453,8 @@ jobs:
           fi
 
           if [ -z "$PYTHON_GETTEXT_VERSION" ]; then
-            echo "::warning::Could not detect python-gettext version in pyproject.toml; falling back to 5.0."
             PYTHON_GETTEXT_INSTALL="python-gettext==5.0"
+            echo "::warning::Could not detect python-gettext version in pyproject.toml; falling back to $PYTHON_GETTEXT_INSTALL."
           else
             echo "Will install python-gettext version $PYTHON_GETTEXT_VERSION."
             PYTHON_GETTEXT_INSTALL="python-gettext==$PYTHON_GETTEXT_VERSION"

@@ -39,13 +39,15 @@ permissions:
   contents: read
 
 # The macOS and Linux builds use pip, which does not read tool.uv.find-links.
-# Remove once PyPI has the missing lxml 6.2.1 wheels, including CPython 3.15.
+# Remove once PyPI has the missing lxml wheels, including for CPython 3.15.
 env:
   PIP_FIND_LINKS: https://github.com/lxml/lxml/releases/expanded_assets/lxml-6.2.1
 
 jobs:
   build_windows:
     runs-on: 'windows-latest'
+    env:
+      INNO_SETUP_TAG: 'is-7_1_1'
     strategy:
       matrix:
         python-version: ['3.15.2']
@@ -97,27 +99,29 @@ jobs:
         id: cache-innosetup
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: innosetup-7.1.1-x64.exe
-          key: innosetup-7.1.1-x64-exe
+          path: innosetup-x64.exe
+          key: innosetup-${{ env.INNO_SETUP_TAG }}-x64-exe
 
       - name: Download Inno Setup installer
         if: steps.cache-innosetup.outputs.cache-hit != 'true'
         run: |
-          curl.exe --fail --location --retry 3 --output innosetup-7.1.1-x64.exe https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+          $version = $env:INNO_SETUP_TAG.Substring(3).Replace('_', '.')
+          $url = "https://github.com/jrsoftware/issrc/releases/download/$env:INNO_SETUP_TAG/innosetup-$version-x64.exe"
+          curl.exe --fail --location --retry 3 --output innosetup-x64.exe $url
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup download failed with exit code $LASTEXITCODE." }
 
       - name: Verify Inno Setup installer signature
         run: |
-          $signature = Get-AuthenticodeSignature -FilePath innosetup-7.1.1-x64.exe
+          $signature = Get-AuthenticodeSignature -FilePath innosetup-x64.exe
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Pyrsys B.V.') {
             throw "Inno Setup installer signature verification failed: $($signature.Status), $($signature.StatusMessage)"
           }
 
       - name: Install Inno Setup
         run: |
-          $installDir = Join-Path $env:RUNNER_TEMP 'InnoSetup-7.1.1'
+          $installDir = Join-Path $env:RUNNER_TEMP "InnoSetup-$env:INNO_SETUP_TAG"
           $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$installDir`"")
-          $process = Start-Process -FilePath ./innosetup-7.1.1-x64.exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow
+          $process = Start-Process -FilePath ./innosetup-x64.exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow
           if ($process.ExitCode -ne 0) { throw "Inno Setup installation failed with exit code $($process.ExitCode)." }
           "INNO_SETUP_DIR=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -528,7 +532,7 @@ jobs:
           chmod +x "$APPDIR/AppRun"
 
           # Download appimagetool (use --appimage-extract-and-run since FUSE is unavailable in CI)
-          # Pinned to 1.9.1 for security and reproducibility
+          # Use a pinned release for security and reproducibility
           wget -q "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
             -O appimagetool
           chmod +x appimagetool

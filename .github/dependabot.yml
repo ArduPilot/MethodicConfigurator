@@ -1,4 +1,5 @@
 version: 2
+# Renovate opens routine version updates. Dependabot can still open security updates.
 updates:
   - package-ecosystem: pip
     directory: /
@@ -12,7 +13,7 @@ updates:
     commit-message:
       prefix: chore
       include: scope
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - dependencies
       - python
@@ -29,7 +30,7 @@ updates:
     commit-message:
       prefix: ci
       include: scope
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - dependencies
       - github-actions
@@ -50,7 +51,7 @@ updates:
     commit-message:
       prefix: ci
       include: scope
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - dependencies
       - docker

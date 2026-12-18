@@ -3,8 +3,8 @@
 # /// script
 # requires-python = ">=3.11"
 # dependencies = [
-#     "beautifulsoup4",
-#     "httpx2",
+#     "beautifulsoup4==4.15.0",
+#     "httpx2==2.16.2",
 # ]
 # ///
 
