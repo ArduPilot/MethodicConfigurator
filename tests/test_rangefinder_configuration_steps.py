@@ -88,6 +88,7 @@ def open_step(case: tuple[str, str, str], rangefinder: tuple[str, str] | None) -
         }
 
     flight_controller = MagicMock()
+    flight_controller.master = None
     flight_controller.fc_parameters = {}
     editor = ParameterEditor(step, flight_controller, filesystem)
     errors, _infos = editor._repopulate_configuration_step_parameters()  # pylint: disable=protected-access
@@ -1149,3 +1150,26 @@ def test_moved_settings_do_not_show_the_saved_editor_state(monkeypatch: pytest.M
 
     assert editor.current_step_parameters["SERIAL2_BAUD"].get_new_value() == 115
     assert editor.current_step_parameters["SERIAL2_BAUD"].change_reason == ""
+
+
+def test_reconnect_identifies_the_old_rangefinder_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GIVEN two possible ports, WHEN a reconnect rules one out, THEN the user can disable the old port."""
+    rows = {"RNGFND1_TYPE": 8.0, "SERIAL2_PROTOCOL": 9.0, "SERIAL2_BAUD": 57.0}
+    editor = open_copter_step(("None", "None"), rows, {**rows, "SERIAL5_PROTOCOL": 9.0})
+    editor.fc_parameters["SERIAL5_PROTOCOL"] = -1.0
+
+    assert move_rangefinder(editor, "SERIAL5", "LightWareSerial") == "SERIAL2"
+    assert save_and_reopen(editor, monkeypatch) == {"SERIAL2_PROTOCOL": -1, "SERIAL5_PROTOCOL": 9, "SERIAL5_BAUD": 57}
+
+
+@pytest.mark.parametrize("first_type", [99.0, 8.000001], ids=["unknown", "fractional"])
+def test_unknown_first_sensor_type_preserves_second_rangefinder_port(
+    monkeypatch: pytest.MonkeyPatch, first_type: float
+) -> None:
+    """GIVEN an unknown first sensor, WHEN assigning it a port, THEN leave the other sensor's settings intact."""
+    second = {"SERIAL7_PROTOCOL": 9.0, "SERIAL7_BAUD": 57.0}
+    editor = open_copter_step(("None", "None"), {"RNGFND1_TYPE": first_type, "RNGFND2_TYPE": 8, **second}, {})
+
+    move_rangefinder(editor, "SERIAL5", "LightWareSerial")
+
+    assert save_and_reopen(editor, monkeypatch) == {**second, "SERIAL5_PROTOCOL": 9}

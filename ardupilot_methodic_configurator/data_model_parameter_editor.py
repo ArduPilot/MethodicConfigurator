@@ -755,7 +755,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         """
         # Keep the continuation on a reload, but discard it when the user leaves the stop.
-        if self._jump_continuation and selected_file != self._jump_continuation[0]:
+        if self._jump_continuation:
+            if selected_file == self._jump_continuation[0]:
+                return selected_file
             self._jump_continuation = None
         for dest_file, option in self._get_file_jump_options(selected_file).items():
             msg = option if isinstance(option, str) else option["message"]
@@ -3222,9 +3224,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         fc_parameters = self.fc_parameters
         type_row = rows.get("RNGFND1_TYPE")
         sensor_type = type_row.value if type_row is not None else fc_parameters.get("RNGFND1_TYPE")
-        connection = None if sensor_type is None else RANGEFINDER_CONNECTION.get(f"{sensor_type:g}")
-        if connection is not None and connection["type"] != SERIAL_PORTS:
-            return ""  # RNGFND1 is disabled or not a serial sensor, so a Rangefinder port belongs to another one
+        if sensor_type is not None:
+            connection = RANGEFINDER_CONNECTION.get(str(int(sensor_type))) if float(sensor_type).is_integer() else None
+            if connection is None or connection["type"] != SERIAL_PORTS:
+                return ""  # An unknown or non-serial first sensor cannot identify the port.
         selected = self._current_connection()
         if (
             fc_parameters
@@ -3576,7 +3579,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if self._is_unset(old) and self._is_unset(new):
             return None
         # Reconnection may have changed a known protocol without rebuilding the rows.
-        if self._is_unset(old) and self._unset_component_port:
+        if self._is_unset(old) and self._is_rangefinder_step():
             self._remember_step_connection()
         restore_protocol = self._will_restore_serial_protocol(old, new)
         file_plan = self._plan_file_connection_renames(new)

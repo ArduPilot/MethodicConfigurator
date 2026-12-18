@@ -2991,6 +2991,20 @@ class TestFileNavigationWorkflows:
 
         assert parameter_editor._handle_file_jump_workflow("01_start.param", "simple", MagicMock()) == "01_start.param"
 
+    def test_reloading_shortcut_stop_preserves_the_accepted_route(
+        self, parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+    ) -> None:
+        """GIVEN a stop with its own shortcut, WHEN reloading in simple mode, THEN stay until the user advances."""
+        start, stop, other, finish = "01_start.param", "02_stop.param", "03_other.param", "04_finish.param"
+        mock_local_filesystem.file_parameters = dict.fromkeys([start, stop, other, finish])
+        mock_local_filesystem.jump_possible.return_value = {stop: {"message": "Skip?", "continue_to": finish}}
+        assert parameter_editor._handle_file_jump_workflow(start, "simple", MagicMock()) == stop
+
+        mock_local_filesystem.jump_possible.return_value = {other: "Visit another step?"}
+
+        assert parameter_editor._handle_file_jump_workflow(stop, "simple", MagicMock()) == stop
+        assert parameter_editor.get_next_non_optional_file(stop) == finish
+
     def test_user_can_get_file_jump_options(self, parameter_editor) -> None:
         """
         User can get available file jump options.
