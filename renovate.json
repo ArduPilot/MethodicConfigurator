@@ -49,6 +49,14 @@
       "matchDatasources": ["github-releases"],
       "automerge": false,
       "rangeStrategy": "pin"
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["python-version"],
+      "matchPackageNames": ["python"],
+      "allowedVersions": "/^3\\.15\\.\\d+$/",
+      "groupName": "Python 3.15",
+      "automerge": false
     }
   ],
   "pin": {"enabled": true},
@@ -59,6 +67,19 @@
   "vulnerabilityAlerts": {"enabled": true},
   "ignorePaths": ["**/node_modules/**", "**/bower_components/**", "**/.git/**"],
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update Python 3.15 workflow pins and Coveralls carryforward flags",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/"],
+      "matchStringsStrategy": "recursive",
+      "matchStrings": [
+        "(?:^|\\r?\\n)[ \\t]*(?:python-version|carryforward):[^#\\r\\n]+",
+        "(?:[\"']|-py)(?<currentValue>3\\.15\\.\\d+)[\"',]"
+      ],
+      "datasourceTemplate": "python-version",
+      "depNameTemplate": "python",
+      "versioningTemplate": "python"
+    },
     {
       "customType": "regex",
       "managerFilePatterns": ["/\\.bash$/", "/\\.sh$/"],
