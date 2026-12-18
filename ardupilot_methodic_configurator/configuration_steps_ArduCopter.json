@@ -1175,7 +1175,18 @@
                 "WAYPT_ANNOUNCE": { },
                 "WAYPT_ANNOUNCE_S": { }
             },
-            "jump_possible": {"70_everyday_use.param": "If you are impatient and do not want a fully optimized flight controller\nYou can skip some steps now.\n\nJump to '70_everyday_use.param' file?"},
+            "jump_possible": {
+                "if": "'62_range_finder.param' in step_parameters and (('Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']) or [name for name, value in step_parameters['62_range_finder.param'].items() if name.startswith('RNGFND') and name.endswith('_TYPE') and value > 0])",
+                "then": {
+                    "62_range_finder.param": {
+                        "message": "Jump to '62_range_finder.param' to configure the rangefinder and then continue to '70_everyday_use.param'?",
+                        "continue_to": "70_everyday_use.param"
+                    }
+                },
+                "else": {
+                    "70_everyday_use.param": "If you are impatient and do not want a fully optimized flight controller\nYou can skip some steps now.\n\nJump to '70_everyday_use.param' file?"
+                }
+            },
             "old_filenames": ["22_inflight_magnetometer_fit_setup.param", "24_inflight_magnetometer_fit_setup.param", "31_inflight_magnetometer_fit_setup.param"],
             "download_file": [
                 { "source_url": "https://discuss.ardupilot.org/uploads/short-url/4pyrl7PcfqiMEaRItUhljuAqLSs.lua", "dest_local": "copter-magfit-helper.lua" },

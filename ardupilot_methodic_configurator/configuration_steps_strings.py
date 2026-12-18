@@ -362,6 +362,7 @@ Jump to '62_range_finder.param' file?""")
 you can skip some steps now.
 
 Jump to '86_position_controller.param' file?""")
+    _config_steps_strings = _("Jump to '62_range_finder.param' to configure the rangefinder and then continue to '70_everyday_use.param'?")
 
     # instructions_popup
     _config_steps_strings = _("""After the flight, analyze the .bin in the filter review tool, change the values here and upload to the FC.

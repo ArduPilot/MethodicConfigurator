@@ -322,6 +322,11 @@ The component sets `RNGFND1_TYPE`, and for a serial sensor the protocol of the c
 configuration step of ArduCopter, ArduPlane and Rover.
 Heli has no such step, so the component is only documentation there.
 
+In ArduCopter, the shortcut from step 35 to step 70 stops at step 62 if you selected a rangefinder sensor
+or the step file already enables one. Review and upload the rangefinder settings there.
+Advancing then takes you to step 70. Simple mode takes this shortcut automatically.
+If you decline the shortcut in normal mode, the steps follow their usual order.
+
 Moving the rangefinder to another serial port also moves the port's other settings in that step.
 If you change to a rangefinder that does not use a serial port, they stay in the step.
 If the component is `None` but the step already sets up a serial rangefinder, its port counts as the old port.
@@ -340,10 +345,10 @@ You can temporarily reuse a port in a configuration step.
 If moving the rangefinder would rename `SERIAL1_BAUD` to an existing `SERIAL5_BAUD` in that step,
 the parameter editor stops the move so you can decide which baud rate to keep.
 
-ArduCopter and Rover projects created before this step was added do not have the file.
-Their `RNGFND*` parameters stay in the steps where you set them, and the component does not change them.
-Create a new project to get the step.
-Only projects in the old format 1 get the file when they are upgraded, unless they already set a `RNGFND*` parameter.
+When you upgrade an ArduCopter or Rover project older than format 2, including one without a format version,
+the configurator adds `62_range_finder.param` if no existing configuration step sets a `RNGFND*` parameter.
+If a step already sets one, the configurator leaves those settings in place and skips adding the file.
+The Rangefinder component does not change those earlier steps.
 
 If you do not have a rangefinder, leave both fields at `None`.
 `None` leaves the configuration step as it is: it does not change `RNGFND1_TYPE`

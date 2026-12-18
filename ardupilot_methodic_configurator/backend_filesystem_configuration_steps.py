@@ -28,6 +28,13 @@ from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.data_model_safe_evaluator import ConfigurationStepEvalError, safe_evaluate
 
 
+class JumpWithContinuation(TypedDict):
+    """Prompt for a shortcut that resumes at another step after visiting its destination."""
+
+    message: str
+    continue_to: str
+
+
 class PhaseData(TypedDict, total=False):
     """
     Type definition for configuration phase data.
@@ -721,10 +728,23 @@ class ConfigurationSteps:
             return str(self.configuration_steps[selected_file].get("auto_changed_by", ""))
         return ""
 
-    def jump_possible(self, selected_file: str) -> dict[str, str]:
-        if selected_file in self.configuration_steps:
-            return dict(self.configuration_steps[selected_file].get("jump_possible", {}))
-        return {}
+    def jump_possible(
+        self, selected_file: str, variables: dict | None = None, files: dict[str, ParDict] | None = None
+    ) -> dict[str, str | JumpWithContinuation]:
+        """Resolve a conditional shortcut using current component settings and saved step values."""
+        jump = self.configuration_steps.get(selected_file, {}).get("jump_possible", {})
+        if "if" not in jump:
+            return dict(jump)
+        context = {"vehicle_components": {}, **(variables or {})}
+        context["step_parameters"] = {
+            filename: {name: row.value for name, row in rows.items()} for filename, rows in (files or {}).items()
+        }
+        try:
+            condition = safe_evaluate(jump["if"], context)
+        except ConfigurationStepEvalError as exc:
+            logging_warning(_("Cannot evaluate the jump condition for %s: %s"), selected_file, exc)
+            return {}
+        return dict(jump["then" if condition else "else"])
 
     def get_documentation_text_and_url(self, selected_file: str, prefix_key: str) -> tuple[str, str]:
         documentation = self.configuration_steps.get(selected_file, {}) if self.configuration_steps else None

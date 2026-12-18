@@ -2973,7 +2973,6 @@ class TestFileNavigationWorkflows:
 
         # Assert: Jump options returned
         assert options == expected_options
-        parameter_editor._local_filesystem.jump_possible.assert_called_once_with(selected_file)
 
     @pytest.mark.parametrize(
         ("later_files", "expected_options"),

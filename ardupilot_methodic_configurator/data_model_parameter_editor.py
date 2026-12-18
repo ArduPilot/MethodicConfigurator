@@ -34,7 +34,7 @@ from packaging.version import InvalidVersion, Version
 
 from ardupilot_methodic_configurator import _, data_model_parameter_export
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
-from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import PhaseData
+from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import JumpWithContinuation, PhaseData
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
 from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import parameter_requires_reboot
 from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile, LastLogDownloadResult
@@ -222,6 +222,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     ) -> None:
         self.upload_selection = UploadSelection()
         self.current_file = current_file
+        self._jump_continuation: tuple[str, str] | None = None
         self._flight_controller = flight_controller
         self._local_filesystem = filesystem
         self._parameter_download_dir = parameter_download_dir
@@ -751,15 +752,19 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             str: The destination file to jump to, or the original file if no jump.
 
         """
-        jump_options = self._get_file_jump_options(selected_file)
-        for dest_file, msg in jump_options.items():
+        # Keep the continuation on a reload, but discard it when the user leaves the stop.
+        if self._jump_continuation and selected_file != self._jump_continuation[0]:
+            self._jump_continuation = None
+        for dest_file, option in self._get_file_jump_options(selected_file).items():
+            msg = option if isinstance(option, str) else option["message"]
             if gui_complexity == "simple" or ask_user_confirmation(
                 _("Skip some steps?"), _(msg) if msg else _("Skip to {dest_file}?").format(dest_file=dest_file)
             ):
+                self._jump_continuation = None if isinstance(option, str) else (dest_file, option["continue_to"])
                 return dest_file
         return selected_file
 
-    def _get_file_jump_options(self, selected_file: str) -> dict[str, str]:
+    def _get_file_jump_options(self, selected_file: str) -> dict[str, str | JumpWithContinuation]:
         """
         Get available file jump options for the selected file.
 
@@ -771,10 +776,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         """
         files = self._local_filesystem.file_parameters
-        options: dict[str, str] = {}
-        for dest_file, msg in self._local_filesystem.jump_possible(selected_file).items():
+        options: dict[str, str | JumpWithContinuation] = {}
+        variables = self._local_filesystem.get_eval_variables()
+        for dest_file, option in self._local_filesystem.jump_possible(selected_file, variables, files).items():
+            if isinstance(option, dict) and option["continue_to"] not in files:
+                continue  # Do not offer a shortcut that cannot reach the promised destination.
             if dest_file in files:
-                options[dest_file] = msg
+                options[dest_file] = option
                 continue
             # A project created before the destination step existed does not have its file. Use the
             # next file instead, without the message, because the message names the missing file.
@@ -1940,6 +1948,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             str | None: Next non-optional file name, or None if at the end.
 
         """
+        if self._jump_continuation:
+            stop, destination = self._jump_continuation
+            if (current_file or self.current_file) == stop and destination in self._local_filesystem.file_parameters:
+                return destination
         return self._get_adjacent_non_optional_file(current_file, gui_complexity, direction=1)
 
     def get_previous_non_optional_file(self, current_file: str | None = None, gui_complexity: str = "simple") -> str | None:
@@ -3200,12 +3212,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             return component_ports[0] if len(component_ports) == 1 else ""
         if any(self._is_disabled_rangefinder_protocol(name) or self._is_kept_rangefinder_protocol(name) for name in rows):
             return ""
+        fc_parameters = self.fc_parameters
         type_row = rows.get("RNGFND1_TYPE")
-        connection = None if type_row is None else RANGEFINDER_CONNECTION.get(f"{type_row.value:g}")
+        sensor_type = type_row.value if type_row is not None else fc_parameters.get("RNGFND1_TYPE")
+        connection = None if sensor_type is None else RANGEFINDER_CONNECTION.get(f"{sensor_type:g}")
         if connection is not None and connection["type"] != SERIAL_PORTS:
             return ""  # RNGFND1 is disabled or not a serial sensor, so a Rangefinder port belongs to another one
         selected = self._current_connection()
-        fc_parameters = self.fc_parameters
         if (
             fc_parameters
             and ConfigurationStepProcessor.is_serial_port(selected)
@@ -3381,11 +3394,23 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 # Never guess: the other serial rows can belong to a second rangefinder or to a disabled port
                 return self._rangefinder_port_in_file() or _NO_SERIAL_PORT
             return source
+        return self._source_of_selected_serial_port()
+
+    def _source_of_selected_serial_port(self) -> str:
+        """Trace a selected port back to the file, including moves deferred by a partial download."""
         for source, target in self._connection_renames.items():
             if target.startswith(f"{self._step_connection}_"):
                 return source.partition("_")[0]
             if target.startswith(f"BRD_SER{self._step_connection.removeprefix('SERIAL')}_"):
                 return "SERIAL" + source.split("_", maxsplit=2)[1].removeprefix("SER")  # codespell:ignore
+        # A partial download can leave the component's selected port without any rows.
+        # Retry the file lookup once the controller has reported its protocol.
+        if (
+            self._is_rangefinder_step()
+            and self._step_connection == self._current_connection()
+            and f"{self._step_connection}_PROTOCOL" not in self.current_step_parameters
+        ):
+            return self._configured_serial_source() or self._rangefinder_port_in_file() or _NO_SERIAL_PORT
         return self._step_connection
 
     def _configured_serial_source(self) -> str:
@@ -3472,7 +3497,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             self._load_serial_detour()
         new_connection = self._current_connection()
         if self._is_unset(new_connection) and self._unset_component_port:
-            new_connection = self._unset_component_port
+            # Newly downloaded values can invalidate the guess made when the step opened.
+            self._remember_step_connection()
+            new_connection = self._step_connection
         else:
             self._unset_component_port = ""
         active_protocol = self.serial_protocol_snapshot(self._step_connection)

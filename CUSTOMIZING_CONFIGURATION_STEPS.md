@@ -418,18 +418,47 @@ Start with the **Required Fields** for every step, then add **Optional Fields** 
   }
   ```
 
-**`jump_possible`**: Allows users to skip ahead to another step under certain conditions.
+**`jump_possible`** offers a shortcut to another step.
 
-- **Type**: Object with target step filenames as keys
-- **Value**: Message explaining the skip condition
-- **Purpose**: Provides optional shortcuts when a step can be skipped
-- **Example**:
+Use destination filenames as keys and confirmation messages as values.
+Simple mode takes the first available shortcut automatically. In normal mode, users can decline it.
 
-  ```json
+```json
+{
   "jump_possible": {
-    "05_board_orientation.param": "IMU temperature calibration reduces the number of possible 'Accel inconsistent' and 'Gyro inconsistent' errors.\nIMU temperature calibration is optional.\n\nDo you want to skip it?"
+    "05_board_orientation.param": "Skip the optional IMU temperature calibration?"
   }
-  ```
+}
+```
+
+You can also use `if`, `then` and `else` to choose between two sets of destinations.
+The condition uses the same expression evaluator as parameter rules.
+It can read the current `vehicle_components` and the saved values in `step_parameters[filename][parameter_name]`.
+Use an empty object for a branch that offers no shortcut. If evaluation fails, the editor stays on the selected step.
+
+This example takes users who selected a rangefinder to step 62 before continuing to step 70.
+
+```json
+{
+  "jump_possible": {
+    "if": "'Rangefinder' in vehicle_components and vehicle_components['Rangefinder']['FC Connection']['Protocol'] not in ['', 'None']",
+    "then": {
+      "62_range_finder.param": {
+        "message": "Configure the rangefinder before continuing to everyday use?",
+        "continue_to": "70_everyday_use.param"
+      }
+    },
+    "else": {
+      "70_everyday_use.param": "Jump to everyday use?"
+    }
+  }
+}
+```
+
+The `continue_to` destination applies only when the user takes that shortcut.
+Opening step 62 directly or through a different shortcut keeps the usual sequence.
+The supplied ArduCopter configuration also checks step 62 for enabled sensors in older projects
+that have no Rangefinder component.
 
 **`old_filenames`**: List of previous filenames for this step (for migration purposes).
 

@@ -6935,6 +6935,33 @@ def test_recovery_refreshes_fc_cells_without_advancing_or_overwriting_edits(
             table.destroy()
 
 
+def test_recovery_reports_a_changed_rangefinder_port_once(parameter_editor_window: ParameterEditorWindow) -> None:
+    """
+    Recheck the firmware port order after recovery.
+
+    GIVEN: The step selects SERIAL5 and the controller reports SERIAL2 as disabled
+    WHEN: Reconnection reveals that SERIAL2 now uses the rangefinder protocol
+    THEN: The user learns which port the firmware will use even though no missing row returned
+    """
+    window = parameter_editor_window
+    model, controller, _filesystem = _install_real_step_model(
+        window, {"SERIAL5_PROTOCOL": 9.0}, {"SERIAL5_PROTOCOL": 9.0, "SERIAL2_PROTOCOL": -1.0}
+    )
+    model._config_step_processor.variables["vehicle_components"] = {
+        "Rangefinder": {"FC Connection": {"Type": "SERIAL5", "Protocol": "LightWareSerial"}}
+    }
+    window._connection_status = MagicMock()
+    assert not model.new_final_row_infos()
+    controller.fc_parameters["SERIAL2_PROTOCOL"] = 9.0
+
+    window._finish_connection_recovery()
+    window._finish_connection_recovery()
+
+    show_info = cast("MagicMock", window.ui.show_info)
+    show_info.assert_called_once()
+    assert "SERIAL2" in show_info.call_args.args[1]
+
+
 def test_recovery_restores_previously_absent_parameter_to_table_and_upload(
     monitored_editor: ParameterEditorWindow, root: tk.Tk
 ) -> None:

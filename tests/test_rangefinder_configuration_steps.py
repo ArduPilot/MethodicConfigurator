@@ -105,17 +105,19 @@ def set_flight_controller(editor: ParameterEditor, *, connected: bool) -> None:
     )
 
 
-def load_step(editor: ParameterEditor) -> None:
-    """Load the current step the way the application does when the user selects it."""
+def load_step(
+    editor: ParameterEditor, filename: str | None = None, *, mode: str = "normal", confirm: MagicMock | None = None
+) -> None:
+    """Load a step the way the application does when the user selects it."""
     editor.handle_param_file_change_workflow(
-        editor.current_file,
+        filename or editor.current_file,
         forced=True,
-        gui_complexity="normal",
+        gui_complexity=mode,
         auto_open_documentation=False,
         handle_imu_temp_cal=MagicMock(),
         handle_copy_fc_values=MagicMock(return_value="deferred"),
         handle_upload_file=MagicMock(),
-        ask_confirmation=MagicMock(return_value=False),
+        ask_confirmation=confirm or MagicMock(return_value=False),
         show_error=MagicMock(),
         show_info=MagicMock(),
     )
@@ -526,6 +528,87 @@ def test_skipping_the_analytical_pid_optimization_leads_to_the_range_finder_step
     assert list(data["steps"]["52_barometer_compensation.param"]["jump_possible"]) == ["62_range_finder.param"]
 
 
+@pytest.mark.parametrize(
+    ("template", "port", "protocol", "sensor_type"),
+    [("ReadyToSkyZD550", "I2C1", "TeraRangerI2C", 14), ("TarotFY680Hexacopter", "other", "MAVLink", 10)],
+)
+def test_copter_template_rangefinder_matches_its_first_sensor(
+    template: str, port: str, protocol: str, sensor_type: int
+) -> None:
+    """GIVEN an active template sensor, WHEN reading its component, THEN the protocol matches the step."""
+    folder = VEHICLE_TEMPLATES_DIR / "ArduCopter" / template
+    components = json.loads((folder / "vehicle_components.json").read_text(encoding="utf-8"))["Components"]
+    assert components["Rangefinder"]["FC Connection"] == {"Type": port, "Protocol": protocol}
+    rows = ParDict.from_file(str(folder / "62_range_finder.param"))
+    assert rows["RNGFND1_TYPE"].value == sensor_type
+
+
+@pytest.mark.parametrize("mode", ["simple", "normal"])
+@pytest.mark.parametrize(
+    ("template", "component", "expected"),
+    [
+        ("ReadyToSkyZD550", None, "62_range_finder.param"),
+        ("TarotFY680Hexacopter", None, "62_range_finder.param"),
+        ("empty_4.7.x", ("SERIAL5", "LightWareSerial"), "62_range_finder.param"),
+        ("empty_4.7.x", ("None", "None"), "70_everyday_use.param"),
+    ],
+)
+def test_copter_shortcut_visits_configured_rangefinders_before_everyday_use(
+    mode: str, template: str, component: tuple[str, str] | None, expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Keep the configured rangefinder on the shortcut to everyday use.
+
+    GIVEN: A Copter with a rangefinder in the file, in the component editor, or neither
+    WHEN: The user takes the step 35 shortcut or simple mode takes it automatically
+    THEN: Only configured sensors get a stop at step 62 before step 70
+    """
+    editor = open_step(("ArduCopter", template, "62_range_finder.param"), component)
+    monkeypatch.setattr(editor, "open_documentation_in_browser", MagicMock())
+    confirm = MagicMock(return_value=True)
+    load_step(editor, "35_inflight_magnetometer_fit_setup.param", mode=mode, confirm=confirm)
+
+    assert editor.current_file == expected
+    if mode == "simple":
+        confirm.assert_not_called()
+    else:
+        assert expected in confirm.call_args.args[1]
+    if expected == "62_range_finder.param":
+        assert editor.current_step_parameters["RNGFND1_TYPE"].get_new_value() > 0
+        assert editor.get_next_non_optional_file(gui_complexity=mode) == "70_everyday_use.param"
+
+
+def test_copter_shortcut_continuation_applies_only_to_the_accepted_jump() -> None:
+    """
+    Preserve the shortcut during a reload and clear it after leaving the intermediate stop.
+
+    GIVEN: The user accepts the shortcut from step 35 and reloads the rangefinder step
+    WHEN: The user advances to everyday use and later takes the step 52 shortcut
+    THEN: Only the first visit continues directly to everyday use
+    """
+    editor = open_step(("ArduCopter", "ReadyToSkyZD550", "62_range_finder.param"), None)
+    load_step(editor, "35_inflight_magnetometer_fit_setup.param", confirm=MagicMock(return_value=True))
+    load_step(editor)
+    assert editor.get_next_non_optional_file(gui_complexity="normal") == "70_everyday_use.param"
+
+    load_step(editor, "70_everyday_use.param")
+    load_step(editor, "52_barometer_compensation.param", confirm=MagicMock(return_value=True))
+
+    assert editor.current_file == "62_range_finder.param"
+    assert editor.get_next_non_optional_file(gui_complexity="normal") == "64_position_controller.param"
+
+
+def test_declining_copter_shortcut_keeps_position_tuning_after_rangefinder() -> None:
+    """GIVEN a configured Copter, WHEN declining the shortcut, THEN normal step navigation remains available."""
+    editor = open_step(("ArduCopter", "ReadyToSkyZD550", "62_range_finder.param"), None)
+    step = "35_inflight_magnetometer_fit_setup.param"
+
+    load_step(editor, step)
+    assert editor.current_file == step
+    load_step(editor, "62_range_finder.param")
+    assert editor.get_next_non_optional_file(gui_complexity="normal") == "64_position_controller.param"
+
+
 @pytest.mark.parametrize("vehicle_type", ["ArduCopter", "Rover"])
 def test_every_template_sets_the_rangefinder_only_in_its_range_finder_step(vehicle_type: str) -> None:
     """
@@ -600,6 +683,29 @@ def test_port_in_a_step_with_a_disabled_first_rangefinder_belongs_to_another_one
         choose_in_component_editor(editor, "SERIAL5", "LightWareSerial")
 
     assert save_and_reopen(editor, monkeypatch) == {"SERIAL2_BAUD": 115, "SERIAL2_PROTOCOL": 9, "SERIAL5_PROTOCOL": 9}
+
+
+@pytest.mark.parametrize("late_read", [False, True])
+def test_rangefinder_baud_follows_the_component_after_a_partial_download(
+    monkeypatch: pytest.MonkeyPatch, late_read: bool
+) -> None:
+    """
+    A late protocol read moves the baud rate just like a complete download.
+
+    GIVEN: The plane has a rangefinder on SERIAL1 and the component editor moves it to SERIAL5
+    WHEN: The controller reports the unused destination protocol at load or during the presence check
+    THEN: The saved baud rate moves to SERIAL5 in either case
+    """
+    editor = open_step(PLANE_EXAMPLE, ("SERIAL1", "LightWareSerial"))
+    set_flight_controller(editor, connected=True)
+    if late_read:
+        del editor.fc_parameters["SERIAL5_PROTOCOL"]
+    choose_in_component_editor(editor, "SERIAL5", "LightWareSerial")
+    if late_read:
+        editor.fc_parameters["SERIAL5_PROTOCOL"] = -1.0
+        editor.rebuild_current_step_parameters()
+
+    assert save_and_reopen(editor, monkeypatch) == {"SERIAL5_PROTOCOL": 9, "SERIAL5_BAUD": 9}
 
 
 def test_disabled_old_port_stays_disabled_when_the_new_port_is_read_later(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -780,6 +886,49 @@ def test_step_that_only_has_the_port_of_a_second_rangefinder_keeps_it(second_por
 
     values = serial_values({name: row.get_new_value() for name, row in editor.current_step_parameters.items()})
     assert values == {**rows, "SERIAL5_PROTOCOL": 9}
+
+
+@pytest.mark.parametrize("late_read", [False, True])
+def test_new_controller_values_prevent_moving_the_second_rangefinder(monkeypatch: pytest.MonkeyPatch, late_read: bool) -> None:
+    """
+    A late protocol read can rule out a previously inferred port.
+
+    GIVEN: The component is unset and only the second rangefinder's port is saved in the step
+    WHEN: The controller reports the first port before the user selects it
+    THEN: The step keeps the second port's protocol and baud rate even after a late read
+    """
+    second = {"SERIAL7_PROTOCOL": 9.0, "SERIAL7_BAUD": 57.0}
+    known = {**second, "RNGFND2_TYPE": 8.0}
+    if not late_read:
+        known["SERIAL5_PROTOCOL"] = 9.0
+    editor = open_copter_step(("None", "None"), {"RNGFND1_TYPE": 8.0, **second}, known)
+    if late_read:
+        editor.fc_parameters["SERIAL5_PROTOCOL"] = 9.0
+        editor.rebuild_current_step_parameters()
+
+    move_rangefinder(editor, "SERIAL5", "LightWareSerial")
+
+    assert save_and_reopen(editor, monkeypatch) == {**second, "SERIAL5_PROTOCOL": 9}
+
+
+@pytest.mark.parametrize("first_type", [0.0, 7.0], ids=["disabled", "i2c"])
+def test_controller_type_protects_the_second_rangefinder_when_the_step_omits_the_first_type(
+    monkeypatch: pytest.MonkeyPatch, first_type: float
+) -> None:
+    """
+    Use the controller sensor type when the step has no type row.
+
+    GIVEN: Only the controller reports that the first sensor does not use a serial port
+    WHEN: The user assigns SERIAL5 to the first sensor
+    THEN: The second sensor keeps SERIAL7 and its baud rate
+    """
+    second = {"SERIAL7_PROTOCOL": 9.0, "SERIAL7_BAUD": 57.0}
+    known = {**second, "RNGFND1_TYPE": first_type, "RNGFND2_TYPE": 8.0, "SERIAL5_PROTOCOL": -1.0}
+    editor = open_copter_step(("None", "None"), second, known)
+
+    move_rangefinder(editor, "SERIAL5", "LightWareSerial")
+
+    assert save_and_reopen(editor, monkeypatch) == {**second, "SERIAL5_PROTOCOL": 9}
 
 
 def test_several_unassigned_rangefinder_ports_are_left_alone() -> None:

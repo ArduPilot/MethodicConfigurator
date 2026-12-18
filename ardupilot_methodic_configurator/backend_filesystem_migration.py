@@ -901,8 +901,8 @@ def _project_sets_rangefinder_parameters(vehicle_path: Path) -> bool:
     """
     return any(
         re.search(rb"(?:^|[\r\n])[^\w#]*RNGFND", path.read_bytes().replace(b"\0", b""))
-        for path in vehicle_path.glob("[0-9][0-9]_*.param")
-        if path.name != "00_default.param"
+        for path in vehicle_path.iterdir()
+        if is_configuration_step_filename(path.name) and path.is_file()
     )
 
 

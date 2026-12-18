@@ -2015,9 +2015,10 @@ class TestMissingConfigurationStepFileRestore:
         AND: A parameter backup with all parameters, in any text encoding
         WHEN: Missing step files are restored from the template
         THEN: The range finder step is only added if no step sets a rangefinder yet
-        AND: The backup neither counts as a step nor stops the migration
+        AND: Neither the backup nor the read-only exclusion list counts as a step
         """
         (vehicle_dir / "autobackup_00_before_ardupilot_methodic_configurator.param").write_bytes(backup)
+        (vehicle_dir / "01_ignore_readonly.param").write_text("RNGFND1_TYPE,8\n", encoding="utf-8")
         template_dir = vehicle_dir / "template"
         template_dir.mkdir()
         (template_dir / "62_range_finder.param").write_text("RNGFND1_TYPE,0\n", encoding="utf-8")

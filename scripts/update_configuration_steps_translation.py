@@ -83,9 +83,13 @@ def _add_jump_messages(
     jump_possible = step_data.get("jump_possible")
     if not isinstance(jump_possible, dict):
         return
-    for jump_message in jump_possible.values():
-        if isinstance(jump_message, str) and jump_message.strip():
-            extracted_strings["jump_messages"].add(jump_message)
+    branches = (jump_possible.get("then"), jump_possible.get("else")) if "if" in jump_possible else (jump_possible,)
+    for branch in branches:
+        if isinstance(branch, dict):
+            for option in branch.values():
+                message = option.get("message") if isinstance(option, dict) else option
+                if isinstance(message, str) and message.strip():
+                    extracted_strings["jump_messages"].add(message)
 
 
 def _add_popup_message(

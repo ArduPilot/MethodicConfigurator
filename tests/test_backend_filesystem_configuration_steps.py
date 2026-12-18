@@ -14,6 +14,7 @@ import logging
 from io import TextIOWrapper
 from json import JSONDecodeError
 from json import dumps as json_dumps
+from json import loads as json_loads
 from pathlib import Path
 from unittest.mock import call, mock_open, patch
 
@@ -1844,6 +1845,27 @@ class TestAddFromFCShorthand:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "jump",
+    [
+        {"if": "enabled", "then": {}},
+        {"if": "enabled", "then": {}, "else": {"invalid": "Skip?"}},
+        {"02_stop.param": {"message": "Skip?", "continue_to": "invalid"}},
+        {"02_stop.param": {"continue_to": "03_next.param"}},
+    ],
+)
+def test_schema_rejects_invalid_conditional_jumps(jump: dict) -> None:
+    """GIVEN a malformed shortcut, WHEN validating its branches and destinations, THEN the schema rejects it."""
+    folder = Path(__file__).resolve().parents[1] / "ardupilot_methodic_configurator"
+    document = json_loads((folder / "configuration_steps_ArduCopter.json").read_text(encoding="utf-8"))
+    schema = str(folder / "configuration_steps_schema.json")
+    assert ConfigurationSteps._is_valid_configuration(document, schema)
+
+    document["steps"]["35_inflight_magnetometer_fit_setup.param"]["jump_possible"] = jump
+
+    assert not ConfigurationSteps._is_valid_configuration(document, schema)
+
+
 class TestConfigurationNavigation:  # pylint: disable=too-many-public-methods
     """Tests for lookup helpers: auto_changed_by, jump_possible, documentation, tooltip, and plugins."""
 
@@ -1880,6 +1902,27 @@ class TestConfigurationNavigation:  # pylint: disable=too-many-public-methods
         config_steps.configuration_steps = {"test_file": {"jump_possible": {"step1": "step2"}}}
 
         assert config_steps.jump_possible("test_file") == {"step1": "step2"}
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_conditional_jump_uses_only_the_matching_branch(self, config_steps: ConfigurationSteps, enabled: bool) -> None:
+        """GIVEN a conditional shortcut, WHEN a component changes, THEN only its matching destinations are offered."""
+        shortcut = {
+            "if": "vehicle_components['Camera']['enabled']",
+            "then": {"03_camera.param": {"message": "Configure camera?", "continue_to": "05_finish.param"}},
+            "else": {"05_finish.param": "Finish?"},
+        }
+        config_steps.configuration_steps = {"01_start.param": {"jump_possible": shortcut}}
+
+        options = config_steps.jump_possible("01_start.param", {"vehicle_components": {"Camera": {"enabled": enabled}}})
+
+        assert options == shortcut["then" if enabled else "else"]
+
+    def test_invalid_jump_condition_keeps_the_user_on_the_current_step(self, config_steps: ConfigurationSteps) -> None:
+        """GIVEN a broken condition, WHEN loading a step, THEN no automatic shortcut is offered."""
+        config_steps.configuration_steps = {
+            "01_start.param": {"jump_possible": {"if": "missing_name", "then": {}, "else": {"05_finish.param": "Finish?"}}}
+        }
+        assert not config_steps.jump_possible("01_start.param")
 
     def test_jump_possible_returns_empty_dict_for_unknown_file(self, config_steps: ConfigurationSteps) -> None:
         """

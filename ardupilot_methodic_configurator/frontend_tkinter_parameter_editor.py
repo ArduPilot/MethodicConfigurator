@@ -604,7 +604,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             parameter.set_fc_value(fc_parameters.get(name))
         if self.parameter_editor.has_absent_parameters_with_fc_value():
             self._rebuild_step_and_report_new_messages()
-            self._report_final_row_messages()
+        self._report_final_row_messages()
         # A component edit during recovery may have left only a connection placeholder.
         if self.current_plugin is not None and self.current_plugin_view is None:
             self._update_plugin_layout(self.current_plugin, force_reload=True)
