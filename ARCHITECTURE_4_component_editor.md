@@ -202,6 +202,11 @@ For how to use the window, see the [component editor user manual](USERMANUAL_com
    - Cross-component compatibility checking
    - Configuration backup and persistence
 
+The component model owns which ESC telemetry fields are editable and how their values follow the control connection.
+The GUI uses these rules as the user edits. MCP stages each batch on a private copy, applies controlling fields before
+dependent fields, and validates the result before asking the user to confirm the full diff.
+The parameter editor applies accepted changes, rebuilds the derived parameters, and handles saving.
+
 ### Integration Points
 
 - **Directory Selection**: Receives vehicle directory path

@@ -20,6 +20,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import argparse
+import atexit
 import importlib
 import os
 import sys
@@ -32,9 +33,14 @@ from logging import info as logging_info
 from logging import warning as logging_warning
 from pathlib import Path
 from sys import exit as sys_exit
-from tkinter import Tk, ttk
 
 import argcomplete
+
+from ardupilot_methodic_configurator.stdio_proxy_entrypoint import run_stdio_proxy_if_requested
+
+# The stdio proxy must start before importing the Tk frontend.
+if __name__ == "__main__" and run_stdio_proxy_if_requested():
+    raise SystemExit(0)
 
 from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.backend_bin_log_validation import validate_bin_log as _run_bin_log_validation
@@ -44,6 +50,7 @@ from ardupilot_methodic_configurator.backend_filesystem_parameter_metadata impor
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller import DEVICE_FC_PARAM_FROM_FILE, FlightController
 from ardupilot_methodic_configurator.backend_internet import verify_and_open_url, webbrowser_open_url
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer, validate_mcp_runtime
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
@@ -66,6 +73,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_connectio
     FlightControllerConnectionProgress,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_info import FlightControllerInfoWindow
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorAction, ParameterEditorWindow
 from ardupilot_methodic_configurator.frontend_tkinter_project_opener import VehicleProjectOpenerWindow
 from ardupilot_methodic_configurator.frontend_tkinter_show import (
@@ -113,6 +121,7 @@ def register_plugins() -> None:
         ("frontend_tkinter_rc_calibration", "register_rc_calibration_plugin"),
         ("frontend_tkinter_rc_receiver", "register_rc_receiver_plugin"),
         ("frontend_tkinter_servo_out", "register_servo_out_plugin"),
+        # Add more plugin registrations here in the future
     )
     for module_name, registration_name in registrations:
         module_path = f"ardupilot_methodic_configurator.plugins.{module_name}"
@@ -121,8 +130,6 @@ def register_plugins() -> None:
             getattr(plugin_module, registration_name)()
         except Exception as error:  # pylint: disable=broad-exception-caught
             logging_error("Failed to register plugin %s: %s", module_name, error)
-
-    # Add more plugin registrations here in the future
 
 
 def validate_plugin_registration() -> None:
@@ -140,6 +147,8 @@ def validate_plugin_registration() -> None:
 
 def validate_tkinter_runtime() -> None:
     """Verify Tcl, Tk, and ttk initialize using the runtime's bundled library data."""
+    from tkinter import Tk, ttk  # pylint: disable=import-outside-toplevel  # noqa: PLC0415
+
     root = Tk()
     try:
         root.withdraw()
@@ -193,6 +202,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
     parser = LocalFilesystem.add_argparse_arguments(parser)
     parser = ComponentEditorWindow.add_argparse_arguments(parser)
     parser = ParameterEditorWindow.add_argparse_arguments(parser)
+    parser = AmcMcpServer.add_argparse_arguments(parser)
     parser = add_common_arguments(parser)
 
     argcomplete.autocomplete(parser)
@@ -770,12 +780,13 @@ def backup_fc_parameters(state: ApplicationState) -> None:
             logging_error(_("Unexpected error creating backup files: %s"), str(e))
 
 
-def parameter_editor_and_uploader(state: ApplicationState) -> None:
+def parameter_editor_and_uploader(state: ApplicationState, mcp_bridge: TkMcpBridge | None = None) -> None:
     """
     Start the parameter editor with the appropriate starting file.
 
     Args:
         state: Application state containing all necessary objects
+        mcp_bridge: Optional bridge for forwarding MCP requests to the editor
 
     """
     imu_tcal_available = (
@@ -795,7 +806,14 @@ def parameter_editor_and_uploader(state: ApplicationState) -> None:
             export_fc_params_missing_or_different=state.args.export_fc_params_missing_or_different,
         )
         window = ParameterEditorWindow(parameter_editor)
-        if window.run() is ParameterEditorAction.FINISHED:
+        if mcp_bridge:
+            mcp_bridge.bind(window)
+        try:
+            action = window.run()
+        finally:
+            if mcp_bridge:
+                mcp_bridge.unbind(window)
+        if action is ParameterEditorAction.FINISHED:
             return
 
         current_file = parameter_editor.current_file
@@ -804,6 +822,9 @@ def parameter_editor_and_uploader(state: ApplicationState) -> None:
 
 def _run_validation_command() -> bool:
     """Handle packaging validation modes before normal application startup."""
+    if sys.argv[1:] == ["--validate-mcp"]:
+        validate_mcp_runtime(TkMcpBridge())
+        return True
     if sys.argv[1:] == ["--validate-tkinter"]:
         validate_tkinter_runtime()
         return True
@@ -846,6 +867,24 @@ def check_parameter_metadata_compatibility(state: ApplicationState) -> None:
         sys_exit(1)
 
 
+def start_mcp_server(state: ApplicationState) -> TkMcpBridge | None:
+    """Start the optional loopback listener for this application session."""
+    args = state.args
+    if getattr(args, "mcp_server", False) is True or ProgramSettings.get_setting("mcp_server_enabled") is True:
+        try:
+            port = args.mcp_port if args.mcp_port is not None else int(str(ProgramSettings.get_setting("mcp_server_port")))
+            bridge = TkMcpBridge()
+            server = AmcMcpServer(bridge, port)
+            server.start()
+            bridge.server = server
+            atexit.register(server.stop)
+            return bridge
+        except (OSError, ValueError, OverflowError) as exc:
+            logging_error("Cannot start MCP server: %s", exc)
+            show_warning_message(_("MCP server"), str(exc))
+    return None
+
+
 def main() -> None:
     """
     Main application entry point.
@@ -853,7 +892,7 @@ def main() -> None:
     Orchestrates the entire application startup process by calling specialized functions
     for each major step.
     """
-    if _run_validation_command():
+    if run_stdio_proxy_if_requested() or _run_validation_command():
         return
 
     parser = create_argument_parser()
@@ -872,6 +911,8 @@ def main() -> None:
 
     # Migrate settings to latest format version (backward compatibility)
     ProgramSettings.migrate_settings_to_latest_version()
+
+    mcp_bridge = start_mcp_server(state)
 
     # Check for software updates
     if check_updates(state):
@@ -919,10 +960,12 @@ def main() -> None:
         state.local_filesystem.upgrade_project_parameter_files(state.flight_controller.info.flight_sw_version)
 
     # Start parameter editor
-    parameter_editor_and_uploader(state)
-
-    # Clean up and exit
-    state.flight_controller.disconnect()
+    try:
+        parameter_editor_and_uploader(state, mcp_bridge)
+    finally:
+        if mcp_bridge and mcp_bridge.server:
+            mcp_bridge.server.stop()
+        state.flight_controller.disconnect()
     sys_exit(0)
 
 
