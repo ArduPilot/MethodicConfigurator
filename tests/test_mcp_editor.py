@@ -10,16 +10,18 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import asyncio
+import errno
 import inspect
 import json
 import logging
+import os
 from argparse import ArgumentParser, Namespace
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from pathlib import Path
 from queue import Queue
 from shutil import copyfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 from unittest.mock import Mock, create_autospec
 
 import httpx2
@@ -27,6 +29,7 @@ import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp_types import TextContent
+from starlette.responses import Response
 
 from ardupilot_methodic_configurator import (
     __main__,
@@ -36,7 +39,7 @@ from ardupilot_methodic_configurator import (
     frontend_tkinter_log_analysis,
 )
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
-from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer, LocalAuthorization
 from ardupilot_methodic_configurator.backend_mcp_session import SessionToken, read_token, token_path
 from ardupilot_methodic_configurator.backend_mcp_stdio_proxy import create_argument_parser as proxy_parser
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
@@ -445,3 +448,73 @@ def test_failed_credential_publication_cleans_up_temporary_file(tmp_path: Path, 
     with pytest.raises((IsADirectoryError, PermissionError, FileExistsError)):
         SessionToken.issue(8735)
     assert list(tmp_path.iterdir()) == [destination]
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ([], 204),
+        ([("Host", "localhost:8735"), ("Origin", "http://localhost:8735")], 204),
+        ([("Host", "example.invalid:8735")], 403),
+        ([("Host", "127.0.0.1:8736")], 403),
+        ([("Host", "localhost:8735"), ("Host", "127.0.0.1:8735")], 403),
+        ([("Origin", "https://example.invalid")], 403),
+        ([("Origin", "http://127.0.0.1:8736")], 403),
+        ([("Origin", "null")], 403),
+        ([("Origin", "http://localhost:8735")] * 2, 403),
+        ([("Authorization", "Bearer invalid")], 401),
+    ],
+)
+def test_loopback_authorization_checks_headers_before_dispatch(headers: list[tuple[str, str]], status: int) -> None:
+    async def send() -> None:
+        app = LocalAuthorization(Response(status_code=204), 8735, "test-session")
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), trust_env=False) as client:
+            response = await client.post(
+                "http://127.0.0.1:8735/mcp", headers=[("Authorization", "Bearer test-session"), *headers]
+            )
+            assert response.status_code == status
+            assert "test-session" not in response.text
+
+    asyncio.run(send())
+
+
+@pytest.mark.parametrize("scenario", ["normal", "fallback", "race", "fallback_race", "interrupted", "bad_crc"])
+def test_download_publishes_only_verified_files_without_overwriting_other_writers(
+    scenario: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = tmp_path / "logs" / "flight.bin"
+    editor = create_autospec(ParameterEditor, instance=True)
+    editor.is_fc_link_connected = True
+    editor.is_mavftp_supported = True
+    editor.verify_remote_file.return_value = scenario != "bad_crc"
+
+    def download(_remote: str, local: str, _progress: object) -> bool:
+        Path(local).write_bytes(b"flight data")
+        if scenario in {"race", "fallback_race"}:
+            destination.write_bytes(b"competing writer")
+        return True
+
+    def interrupt(_source: BinaryIO, output: BinaryIO) -> None:
+        output.write(b"partial")
+        message = "copy interrupted"
+        raise OSError(message)
+
+    editor.download_remote_file.side_effect = download
+    window = WindowContext(lambda: str(tmp_path), Mock(), editor)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+    if scenario in {"fallback", "fallback_race", "interrupted"}:
+        monkeypatch.setattr(os, "link", Mock(side_effect=OSError(errno.ENOTSUP, "no hard links")))
+    if scenario == "interrupted":
+        monkeypatch.setattr(data_model_mcp_operations, "copyfileobj", interrupt)
+
+    result = operations.amc_ftp_download(["/APM/flight.bin"])
+    success = scenario in {"normal", "fallback"}
+    assert result.is_error is not success
+    assert result.data["files"][0]["status"] == ("downloaded" if success else "error")
+    if scenario in {"interrupted", "bad_crc"}:
+        assert not list(destination.parent.iterdir())
+    else:
+        assert list(destination.parent.iterdir()) == [destination]
+        assert destination.read_bytes() == (b"flight data" if success else b"competing writer")
+        if scenario == "fallback" and os.name == "posix":
+            assert destination.stat().st_mode & 0o077 == 0
