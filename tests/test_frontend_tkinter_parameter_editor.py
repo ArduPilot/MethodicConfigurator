@@ -2648,6 +2648,7 @@ class TestAnalyseLogClick:
             is_fc_connected=True,
             upload_callback=parameter_editor_window.upload_external_params,
             navigate_callback=parameter_editor_window._navigate_to_config_step,
+            current_parameter_values=ANY,
             report=None,
         )
         mock_report.return_value.run.assert_not_called()
@@ -2686,6 +2687,21 @@ class TestAnalyseLogClick:
             parameter_editor_window.parameter_editor.upload_external_params_workflow,
             changes,
         )
+
+    def test_report_reads_the_current_controller_parameter_values(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        Let a log report review its fixes against the controller's parameter values at review time.
+
+        GIVEN: a log report opened from the parameter editor
+        WHEN: the controller's parameter values change after the report opened and the report reads them
+        THEN: the report gets the editor's current controller values
+        """
+        current_parameter_values = _open_log_report(parameter_editor_window).call_args.kwargs["current_parameter_values"]
+        parameter_editor_window.parameter_editor.fc_parameters = {"LOG_BITMASK": 513.0}
+
+        assert current_parameter_values() == {"LOG_BITMASK": 513.0}
 
     def test_analysis_progress_switches_to_determinate_mode(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """The extraction progress callback should turn the scan window into a standard progress bar."""

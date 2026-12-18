@@ -1359,6 +1359,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                     upload_callback=self.upload_external_params,
                     navigate_callback=self._navigate_to_config_step,
                     report=report,
+                    current_parameter_values=lambda: self.parameter_editor.fc_parameters,
                 )
                 self._log_availability_report_window = report_window
 

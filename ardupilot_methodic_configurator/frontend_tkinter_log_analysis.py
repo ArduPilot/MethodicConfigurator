@@ -12,7 +12,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import tkinter as tk
 from argparse import ArgumentParser, Namespace
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
 from functools import partial
 from logging import basicConfig as logging_basicConfig
@@ -120,22 +120,41 @@ def _format_component(component: dict[str, Any]) -> list[str]:  # pylint: disabl
     return lines
 
 
+def current_parameter_value(
+    param_name: str,
+    logged_values: Mapping[str, float],
+    controller_values: Callable[[], Mapping[str, float]] | None,
+) -> float | None:
+    """
+    Return the value that a proposed parameter fix starts from.
+
+    The controller value is preferred because it includes every change made since the flight,
+    such as a fix applied from another report window. The logged value is the fallback when
+    the controller does not report the parameter, for example when none is connected.
+    """
+    if controller_values is not None and (value := controller_values().get(param_name)) is not None:
+        return float(value)
+    return logged_values.get(param_name)
+
+
 class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-attributes
     """Log analysis window."""
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments, too-many-positional-arguments
         self,
         root_tk: tk.Tk | tk.Toplevel | None,
         summary: LogSummary,
         report: dict[str, Any] | None = None,
         is_fc_connected: bool = False,
         upload_callback: Callable[[dict[str, Par]], bool | None] | None = None,
+        current_parameter_values: Callable[[], Mapping[str, float]] | None = None,
     ) -> None:
         super().__init__(root_tk)
         self.summary = summary
         self.report = report
         self.is_fc_connected = is_fc_connected
         self.upload_callback = upload_callback
+        self.current_parameter_values = current_parameter_values
         self._ai_panel_visible = False
 
         self.pairs = summary.paired_availability_and_analysis_results()
@@ -356,7 +375,9 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
     ) -> list[tuple[str, float | None, float, list[str]]]:
         if not isinstance(outcome.param_name, str) or not isinstance(outcome.suggested_value, (int, float)):
             return []
-        current = self.summary.related_parameter_values.get(outcome.param_name)
+        current = current_parameter_value(
+            outcome.param_name, self.summary.related_parameter_values, self.current_parameter_values
+        )
         if not include_all and (current is None or float(outcome.suggested_value) == current):
             return []
         return [(outcome.param_name, current, float(outcome.suggested_value), [outcome.message])]

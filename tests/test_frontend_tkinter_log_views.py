@@ -13,6 +13,7 @@ from tkinter import ttk
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+from ardupilot_methodic_configurator.data_model_par_dict import Par
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
 from ardupilot_methodic_configurator.frontend_tkinter_log_availability import LogAvailabilityReportWindow
 from ardupilot_methodic_configurator.frontend_tkinter_log_hardware_availability import build_hardware_tab
@@ -219,6 +220,7 @@ def test_parameter_fixes_merge_log_bitmask_and_keep_first_other_suggestion() -> 
     window.summary = SimpleNamespace(
         related_parameter_values={"LOG_BITMASK": 2, "MOT_SPIN_MIN": 0.1, "UNCHANGED": 3, "NEXT": 1.0}
     )
+    window.current_parameter_values = None
     issues = [
         SimpleNamespace(param_name="LOG_BITMASK", suggested_value=1, message="bit one"),
         SimpleNamespace(param_name="LOG_BITMASK", suggested_value=4, message="bit three"),
@@ -237,6 +239,48 @@ def test_parameter_fixes_merge_log_bitmask_and_keep_first_other_suggestion() -> 
         ("MOT_SPIN_MIN", 0.1, 0.15, ["first suggestion", "later suggestion"]),
         ("NEXT", 1.0, 2.0, ["later parameter still available"]),
     ]
+
+
+def test_fix_review_starts_from_the_controller_value_set_by_another_report() -> None:
+    """
+    Review a logging fix against the controller, not against the value this report last uploaded.
+
+    GIVEN a report that last uploaded LOG_BITMASK 129, after which another report set the controller to 513,
+    WHEN the user reviews the fix for the logging bit that the other report cleared,
+    THEN the proposal starts from 513 and sets that bit again instead of reporting no remaining changes.
+    """
+    window = LogAvailabilityReportWindow.__new__(LogAvailabilityReportWindow)
+    window.root = MagicMock()
+    window.summary = SimpleNamespace(related_parameter_values={"LOG_BITMASK": 129.0})
+    window.current_parameter_values = lambda: {"LOG_BITMASK": 513.0}
+    issue = SimpleNamespace(param_name="LOG_BITMASK", suggested_value=129.0, message="Enable IMU logging")
+
+    with (
+        patch.object(window, "_open_review_dialog") as open_review,
+        patch("ardupilot_methodic_configurator.frontend_tkinter_log_availability.messagebox.showinfo") as show_info,
+    ):
+        window._review_fixes_for_issues([issue])  # pylint: disable=protected-access
+
+    open_review.assert_called_once_with([("LOG_BITMASK", 513.0, 641.0, ["Enable IMU logging"])])
+    show_info.assert_not_called()
+
+
+def test_fix_review_uses_the_logged_value_when_the_controller_has_none() -> None:
+    """
+    Keep proposing fixes from the log when the controller does not report the parameter.
+
+    GIVEN controller values without LOG_BITMASK and a log that recorded LOG_BITMASK 2,
+    WHEN the proposed fixes are calculated,
+    THEN the logged value is the starting point.
+    """
+    window = LogAvailabilityReportWindow.__new__(LogAvailabilityReportWindow)
+    window.summary = SimpleNamespace(related_parameter_values={"LOG_BITMASK": 2.0})
+    window.current_parameter_values = lambda: {"LOG_DISARMED": 0.0}
+    issue = SimpleNamespace(param_name="LOG_BITMASK", suggested_value=4.0, message="bit three")
+
+    fixes = window._fixes_for_issues([issue])  # pylint: disable=protected-access
+
+    assert fixes == [("LOG_BITMASK", 2.0, 6.0, ["bit three"])]
 
 
 def test_navigation_restores_parent_window_after_selecting_a_step() -> None:
@@ -429,6 +473,7 @@ def test_availability_fixes_preserve_logging_bits_from_earlier_uploads(tk_root: 
     window.is_fc_connected = True
     window.summary = MagicMock(spec=LogSummary, related_parameter_values={"LOG_BITMASK": 1.0})
     window.upload_callback = MagicMock(return_value=True)
+    window.current_parameter_values = None
     cards = ttk.Frame(tk_root)
     try:
         for name, suggestion in (("IMU", 129.0), ("Power monitor", 513.0), ("Battery", 513.0)):
@@ -473,6 +518,71 @@ def test_availability_fixes_preserve_logging_bits_from_earlier_uploads(tk_root: 
         cards.destroy()
 
 
+def test_availability_fixes_keep_logging_bits_applied_from_another_report_window(tk_root: tk.Tk) -> None:
+    """
+    Keep logging enabled by one report window when a second window on the same controller applies its fix.
+
+    GIVEN two report windows on one controller, both drawn from a log with only LOG_BITMASK bit 0 set,
+    WHEN the user applies the IMU fix in the first window and then the Power monitor fix in the second,
+    THEN the second upload keeps the IMU bit, and the first window then has no IMU change left to apply.
+    """
+    controller_values = {"LOG_BITMASK": 1.0}
+    uploaded: list[float] = []
+
+    def upload_to_controller(changes: dict[str, Par]) -> bool:
+        uploaded.append(changes["LOG_BITMASK"].value)
+        controller_values.update({name: par.value for name, par in changes.items()})
+        return True
+
+    def open_toplevels() -> set[tk.Toplevel]:
+        return {child for child in tk_root.winfo_children() if isinstance(child, tk.Toplevel)}
+
+    def fix_button_in_new_report(cards: ttk.Frame, name: str, suggestion: float) -> ttk.Button:
+        window = LogAvailabilityReportWindow.__new__(LogAvailabilityReportWindow)
+        window.root = tk_root
+        window.dpi_scaling_factor = 1.0
+        window.is_fc_connected = True
+        window.summary = MagicMock(spec=LogSummary, related_parameter_values={"LOG_BITMASK": 1.0})
+        window.upload_callback = upload_to_controller
+        window.current_parameter_values = lambda: controller_values
+        issue = AvailabilityIssue(f"Enable {name} logging", param_name="LOG_BITMASK", suggested_value=suggestion)
+        result = LogAvailabilityResult(
+            available=False, state=LogAvailabilityState.WARNING, reason=issue.message, issues=[issue], name=name
+        )
+        window._availability_result_card(cards, result, [])  # pylint: disable=protected-access
+        (card,) = cards.winfo_children()
+        return next(button for button in card.winfo_children() if isinstance(button, ttk.Button))
+
+    def apply_fix(fix: ttk.Button) -> None:
+        existing_toplevels = open_toplevels()
+        fix.invoke()
+        (dialog,) = open_toplevels() - existing_toplevels
+        next(
+            button
+            for frame in dialog.winfo_children()
+            for button in frame.winfo_children()
+            if isinstance(button, ttk.Button) and button.cget("text") == "Apply & Upload"
+        ).invoke()
+        assert dialog not in open_toplevels()
+
+    first_cards, second_cards = ttk.Frame(tk_root), ttk.Frame(tk_root)
+    try:
+        imu_fix = fix_button_in_new_report(first_cards, "IMU", 129.0)
+        power_fix = fix_button_in_new_report(second_cards, "Power monitor", 513.0)
+
+        apply_fix(imu_fix)
+        apply_fix(power_fix)
+
+        assert uploaded == [129.0, 641.0]
+        with patch("ardupilot_methodic_configurator.frontend_tkinter_log_availability.messagebox.showinfo") as show_info:
+            imu_fix.invoke()
+        show_info.assert_called_once()
+        assert uploaded == [129.0, 641.0]
+    finally:
+        first_cards.destroy()
+        second_cards.destroy()
+
+
 def test_continue_to_analysis_warns_about_subsystems_without_results() -> None:
     """
     Explain which analysis sections will be skipped before opening detailed results.
@@ -489,6 +599,7 @@ def test_continue_to_analysis_warns_about_subsystems_without_results() -> None:
     window.vehicle_dir = "/vehicle"
     window.is_fc_connected = True
     window.upload_callback = MagicMock()
+    window.current_parameter_values = MagicMock()
     window.report = {"flight": "test"}
 
     with (
@@ -507,6 +618,7 @@ def test_continue_to_analysis_warns_about_subsystems_without_results() -> None:
         window.summary,
         is_fc_connected=True,
         upload_callback=window.upload_callback,
+        current_parameter_values=window.current_parameter_values,
         report={"flight": "test"},
     )
 
@@ -653,6 +765,7 @@ def test_report_window_initializes_and_builds_each_report_section() -> None:
     summary = MagicMock()
     upload_callback = MagicMock()
     navigate_callback = MagicMock()
+    current_parameter_values = MagicMock()
     report = {"flight": "test"}
 
     with (
@@ -670,6 +783,7 @@ def test_report_window_initializes_and_builds_each_report_section() -> None:
             "/vehicle",
             upload_callback=upload_callback,
             navigate_callback=navigate_callback,
+            current_parameter_values=current_parameter_values,
             report=report,
         )
 
@@ -679,6 +793,7 @@ def test_report_window_initializes_and_builds_each_report_section() -> None:
     assert window.is_fc_connected is False
     assert window.upload_callback is upload_callback
     assert window.navigate_callback is navigate_callback
+    assert window.current_parameter_values is current_parameter_values
     assert window._parent_root is root  # pylint: disable=protected-access
     assert window.report is report
     assert window._analysis_window is None  # pylint: disable=protected-access
@@ -810,6 +925,7 @@ def test_continue_to_analysis_skips_warning_when_every_subsystem_has_results() -
     window.vehicle_dir = "/vehicle"
     window.is_fc_connected = False
     window.upload_callback = None
+    window.current_parameter_values = None
     window.report = None
 
     with (

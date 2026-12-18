@@ -422,6 +422,7 @@ def bare_window() -> LogAnalysisReportWindow:
     window.root = MagicMock()
     window.main_frame = MagicMock()
     window.summary = MagicMock(related_parameter_values={})
+    window.current_parameter_values = None
     return window
 
 
@@ -434,8 +435,7 @@ class TestWindowConstruction:
         patched_widgets: dict[str, MagicMock],
         availability_results: list[MagicMock],
         analysis_results: list[MagicMock],
-        *,
-        report: dict | None = None,
+        **window_kwargs: object,
     ) -> LogAnalysisReportWindow:
         _ = patched_widgets  # Keep the widget patches active while constructing the window.
         mocker.patch.object(LogAnalysisReportWindow, "calculate_scaled_geometry", return_value="1050x800")
@@ -449,7 +449,17 @@ class TestWindowConstruction:
             self.main_frame = MagicMock()
 
         mocker.patch(f"{MODULE}.BaseWindow.__init__", _fake_base_init)
-        return LogAnalysisReportWindow(root, summary, report=report)
+        return LogAnalysisReportWindow(root, summary, **window_kwargs)
+
+    def test_window_keeps_the_controller_value_source(
+        self, mocker: MockerFixture, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        """The window keeps its caller's source of current controller values for reviewing fixes."""
+        current_parameter_values = MagicMock(return_value={})
+
+        window = self._build_window(mocker, patched_widgets, [], [], current_parameter_values=current_parameter_values)
+
+        assert window.current_parameter_values is current_parameter_values
 
     def test_selector_defaults_to_first_subsystem(self, mocker: MockerFixture, patched_widgets: dict[str, MagicMock]) -> None:
         """
@@ -794,6 +804,33 @@ class TestRenderSubsystem:
         fixes = bare_window._fix_for_outcome(outcome)
 
         assert fixes == [("MOT_SPIN_MIN", 0.1, 0.15, ["finding"])]
+
+    @pytest.mark.parametrize(
+        ("controller_value", "expected_fixes"),
+        [
+            pytest.param(0.12, [("MOT_SPIN_MIN", 0.12, 0.15, ["finding"])], id="controller-changed-since-flight"),
+            pytest.param(0.15, [], id="controller-already-fixed"),
+            pytest.param(0.0, [("MOT_SPIN_MIN", 0.0, 0.15, ["finding"])], id="controller-value-zero"),
+        ],
+    )
+    def test_outcome_fix_starts_from_the_controller_value(
+        self,
+        bare_window: LogAnalysisReportWindow,
+        controller_value: float,
+        expected_fixes: list[tuple[str, float, float, list[str]]],
+    ) -> None:
+        """
+        Propose an analysis fix from the controller's current value rather than the logged one.
+
+        GIVEN: a parameter logged as 0.1 that has been changed on the controller since the flight
+        WHEN: the fix for an outcome suggesting 0.15 is calculated
+        THEN: the proposal starts from the controller value, even zero, and none is offered if it already matches
+        """
+        outcome = _make_outcome(param_name="MOT_SPIN_MIN", suggested_value=0.15)
+        bare_window.summary.related_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.current_parameter_values = lambda: {"MOT_SPIN_MIN": controller_value}
+
+        assert bare_window._fix_for_outcome(outcome) == expected_fixes
 
     @pytest.mark.parametrize("upload_result", [None, True])
     def test_analysis_fix_accepts_non_false_upload_result(
