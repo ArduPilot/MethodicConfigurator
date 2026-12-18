@@ -8,6 +8,7 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from copy import deepcopy
 from json import JSONDecodeError
 from json import load as json_load
 from logging import error as logging_error
@@ -735,7 +736,9 @@ class ConfigurationSteps:
         jump = self.configuration_steps.get(selected_file, {}).get("jump_possible", {})
         if "if" not in jump:
             return dict(jump)
-        context = {"vehicle_components": {}, **(variables or {})}
+        # Expression methods such as dict.pop must never modify the live project.
+        context = deepcopy(variables or {})
+        context.setdefault("vehicle_components", {})
         context["step_parameters"] = {
             filename: {name: row.value for name, row in rows.items()} for filename, rows in (files or {}).items()
         }

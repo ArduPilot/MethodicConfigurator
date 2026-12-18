@@ -284,6 +284,7 @@ def test_pwm_rangefinder_warning_uses_the_unsaved_rangefinder_type(
     THEN: The warning follows the edited value
     """
     filename = "test_file.param"
+    mock_local_filesystem.get_component.return_value = "Rangefinder"
     mock_local_filesystem.configuration_steps = {}
     mock_local_filesystem.file_parameters[filename] = ParDict({"RNGFND1_TYPE": Par(file_type)})
     parameter_editor._config_step_processor.variables = {
@@ -299,6 +300,24 @@ def test_pwm_rangefinder_warning_uses_the_unsaved_rangefinder_type(
 
     assert parameter_editor.current_step_parameters["RNGFND1_TYPE"].get_new_value() == float(unsaved_type)
     assert any(title == "Rangefinder Configuration Warning" for title, _message in infos) is warning_expected
+
+
+def test_temporary_step_can_use_a_different_sensor_type(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+) -> None:
+    """GIVEN a PWM component, WHEN another step disables the sensor for a test, THEN no component warning is shown."""
+    filename = "10_test.param"
+    mock_local_filesystem.get_component.return_value = None
+    mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"RNGFND1_TYPE": Par(0)})
+    parameter_editor._config_step_processor.variables = {
+        "vehicle_components": {"Rangefinder": {"FC Connection": {"Type": "PWM", "Protocol": "PWM"}}}
+    }
+    parameter_editor.current_file = filename
+
+    parameter_editor.rebuild_current_step_parameters()
+
+    assert not parameter_editor.new_final_row_infos()
 
 
 def test_hidden_file_parameter_is_probed_even_when_a_step_rule_deleted_its_row(
@@ -2953,6 +2972,24 @@ class TestUploadSelectionResetOnFileChange:
 
 class TestFileNavigationWorkflows:
     """Test file navigation and jump options workflows."""
+
+    @pytest.mark.parametrize(
+        ("stop", "destination"),
+        [
+            ("02_missing.param", "05_finish.param"),
+            ("03_stop.param", "03_stop.param"),
+            ("03_stop.param", "01_start.param"),
+            ("03_stop.param", "06_missing.param"),
+        ],
+    )
+    def test_incomplete_or_looping_shortcut_keeps_the_current_step(
+        self, parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, stop: str, destination: str
+    ) -> None:
+        """GIVEN a missing stop or a loop, WHEN simple mode selects the shortcut, THEN the user stays at the start."""
+        mock_local_filesystem.file_parameters = dict.fromkeys(["01_start.param", "03_stop.param", "05_finish.param"])
+        mock_local_filesystem.jump_possible.return_value = {stop: {"message": "Skip?", "continue_to": destination}}
+
+        assert parameter_editor._handle_file_jump_workflow("01_start.param", "simple", MagicMock()) == "01_start.param"
 
     def test_user_can_get_file_jump_options(self, parameter_editor) -> None:
         """

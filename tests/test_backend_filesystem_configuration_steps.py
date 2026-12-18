@@ -1917,12 +1917,25 @@ class TestConfigurationNavigation:  # pylint: disable=too-many-public-methods
 
         assert options == shortcut["then" if enabled else "else"]
 
-    def test_invalid_jump_condition_keeps_the_user_on_the_current_step(self, config_steps: ConfigurationSteps) -> None:
+    @pytest.mark.parametrize("condition", ["missing_name", "[][0]"])
+    def test_invalid_jump_condition_keeps_the_user_on_the_current_step(
+        self, config_steps: ConfigurationSteps, condition: str
+    ) -> None:
         """GIVEN a broken condition, WHEN loading a step, THEN no automatic shortcut is offered."""
         config_steps.configuration_steps = {
-            "01_start.param": {"jump_possible": {"if": "missing_name", "then": {}, "else": {"05_finish.param": "Finish?"}}}
+            "01_start.param": {"jump_possible": {"if": condition, "then": {}, "else": {"05_finish.param": "Finish?"}}}
         }
         assert not config_steps.jump_possible("01_start.param")
+
+    def test_jump_evaluation_preserves_project_data(self, config_steps: ConfigurationSteps) -> None:
+        """GIVEN a condition that removes a field, WHEN previewing a jump, THEN the saved component stays intact."""
+        camera = {"enabled": True}
+        jump = {"if": "vehicle_components['Camera'].pop('enabled')", "then": {"03_camera.param": "Visit?"}, "else": {}}
+        config_steps.configuration_steps = {"01_start.param": {"jump_possible": jump}}
+
+        config_steps.jump_possible("01_start.param", {"vehicle_components": {"Camera": camera}})
+
+        assert camera == {"enabled": True}
 
     def test_jump_possible_returns_empty_dict_for_unknown_file(self, config_steps: ConfigurationSteps) -> None:
         """

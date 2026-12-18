@@ -425,6 +425,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
     def _final_row_infos(self) -> list[tuple[str, str]]:
         """Messages that depend on the step's final rows, including restored unsaved edits."""
+        if not self._is_rangefinder_step():
+            return []
         warnings = (
             self._config_step_processor.rangefinder_pwm_type_warning(self.current_step_parameters),
             self._config_step_processor.rangefinder_port_order_warning(self.current_step_parameters, self.fc_parameters),
@@ -779,8 +781,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         options: dict[str, str | JumpWithContinuation] = {}
         variables = self._local_filesystem.get_eval_variables()
         for dest_file, option in self._local_filesystem.jump_possible(selected_file, variables, files).items():
-            if isinstance(option, dict) and option["continue_to"] not in files:
-                continue  # Do not offer a shortcut that cannot reach the promised destination.
+            if isinstance(option, dict):
+                # Both stops must exist and advance through the sequence. A substitute step
+                # would lose the continuation and the route described in the prompt.
+                destination = option["continue_to"]
+                if dest_file in files and destination in files and selected_file < dest_file < destination:
+                    options[dest_file] = option
+                continue
             if dest_file in files:
                 options[dest_file] = option
                 continue
@@ -3568,6 +3575,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         old, new = ports
         if self._is_unset(old) and self._is_unset(new):
             return None
+        # Reconnection may have changed a known protocol without rebuilding the rows.
+        if self._is_unset(old) and self._unset_component_port:
+            self._remember_step_connection()
         restore_protocol = self._will_restore_serial_protocol(old, new)
         file_plan = self._plan_file_connection_renames(new)
         if self._is_unset(old) and self._unset_component_port != new:

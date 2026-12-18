@@ -888,8 +888,8 @@ def test_step_that_only_has_the_port_of_a_second_rangefinder_keeps_it(second_por
     assert values == {**rows, "SERIAL5_PROTOCOL": 9}
 
 
-@pytest.mark.parametrize("late_read", [False, True])
-def test_new_controller_values_prevent_moving_the_second_rangefinder(monkeypatch: pytest.MonkeyPatch, late_read: bool) -> None:
+@pytest.mark.parametrize("read_at", ["load", "presence_check", "reconnect"])
+def test_new_controller_values_prevent_moving_the_second_rangefinder(monkeypatch: pytest.MonkeyPatch, read_at: str) -> None:
     """
     A late protocol read can rule out a previously inferred port.
 
@@ -899,11 +899,13 @@ def test_new_controller_values_prevent_moving_the_second_rangefinder(monkeypatch
     """
     second = {"SERIAL7_PROTOCOL": 9.0, "SERIAL7_BAUD": 57.0}
     known = {**second, "RNGFND2_TYPE": 8.0}
-    if not late_read:
+    if read_at == "load":
         known["SERIAL5_PROTOCOL"] = 9.0
+    elif read_at == "reconnect":
+        known["SERIAL5_PROTOCOL"] = -1.0
     editor = open_copter_step(("None", "None"), {"RNGFND1_TYPE": 8.0, **second}, known)
-    if late_read:
-        editor.fc_parameters["SERIAL5_PROTOCOL"] = 9.0
+    editor.fc_parameters["SERIAL5_PROTOCOL"] = 9.0
+    if read_at == "presence_check":
         editor.rebuild_current_step_parameters()
 
     move_rangefinder(editor, "SERIAL5", "LightWareSerial")

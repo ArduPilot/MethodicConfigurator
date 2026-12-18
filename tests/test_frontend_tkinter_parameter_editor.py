@@ -6944,9 +6944,10 @@ def test_recovery_reports_a_changed_rangefinder_port_once(parameter_editor_windo
     THEN: The user learns which port the firmware will use even though no missing row returned
     """
     window = parameter_editor_window
-    model, controller, _filesystem = _install_real_step_model(
+    model, controller, filesystem = _install_real_step_model(
         window, {"SERIAL5_PROTOCOL": 9.0}, {"SERIAL5_PROTOCOL": 9.0, "SERIAL2_PROTOCOL": -1.0}
     )
+    filesystem.get_component.return_value = "Rangefinder"
     model._config_step_processor.variables["vehicle_components"] = {
         "Rangefinder": {"FC Connection": {"Type": "SERIAL5", "Protocol": "LightWareSerial"}}
     }

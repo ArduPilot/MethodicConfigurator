@@ -455,6 +455,9 @@ This example takes users who selected a rangefinder to step 62 before continuing
 }
 ```
 
+For a shortcut with `continue_to`, both files must exist in the project.
+The intermediate stop must follow the current step, and the final destination must follow that stop.
+The editor ignores the shortcut if either file is missing or the order would cause a loop.
 The `continue_to` destination applies only when the user takes that shortcut.
 Opening step 62 directly or through a different shortcut keeps the usual sequence.
 The supplied ArduCopter configuration also checks step 62 for enabled sensors in older projects

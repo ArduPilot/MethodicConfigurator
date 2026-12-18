@@ -284,6 +284,17 @@ class ComponentDataModelImport(ComponentDataModelBase):
             logging_error("%s value %u not in GNSS_RECEIVER_CONNECTION", param_name, gps1_type)
             self.set_component_value(("GNSS Receiver", "FC Connection", "Type"), "None")
 
+    @staticmethod
+    def _rangefinder_integer(value: object) -> int | None:
+        """Read a sensor type or driver number without truncating fractional or non-finite values."""
+        if not isinstance(value, (int, float, str)):
+            return None
+        try:
+            number = float(value)
+        except (ValueError, OverflowError):
+            return None
+        return int(number) if number.is_integer() else None
+
     def _set_rangefinder_type_from_fc_parameters(self, fc_parameters: dict, doc: dict[str, Any]) -> None:
         """
         Fill the Rangefinder component from RNGFND1_TYPE.
@@ -293,9 +304,8 @@ class ComponentDataModelImport(ComponentDataModelBase):
         """
         if "RNGFND1_TYPE" not in fc_parameters:
             return
-        try:
-            type_nr = int(fc_parameters["RNGFND1_TYPE"])
-        except (ValueError, TypeError):
+        type_nr = self._rangefinder_integer(fc_parameters["RNGFND1_TYPE"])
+        if type_nr is None:
             logging_error(_("Invalid non-integer value for RNGFND1_TYPE %s"), fc_parameters["RNGFND1_TYPE"])
             return
 
@@ -328,19 +338,22 @@ class ComponentDataModelImport(ComponentDataModelBase):
         components.setdefault("Rangefinder", {"Product": {"Manufacturer": "", "Model": ""}})
         self._set_rangefinder_connection(connection, protocol)
 
-    @staticmethod
-    def _rangefinder_can_port(fc_parameters: dict, type_nr: int) -> str:
+    @classmethod
+    def _rangefinder_can_port(cls, fc_parameters: dict, type_nr: int) -> str:
         """Return the first CAN port whose driver speaks the sensor's protocol, else the first one in use, else CAN1."""
-        drivers = {port: int(fc_parameters.get(f"CAN_P{port[-1]}_DRIVER", 0)) for port in CAN_PORTS}
-        in_use = [port for port, driver in drivers.items() if driver]
+        drivers = {
+            port: driver
+            for port in CAN_PORTS
+            if (driver := cls._rangefinder_integer(fc_parameters.get(f"CAN_P{port[-1]}_DRIVER"))) is not None and driver > 0
+        }
         protocol = RANGEFINDER_CAN_PROTOCOLS[str(type_nr)]
         # Each driver can have a second protocol, which uses 11-bit addressing
         matching = [
             port
-            for port in in_use
-            if protocol in {fc_parameters.get(f"CAN_D{drivers[port]}_PROTOCOL{slot}") for slot in ("", "2")}
+            for port, driver in drivers.items()
+            if protocol in {fc_parameters.get(f"CAN_D{driver}_PROTOCOL{slot}") for slot in ("", "2")}
         ]
-        return next(iter((*matching, *in_use)), CAN_PORTS[0])
+        return next(iter((*matching, *drivers)), CAN_PORTS[0])
 
     def _set_rangefinder_connection(self, connection_type: str, protocol: str) -> None:
         """Store the Rangefinder connection type and protocol."""

@@ -77,7 +77,7 @@ def safe_evaluate(expression: str, variables: dict) -> int | float | str:
     except (
         InvalidExpression,
         SyntaxError,
-        KeyError,
+        LookupError,
         TypeError,
         AttributeError,
         ZeroDivisionError,

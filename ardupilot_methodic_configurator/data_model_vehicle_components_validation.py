@@ -552,7 +552,7 @@ class ComponentDataModelValidation(ComponentDataModelBase):
     """
 
     # RNGFND1_TYPE value to protocol name, as given by the loaded parameter metadata
-    _rangefinder_protocol_names: Mapping[str, str] = MappingProxyType({})
+    _rangefinder_protocol_names: Mapping[str, str] = MappingProxyType(get_rangefinder_protocol_names({}))
 
     # Class attribute for validation rules - use immutable mapping
     VALIDATION_RULES: MappingProxyType[ComponentPath, tuple[type, tuple[float, float], str]] = MappingProxyType(
@@ -996,9 +996,10 @@ class ComponentDataModelValidation(ComponentDataModelBase):
         if value == "None":
             self._possible_choices[protocol_path] = ("None",)
             return
-        names = self._rangefinder_protocol_names or get_rangefinder_protocol_names({})
         available = dict.fromkeys(
-            name for code, name in names.items() if value in cast("tuple[str, ...]", RANGEFINDER_CONNECTION[code]["type"])
+            name
+            for code, name in self._rangefinder_protocol_names.items()
+            if value in cast("tuple[str, ...]", RANGEFINDER_CONNECTION[code]["type"])
         )
         self._possible_choices[protocol_path] = tuple(available) or ("None",)
 

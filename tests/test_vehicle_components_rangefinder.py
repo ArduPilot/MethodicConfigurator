@@ -117,6 +117,13 @@ def test_sensor_names_follow_the_firmware_parameter_metadata() -> None:
     assert model.get_combobox_values_for_path(PROTOCOL_PATH) == ("Benewake-Serial",)
 
 
+def test_unrecognized_firmware_sensors_do_not_enable_unavailable_protocols() -> None:
+    """GIVEN only an unknown firmware type, WHEN selecting a serial port, THEN no unsupported sensor is offered."""
+    model = component_model(("SERIAL4", "None"), type_doc(n90="FutureSensor"))
+
+    assert model.get_combobox_values_for_path(PROTOCOL_PATH) == ("None",)
+
+
 def test_saved_rangefinder_matches_the_vehicle_components_schema() -> None:
     """
     A project with a Rangefinder can be saved.
@@ -290,6 +297,28 @@ def test_no_component_is_created_without_a_usable_rangefinder(fc_parameters: dic
     model.process_fc_parameters(fc_parameters, {})
 
     assert "Rangefinder" not in model.get_all_components()
+
+
+@pytest.mark.parametrize("invalid_type", [8.9, float("inf"), float("nan")])
+def test_invalid_rangefinder_type_preserves_existing_sensor(invalid_type: float) -> None:
+    """GIVEN an existing I2C sensor, WHEN the imported type is invalid, THEN the existing sensor is preserved."""
+    model = component_model(("I2C3", "LightWareI2C"))
+
+    model.process_fc_parameters({"RNGFND1_TYPE": invalid_type, "SERIAL4_PROTOCOL": 9}, {})
+
+    assert connection(model) == ("I2C3", "LightWareI2C")
+
+
+@pytest.mark.parametrize("invalid_driver", [1.5, float("inf"), float("nan")])
+def test_invalid_can_driver_does_not_hide_a_working_rangefinder_bus(invalid_driver: float) -> None:
+    """GIVEN an invalid CAN1 driver, WHEN importing a DroneCAN rangefinder, THEN the valid CAN2 driver is used."""
+    model = component_model()
+
+    model.process_fc_parameters(
+        {"RNGFND1_TYPE": 24, "CAN_P1_DRIVER": invalid_driver, "CAN_P2_DRIVER": 1, "CAN_D1_PROTOCOL": 1}, {}
+    )
+
+    assert connection(model) == ("CAN2", "DroneCAN")
 
 
 def test_disabled_rangefinder_resets_an_existing_component() -> None:
