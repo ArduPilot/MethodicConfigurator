@@ -1,14 +1,17 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:best-practices", ":semanticCommits"],
-  "enabledManagers": ["pre-commit", "custom.regex"],
+  "enabledManagers": ["pre-commit", "pep621", "pep723", "github-actions", "dockerfile", "custom.regex"],
   "pre-commit": {
     "enabled": true
   },
-  "repositories": ["ArduPilot/MethodicConfigurator"],
-  "platform": "github",
+  "pep723": {
+    "managerFilePatterns": ["scripts/*.py"]
+  },
   "includePaths": [
     ".pre-commit-config.yaml",
+    "pyproject.toml",
+    "Dockerfile",
     "*.sh",
     "*.bash",
     "*.bat",
@@ -32,6 +35,46 @@
       "rangeStrategy": "pin"
     },
     {
+      "matchManagers": ["pep621", "pep723", "github-actions", "dockerfile"],
+      "minimumReleaseAge": "14 days",
+      "automerge": false
+    },
+    {
+      "description": "Set Python support and GitHub runner targets manually",
+      "matchManagers": ["pep621", "github-actions"],
+      "matchDepTypes": ["requires-python", "github-runner"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["actions/python-versions"],
+      "enabled": false
+    },
+    {
+      "description": "Keep PyPI pins selected for older Python versions and the astroid workaround",
+      "matchManagers": ["pep621"],
+      "matchJsonata": [
+        "packageName = 'astroid' and currentValue = '==4.3.4'",
+        "packageName = 'matplotlib' and currentValue in ['==3.10.3', '==3.10.9']",
+        "packageName = 'numpy' and currentValue in ['==2.0.2', '==2.3.4']",
+        "packageName = 'pyinstaller' and currentValue = '==6.20.0'",
+        "packageName = 'pyinstaller-hooks-contrib' and currentValue = '==2026.6'"
+      ],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["github/codeql-action"],
+      "groupName": "CodeQL actions"
+    },
+    {
+      "description": "Follow patch images through Docker digests and choose Python feature releases manually",
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["python"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    },
+    {
       "matchManagers": ["custom.regex"],
       "matchDatasources": ["npm"],
       "automerge": false,
@@ -41,8 +84,19 @@
     {
       "matchManagers": ["custom.regex"],
       "matchDatasources": ["pypi"],
+      "minimumReleaseAge": "14 days",
       "automerge": false,
       "rangeStrategy": "pin"
+    },
+    {
+      "matchDatasources": ["deb"],
+      "matchPackageNames": ["gettext"],
+      "registryUrls": [
+        "https://archive.ubuntu.com/ubuntu?suite=noble&components=main&binaryArch=amd64",
+        "https://archive.ubuntu.com/ubuntu?suite=noble-updates&components=main&binaryArch=amd64",
+        "https://security.ubuntu.com/ubuntu?suite=noble-security&components=main&binaryArch=amd64"
+      ],
+      "automerge": false
     },
     {
       "matchManagers": ["custom.regex"],
@@ -91,29 +145,12 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/\\.sh$", "/\\.bash$", "/\\.md$", "/\\.ya?ml$"],
-      "matchStrings": [
-        "brew (?:list python-tk &>/dev/null \\|\\| brew )?install (?:uv(?:@[\\d\\.]+)? )?(?<depName>python-tk)(?:@(?<currentValue>[\\w\\.\"$]+))?"
-      ],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "python/cpython"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/\\.sh$", "/\\.bash$", "/\\.md$"],
-      "matchStrings": [
-        "brew install (?<depName>uv)(?:@(?<currentValue>[\\d\\.]+))?(?:\\s| python-tk|$)"
-      ],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "astral-sh/uv"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/\\.py$/"],
+      "description": "Update exact PyPI pins installed by scripts, CI, and Docker",
+      "managerFilePatterns": ["/^Dockerfile$/", "/\\.(?:sh|bash|ya?ml)$/"],
       "matchStringsStrategy": "recursive",
       "matchStrings": [
-        "# dependencies = \\[\\s*(?:[^\\]]*\\n)*?[^\\]]*\\]",
-        "\"(?<depName>[^\"=]+)(?:==(?<currentValue>[^\"]+))?\""
+        "(?:\\bpip[ \\t]+install[ \\t]+[^\\r\\n]+|\\bPYTHON_GETTEXT_INSTALL=[\"'][^\"'\\r\\n]+[\"'])",
+        "(?:^|[\\s\"'])(?<depName>[A-Za-z0-9][A-Za-z0-9._-]*)==(?<currentValue>[A-Za-z0-9.!+_-]+)"
       ],
       "datasourceTemplate": "pypi"
     },
@@ -137,37 +174,46 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/\\.sh$/", "/\\.bash$/", "/\\.md$", "/\\.ya?ml$"],
-      "matchStrings": ["uv pip install (?:\"|')?(?<depName>[A-Za-z0-9][A-Za-z0-9._-]*)(?:==(?<currentValue>[A-Za-z0-9._-]+))?(?:\"|')?(?:\\s|$)"],
-      "datasourceTemplate": "pypi",
-      "currentValueTemplate": "latest"
+      "description": "Update the Ubuntu gettext pin used by translation workflows",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/(?:ai-translation|update_mo_files)\\.yml$/"],
+      "matchStrings": [
+        "\\bapt-get install -y (?<depName>gettext)=(?<currentValue>[\\w.+:~%-]+)"
+      ],
+      "datasourceTemplate": "deb"
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/\\.sh$/", "/\\.bash$/"],
-      "matchStringsStrategy": "recursive",
+      "description": "Update the Inno Setup 7 release used by the Windows build",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/build_windows_macos\\.yml$/"],
       "matchStrings": [
-        "uv pip install(?<packages>(?:\\s+\"[^\"]+\")+)",
-        "\"(?<depName>[^\"=]+)==(?<currentValue>[^\"]+)\""
+        "INNO_SETUP_TAG: '(?<currentValue>is-7_\\d+_\\d+)'"
       ],
-      "datasourceTemplate": "pypi"
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "jrsoftware/issrc",
+      "versioningTemplate": "regex:^is-(?<major>7)_(?<minor>\\d+)_(?<patch>\\d+)$"
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/\\.bat$/"],
+      "description": "Update the combined gettext and iconv installer release",
+      "managerFilePatterns": ["/^install_msgfmt\\.bat$/"],
       "matchStrings": [
-        "set \"URL=https://github\\.com/(?<depName>[^/]+/[^/]+)/releases/download/v(?<currentValue>[\\w\\.\\-]+)/[^\"]+\""
+        "set \"GETTEXT_RELEASE=(?<currentValue>v[\\d.]+-v[\\d.]+)\""
       ],
-      "datasourceTemplate": "github-releases"
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "mlocati/gettext-iconv-windows",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)(?:\\.(?<patch>\\d+))?-v1\\.(?<build>\\d+)(?:\\.(?<revision>\\d+))?$"
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/\\.py$/"],
+      "description": "Keep both lxml wheel fallback URLs on the same upstream release",
+      "managerFilePatterns": ["/^pyproject\\.toml$/", "/^\\.github\\/workflows\\/build_windows_macos\\.yml$/"],
       "matchStrings": [
-        "import (?<depName>matplotlib|lxml|beautifulsoup4|httpx2)(?:\\s|$)"
+        "github\\.com/lxml/lxml/releases/expanded_assets/lxml-(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
-      "datasourceTemplate": "pypi",
-      "currentValueTemplate": "latest"
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "lxml/lxml",
+      "extractVersionTemplate": "^lxml-(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "pep440"
     },
     {
       "customType": "regex",
@@ -181,9 +227,10 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/\\.bat$", "/\\.md$", "/\\.ya?ml$"],
+      "description": "Update literal versioned GitHub release downloads",
+      "managerFilePatterns": ["/\\.(?:bat|md|ya?ml)$/"],
       "matchStrings": [
-        "github\\.com/(?<depName>[^/]+/[^/]+)/releases/download/(?<currentValue>[^/]+)/"
+        "github\\.com/(?<depName>[^/\\s]+/[^/\\s]+)/releases/download/(?<currentValue>v?\\d+(?:\\.\\d+)+)/"
       ],
       "datasourceTemplate": "github-releases"
     }

@@ -127,7 +127,7 @@ Alternatively, follow the Linux installation instructions above.
 You might need to also do:
 
 ```bash
-brew install uv@0.10.9 python-tk@3.9
+brew install uv python-tk
 ```
 
 ## Install *Mission Planner* software on a PC or Mac
@@ -233,11 +233,10 @@ This method uses the official SLSA verifier to check the cryptographic provenanc
 **For Linux/macOS:**
 
 ```bash
-# Download the latest SLSA verifier (recommended: check https://github.com/slsa-framework/slsa-verifier/releases for the latest version)
-# Replace <latest-version> with the latest release tag, e.g. v2.7.1
+# Download the SLSA verifier (check https://github.com/slsa-framework/slsa-verifier/releases for the latest version)
 curl -sSLO https://github.com/slsa-framework/slsa-verifier/releases/download/v2.7.1/slsa-verifier-linux-amd64
 chmod +x slsa-verifier-linux-amd64
-# Alternatively, to use a specific version, replace the version tag (e.g. v2.7.1) with the desired version, but ensure you check for updates regularly.
+# To use a different release, replace the version tag in the download URL.
 
 # Verify the installer
 ./slsa-verifier-linux-amd64 verify-artifact \

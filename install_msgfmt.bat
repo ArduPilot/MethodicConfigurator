@@ -13,7 +13,10 @@ if %errorLevel% neq 0 (
 )
 
 :: Set download URL and temp file
-set "URL=https://github.com/mlocati/gettext-iconv-windows/releases/download/v0.26-v1.17/gettext0.26-iconv1.17-shared-64.exe"
+set "GETTEXT_RELEASE=v0.26-v1.17"
+for /f "tokens=1,2 delims=-v" %%G in ("%GETTEXT_RELEASE%") do (
+    set "URL=https://github.com/mlocati/gettext-iconv-windows/releases/download/%GETTEXT_RELEASE%/gettext%%G-iconv%%H-shared-64.exe"
+)
 set "OUTFILE=%TEMP%\gettext-tools-windows-x64.exe"
 
 :: Download installer
