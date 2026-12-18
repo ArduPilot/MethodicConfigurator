@@ -9782,7 +9782,7 @@ msgstr ""
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_log_availability.py:178
 msgid "There are no remaining parameter changes for this finding."
-msgstr ""
+msgstr "この検出結果に対するパラメータ変更は残っていません。"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/frontend_tkinter_log_availability.py:294
 msgid "Vehicle & Firmware"
@@ -14873,30 +14873,30 @@ msgstr ""
 msgid ""
 "{name} changed during the log, from {before:g} to {after:g}; comparisons "
 "used the value in force at the time of each reading"
-msgstr ""
+msgstr "{name}はログの記録中に{before:g}から{after:g}に変更されました。比較には各測定時点で有効だった値を使用しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:123
 msgid ""
 "{name} changed while armed, from {before:g} to {after:g}; comparisons used "
 "the value in force at the time of each reading"
-msgstr ""
+msgstr "{name}はアーム中に{before:g}から{after:g}に変更されました。比較には各測定時点で有効だった値を使用しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:127
 msgid ""
 "{name} changed between armed periods, from {before:g} to {after:g}; "
 "comparisons used the value in force at the time of each reading"
-msgstr ""
+msgstr "{name}はアーム期間の間に{before:g}から{after:g}に変更されました。比較には各測定時点で有効だった値を使用しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:172
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:177
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:181
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:213
 msgid "Power monitor"
-msgstr ""
+msgstr "電源モニター"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:182
 msgid "only ChibiOS autopilots write POWR, SITL and Linux boards never log it"
-msgstr ""
+msgstr "POWRを記録するのはChibiOS搭載のオートパイロットのみです。SITLとLinuxボードでは記録されません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:215
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_gnss_interference.py:84
@@ -14905,80 +14905,80 @@ msgstr "{name}の分析"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:218
 msgid "No POWR data available for analysis"
-msgstr ""
+msgstr "分析に使用できるPOWRデータがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:223
 msgid "TimeUS field not present in this firmware's POWR schema"
-msgstr ""
+msgstr "このファームウェアのPOWRスキーマにTimeUSフィールドがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:224
 msgid "TimeUS missing from POWR records"
-msgstr ""
+msgstr "POWRレコードにTimeUSがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:236
 msgid "No ARM message and no POWR Safety field, so the armed time is unknown"
-msgstr ""
+msgstr "ARMメッセージもPOWRのSafetyフィールドもないため、アーム時間は不明です"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:239
 msgid "No ARM message; armed time taken from the POWR Safety field"
-msgstr ""
+msgstr "ARMメッセージがないため、POWRのSafetyフィールドからアーム時間を取得しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:241
 msgid "No armed POWR samples"
-msgstr ""
+msgstr "アーム中のPOWRサンプルがありません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:246
 msgid "Board power analysis complete"
-msgstr ""
+msgstr "基板電源の分析が完了しました"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:317
 msgid "Board voltage (Vcc) is not measured on this autopilot"
-msgstr ""
+msgstr "このオートパイロットでは基板電圧（Vcc）は測定されません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:328
 msgid "Lowest board voltage (Vcc) while armed: {lowest:.2f} V"
-msgstr ""
+msgstr "アーム中の基板電圧（Vcc）の最低値: {lowest:.2f} V"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:331
 msgid ""
 "BRD_VBUS_MIN is not in this log, so board voltage was not compared with an "
 "arming minimum"
-msgstr ""
+msgstr "このログにBRD_VBUS_MINがないため、基板電圧をアーム時の最低電圧と比較しませんでした"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:338
 msgid ""
 "Board voltage (Vcc) could not be compared with the arming minimum for "
 "{missing} of {total} armed readings because no BRD_VBUS_MIN value was known "
 "at those times"
-msgstr ""
+msgstr "アーム中の測定値{total}件のうち{missing}件は、その時点のBRD_VBUS_MINの値が不明なため、基板電圧（Vcc）をアーム時の最低電圧と比較できませんでした"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:346
 msgid ""
 "Board voltage (Vcc) fell below BRD_VBUS_MIN ({limit:.2f} V), the vehicle's "
 "configured arming minimum, while armed: lowest {lowest:.2f} V, in "
 "{intervals} interval(s) and {samples} sample(s)"
-msgstr ""
+msgstr "アーム中に基板電圧（Vcc）が機体に設定されたアーム時の最低電圧BRD_VBUS_MIN（{limit:.2f} V）を下回りました。最低値: {lowest:.2f} V、該当期間: {intervals}件、サンプル: {samples}件"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:363
 msgid ""
 "BRD_VBUS_MIN is {value:g}, which disables the board voltage arming minimum, "
 "so Vcc was not compared with a minimum"
-msgstr ""
+msgstr "BRD_VBUS_MINは{value:g}で、基板電圧のアーム時最低電圧が無効になっているため、Vccを最低電圧と比較しませんでした"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:383
 msgid "Servo rail voltage (VServo) is not measured on this autopilot"
-msgstr ""
+msgstr "このオートパイロットではサーボレール電圧（VServo）は測定されません"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:397
 msgid ""
 "Servo rail voltage (VServo) fell below BRD_VSERVO_MIN ({limit:.2f} V), the "
 "vehicle's configured arming minimum, while armed: lowest {lowest:.2f} V, in "
 "{intervals} interval(s) and {samples} sample(s)"
-msgstr ""
+msgstr "アーム中にサーボレール電圧（VServo）が機体に設定されたアーム時の最低電圧BRD_VSERVO_MIN（{limit:.2f} V）を下回りました。最低値: {lowest:.2f} V、該当期間: {intervals}件、サンプル: {samples}件"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_power.py:404
 msgid "Lowest servo rail voltage (VServo) while armed: {lowest:.2f} V"
-msgstr ""
+msgstr "アーム中のサーボレール電圧（VServo）の最低値: {lowest:.2f} V"
 
 #: /home/runner/work/MethodicConfigurator/MethodicConfigurator/ardupilot_methodic_configurator/log_analysis/data_model_availability_vibe.py:63
 msgid "check that IMU data is being logged, since VIBE is derived from it"
