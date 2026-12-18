@@ -41,6 +41,7 @@ from ardupilot_methodic_configurator.backend_mcp_session import SessionToken, re
 from ardupilot_methodic_configurator.backend_mcp_stdio_proxy import create_argument_parser as proxy_parser
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
+from ardupilot_methodic_configurator.data_model_mcp_log_report import build_log_report
 from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, OperationContext, WindowContext
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
@@ -50,6 +51,9 @@ from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import (
     mcp_session,
     report_context,
 )
+from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_file
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis, LogAnalysisResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -288,29 +292,69 @@ def test_partial_download_failure_preserves_file_results_in_both_representations
     )
 
 
+def log_summary(count: int, message: str) -> LogSummary:
+    summary = analyze_log_file(
+        str(Path(__file__).parent / "fixtures" / "backend_log_80k.bin"),
+        project_vehicle_type="",
+        project_firmware_version="",
+        vehicle_components={},
+        configuration_steps={},
+        apm_doc=None,
+    )
+    outcomes = [LogAnalysis(message, param_name="TEST", suggested_value=index) for index in range(count)]
+    summary.analysis_results[:] = [
+        LogAnalysisResult(available=True, outcomes=outcomes, name="Test", reason="", subsystem_key="test")
+    ]
+    return summary
+
+
 @pytest.mark.parametrize(("detail", "count"), [("summary", 20), ("full", 21)])
 def test_report_limits_preserve_full_analysis_for_detail_requests(detail: str, count: int) -> None:
-    outcomes = [{"message": str(index)} for index in range(21)]
-    report = {"log": {}, "analysis": [{"outcomes": outcomes}], "suggested_parameter_changes": []}
-    result = WireResult.log_report(report, detail=detail, check_request=Mock())
-    assert result.data["analysis"][0]["outcomes"] == outcomes[:count]
-    assert result.data["truncated"] is (count < len(outcomes))
+    summary = log_summary(21, "suggestion")
+    result = build_log_report(
+        summary,
+        path=Path("flight.bin"),
+        vehicle_type="ArduCopter",
+        firmware_version=(4, 5, 0),
+        detail=detail,
+        check_request=Mock(),
+    )
+    entry = result.data["analysis"][0]
+    assert entry["key"] == "test"
+    assert len(entry["outcomes"]) == count
+    assert entry["outcomes"][0]["parameter"] == "TEST"
+    assert len(result.data["suggested_parameter_changes"]) == 21
+    assert result.data["truncated"] is (count < 21)
+    assert ("hardware" in result.data) is (detail == "full")
     assert json.loads(result.text) == result.data
-    assert len(outcomes) == 21
+    assert len(summary.analysis_results[0].outcomes) == 21
 
 
-def test_oversized_log_report_retains_identity_and_fits_the_wire_budget() -> None:
-    report = {
-        "log": {"path": "flight.bin"},
-        "hardware": "x" * 500_000,
-        "analysis": [{"outcomes": [{"message": "x" * 500_000}]}],
-        "suggested_parameter_changes": [],
-    }
-    result = WireResult.log_report(report, detail="full", check_request=Mock())
+@pytest.mark.parametrize(("count", "message_size"), [(110, 2500), (1, 500_000)])
+def test_oversized_log_report_retains_identity_and_fits_the_wire_budget(count: int, message_size: int) -> None:
+    summary = log_summary(count, "x" * message_size)
+    result = build_log_report(
+        summary,
+        path=Path("flight.bin"),
+        vehicle_type="ArduCopter",
+        firmware_version=(4, 5, 0),
+        detail="full",
+        check_request=Mock(),
+    )
     assert result.data["truncated"]
-    assert result.data["log"] == report["log"]
+    assert result.data["log"]["path"] == "flight.bin"
+    assert result.data["log"]["firmware_version"] == "4.5.0"
+    assert "hardware" not in result.data
+    assert "related_parameter_values" not in result.data
+    if count > 1:
+        assert len(result.data["analysis"][0]["outcomes"]) == 5
+        assert len(result.data["suggested_parameter_changes"]) == 100
+    else:
+        assert not result.data["analysis"]
+        assert not result.data["suggested_parameter_changes"]
     assert len(result.text.encode()) <= 500_000
     assert json.loads(result.text) == result.data
+    assert len(summary.analysis_results[0].outcomes) == count
 
 
 def test_selected_log_does_not_grant_access_to_its_directory(tmp_path: Path) -> None:

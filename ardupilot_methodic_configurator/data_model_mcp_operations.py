@@ -26,10 +26,10 @@ from ardupilot_methodic_configurator.backend_flightcontroller_files import (
 )
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
+from ardupilot_methodic_configurator.data_model_mcp_log_report import build_log_report
 from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
-from ardupilot_methodic_configurator.log_analysis.data_model_log_report_json import summary_to_dict
 
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
@@ -373,10 +373,14 @@ class AmcMcpOperations:
                 check_cancelled=self.context.check_request,
             )
             self.context.check_request()
-            report = summary_to_dict(
-                summary, path=local, vehicle_type=data.vehicle_type, firmware_version=data.firmware_version, detail=detail
+            return summary, build_log_report(
+                summary,
+                path=local,
+                vehicle_type=data.vehicle_type,
+                firmware_version=data.firmware_version,
+                detail=detail,
+                check_request=self.context.check_request,
             )
-            return summary, WireResult.log_report(report, detail=detail, check_request=self.context.check_request)
 
         try:
             summary, result = self.context.run_worker(analyze)
