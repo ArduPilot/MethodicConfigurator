@@ -916,7 +916,13 @@ Right-click the downloaded `.bin` log and choose **hardware report** from the [l
 
 ## 8.2 Configure the throttle controller
 
-After the first flight connect the FC to the PC, start AMC and use the `28_throttle_controller.param` to set the values for you.
+This step tunes QuadPlane hover throttle control when `Q_ENABLE` is nonzero (including 1 and 2).
+It does not tune conventional Plane throttle control.
+After a hover flight has correctly learned `Q_M_THST_HOVER`, connect the FC to AMC and review `28_throttle_controller.param`.
+Gains use the FC-provided hover thrust; an offline project cannot supply these measurements.
+
+If `Q_ENABLE` changes while the step is open, navigate away and back to rebuild the recommendations.
+Cached FC parameters may be stale; refresh and verify the controller settings before reviewing the recommendations.
 
 ## 8.3 Configure the EKF altitude source weights
 

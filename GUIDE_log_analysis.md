@@ -16,6 +16,7 @@ The current Log Analysis system provides **detailed analysis** for:
 * Attitude control saturation
 * Automatic dynamic notch filter fitting
 * Battery
+* Board power
 * ESC
 * Errors and failsafes
 * GPS/GNSS consistency and interference indicators
@@ -218,6 +219,26 @@ Inspect the physical battery/system
 Correct the problem
 
 ```
+
+## Board Power Analysis
+
+Board Power Analysis examines the `POWR` messages, which record the voltage of the flight controller's own power supply (`Vcc`)
+and of its servo rail (`VServo`). It appears as "Power monitor" in the results.
+Only ChibiOS autopilots write `POWR`, and only when the `LOG_BITMASK` Battery Monitor bit is set.
+
+For the time the vehicle was armed, the analysis reports:
+
+* The lowest board voltage, or a warning when it fell below `BRD_VBUS_MIN`, the minimum the vehicle is configured to arm with
+* The lowest servo rail voltage, or a warning when it fell below `BRD_VSERVO_MIN`, only when that minimum is enabled (above 0)
+
+Each warning shows when the voltage was low, the lowest value, and how many samples were affected.
+If either minimum was changed during the log, each sample is compared with the value in force at its time.
+If `BRD_VBUS_MIN` is not in the log or is 0, the analysis says so instead of using a limit of its own.
+Some autopilots do not measure these voltages; the analysis then reports them as not measured.
+
+A board voltage that drops in flight usually points to the power module or regulator, its wiring, or a load such as servos
+or a peripheral drawing too much current from the same supply.
+Check those before changing `BRD_VBUS_MIN`: lowering it only hides the problem.
 
 ## ESC Analysis
 
@@ -623,7 +644,7 @@ Because an analysis based on missing or invalid data could produce a misleading 
 
 The Log Analysis feature makes it easier to understand what happened during an ArduPilot flight.
 
-Current detailed analyses include Arming and Safety, Attitude Saturation, Automatic Dynamic Notch, Battery, ESC,
+Current detailed analyses include Arming and Safety, Attitude Saturation, Automatic Dynamic Notch, Battery, Board Power, ESC,
 Errors and Failsafes, GPS/GNSS, IMU, Plane Landing, Rate Loop, and Vibration.
 The system also performs data availability checks for other vehicle subsystems (FFT, Performance Monitor, and Flight Mode).
 The best results come from a correctly configured vehicle, a complete flight log, and investigating the reported findings
