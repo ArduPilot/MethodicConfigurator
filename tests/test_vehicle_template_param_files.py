@@ -98,6 +98,51 @@ _LEAF_IDS = [d.relative_to(TEMPLATES_ROOT).as_posix() for d in _LEAF_DIRS]
 _KNOWN_DUPLICATE_PREFIX_TEMPLATES: frozenset[str] = frozenset()
 
 
+@pytest.mark.parametrize(
+    ("template_name", "parameter_name", "expected_value", "obsolete_name"),
+    [
+        ("normal_plane", "ARMING_CHECK", 1, "ARMING_SKIPCHK"),
+        ("empty_4.7.x", "ARMING_SKIPCHK", 0, "ARMING_CHECK"),
+    ],
+)
+@pytest.mark.parametrize("step_name", ["24_safety_setup.param", "61_analytical_pid_optimization.param"])
+def test_generic_plane_arming_check_templates_match_firmware(
+    template_name: str, parameter_name: str, expected_value: int, obsolete_name: str, step_name: str
+) -> None:
+    """Each firmware template uses only its supported all-checks parameter."""
+    parameters = ParDict.from_file(str(TEMPLATES_ROOT / "ArduPlane" / template_name / step_name))
+
+    assert parameters[parameter_name].value == expected_value
+    assert obsolete_name not in parameters
+
+
+@pytest.mark.parametrize(
+    ("parameter_name", "expected_value", "obsolete_name"),
+    [("ARMING_CHECK", 1, "ARMING_SKIPCHK"), ("ARMING_SKIPCHK", 0, "ARMING_CHECK")],
+)
+@pytest.mark.parametrize("step_name", ["24_safety_setup.param", "61_analytical_pid_optimization.param"])
+def test_plane_arming_check_forcing_uses_available_fc_parameter(
+    parameter_name: str, expected_value: int, obsolete_name: str, step_name: str
+) -> None:
+    """The real forced-parameter evaluator selects only the FC-supported name and value."""
+    configuration_file = TEMPLATES_ROOT.parent / "configuration_steps_ArduPlane.json"
+    step = json.loads(configuration_file.read_text(encoding="utf-8"))["steps"][step_name]
+    configuration_steps = ConfigurationSteps("vehicle_dir", "ArduPlane")
+
+    error = configuration_steps.compute_parameters(
+        step_name, step, "forced", {"fc_parameters": {parameter_name: expected_value}}
+    )
+
+    assert error == ""
+    forced = configuration_steps.forced_parameters[step_name]
+    assert forced[parameter_name].value == expected_value
+    assert obsolete_name not in forced
+    if step_name == "61_analytical_pid_optimization.param":
+        assert forced["Q_A_RATE_FF_ENAB"].value == 1
+        assert forced["SID_AXIS"].value == 0
+        assert set(forced) == {parameter_name, "Q_A_RATE_FF_ENAB", "SID_AXIS"}
+
+
 @pytest.mark.parametrize("template_name", ["normal_plane", "empty_4.7.x"])
 def test_generic_plane_step_23_does_not_override_accel_filter(template_name: str) -> None:
     """Generic Plane templates leave the Step 13 10 Hz setting in place during Step 23."""
