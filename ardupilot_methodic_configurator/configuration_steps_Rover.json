@@ -524,14 +524,14 @@
             "add_parameters": {
                 "BATT_AMP_PERVLT": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] == 'Analog' and vehicle_components['Battery Monitor']['FC Connection']['Protocol'] == 'Analog Voltage and Current'" },
                 "BATT_CURR_PIN": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] == 'Analog' and vehicle_components['Battery Monitor']['FC Connection']['Protocol'] == 'Analog Voltage and Current'" },
-                "BATT_VOLT_MULT": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] == 'Analog'" },
+                "BATT_VOLT_MULT": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] == 'Analog' or vehicle_components['Battery Monitor']['FC Connection']['Protocol'] == 'AD7091R5'" },
                 "BATT_VOLT_PIN": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] == 'Analog'" }
             },
             "delete_parameters": {
                 "BATT_I2C_BUS": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] not in ['I2C1', 'I2C2', 'I2C3', 'I2C4']" },
                 "BATT_AMP_OFFSET": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] != 'Analog' or vehicle_components['Battery Monitor']['FC Connection']['Protocol'] in ['Analog Voltage Only', 'FuelLevelAnalog']" },
                 "BATT_AMP_PERVLT": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] != 'Analog' or vehicle_components['Battery Monitor']['FC Connection']['Protocol'] in ['Analog Voltage Only', 'FuelLevelAnalog']" },
-                "BATT_VOLT_MULT": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] != 'Analog'" }
+                "BATT_VOLT_MULT": { "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] != 'Analog' and vehicle_components['Battery Monitor']['FC Connection']['Protocol'] != 'AD7091R5'" }
             },
             "old_filenames": [],
             "plugin": {
