@@ -2524,6 +2524,37 @@ class TestWidgetFactoryMethods:
         mock_button.return_value.configure.assert_called_with(state="disabled")
 
 
+def _open_log_report(editor: ParameterEditorWindow) -> MagicMock:
+    """Analyse a log from the editor and return the mocked report window class it opened."""
+    editor.ui.askopenfilename = MagicMock(return_value="/fake/log.bin")
+    editor.ui.extract_log_data = MagicMock(return_value=_log_data())
+    editor.ui.analyze_log_data = MagicMock(return_value=MagicMock())
+    captured_targets: list = []
+
+    def fake_thread(target: object, **_kwargs: object) -> MagicMock:
+        captured_targets.append(target)
+        thread = MagicMock()
+        thread.is_alive.return_value = False
+        return thread
+
+    with (
+        patch(
+            "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor.threading.Thread",
+            side_effect=fake_thread,
+        ),
+        patch("ardupilot_methodic_configurator.frontend_tkinter_parameter_editor.LogAvailabilityReportWindow") as mock_report,
+        patch(
+            "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor.UsagePopupWindow.should_display",
+            return_value=False,
+        ),
+    ):
+        editor.on_analyse_log_click()
+        captured_targets[0]()
+        editor.root.after.call_args_list[-1].args[1]()
+    mock_report.assert_called_once()
+    return mock_report
+
+
 class TestAnalyseLogClick:
     """Cover the on_analyse_log_click."""
 
@@ -2615,7 +2646,7 @@ class TestAnalyseLogClick:
             fake_summary,
             parameter_editor_window.parameter_editor.get_vehicle_directory(),
             is_fc_connected=True,
-            upload_callback=parameter_editor_window.upload_selected_params,
+            upload_callback=parameter_editor_window.upload_external_params,
             navigate_callback=parameter_editor_window._navigate_to_config_step,
             report=None,
         )
@@ -2632,6 +2663,28 @@ class TestAnalyseLogClick:
             configuration_steps={"project_step.param": {}},
             apm_doc={"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery Monitor"}}},
             validate_project=False,
+        )
+
+    def test_report_fix_upload_leaves_configuration_step_progress_unchanged(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        Upload a log report fix without marking the open configuration step as uploaded.
+
+        GIVEN: a log report opened from the parameter editor
+        WHEN: the user applies one of the report's parameter fixes
+        THEN: the upload uses the workflow that records no configuration step progress
+        """
+        upload_callback = _open_log_report(parameter_editor_window).call_args.kwargs["upload_callback"]
+        changes = {"LOG_BITMASK": Par(641.0, "")}
+
+        with patch.object(parameter_editor_window.ui, "upload_params_with_progress", return_value=True) as upload:
+            assert upload_callback(changes) is True
+
+        upload.assert_called_once_with(
+            parameter_editor_window.root,
+            parameter_editor_window.parameter_editor.upload_external_params_workflow,
+            changes,
         )
 
     def test_analysis_progress_switches_to_determinate_mode(self, parameter_editor_window: ParameterEditorWindow) -> None:

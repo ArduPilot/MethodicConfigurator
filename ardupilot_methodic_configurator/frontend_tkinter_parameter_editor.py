@@ -1356,7 +1356,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                     summary,
                     self.parameter_editor.get_vehicle_directory(),
                     is_fc_connected=self.parameter_editor.is_fc_connected,
-                    upload_callback=self.upload_selected_params,
+                    upload_callback=self.upload_external_params,
                     navigate_callback=self._navigate_to_config_step,
                     report=report,
                 )
