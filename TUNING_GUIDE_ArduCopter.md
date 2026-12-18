@@ -405,6 +405,11 @@ To calibrate the `BATT_VOLT_MULT` voltage multiplier parameter, note the reporte
 measure the actual battery voltage with a multimeter.
 `New BATT_VOLT_MULT` = (`old BATT_VOLT_MULT` x `Multimeter reading`) / `Reported voltage`
 
+The *Voltage calibration* box of the battery monitor plugin, left of the parameter table, does this calculation for you:
+select the battery, enter the multimeter reading and press *Calculate voltage multiplier*.
+After you confirm the before → after value, it puts the new `BATT_VOLT_MULT` in the parameter table;
+upload it to the flight controller and check that the reported voltage now matches the multimeter.
+
 To set the `BATT_AMP_PERVLT` parameter value, fly a fully charged battery and from the flight log note the consumed mAh (BAT[0].CurrTot).
 Then re-charge the battery and note the charged mAh (you need to have a battery charger that displays this information).
 Then calculate a new `BATT_AMP_PERVLT` value by:
