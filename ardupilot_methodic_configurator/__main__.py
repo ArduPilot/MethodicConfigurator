@@ -25,6 +25,8 @@ import os
 import sys
 import tempfile
 from collections.abc import Callable
+from contextlib import nullcontext
+from functools import partial
 from logging import basicConfig as logging_basicConfig
 from logging import debug as logging_debug
 from logging import error as logging_error
@@ -44,7 +46,9 @@ from ardupilot_methodic_configurator.backend_filesystem_parameter_metadata impor
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller import DEVICE_FC_PARAM_FROM_FILE, FlightController
 from ardupilot_methodic_configurator.backend_internet import verify_and_open_url, webbrowser_open_url
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 from ardupilot_methodic_configurator.data_model_software_updates import (
@@ -69,6 +73,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_connectio
     FlightControllerConnectionProgress,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_info import FlightControllerInfoWindow
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, editor_context, mcp_session
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorAction, ParameterEditorWindow
 from ardupilot_methodic_configurator.frontend_tkinter_project_opener import VehicleProjectOpenerWindow
 from ardupilot_methodic_configurator.frontend_tkinter_show import (
@@ -197,7 +202,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
     parser = LocalFilesystem.add_argparse_arguments(parser)
     parser = ComponentEditorWindow.add_argparse_arguments(parser)
     parser = ParameterEditorWindow.add_argparse_arguments(parser)
-    parser = add_common_arguments(parser)
+    parser = add_common_arguments(AmcMcpServer.add_argparse_arguments(parser))
 
     argcomplete.autocomplete(parser)
     return parser
@@ -774,12 +779,13 @@ def backup_fc_parameters(state: ApplicationState) -> None:
             logging_error(_("Unexpected error creating backup files: %s"), str(e))
 
 
-def parameter_editor_and_uploader(state: ApplicationState) -> None:
+def parameter_editor_and_uploader(state: ApplicationState, mcp: TkMcpBridge | None = None) -> None:
     """
     Start the parameter editor with the appropriate starting file.
 
     Args:
         state: Application state containing all necessary objects
+        mcp: Optional MCP bridge for this application session
 
     """
     imu_tcal_available = (
@@ -799,8 +805,20 @@ def parameter_editor_and_uploader(state: ApplicationState) -> None:
             export_fc_params_missing_or_different=state.args.export_fc_params_missing_or_different,
         )
         window = ParameterEditorWindow(parameter_editor)
-        if window.run() is ParameterEditorAction.FINISHED:
-            return
+        binding = (
+            mcp.bind(
+                window.root,
+                editor_context(parameter_editor),
+                {
+                    ToolKind.FILE_TRANSFER: partial(window.reserve_operation, uses_controller=True),
+                },
+            )
+            if mcp is not None
+            else nullcontext()
+        )
+        with binding:
+            if window.run() is ParameterEditorAction.FINISHED:
+                return
 
         current_file = parameter_editor.current_file
         edit_vehicle_components(state)
@@ -874,6 +892,14 @@ def main() -> None:
 
     setup_logging(state)
 
+    with mcp_session(args, ToolKind.FILE_TRANSFER) as mcp:
+        _run_application(state, mcp)
+    sys_exit(0)
+
+
+def _run_application(state: ApplicationState, mcp: TkMcpBridge | None) -> None:
+    args = state.args
+
     # Migrate settings to latest format version (backward compatibility)
     ProgramSettings.migrate_settings_to_latest_version()
 
@@ -923,11 +949,13 @@ def main() -> None:
         state.local_filesystem.upgrade_project_parameter_files(state.flight_controller.info.flight_sw_version)
 
     # Start parameter editor
-    parameter_editor_and_uploader(state)
-
-    # Clean up and exit
-    state.flight_controller.disconnect()
-    sys_exit(0)
+    try:
+        if mcp is None:
+            parameter_editor_and_uploader(state)
+        else:
+            parameter_editor_and_uploader(state, mcp)
+    finally:
+        state.flight_controller.disconnect()
 
 
 if __name__ == "__main__":
