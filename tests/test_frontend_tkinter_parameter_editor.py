@@ -2699,9 +2699,26 @@ class TestAnalyseLogClick:
         THEN: the report gets the editor's current controller values
         """
         current_parameter_values = _open_log_report(parameter_editor_window).call_args.kwargs["current_parameter_values"]
+        parameter_editor_window.parameter_editor.is_fc_connected = True
         parameter_editor_window.parameter_editor.fc_parameters = {"LOG_BITMASK": 513.0}
 
         assert current_parameter_values() == {"LOG_BITMASK": 513.0}
+
+    def test_report_reads_no_controller_values_without_a_connected_controller(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        Keep a log report on its logged values when no flight controller is connected.
+
+        GIVEN: a project created from a .bin log, which leaves that log's values in the controller value cache
+        WHEN: a log report opened from the parameter editor reads the controller values with no controller connected
+        THEN: it gets none, so its fixes start from the values in the log it analysed
+        """
+        current_parameter_values = _open_log_report(parameter_editor_window).call_args.kwargs["current_parameter_values"]
+        parameter_editor_window.parameter_editor.is_fc_connected = False
+        parameter_editor_window.parameter_editor.fc_parameters = {"LOG_BITMASK": 513.0}
+
+        assert current_parameter_values() == {}
 
     def test_analysis_progress_switches_to_determinate_mode(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """The extraction progress callback should turn the scan window into a standard progress bar."""

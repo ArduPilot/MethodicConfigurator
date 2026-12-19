@@ -69,6 +69,8 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
         self.upload_callback = upload_callback
         self.navigate_callback = navigate_callback
         self.current_parameter_values = current_parameter_values
+        # Fixes applied from the report windows update the summary, so keep the values the log recorded apart.
+        self.logged_parameter_values = dict(summary.related_parameter_values)
         self._parent_root = root_tk
         self.root.title(_("Log Availability Report"))
         self.root.geometry(self.calculate_scaled_geometry(1000, 750))
@@ -250,13 +252,16 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
         self._parent_root.lift()
         self._parent_root.focus_force()
 
-    def _fixes_for_issues(self, issues: list[AvailabilityIssue]) -> list[tuple[str, float, float, list[str]]]:
+    def _fixes_for_issues(
+        self, issues: list[AvailabilityIssue], *, from_log: bool = False
+    ) -> list[tuple[str, float, float, list[str]]]:
         """
         Compute proposed parameter changes for a specific set of issues.
 
         Returns (param_name, current_value, proposed_value, reasons) tuples.
-        LOG_BITMASK entries within the given issues are OR-merged; every other
-        parameter takes its first suggested value.
+        Changes start from the current parameter values, or from the logged ones when from_log is set.
+        Each LOG_BITMASK issue adds only the bits its suggestion sets beyond the logged mask, so bits
+        changed since the flight are kept; every other parameter takes its first suggested value.
         """
         by_param: dict[str, list[AvailabilityIssue]] = {}
         for issue in issues:
@@ -265,14 +270,20 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
 
         fixes: list[tuple[str, float, float, list[str]]] = []
         for param_name, param_issues in by_param.items():
-            current = current_parameter_value(param_name, self.summary.related_parameter_values, self.current_parameter_values)
+            logged = self.logged_parameter_values.get(param_name)
+            current = (
+                logged
+                if from_log
+                else current_parameter_value(param_name, self.summary.related_parameter_values, self.current_parameter_values)
+            )
             if current is None:
                 continue
 
             if param_name == "LOG_BITMASK":
                 proposed = int(current)
+                logged_mask = int(logged or 0)
                 for issue in param_issues:
-                    proposed |= int(issue.suggested_value)  # type: ignore[arg-type]
+                    proposed |= int(issue.suggested_value) & ~logged_mask  # type: ignore[arg-type]
                 proposed_value = float(proposed)
             else:
                 proposed_value = cast("float", param_issues[0].suggested_value)
@@ -418,7 +429,7 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
             show_tooltip(issue_lbl, tooltip)
             show_tooltip(card, tooltip)
 
-            if self._fixes_for_issues(result.issues):
+            if self._fixes_for_issues(result.issues, from_log=True):
                 fix_button = ttk.Button(card, text=_("Fix"), command=partial(self._review_fixes_for_issues, result.issues))
                 fix_button.pack(side=tk.RIGHT, padx=(0, 8))
 

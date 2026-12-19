@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 MODULE = "ardupilot_methodic_configurator.frontend_tkinter_log_analysis"
 
-# pylint: disable=protected-access, redefined-outer-name, use-implicit-booleaness-not-comparison
+# pylint: disable=too-many-lines, protected-access, redefined-outer-name, use-implicit-booleaness-not-comparison
 
 
 def _make_availability_issue(message: str = "issue", config_step: str | None = None) -> MagicMock:
@@ -674,7 +674,7 @@ class TestOutcomeGrouping:
         assert [item.kwargs["text"] for item in patched_widgets["button"].call_args_list] == ["Review Proposal"]
         patched_widgets["button"].call_args.kwargs["command"]()
         labels = {item.kwargs["text"] for item in patched_widgets["label"].call_args_list}
-        assert {*proposed, warning, "Unknown"} <= labels
+        assert {*proposed, warning, "Unknown", "Current value → Fitted value"} <= labels
         upload_proposal = patched_widgets["button"].call_args.kwargs["command"]
         upload_proposal()
         assert window.summary.related_parameter_values == current
@@ -831,6 +831,58 @@ class TestRenderSubsystem:
         bare_window.current_parameter_values = lambda: {"MOT_SPIN_MIN": controller_value}
 
         assert bare_window._fix_for_outcome(outcome) == expected_fixes
+
+    def test_outcome_fix_is_worked_out_when_the_user_clicks_it(
+        self, bare_window: LogAnalysisReportWindow, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        """
+        Review a finding's fix against the controller value at the time of the click, not when the row was drawn.
+
+        GIVEN: a finding for a parameter logged as 0.1, drawn with a Fix button while the controller also held 0.1
+        WHEN: other uploads set the controller to 0.12 and then to 0.15, and the user clicks Fix after each
+        THEN: the first click proposes 0.12 -> 0.15 and the second reports that no change remains
+        """
+        controller_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.summary.related_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.current_parameter_values = lambda: controller_values
+        bare_window.body_frame = MagicMock()
+        bare_window._outcome_line(_make_outcome(param_name="MOT_SPIN_MIN", suggested_value=0.15))
+        fix = patched_widgets["button"].call_args.kwargs["command"]
+
+        with (
+            patch.object(bare_window, "_open_review_dialog") as open_review,
+            patch(f"{MODULE}.messagebox.showinfo") as show_info,
+        ):
+            controller_values["MOT_SPIN_MIN"] = 0.12
+            fix()
+            controller_values["MOT_SPIN_MIN"] = 0.15
+            fix()
+
+        open_review.assert_called_once_with([("MOT_SPIN_MIN", 0.12, 0.15, ["finding"])])
+        show_info.assert_called_once()
+
+    def test_outcome_fix_stays_offered_when_the_controller_already_had_the_value(
+        self, bare_window: LogAnalysisReportWindow, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        """
+        Offer the fix the log called for even if the controller already had that value when the row was drawn.
+
+        GIVEN: a finding suggesting 0.15 for a parameter logged as 0.1 that the controller already holds at 0.15
+        WHEN: the row is drawn and the controller is then set back to 0.1 before the user clicks Fix
+        THEN: the row has a Fix button and the review proposes 0.1 -> 0.15
+        """
+        controller_values = {"MOT_SPIN_MIN": 0.15}
+        bare_window.summary.related_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.current_parameter_values = lambda: controller_values
+        bare_window.body_frame = MagicMock()
+        bare_window._outcome_line(_make_outcome(param_name="MOT_SPIN_MIN", suggested_value=0.15))
+        fix = patched_widgets["button"].call_args.kwargs["command"]
+
+        controller_values["MOT_SPIN_MIN"] = 0.1
+        with patch.object(bare_window, "_open_review_dialog") as open_review:
+            fix()
+
+        open_review.assert_called_once_with([("MOT_SPIN_MIN", 0.1, 0.15, ["finding"])])
 
     @pytest.mark.parametrize("upload_result", [None, True])
     def test_analysis_fix_accepts_non_false_upload_result(

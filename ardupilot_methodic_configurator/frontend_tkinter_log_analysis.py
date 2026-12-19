@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
 from functools import partial
 from logging import basicConfig as logging_basicConfig
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
 from ardupilot_methodic_configurator import _
@@ -366,17 +366,33 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
                 ),
             )
 
-        if offer_fix and (fixes := self._fix_for_outcome(outcome)):
-            fix_button = ttk.Button(row, text=_("Fix"), command=partial(self._open_review_dialog, fixes))
+        if offer_fix and self._fix_for_outcome(outcome, from_log=True):
+            fix_button = ttk.Button(row, text=_("Fix"), command=partial(self._review_fix_for_outcome, outcome))
             fix_button.pack(side=tk.RIGHT, padx=(8, 0))
 
+    def _review_fix_for_outcome(self, outcome: LogAnalysis) -> None:
+        """Review an outcome's fix against the parameter values at the click, which later uploads may have changed."""
+        if fixes := self._fix_for_outcome(outcome):
+            self._open_review_dialog(fixes)
+        else:
+            messagebox.showinfo(
+                _("Review Parameter Changes"),
+                _("There are no remaining parameter changes for this finding."),
+                parent=self.root,
+            )
+
     def _fix_for_outcome(
-        self, outcome: LogAnalysis, *, include_all: bool = False
+        self, outcome: LogAnalysis, *, include_all: bool = False, from_log: bool = False
     ) -> list[tuple[str, float | None, float, list[str]]]:
+        """Propose the outcome's change from the current parameter value, or from the logged one when from_log is set."""
         if not isinstance(outcome.param_name, str) or not isinstance(outcome.suggested_value, (int, float)):
             return []
-        current = current_parameter_value(
-            outcome.param_name, self.summary.related_parameter_values, self.current_parameter_values
+        current = (
+            self.summary.related_parameter_values.get(outcome.param_name)
+            if from_log
+            else current_parameter_value(
+                outcome.param_name, self.summary.related_parameter_values, self.current_parameter_values
+            )
         )
         if not include_all and (current is None or float(outcome.suggested_value) == current):
             return []
@@ -406,7 +422,7 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
         rows_frame = ttk.Frame(dialog)
         rows_frame.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 6))
         if proposal_warnings is not None:
-            ttk.Label(rows_frame, text=_("Report value → Fitted value")).pack(anchor=tk.W)
+            ttk.Label(rows_frame, text=_("Current value → Fitted value")).pack(anchor=tk.W)
         for param_name, current, proposed, reasons in fixes:
             row = ttk.Frame(rows_frame)
             row.pack(fill=tk.X, pady=4)

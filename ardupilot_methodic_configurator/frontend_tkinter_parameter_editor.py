@@ -1359,7 +1359,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                     upload_callback=self.upload_external_params,
                     navigate_callback=self._navigate_to_config_step,
                     report=report,
-                    current_parameter_values=lambda: self.parameter_editor.fc_parameters,
+                    current_parameter_values=self._connected_fc_parameters,
                 )
                 self._log_availability_report_window = report_window
 
@@ -2784,6 +2784,14 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def upload_selected_params(self, selected_params: dict) -> bool:
         return self._upload_params(selected_params, self.parameter_editor.upload_selected_params_workflow)
+
+    def _connected_fc_parameters(self) -> dict[str, float]:
+        """
+        Return the connected flight controller's parameter values, or none without a connection.
+
+        Without a connection the cached values can come from the .bin log a project was created from.
+        """
+        return self.parameter_editor.fc_parameters if self.parameter_editor.is_fc_connected else {}
 
     def upload_external_params(self, selected_params: dict) -> bool:
         """Upload parameters without recording progress for the current AMC configuration step."""

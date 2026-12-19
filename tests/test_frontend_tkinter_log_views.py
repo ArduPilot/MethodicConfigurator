@@ -220,6 +220,7 @@ def test_parameter_fixes_merge_log_bitmask_and_keep_first_other_suggestion() -> 
     window.summary = SimpleNamespace(
         related_parameter_values={"LOG_BITMASK": 2, "MOT_SPIN_MIN": 0.1, "UNCHANGED": 3, "NEXT": 1.0}
     )
+    window.logged_parameter_values = dict(window.summary.related_parameter_values)
     window.current_parameter_values = None
     issues = [
         SimpleNamespace(param_name="LOG_BITMASK", suggested_value=1, message="bit one"),
@@ -252,6 +253,7 @@ def test_fix_review_starts_from_the_controller_value_set_by_another_report() -> 
     window = LogAvailabilityReportWindow.__new__(LogAvailabilityReportWindow)
     window.root = MagicMock()
     window.summary = SimpleNamespace(related_parameter_values={"LOG_BITMASK": 129.0})
+    window.logged_parameter_values = {"LOG_BITMASK": 1.0}
     window.current_parameter_values = lambda: {"LOG_BITMASK": 513.0}
     issue = SimpleNamespace(param_name="LOG_BITMASK", suggested_value=129.0, message="Enable IMU logging")
 
@@ -275,12 +277,66 @@ def test_fix_review_uses_the_logged_value_when_the_controller_has_none() -> None
     """
     window = LogAvailabilityReportWindow.__new__(LogAvailabilityReportWindow)
     window.summary = SimpleNamespace(related_parameter_values={"LOG_BITMASK": 2.0})
+    window.logged_parameter_values = {"LOG_BITMASK": 2.0}
     window.current_parameter_values = lambda: {"LOG_DISARMED": 0.0}
     issue = SimpleNamespace(param_name="LOG_BITMASK", suggested_value=4.0, message="bit three")
 
     fixes = window._fixes_for_issues([issue])  # pylint: disable=protected-access
 
     assert fixes == [("LOG_BITMASK", 2.0, 6.0, ["bit three"])]
+
+
+def test_logging_fix_adds_only_the_missing_bit_to_the_controller_value() -> None:
+    """
+    Add only the logging bit a finding needs, so bits cleared on the controller since the flight stay cleared.
+
+    GIVEN a log recorded with LOG_BITMASK 1 and an IMU finding suggesting 129, that mask plus bit 7,
+    WHEN bit 0 has since been cleared on the controller and the fix is reviewed,
+    THEN the proposal is 128, which sets bit 7 without setting bit 0 again.
+    """
+    window = LogAvailabilityReportWindow.__new__(LogAvailabilityReportWindow)
+    window.summary = SimpleNamespace(related_parameter_values={"LOG_BITMASK": 1.0})
+    window.logged_parameter_values = {"LOG_BITMASK": 1.0}
+    window.current_parameter_values = lambda: {"LOG_BITMASK": 0.0}
+    issue = SimpleNamespace(param_name="LOG_BITMASK", suggested_value=129.0, message="Enable IMU logging")
+
+    fixes = window._fixes_for_issues([issue])  # pylint: disable=protected-access
+
+    assert fixes == [("LOG_BITMASK", 0.0, 128.0, ["Enable IMU logging"])]
+
+
+def test_logging_fix_stays_offered_when_the_controller_already_had_the_bit() -> None:
+    """
+    Offer the fix the log called for even if the controller already had the bit when the report opened.
+
+    GIVEN a log recorded with LOG_BITMASK 1, an IMU finding for bit 7, and a controller already at 129,
+    WHEN the card is drawn and bit 7 is then cleared on the controller before the user clicks Fix,
+    THEN the card has a Fix button and the review proposes setting bit 7 again.
+    """
+    window = LogAvailabilityReportWindow.__new__(LogAvailabilityReportWindow)
+    window.summary = SimpleNamespace(related_parameter_values={"LOG_BITMASK": 1.0})
+    window.logged_parameter_values = {"LOG_BITMASK": 1.0}
+    controller_values = {"LOG_BITMASK": 129.0}
+    window.current_parameter_values = lambda: controller_values
+    issue = AvailabilityIssue("Enable IMU logging", param_name="LOG_BITMASK", suggested_value=129.0)
+    result = LogAvailabilityResult(
+        available=False, state=LogAvailabilityState.WARNING, reason=issue.message, issues=[issue], name="IMU"
+    )
+
+    with (
+        patch("ardupilot_methodic_configurator.frontend_tkinter_log_availability.ttk.Frame"),
+        patch("ardupilot_methodic_configurator.frontend_tkinter_log_availability.ttk.Label"),
+        patch("ardupilot_methodic_configurator.frontend_tkinter_log_availability.ttk.Button") as make_button,
+        patch("ardupilot_methodic_configurator.frontend_tkinter_log_availability.show_tooltip"),
+    ):
+        window._availability_result_card(MagicMock(), result, [])  # pylint: disable=protected-access
+
+    (fix_call,) = [button_call for button_call in make_button.call_args_list if button_call.kwargs["text"] == "Fix"]
+    controller_values["LOG_BITMASK"] = 1.0
+    with patch.object(window, "_open_review_dialog") as open_review:
+        fix_call.kwargs["command"]()
+
+    open_review.assert_called_once_with([("LOG_BITMASK", 1.0, 129.0, ["Enable IMU logging"])])
 
 
 def test_navigation_restores_parent_window_after_selecting_a_step() -> None:
@@ -472,6 +528,7 @@ def test_availability_fixes_preserve_logging_bits_from_earlier_uploads(tk_root: 
     window.dpi_scaling_factor = 1.0
     window.is_fc_connected = True
     window.summary = MagicMock(spec=LogSummary, related_parameter_values={"LOG_BITMASK": 1.0})
+    window.logged_parameter_values = {"LOG_BITMASK": 1.0}
     window.upload_callback = MagicMock(return_value=True)
     window.current_parameter_values = None
     cards = ttk.Frame(tk_root)
@@ -543,6 +600,7 @@ def test_availability_fixes_keep_logging_bits_applied_from_another_report_window
         window.dpi_scaling_factor = 1.0
         window.is_fc_connected = True
         window.summary = MagicMock(spec=LogSummary, related_parameter_values={"LOG_BITMASK": 1.0})
+        window.logged_parameter_values = {"LOG_BITMASK": 1.0}
         window.upload_callback = upload_to_controller
         window.current_parameter_values = lambda: controller_values
         issue = AvailabilityIssue(f"Enable {name} logging", param_name="LOG_BITMASK", suggested_value=suggestion)
@@ -762,7 +820,7 @@ def test_report_window_initializes_and_builds_each_report_section() -> None:
     THEN it stores the context, configures its window, and builds each section.
     """
     root = MagicMock()
-    summary = MagicMock()
+    summary = MagicMock(related_parameter_values={"LOG_BITMASK": 1.0})
     upload_callback = MagicMock()
     navigate_callback = MagicMock()
     current_parameter_values = MagicMock()
@@ -794,6 +852,8 @@ def test_report_window_initializes_and_builds_each_report_section() -> None:
     assert window.upload_callback is upload_callback
     assert window.navigate_callback is navigate_callback
     assert window.current_parameter_values is current_parameter_values
+    assert window.logged_parameter_values == {"LOG_BITMASK": 1.0}
+    assert window.logged_parameter_values is not summary.related_parameter_values
     assert window._parent_root is root  # pylint: disable=protected-access
     assert window.report is report
     assert window._analysis_window is None  # pylint: disable=protected-access
@@ -1287,6 +1347,7 @@ def test_availability_card_with_non_actionable_issue_has_no_fix_or_step_buttons(
     """
     window = LogAvailabilityReportWindow.__new__(LogAvailabilityReportWindow)
     window.summary = SimpleNamespace(related_parameter_values={})
+    window.logged_parameter_values = {}
     result = SimpleNamespace(
         name="Log message coverage",
         reason="A required message was not found.",
