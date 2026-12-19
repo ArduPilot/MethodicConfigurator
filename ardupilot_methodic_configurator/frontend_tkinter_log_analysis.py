@@ -10,6 +10,7 @@ SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import ctypes
 import tkinter as tk
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable, Mapping, Sequence
@@ -137,6 +138,15 @@ def current_parameter_value(
     return logged_values.get(param_name)
 
 
+def is_same_parameter_value(first: float, second: float) -> bool:
+    """
+    Return whether two values are equal once stored as 32-bit floats, as flight controller parameters are.
+
+    A value read back from the controller is the nearest 32-bit float, for example 0.15000000596 for 0.15.
+    """
+    return ctypes.c_float(first).value == ctypes.c_float(second).value
+
+
 class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-attributes
     """Log analysis window."""
 
@@ -148,6 +158,7 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
         is_fc_connected: bool = False,
         upload_callback: Callable[[dict[str, Par]], bool | None] | None = None,
         current_parameter_values: Callable[[], Mapping[str, float]] | None = None,
+        logged_parameter_values: Mapping[str, float] | None = None,
     ) -> None:
         super().__init__(root_tk)
         self.summary = summary
@@ -155,6 +166,11 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
         self.is_fc_connected = is_fc_connected
         self.upload_callback = upload_callback
         self.current_parameter_values = current_parameter_values
+        # Fixes applied from the report windows update the summary, so keep the values the log recorded apart.
+        # The availability report passes its own copy, taken before any of its fixes were applied.
+        self.logged_parameter_values = dict(
+            summary.related_parameter_values if logged_parameter_values is None else logged_parameter_values
+        )
         self._ai_panel_visible = False
 
         self.pairs = summary.paired_availability_and_analysis_results()
@@ -388,13 +404,13 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
         if not isinstance(outcome.param_name, str) or not isinstance(outcome.suggested_value, (int, float)):
             return []
         current = (
-            self.summary.related_parameter_values.get(outcome.param_name)
+            self.logged_parameter_values.get(outcome.param_name)
             if from_log
             else current_parameter_value(
                 outcome.param_name, self.summary.related_parameter_values, self.current_parameter_values
             )
         )
-        if not include_all and (current is None or float(outcome.suggested_value) == current):
+        if not include_all and (current is None or is_same_parameter_value(float(outcome.suggested_value), current)):
             return []
         return [(outcome.param_name, current, float(outcome.suggested_value), [outcome.message])]
 
