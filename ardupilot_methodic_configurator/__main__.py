@@ -47,7 +47,10 @@ from ardupilot_methodic_configurator.backend_internet import verify_and_open_url
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
-from ardupilot_methodic_configurator.data_model_software_updates import UpdateManager, check_for_software_updates
+from ardupilot_methodic_configurator.data_model_software_updates import (
+    add_update_argparse_arguments,
+    check_for_software_updates,
+)
 from ardupilot_methodic_configurator.data_model_vehicle_project import VehicleProjectManager
 from ardupilot_methodic_configurator.data_model_vehicle_project_creator import VehicleProjectCreationError
 from ardupilot_methodic_configurator.data_model_vehicle_project_opener import (
@@ -72,6 +75,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_show import (
     show_error_message,
     show_warning_message,
 )
+from ardupilot_methodic_configurator.frontend_tkinter_software_update import present_update_dialog
 from ardupilot_methodic_configurator.frontend_tkinter_usage_popup_window import PopupWindow
 from ardupilot_methodic_configurator.frontend_tkinter_usage_popup_windows import display_workflow_explanation
 from ardupilot_methodic_configurator.plugins import plugin_constants
@@ -188,7 +192,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
             "The process gets repeated for each intermediate parameter file."
         )
     )
-    parser = UpdateManager.add_argparse_arguments(parser)
+    parser = add_update_argparse_arguments(parser)
     parser = FlightController.add_argparse_arguments(parser)
     parser = LocalFilesystem.add_argparse_arguments(parser)
     parser = ComponentEditorWindow.add_argparse_arguments(parser)
@@ -233,7 +237,7 @@ def check_updates(state: ApplicationState) -> bool:
         True if the application should exit due to updates, False otherwise
 
     """
-    if not state.args.skip_check_for_updates and check_for_software_updates():
+    if not state.args.skip_check_for_updates and check_for_software_updates(present_update_dialog):
         logging_info(_("Will now exit the old software version."))
         return True
     return False

@@ -9,10 +9,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import contextlib
-import hashlib
 import os
 import random
-import re
 import shutil
 import subprocess
 import sys
@@ -24,9 +22,8 @@ from logging import debug as logging_debug
 from logging import error as logging_error
 from logging import info as logging_info
 from logging import shutdown as logging_shutdown
-from logging import warning as logging_warning
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 from webbrowser import open as webbrowser_open
 
 from httpx2 import HTTPError as httpx2_HTTPError
@@ -38,6 +35,7 @@ from httpx2 import get as httpx2_get
 from httpx2 import stream as httpx2_stream
 
 from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator.backend_release_assets import download_verified_asset
 
 # Constants
 GITHUB_API_URL_RELEASES = "https://api.github.com/repos/ArduPilot/MethodicConfigurator/releases/"
@@ -276,115 +274,9 @@ def get_release_info(name: str, should_be_pre_release: bool, timeout: int = 30) 
         raise
 
 
-def get_expected_sha256_from_release(release_info: dict[str, Any], filename: str, timeout: int = 30) -> str | None:
-    """
-    Try to obtain the expected SHA256 for a release asset.
-
-    This first checks the asset's digest field (GitHub-computed SHA256),
-    then searches release assets for checksum files (SHA256SUMS, *.sha256,
-    checksums.txt) and parses them for the given filename.
-    """
-    if not release_info or not filename:
-        return None
-
-    assets = release_info.get("assets", [])
-
-    # First, check if the asset itself has a digest field (GitHub-computed SHA256)
-    for asset in assets:
-        if asset.get("name") == filename:
-            digest = asset.get("digest", "")
-            if digest.startswith("sha256:"):
-                return str(digest[7:])  # Remove "sha256:" prefix
-
-    # Next, search for checksum files in release assets
-    for asset in assets:
-        name = asset.get("name", "")
-        lname = name.lower()
-        if any(k in lname for k in ("sha256", "checksum", "checksums", "sha256sums", "sha256sum")) or lname.endswith(".txt"):
-            url = asset.get("browser_download_url")
-            if not url:
-                continue
-            try:
-                resp = httpx2_get(url, timeout=timeout, follow_redirects=True)
-                resp.raise_for_status()
-                text = resp.text
-                # look for lines like: <hash>  filename
-                m = re.search(r"([A-Fa-f0-9]{64})\s+\*?" + re.escape(filename), text)
-                if m:
-                    return m.group(1)
-                # otherwise use first 64-hex found
-                m2 = re.search(r"([A-Fa-f0-9]{64})", text)
-                if m2:
-                    return m2.group(1)
-            except (httpx2_HTTPError, httpx2_InvalidURL, OSError):
-                continue
-
-    return None
-
-
-def _validate_github_url(url: str) -> bool:
-    """Validate that URL is from the trusted GitHub releases download path."""
-    # Parse and normalise before checking — guards against leading/trailing whitespace,
-    # scheme case differences, and github.com appearing only in the path.
-    parsed = urlparse(url.strip())
-    if parsed.scheme.lower() != "https":
-        logging_error(_("Installer URL must use HTTPS: %s"), url)
-        return False
-    if parsed.hostname != "github.com":
-        logging_error(_("Installer URL must be from github.com: %s"), url)
-        return False
-    expected_prefix = "/ArduPilot/MethodicConfigurator/releases/download/"
-    if not parsed.path.startswith(expected_prefix):
-        logging_error(_("Installer URL must point to an ArduPilot/MethodicConfigurator release asset: %s"), url)
-        return False
-    return True
-
-
-def _verify_installer_integrity(path: str, expected_sha256: str | None) -> bool:
-    """Verify SHA256 checksum of downloaded installer if expected hash is provided."""
-    if not expected_sha256:
-        logging_warning(_("could not get expected SHA256 checksum from github.com"))
-        return True
-
-    actual_hash = _compute_sha256(path)
-    if actual_hash.lower() != expected_sha256.lower():
-        logging_error(_("SHA256 mismatch for downloaded installer: expected %s got %s"), expected_sha256, actual_hash)
-        with contextlib.suppress(OSError, FileNotFoundError):
-            os.remove(path)
-        return False
-    return True
-
-
-def _validate_download_file(path: str, magic_bytes: bytes | None = None, magic_error_msg: str = "") -> bool:
-    """Validate downloaded file size, optional magic bytes signature, and set secure permissions."""
-    try:
-        st = os.stat(path)
-        if st.st_size < 1024:
-            logging_error(_("Downloaded file too small: %d bytes"), st.st_size)
-            with contextlib.suppress(OSError, FileNotFoundError):
-                os.remove(path)
-            return False
-
-        if magic_bytes is not None:
-            with open(path, "rb") as _fh:
-                sig = _fh.read(len(magic_bytes))
-            # see ARCHITECTURE_1_software_update.md for rationale of this simplified test
-            if sig != magic_bytes:
-                logging_error("%s", magic_error_msg or _("Downloaded file has unexpected format"))
-                with contextlib.suppress(OSError, FileNotFoundError):
-                    os.remove(path)
-                return False
-
-        # Try to restrict permissions where supported
-        with contextlib.suppress(PermissionError, OSError, NotImplementedError):
-            os.chmod(path, 0o600)
-
-        return True
-    except OSError as e:
-        logging_error(_("Failed to validate downloaded file: %s"), e)
-        with contextlib.suppress(OSError, FileNotFoundError):
-            os.remove(path)
-        return False
+def _download_installer(url: str, local_filename: str, progress_callback: Callable[[float, str], None] | None) -> bool:
+    """Download an installer, with the longer timeout that large files need."""
+    return download_file_from_url(url, local_filename, timeout=60, progress_callback=progress_callback)
 
 
 def _create_installer_batch_file(temp_dir: str, installer_path: str) -> str:
@@ -414,7 +306,7 @@ def _launch_installer_and_exit(batch_file_path: str, progress_callback: Callable
 
     # Signal to the main application that it should exit
     if progress_callback:
-        progress_callback(1.0, _("Installation ready. Application will restart now."))
+        progress_callback(100.0, _("Installation ready. Application will restart now."))
 
     # Ensure logs are flushed before exit
     logging_shutdown()
@@ -428,64 +320,49 @@ def _launch_installer_and_exit(batch_file_path: str, progress_callback: Callable
 
 
 def download_and_install_on_windows(
-    download_url: str,
-    file_name: str,
+    asset: dict[str, Any],
+    release: dict[str, Any],
     progress_callback: Callable[[float, str], None] | None = None,
-    expected_sha256: str | None = None,
 ) -> bool:
     """
     Download and install a new version of the application on Windows.
 
-    This function orchestrates the complete update process by calling helper functions
-    for validation, download, integrity checks, and installation.
+    This function orchestrates the complete update process: the verified download of the .exe *asset*
+    of *release*, and the launch of the installer after this process exits.
 
     Args:
-        download_url: The URL from which to download the installer
-        file_name: The name to save the downloaded file as
+        asset: The release asset (.exe installer) to install
+        release: The GitHub release the asset belongs to, used to look up the expected SHA256
         progress_callback: Optional callback function to report progress
-                          Takes two arguments: progress (0.0-1.0) and status message
-        expected_sha256: Optional SHA256 hex digest expected for the downloaded installer. If provided,
-            the downloaded file will be verified and the install will be aborted on mismatch.
+                          Takes two arguments: progress (0.0-100.0) and status message
 
     Returns:
         bool: True if the process started successfully (note: if successful,
               the application will exit and never return from this function)
 
-    """
-    # Validate URL is from trusted GitHub source
-    if not _validate_github_url(download_url):
-        return False
+    Raises:
+        KeyError: If the asset has no name or browser_download_url.
 
+    """
     logging_info(_("Downloading and installing new version for Windows..."))
 
     try:
         with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = os.path.join(temp_dir, file_name)
+            temp_path = os.path.join(temp_dir, asset["name"])
 
-            # Download with progress updates
-            if not download_file_from_url(
-                download_url,
+            if not download_verified_asset(
+                release,
+                asset,
                 temp_path,
-                timeout=60,  # Increased timeout for large files
-                progress_callback=progress_callback,
-            ):
-                logging_error(_("Failed to download installer from %s"), download_url)
-                return False
-
-            # Verify SHA256 checksum if provided
-            if not _verify_installer_integrity(temp_path, expected_sha256):
-                return False
-
-            # Validate file size, PE signature, and set secure permissions
-            if not _validate_download_file(
-                temp_path,
+                _download_installer,
+                progress_callback,
                 magic_bytes=PE_MAGIC_BYTES,
                 magic_error_msg=str(_("Downloaded installer does not appear to be a Windows executable")),
             ):
                 return False
 
             if progress_callback:
-                progress_callback(0.0, _("Starting installation..."))
+                progress_callback(100.0, _("Starting installation..."))
 
             # Create batch file to run installer after exit
             batch_file_path = _create_installer_batch_file(temp_dir, temp_path)
@@ -537,13 +414,13 @@ def _install_app_from_mount(mount_point: str, progress_callback: Callable[[float
         dest = os.path.join("/Applications", app_name)
 
         if progress_callback:
-            progress_callback(60.0, _("Installing {}...").format(app_name))
+            progress_callback(100.0, _("Installing {}...").format(app_name))
 
         # Use ditto to preserve metadata, resource forks, and extended attributes
         subprocess.check_call(["ditto", app_path, dest])  # noqa: S603, S607
 
         if progress_callback:
-            progress_callback(80.0, _("App installed"))
+            progress_callback(100.0, _("App installed"))
 
         return True
     except subprocess.CalledProcessError as e:
@@ -569,7 +446,7 @@ def _mount_and_install_dmg(
 ) -> bool:
     """Mount the DMG at temp_path, install the .app to /Applications, then unmount."""
     if progress_callback:
-        progress_callback(40.0, _("Mounting DMG..."))
+        progress_callback(100.0, _("Mounting DMG..."))
 
     mount_point = _mount_dmg(temp_path)
     if not mount_point:
@@ -588,58 +465,36 @@ def _mount_and_install_dmg(
 
 
 def download_and_install_on_macos(
-    download_url: str,
-    file_name: str,
+    asset: dict[str, Any],
+    release: dict[str, Any],
     progress_callback: Callable[[float, str], None] | None = None,
-    expected_sha256: str | None = None,
 ) -> bool:
     """
     Download and install a new version of the application on macOS via DMG.
 
-    This function orchestrates the complete update process: URL validation, download,
-    integrity check, DMG mount, app copy, and unmount.
+    This function orchestrates the complete update process: the verified download of the .dmg *asset*
+    of *release*, DMG mount, app copy, and unmount.
 
     Args:
-        download_url: The URL from which to download the DMG installer
-        file_name: The name to save the downloaded file as
+        asset: The release asset (.dmg installer) to install
+        release: The GitHub release the asset belongs to, used to look up the expected SHA256
         progress_callback: Optional callback function to report progress
                           Takes two arguments: progress (0.0-100.0) and status message
-        expected_sha256: Optional SHA256 hex digest expected for the downloaded DMG. If provided,
-            the downloaded file will be verified and the install will be aborted on mismatch.
 
     Returns:
         bool: True if installation completed successfully, False otherwise
 
-    """
-    if not _validate_github_url(download_url):
-        return False
+    Raises:
+        KeyError: If the asset has no name or browser_download_url.
 
+    """
     logging_info(_("Downloading and installing new version for macOS..."))
 
     try:
         with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = os.path.join(temp_dir, file_name)
+            temp_path = os.path.join(temp_dir, asset["name"])
 
-            # Download with progress updates
-            if not download_file_from_url(
-                download_url,
-                temp_path,
-                timeout=60,  # Increased timeout for large files
-                progress_callback=progress_callback,
-            ):
-                logging_error(_("Failed to download DMG from %s"), download_url)
-                return False
-
-            # Verify SHA256 checksum if provided
-            if progress_callback:
-                progress_callback(0.0, _("Verifying checksum..."))
-            if not _verify_installer_integrity(temp_path, expected_sha256):
-                return False
-
-            # Validate file size and set secure permissions (no magic bytes check for DMG)
-            if progress_callback:
-                progress_callback(20.0, _("Validating file..."))
-            if not _validate_download_file(temp_path):
+            if not download_verified_asset(release, asset, temp_path, _download_installer, progress_callback):
                 return False
 
             return _mount_and_install_dmg(temp_path, progress_callback)
@@ -649,8 +504,8 @@ def download_and_install_on_macos(
     return False
 
 
-def download_and_install_pip_release(progress_callback: Callable[[float, str], None] | None = None) -> int:
-    """Download and install the latest release via pip/uv from PyPI."""
+def download_and_install_pip_release(progress_callback: Callable[[float, str], None] | None = None) -> bool:
+    """Download and install the latest release via pip/uv from PyPI. Returns True on success."""
     if progress_callback:
         progress_callback(0.0, _("Starting installation..."))
 
@@ -686,30 +541,21 @@ def download_and_install_pip_release(progress_callback: Callable[[float, str], N
         ]
 
     try:
-        ret = subprocess.check_call(cmd)  # noqa: S603
+        subprocess.check_call(cmd)  # noqa: S603
     except subprocess.CalledProcessError as e:
         logging_error(_("Installation command failed: {}").format(e))
-        return e.returncode
+        return False
     except FileNotFoundError as e:
         if uv_path:
             logging_error(_("uv not found at expected path: {}").format(e))
         else:
             logging_error(_("pip module not available. Please install pip or uv: {}").format(e))
-        return 1
+        return False
 
-    if ret == 0 and progress_callback:
+    if progress_callback:
         progress_callback(100.0, _("Download complete"))
 
-    return ret
-
-
-def _compute_sha256(path: str) -> str:
-    """Compute SHA256 hex digest for a file."""
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(DOWNLOAD_BLOCK_SIZE), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return True
 
 
 def verify_and_open_url(url: str) -> bool:
