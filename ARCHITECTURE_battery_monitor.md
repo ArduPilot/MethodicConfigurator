@@ -150,15 +150,16 @@ This is the same calculation as Mission Planner's power module calibration.
    row's FC value, and is compared with the value cached before the read, since `fetch_param()` writes the cache. If a
    value was missing from the download or differs from it by more than the tolerance, the table is refreshed so a row
    that now differs shows with "only changed" on, and calibration waits three seconds for a reading taken with it. A
-   read that fails after an earlier one changed a row refreshes the table too. The refresh keeps the step open even if
-   no row differs any more. It refuses missing telemetry, a reported voltage below 1 V, a non-positive measurement, a
+   read that fails after an earlier one changed a row refreshes the table too, and so does any refused calculation or a
+   declined confirmation, because the live reads may have changed a row before. The refresh keeps the step open even
+   if no row differs any more. It refuses missing telemetry, a reported voltage below 1 V, a non-positive measurement, a
    non-positive multiplier, a result that rounds to zero and one too large for a float32 parameter. Before refusing missing telemetry it reads `*_OPTIONS` from
    the FC, so a bit 8 the download missed is named as the reason instead of asking the user to wait. The backend only
    uses `BATTERY_STATUS` sent by the selected flight controller.
-4. **Confirmation** → A dialog shows the readings and the `old → new` value. It uses a warning icon and lists warnings when
-   the ratio changes by more than 20%, the result is outside the parameter's documented range, the table holds an
-   unsaved value that differs from the FC, or the table stages `*_OPTIONS` bit 6 or 8, which would stop the new
-   multiplier from being checked after the upload.
+4. **Confirmation** → A dialog shows the readings and the `old → new` value. It uses a warning icon and lists warnings
+   when the ratio changes by more than 20%, the result is outside the parameter's documented range, the table holds an
+   unsaved value that differs from the FC and that the result would replace, or the table stages `*_OPTIONS` bit 6 or 8,
+   which would stop the new multiplier from being checked after the upload.
 5. **Staging** → On confirmation the value and a change reason go into the table's new value (out-of-range values are
    accepted because the user confirmed them) and the table is refreshed, keeping the step open even if no row differs
    any more, so the result stays visible. The change reason records both voltages with millivolt resolution. Notes in

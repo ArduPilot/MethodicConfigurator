@@ -642,19 +642,25 @@ class TestVoltageCalibrationProposal:
         assert proposal.old_multiplier == 10.1
         assert any("differs from the flight controller" in warning for warning in proposal.warnings)
 
-    def test_table_value_the_editor_treats_as_equal_is_not_flagged(self, model: BatteryMonitorDataModel) -> None:
+    @pytest.mark.parametrize(
+        ("table", "measured"),
+        [pytest.param(10.1005, 12.3, id="table equal to the FC"), pytest.param(10.3525, 12.301, id="repeat result kept")],
+    )
+    def test_table_value_that_staging_keeps_or_the_editor_shows_as_equal_is_not_flagged(
+        self, model: BatteryMonitorDataModel, table: float, measured: float
+    ) -> None:
         """
-        A table value within the editor's tolerance of the FC is not flagged as a pending edit.
+        The "replaces the table's value" warning appears only when the row differs and staging will replace it.
 
-        GIVEN: The file holds 10.1005 while the FC uses 10.1, which the editor shows as no difference
-        WHEN: The user calibrates
-        THEN: The proposal does not warn that the table value differs from the FC
+        GIVEN: The table holds a value the editor shows as equal to the FC's 10.1, or one an earlier calibration staged
+        WHEN: The user calibrates and the result is within tolerance of the table value, or the row shows no difference
+        THEN: The proposal does not warn that the table value differs from the FC and will be replaced
         """
         model.parameter_editor.current_step_parameters["BATT_VOLT_MULT"] = ArduPilotParameter(  # type: ignore[union-attr]
-            "BATT_VOLT_MULT", Par(10.1005), metadata={}, fc_value=10.1
+            "BATT_VOLT_MULT", Par(table), metadata={}, fc_value=10.1
         )
 
-        proposal = model.propose_voltage_multiplier(0, 12.3)
+        proposal = model.propose_voltage_multiplier(0, measured)
 
         assert not any("differs from the flight controller" in warning for warning in proposal.warnings)
 
