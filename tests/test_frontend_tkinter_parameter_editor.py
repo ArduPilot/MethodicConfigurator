@@ -2700,6 +2700,7 @@ class TestAnalyseLogClick:
         """
         current_parameter_values = _open_log_report(parameter_editor_window).call_args.kwargs["current_parameter_values"]
         parameter_editor_window.parameter_editor.is_fc_connected = True
+        parameter_editor_window.parameter_editor.fc_parameters_from_log = False
         parameter_editor_window.parameter_editor.fc_parameters = {"LOG_BITMASK": 513.0}
 
         assert current_parameter_values() == {"LOG_BITMASK": 513.0}
@@ -2716,6 +2717,24 @@ class TestAnalyseLogClick:
         """
         current_parameter_values = _open_log_report(parameter_editor_window).call_args.kwargs["current_parameter_values"]
         parameter_editor_window.parameter_editor.is_fc_connected = False
+        parameter_editor_window.parameter_editor.fc_parameters = {"LOG_BITMASK": 513.0}
+
+        assert current_parameter_values() == {}
+
+    def test_report_reads_no_controller_values_while_they_come_from_a_bin_log(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        Keep a log report on its logged values while the connected controller's cache holds a .bin log's values.
+
+        GIVEN: a project created from a .bin log while a flight controller is connected,
+               which leaves that log's values in the controller value cache until the next download
+        WHEN: a log report opened from the parameter editor reads the controller values
+        THEN: it gets none, so its fixes start from the values in the log it analysed
+        """
+        current_parameter_values = _open_log_report(parameter_editor_window).call_args.kwargs["current_parameter_values"]
+        parameter_editor_window.parameter_editor.is_fc_connected = True
+        parameter_editor_window.parameter_editor.fc_parameters_from_log = True
         parameter_editor_window.parameter_editor.fc_parameters = {"LOG_BITMASK": 513.0}
 
         assert current_parameter_values() == {}

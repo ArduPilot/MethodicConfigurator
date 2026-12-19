@@ -2787,11 +2787,12 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def _connected_fc_parameters(self) -> dict[str, float]:
         """
-        Return the connected flight controller's parameter values, or none without a connection.
+        Return the connected flight controller's parameter values, or none while they are not the controller's.
 
-        Without a connection the cached values can come from the .bin log a project was created from.
+        Creating a project from a .bin log puts that log's values in the cache until the next download.
         """
-        return self.parameter_editor.fc_parameters if self.parameter_editor.is_fc_connected else {}
+        editor = self.parameter_editor
+        return editor.fc_parameters if editor.is_fc_connected and not editor.fc_parameters_from_log else {}
 
     def upload_external_params(self, selected_params: dict) -> bool:
         """Upload parameters without recording progress for the current AMC configuration step."""

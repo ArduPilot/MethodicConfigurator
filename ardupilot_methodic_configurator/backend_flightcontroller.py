@@ -313,6 +313,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             connection_manager=self._connection_manager,
             fc_parameters=None,  # Let params_manager create its own fc_parameters dict
         )
+        # Set when a .bin log import puts that log's values in fc_parameters; cleared by the next download
+        self.fc_parameters_from_log = False
 
         if progress_callback:
             progress_callback(50, 100)
@@ -878,6 +880,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             cancellation_requested=cancellation_requested,
         )
         # params_manager updates its fc_parameters internally, which we access via property
+        if params:
+            self.fc_parameters_from_log = False
         return params, defaults
 
     def set_param(self, param_name: str, param_value: float) -> tuple[bool, str]:

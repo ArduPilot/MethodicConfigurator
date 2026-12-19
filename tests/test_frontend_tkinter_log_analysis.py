@@ -946,18 +946,21 @@ class TestRenderSubsystem:
         [
             pytest.param(0.15000000596046448, 0.15, False, id="float32-readback-of-the-suggestion"),
             pytest.param(1048574.0, 1048575.0, True, id="one-bit-short-of-a-large-mask"),
+            pytest.param(0.15, 0.149999997317791, False, id="six-decimal-mavftp-readback-of-the-suggestion"),
+            pytest.param(0.15, 0.150001, True, id="change-in-the-sixth-decimal"),
         ],
     )
     def test_outcome_fix_compares_values_as_the_controller_stores_them(
         self, bare_window: LogAnalysisReportWindow, controller_value: float, suggested_value: float, offered: bool
     ) -> None:
         """
-        Compare values at the flight controller's 32-bit float precision.
+        Compare values at the precision the flight controller's values are read back with.
 
         GIVEN: a controller value and a finding's suggested value
         WHEN: the fix for the finding is worked out
-        THEN: a suggestion the controller reads back as its nearest 32-bit float counts as applied,
-              while a one-bit difference in a large mask is still offered
+        THEN: a suggestion read back as its nearest 32-bit float, or rounded to six decimals as a MAVFTP
+              download writes it, counts as applied, while a one-bit difference in a large mask or a
+              change in the sixth decimal is still offered
         """
         outcome = _make_outcome(param_name="ARMING_CHECK", suggested_value=suggested_value)
         bare_window.current_parameter_values = lambda: {"ARMING_CHECK": controller_value}

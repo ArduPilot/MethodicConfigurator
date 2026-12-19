@@ -140,11 +140,13 @@ def current_parameter_value(
 
 def is_same_parameter_value(first: float, second: float) -> bool:
     """
-    Return whether two values are equal once stored as 32-bit floats, as flight controller parameters are.
+    Return whether two values are equal as the flight controller's parameter values are read back.
 
-    A value read back from the controller is the nearest 32-bit float, for example 0.15000000596 for 0.15.
+    The controller stores the nearest 32-bit float, for example 0.15000000596 for 0.15,
+    and a MAVFTP download writes that rounded to six decimals.
     """
-    return ctypes.c_float(first).value == ctypes.c_float(second).value
+    first_stored, second_stored = ctypes.c_float(first).value, ctypes.c_float(second).value
+    return first_stored == second_stored or format(first_stored, ".6f") == format(second_stored, ".6f")
 
 
 class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-attributes
