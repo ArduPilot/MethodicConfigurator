@@ -23,7 +23,11 @@ from ardupilot_methodic_configurator.backend_internet import webbrowser_open_url
 from ardupilot_methodic_configurator.data_model_par_dict import Par
 from ardupilot_methodic_configurator.formatting import format_filesize
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
-from ardupilot_methodic_configurator.frontend_tkinter_log_analysis import LogAnalysisReportWindow, current_parameter_value
+from ardupilot_methodic_configurator.frontend_tkinter_log_analysis import (
+    LogAnalysisReportWindow,
+    current_parameter_value,
+    is_same_parameter_value,
+)
 from ardupilot_methodic_configurator.frontend_tkinter_log_hardware_availability import build_hardware_tab
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
@@ -170,6 +174,7 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
             is_fc_connected=self.is_fc_connected,
             upload_callback=self.upload_callback,
             current_parameter_values=self.current_parameter_values,
+            logged_parameter_values=self.logged_parameter_values,
             report=self.report,
         )
 
@@ -267,6 +272,7 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
             for name, current, proposed, param_issues in availability_parameter_fixes(
                 issues, current_values, self.logged_parameter_values
             )
+            if not is_same_parameter_value(proposed, current)
         ]
 
     def _current_values(self, issues: list[AvailabilityIssue]) -> dict[str, float]:

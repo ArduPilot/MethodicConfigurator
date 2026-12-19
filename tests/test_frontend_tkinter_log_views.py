@@ -305,6 +305,23 @@ def test_logging_fix_adds_only_the_missing_bit_to_the_controller_value() -> None
     assert fixes == [("LOG_BITMASK", 0.0, 128.0, ["Enable IMU logging"])]
 
 
+def test_applied_fix_is_not_offered_again_after_the_controller_reads_it_back() -> None:
+    """
+    Treat a fix as applied once the controller reports the suggestion's nearest 32-bit float.
+
+    GIVEN a finding suggesting INS_GYRO_FILTER 0.15 and a controller that now reports 0.15000000596046448,
+    WHEN the proposed fixes are calculated,
+    THEN no change is left to apply.
+    """
+    window = LogAvailabilityReportWindow.__new__(LogAvailabilityReportWindow)
+    window.summary = SimpleNamespace(related_parameter_values={"INS_GYRO_FILTER": 0.1})
+    window.logged_parameter_values = {"INS_GYRO_FILTER": 0.1}
+    window.current_parameter_values = lambda: {"INS_GYRO_FILTER": 0.15000000596046448}
+    issue = SimpleNamespace(param_name="INS_GYRO_FILTER", suggested_value=0.15, message="Lower the filter")
+
+    assert window._fixes_for_issues([issue]) == []  # pylint: disable=protected-access
+
+
 def test_logging_fix_stays_offered_when_the_controller_already_had_the_bit() -> None:
     """
     Offer the fix the log called for even if the controller already had the bit when the report opened.
@@ -658,6 +675,7 @@ def test_continue_to_analysis_warns_about_subsystems_without_results() -> None:
     window.is_fc_connected = True
     window.upload_callback = MagicMock()
     window.current_parameter_values = MagicMock()
+    window.logged_parameter_values = {"LOG_BITMASK": 1.0}
     window.report = {"flight": "test"}
 
     with (
@@ -677,6 +695,7 @@ def test_continue_to_analysis_warns_about_subsystems_without_results() -> None:
         is_fc_connected=True,
         upload_callback=window.upload_callback,
         current_parameter_values=window.current_parameter_values,
+        logged_parameter_values=window.logged_parameter_values,
         report={"flight": "test"},
     )
 
@@ -986,6 +1005,7 @@ def test_continue_to_analysis_skips_warning_when_every_subsystem_has_results() -
     window.is_fc_connected = False
     window.upload_callback = None
     window.current_parameter_values = None
+    window.logged_parameter_values = {}
     window.report = None
 
     with (
