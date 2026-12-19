@@ -288,6 +288,10 @@ class ComponentEditorWindow(ComponentEditorWindowBase):
                     protocol_tuples = [(p, p) for p in protocols]
                 # Get current selection and validate it against new protocols
                 current_selection = protocol_combobox.get_selected_key()
+                if not current_selection and protocol_path[0] == "Rangefinder":
+                    # An emptied field still has its saved sensor, which must fit the new connection too
+                    saved_sensor = str(self.data_model.get_component_value(protocol_path) or "None")
+                    current_selection = saved_sensor if saved_sensor != "None" else None
                 if len(protocols) == 1 and not current_selection:
                     current_selection = protocols[0]
                     self.data_model.set_component_value(protocol_path, current_selection)
@@ -300,7 +304,8 @@ class ComponentEditorWindow(ComponentEditorWindowBase):
                         # Current selection is not valid for new protocols, clear it
                         invalid_selection = current_selection
                         current_selection = None
-                        if "None" in protocols:
+                        # A sensor that does not fit the new connection must not be saved with it
+                        if "None" in protocols or protocol_path[0] == "Rangefinder":
                             self.data_model.set_component_value(protocol_path, "None")
                         component: str = " > ".join(protocol_path)
                         err_msg = _(
@@ -457,7 +462,11 @@ class ComponentEditorWindow(ComponentEditorWindowBase):
 
         if should_update_data_model and value in allowed_values:
             if str(self.data_model.get_component_value(path)) != value:
-                self.data_model.set_component_value(path, value)
+                if path == ("Rangefinder", "FC Connection", "Type"):
+                    # A typed connection does not generate <<ComboboxSelected>>, but the sensor must fit it too
+                    self.update_component_protocol_combobox_entries(path, value)
+                else:
+                    self.data_model.set_component_value(path, value)
             self._trigger_change_callback()
 
         if value not in allowed_values:

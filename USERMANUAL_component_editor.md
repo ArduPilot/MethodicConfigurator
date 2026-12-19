@@ -73,6 +73,7 @@ Components marked as required must be filled in for every vehicle.
 | Telemetry | No | Radio type, frequency and range |
 | Propellers | No | Size, pitch, material and balance |
 | GNSS Receiver | No | Type, antenna configuration and precision |
+| Rangefinder | No | Connection and sensor type |
 
 Components whose properties are all optional are hidden in *simple* GUI complexity.
 Components with non-optional properties remain visible even when the component itself is optional.
@@ -306,6 +307,57 @@ Select the FC connection **type** (serial port or CAN bus) and the matching **pr
 
 If you do not have a GNSS receiver, select `None` as the connection type.
 
+### Rangefinder
+
+The ArduPilot wiki contains more
+[information on connecting and configuring rangefinders](https://ardupilot.org/plane/docs/common-rangefinder-landingpage.html).
+
+This describes the first rangefinder (`RNGFND1`).
+Select the FC connection **type** (serial port, I2C bus, CAN bus, analog or PWM input) and then the **protocol**,
+which is the sensor type.
+The protocol list only offers the sensors that can use the chosen connection type.
+The sensor names come from the ArduPilot parameter documentation of your firmware version.
+
+The component sets `RNGFND1_TYPE`, and for a serial sensor the protocol of the chosen serial port, in the `62_range_finder.param`
+configuration step of ArduCopter, ArduPlane and Rover.
+Heli has no such step, so the component is only documentation there.
+
+In ArduCopter, the shortcut from step 35 to step 70 stops at step 62 if you selected a rangefinder sensor
+or the step file already enables one. Review and upload the rangefinder settings there.
+Advancing then takes you to step 70. Simple mode takes this shortcut automatically.
+If you decline the shortcut in normal mode, the steps follow their usual order.
+
+Moving the rangefinder to another serial port also moves the port's other settings in that step.
+If you change to a rangefinder that does not use a serial port, they stay in the step.
+If the component is `None` but the step already sets up a serial rangefinder, its port counts as the old port.
+If several serial ports are set to Rangefinder and the component did not set any of them, they are all left as they are,
+because the step cannot tell which one belongs to the first rangefinder.
+The serial port of a second rangefinder is left as it is.
+ArduPilot gives the lowest-numbered serial port set to Rangefinder to the first serial rangefinder,
+so connect the first one to a lower-numbered port than the second one.
+The step warns you if a lower-numbered port than the one you selected is also set to Rangefinder,
+in the step or on the flight controller.
+If you make such a move inside the configuration step, you are asked whether to disable the old port.
+The separate component editor window does not ask, so check the protocol of the old port yourself.
+If the sensor cannot use the new connection type, it is cleared and you must select another one.
+Until then, the step only moves serial settings that it already has. It does not add new ones.
+You can temporarily reuse a port in a configuration step.
+If moving the rangefinder would rename `SERIAL1_BAUD` to an existing `SERIAL5_BAUD` in that step,
+the parameter editor stops the move so you can decide which baud rate to keep.
+
+When you upgrade an ArduCopter or Rover project older than format 2, including one without a format version,
+the configurator adds `62_range_finder.param` if no existing configuration step sets a `RNGFND*` parameter.
+If a step already sets one, the configurator leaves those settings in place and skips adding the file.
+The Rangefinder component does not change those earlier steps.
+
+If you do not have a rangefinder, leave both fields at `None`.
+`None` leaves the configuration step as it is: it does not change `RNGFND1_TYPE`
+or the serial port settings.
+To disable a rangefinder that is already configured, set `RNGFND1_TYPE` to `0` in that step.
+
+`PWM` covers two `RNGFND1_TYPE` values, so for a PWM rangefinder the step keeps the `RNGFND1_TYPE` value from the file.
+If that value is not a PWM type (`5` or `22`), the step shows a warning.
+
 ### RC Controller
 
 The ArduPilot wiki contains more [information on connecting and configuring RC controllers](https://ardupilot.org/copter/docs/common-rc-systems.html) for copter vehicles.
@@ -371,6 +423,12 @@ If you do not have a telemetry radio, select `None` as the connection type.
 - Some battery settings are linked to the battery chemistry (see [Battery chemistry and cell voltages](#battery-chemistry-and-cell-voltages)).
 
 ## Validation
+
+Only the Vehicle Component Editor window checks whether components have conflicting port assignments.
+Use **Edit vehicle components** to review the connections for your vehicle.
+The [parameter editor](USERMANUAL.md#step-4-parameter-file-editor-and-uploader-interface) allows different steps to use
+the same port for different purposes. For example, you can test a sensor in one step and restore the port's usual protocol
+in a later step. The two files should retain their respective values.
 
 The software checks your input before saving:
 

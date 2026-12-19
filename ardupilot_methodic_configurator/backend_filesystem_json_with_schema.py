@@ -8,6 +8,7 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from collections.abc import Callable
 from copy import deepcopy
 from json import JSONDecodeError
 from json import dumps as json_dumps
@@ -168,6 +169,17 @@ class FilesystemJSONWithSchema:
         self._data_on_disk = deepcopy(data)
 
         return False, ""
+
+    def apply_load_migration(self, migrate: Callable[[dict[str, Any]], None]) -> None:
+        """
+        Apply a migration to the loaded data and to the snapshot of the file on disk.
+
+        A migration renames loaded data or adds unset defaults. It does not change what the user
+        entered, so it must not count as an unsaved change. ``migrate`` changes the dict it is given in place.
+        """
+        for data in (self.data, self._data_on_disk):
+            if isinstance(data, dict):  # a damaged file can have another JSON type at its root
+                migrate(data)
 
     def has_unsaved_changes(self, key: str | None = None) -> bool:
         """

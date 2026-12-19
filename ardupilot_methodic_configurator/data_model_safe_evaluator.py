@@ -67,7 +67,7 @@ def safe_evaluate(expression: str, variables: dict) -> int | float | str:
             references an undefined name or missing dict key, performs a
             disallowed operation, or triggers a runtime error
             (ZeroDivisionError, OverflowError, ValueError, TypeError,
-            AttributeError) while evaluating. The original exception is
+            AttributeError, RuntimeError) while evaluating. The original exception is
             attached as ``__cause__``.
 
     """
@@ -77,7 +77,8 @@ def safe_evaluate(expression: str, variables: dict) -> int | float | str:
     except (
         InvalidExpression,
         SyntaxError,
-        KeyError,
+        LookupError,
+        RuntimeError,
         TypeError,
         AttributeError,
         ZeroDivisionError,

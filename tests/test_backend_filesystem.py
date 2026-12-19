@@ -1264,6 +1264,102 @@ def test_refresh_retries_after_another_writer_replaces_tagged_xml(
     assert "Parameter metadata firmware version" not in json.loads(components_path.read_text(encoding="utf-8"))
 
 
+RANGEFINDER_47_METADATA = (
+    '<paramfile><param name="ArduCopter:NEW_PARAM" humanName="New parameter" documentation="New firmware metadata"/>'
+    '<param name="RNGFND1_TYPE" humanName="Rangefinder type" documentation="Type of connected rangefinder"><values>'
+    '<value code="0">None</value><value code="20">Benewake-Serial</value></values></param></paramfile>'
+)
+
+
+def _save_project_rangefinder(project: Path, protocol: str | None) -> dict:
+    """Save a project without a Rangefinder component (None), or with one that uses this sensor name."""
+    path = project / "vehicle_components.json"
+    data: dict = json.loads(path.read_text(encoding="utf-8"))
+    data["Components"].pop("Rangefinder", None)
+    if protocol is not None:
+        data["Components"]["Rangefinder"] = {
+            "Product": {"Manufacturer": "", "Model": ""},
+            "FC Connection": {"Type": "SERIAL5", "Protocol": protocol},
+        }
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return data
+
+
+@pytest.mark.parametrize("download_succeeds", [True, False])
+@pytest.mark.parametrize(
+    ("saved_protocol", "protocol_in_47"),
+    [
+        pytest.param(None, "None", id="saved before the component existed"),
+        pytest.param("BenewakeTFmini-Serial", "Benewake-Serial", id="sensor renamed in 4.7"),
+    ],
+)
+def test_rangefinder_changes_made_on_load_do_not_stop_a_firmware_upgrade(
+    firmware_project: Path, saved_protocol: str | None, protocol_in_47: str, download_succeeds: bool
+) -> None:
+    """
+    Opening a project changes its Rangefinder in memory, which is not an edit by another instance.
+
+    GIVEN: A Copter 4.6 project without a Rangefinder, or with a sensor name that 4.7 renamed
+    WHEN: It is opened with a 4.7 controller, upgraded, and opened again
+    THEN: It opens, the upgrade completes, and the Rangefinder is saved with the name of the loaded metadata
+    AND: The change alone is not an unsaved component edit
+    """
+    _save_project_rangefinder(firmware_project, saved_protocol)
+    step = firmware_project / "01_project.param"
+    step.write_text("ANGLE_MAX,4500\n", encoding="utf-8")
+
+    def download(_url: str, destination: str) -> bool:
+        if download_succeeds:
+            Path(destination).write_text(RANGEFINDER_47_METADATA, encoding="utf-8")
+        return download_succeeds
+
+    filesystem = LocalFilesystem(None, "ArduCopter", "4.7.2", False, False)  # noqa: FBT003
+    opener = VehicleProjectOpener(filesystem)
+    with patch("ardupilot_methodic_configurator.annotate_params.download_file_from_url", side_effect=download):
+        # The first pass converts the parameter files, the second one confirms that from disk.
+        for _ in range(2):
+            opener.open_vehicle_directory(str(firmware_project))
+            assert not filesystem.vehicle_components_fs.has_unsaved_changes("Components")
+            filesystem.upgrade_project_parameter_files("4.7.2")
+
+    assert "ATC_ANGLE_MAX" in ParDict.from_file(str(step))
+    assert _read_pending_parameter_version(firmware_project) is None
+    saved = json.loads((firmware_project / "vehicle_components.json").read_text(encoding="utf-8"))["Components"]
+    assert saved["Flight Controller"]["Firmware"]["Version"] == "4.7.2"
+    expected = protocol_in_47 if download_succeeds or saved_protocol is None else saved_protocol
+    assert saved["Rangefinder"]["FC Connection"]["Protocol"] == expected
+
+
+@pytest.mark.parametrize("saved_protocol", [None, "BenewakeTFmini-Serial"])
+def test_concurrent_save_still_stops_the_upgrade_of_a_project_changed_on_load(
+    firmware_project: Path, saved_protocol: str | None
+) -> None:
+    """
+    An edit by another instance is still noticed if loading changes the Rangefinder.
+
+    GIVEN: A Copter 4.6 project without a Rangefinder, or with a sensor name that 4.7 renamed
+    WHEN: Another instance saves a component edit while the project is opened with a 4.7 controller
+    THEN: Opening stops and that edit is not overwritten
+    """
+    edited = _save_project_rangefinder(firmware_project, saved_protocol)
+    edited["Configuration template"] = "Saved in another instance"
+    path = firmware_project / "vehicle_components.json"
+
+    def download(_url: str, destination: str) -> bool:
+        path.write_text(json.dumps(edited), encoding="utf-8")
+        Path(destination).write_text(RANGEFINDER_47_METADATA, encoding="utf-8")
+        return True
+
+    opener = VehicleProjectOpener(LocalFilesystem(None, "ArduCopter", "4.7.2", False, False))  # noqa: FBT003
+    with (
+        patch("ardupilot_methodic_configurator.annotate_params.download_file_from_url", side_effect=download),
+        pytest.raises(VehicleProjectOpenError, match="Vehicle components changed on disk"),
+    ):
+        opener.open_vehicle_directory(str(firmware_project))
+
+    assert json.loads(path.read_text(encoding="utf-8")) == edited
+
+
 def test_cached_xml_release_tag_overrides_stale_json_version(firmware_project: Path, metadata_download: MagicMock) -> None:
     """Reuse tagged XML matching the controller even if the recorded XML version is older."""
     xml_path = firmware_project / "apm.pdef.xml"
