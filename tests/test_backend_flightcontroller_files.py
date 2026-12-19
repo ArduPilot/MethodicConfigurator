@@ -931,20 +931,18 @@ class TestFlightControllerFilesLogDiscovery:
             for call in mavftp.process_ftp_reply.call_args_list
         )
 
-    def test_probe_fallback_removes_each_probe_temp_file(self) -> None:
-        """A probe cleans up the local destination before returning to the caller."""
-        files_mgr = _create_files_manager()
+    def test_probe_preserves_existing_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A missing log must not cause the probe to delete a user's file."""
+        monkeypatch.chdir(tmp_path)
+        existing = tmp_path / "temp_test_5000.tmp"
+        existing.write_bytes(b"keep")
         mavftp = MagicMock()
         mavftp.process_ftp_reply.return_value = SimpleNamespace(error_code=FtpError.FileNotFound)
+        mavftp.cmd_get.side_effect = lambda paths: Path(paths[1]).write_bytes(b"probe")
 
-        with (
-            patch("ardupilot_methodic_configurator.backend_flightcontroller_files.monotonic", side_effect=[0, 0, 100]),
-            patch("ardupilot_methodic_configurator.backend_flightcontroller_files.os.path.exists", return_value=True),
-            patch("ardupilot_methodic_configurator.backend_flightcontroller_files.os.remove") as remove,
-        ):
-            assert files_mgr._get_log_number_by_scanning(mavftp) is None
-
-        remove.assert_called_once_with("temp_test_5000.tmp")
+        assert _create_files_manager()._get_log_number_by_scanning(mavftp) is None
+        assert existing.read_bytes() == b"keep"
+        assert all(not Path(call.args[0][1]).exists() for call in mavftp.cmd_get.call_args_list)
 
     def test_probe_fallback_exhaustion_reports_no_logs(self) -> None:
         """A completed search with no successful probes returns no log number."""
@@ -1265,6 +1263,21 @@ class TestFlightControllerFilesDownloadHelpers:
 
 class TestFlightControllerFilesLastlogTxt:
     """Test behaviors around LASTLOG.TXT lookups."""
+
+    @pytest.mark.parametrize("status", [0, 2])
+    def test_lastlog_lookup_preserves_working_directory_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        existing = tmp_path / "temp_lastlog.txt"
+        existing.write_text("keep", encoding="utf-8")
+        mavftp = MagicMock()
+        mavftp.cmd_get.side_effect = lambda paths: Path(paths[1]).write_text("55", encoding="utf-8")
+        mavftp.process_ftp_reply.return_value.error_code = status
+        result = _create_files_manager()._get_log_number_from_lastlog_txt(mavftp)
+        assert result == (55 if status == 0 else None)
+        assert existing.read_text(encoding="utf-8") == "keep"
+        assert not Path(mavftp.cmd_get.call_args.args[0][1]).exists()
 
     def test_lastlog_txt_returns_value_when_available(self) -> None:
         """LASTLOG helper returns parsed number when MAVFTP succeeds."""

@@ -100,7 +100,7 @@ class TkMcpBridge:
                 def run_worker(work: Callable[[], T]) -> T:
                     # A transfer may change files before failing. Relist after unlocking, even on errors.
                     if refresh_files is not None and policy.writes is not None:
-                        after_release.callback(refresh_files[policy.writes])
+                        after_release.callback(self._refresh_file_panel, refresh_files, policy.writes)
                     return self._run_worker(root, work)
 
                 context = OperationContext(
@@ -126,6 +126,13 @@ class TkMcpBridge:
                         pending.set_exception(McpRequestError(McpErrorCode.NO_ACTIVE_EDITOR, "The AMC window closed."))
             with suppress(tk.TclError):
                 root.after_cancel(self._after)
+
+    @staticmethod
+    def _refresh_file_panel(refresh_files: Mapping[FileTarget, Callable[[], None]], target: FileTarget) -> None:
+        try:
+            refresh_files[target]()
+        except Exception:  # pylint: disable=broad-exception-caught
+            logging.exception("Could not refresh the %s file panel after an MCP transfer.", target)
 
     def _poll(self, root: tk.Tk | tk.Toplevel, dispatch: Callable[[Request], WireResult]) -> None:
         try:

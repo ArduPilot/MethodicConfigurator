@@ -18,6 +18,7 @@ from logging import debug as logging_debug
 from logging import error as logging_error
 from logging import info as logging_info
 from logging import warning as logging_warning
+from tempfile import TemporaryDirectory
 from threading import RLock
 from time import monotonic
 from typing import TYPE_CHECKING, ClassVar, Optional, cast
@@ -806,14 +807,15 @@ class FlightControllerFiles:
         """
         logging_info(_("Trying to get log number from LASTLOG.TXT"))
         try:
-            temp_lastlog_file = "temp_lastlog.txt"
-            mavftp_instance.cmd_get(["/APM/LOGS/LASTLOG.TXT", temp_lastlog_file])
-            ret = mavftp_instance.process_ftp_reply("OpenFileRO", timeout=self.MAVFTP_FILE_OPERATION_TIMEOUT)
-            if ret.error_code != FtpError.Success:
-                logging_warning(_("LASTLOG.TXT not available, trying alternative methods"))
-                return None
+            with TemporaryDirectory() as directory:
+                temp_lastlog_file = os.path.join(directory, "LASTLOG.TXT")
+                mavftp_instance.cmd_get(["/APM/LOGS/LASTLOG.TXT", temp_lastlog_file])
+                ret = mavftp_instance.process_ftp_reply("OpenFileRO", timeout=self.MAVFTP_FILE_OPERATION_TIMEOUT)
+                if ret.error_code != FtpError.Success:
+                    logging_warning(_("LASTLOG.TXT not available, trying alternative methods"))
+                    return None
 
-            return self._extract_log_number_from_file(temp_lastlog_file)
+                return self._extract_log_number_from_file(temp_lastlog_file)
         except Exception as e:  # pylint: disable=broad-exception-caught
             logging_warning(_("Failed to get log number from LASTLOG.TXT: %(error)s"), {"error": str(e)})
             return None
@@ -882,14 +884,11 @@ class FlightControllerFiles:
                     return None
                 mid = (low + high) // 2
                 remote_filename = f"/APM/LOGS/{mid:08}.BIN"
-                temp_test_file = f"temp_test_{mid}.tmp"
-                mavftp_instance.cmd_get([remote_filename, temp_test_file])
-                ret = mavftp_instance.process_ftp_reply(
-                    "OpenFileRO", timeout=min(self.MAVFTP_FILE_OPERATION_TIMEOUT_SHORT, remaining)
-                )
-
-                if os.path.exists(temp_test_file):
-                    os.remove(temp_test_file)
+                with TemporaryDirectory() as directory:
+                    mavftp_instance.cmd_get([remote_filename, os.path.join(directory, "probe.bin")])
+                    ret = mavftp_instance.process_ftp_reply(
+                        "OpenFileRO", timeout=min(self.MAVFTP_FILE_OPERATION_TIMEOUT_SHORT, remaining)
+                    )
 
                 if ret.error_code == FtpError.Success:
                     last_found = mid

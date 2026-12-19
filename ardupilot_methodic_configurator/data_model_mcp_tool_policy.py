@@ -91,4 +91,17 @@ class Tool:
 
 
 _FILE_QUERY = ToolPolicy(ToolKind.FILE_TRANSFER)
-TOOLS = (Tool("amc_ftp_list", AmcMcpOperations.amc_ftp_list, _FILE_QUERY),)
+_REMOTE_CREATE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="remote")
+_REMOTE_CHANGE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="remote", destructive=True)
+_LOCAL_CREATE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="local")
+_LOCAL_CHANGE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="local", destructive=True)
+TOOLS = (
+    Tool("amc_ftp_delete", AmcMcpOperations.amc_ftp_delete, _REMOTE_CHANGE),
+    Tool("amc_ftp_download", AmcMcpOperations.amc_ftp_download, _LOCAL_CHANGE),
+    Tool("amc_ftp_download_last_log", AmcMcpOperations.amc_ftp_download_last_log, _LOCAL_CREATE),
+    Tool("amc_ftp_list", AmcMcpOperations.amc_ftp_list, _FILE_QUERY),
+    Tool("amc_ftp_mkdir", AmcMcpOperations.amc_ftp_mkdir, _REMOTE_CREATE),
+    Tool("amc_ftp_rename", AmcMcpOperations.amc_ftp_rename, _REMOTE_CHANGE),
+    Tool("amc_ftp_upload", AmcMcpOperations.amc_ftp_upload, _REMOTE_CHANGE),
+    Tool("amc_ftp_verify", AmcMcpOperations.amc_ftp_verify, _FILE_QUERY),
+)

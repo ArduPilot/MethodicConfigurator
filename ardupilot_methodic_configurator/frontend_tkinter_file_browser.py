@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tkinter as tk
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -36,12 +37,14 @@ from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     normalize_remote_path,
 )
 from ardupilot_methodic_configurator.backend_internet import webbrowser_open_url
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
 from ardupilot_methodic_configurator.backend_plotjuggler import generate_plotjuggler_layout, open_in_plotjuggler
 from ardupilot_methodic_configurator.backend_web_log_tools import (
     PLOT_WEB_TOOL_URL,
     WEB_LOG_TOOLS,
     open_log_in_web_tool,
 )
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 from ardupilot_methodic_configurator.data_model_transfer_progress import TransferDirection, TransferProgress
 from ardupilot_methodic_configurator.formatting import format_filesize
@@ -77,6 +80,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_file_browser_tasks import 
     Task,
     TaskRunner,
 )
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import editor_context, mcp_session
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_application import (
     configure_standalone_logging,
     connect_standalone_flight_controller,
@@ -90,7 +94,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_skybrush_log_analysis impo
 
 if TYPE_CHECKING:
     from argparse import ArgumentParser, Namespace
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
 
 TransferPlan = TypeVar("TransferPlan", RemoteDownloadPlan, LocalUploadPlan)
@@ -190,6 +194,7 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
             local_task_runner if local_task_runner is not None else BackgroundTaskRunner(self.root.after)
         )
         self._local_refresh_request: object | None = None
+        self._external_transfer_active = False
         self._all_controls_locked = False
         self.verify_transfers_var = tk.BooleanVar(master=self.root, value=True)
         self._panel_navigation_enabled = True
@@ -756,7 +761,7 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
     def _controls_locked(self) -> bool:
         """Return whether a task owns the browser controls."""
         runner = getattr(self, "_task_runner", None)
-        return runner is not None and runner.active
+        return getattr(self, "_external_transfer_active", False) or (runner is not None and runner.active)
 
     def _remember_panel_from_click(self, panel: str, event: tk.Event) -> None:
         """Remember the panel and row most recently clicked by the user."""
@@ -1520,9 +1525,30 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
         if self._closed_callback is not None:
             self._closed_callback()
 
-    def run(self) -> None:
-        """Start the standalone browser event loop."""
-        self.root.mainloop()
+    @contextmanager
+    def reserve_operation(self) -> Generator[bool]:
+        """Prevent concurrent browser operations while an external transfer uses the controller."""
+        if (
+            self._controls_locked()
+            or self._local_task_runner.active
+            or not self._panel_navigation_enabled
+            or self.root.tk.call("grab", "current", str(self.root))
+        ):
+            yield False
+            return
+        self._external_transfer_active = True
+        self._all_controls_locked = True
+        self._set_operation_controls_state("disabled")
+        self.close_button.configure(state="disabled")
+        try:
+            yield True
+        finally:
+            self._external_transfer_active = False
+            self._all_controls_locked = False
+            self._set_operation_controls_state("normal")
+            self.close_button.configure(state="normal")
+            self._update_parent_navigation_buttons()
+            self._update_transfer_buttons()
 
     def _start_progress_task(
         self,
@@ -2056,7 +2082,8 @@ def _dropfiles_payload(paths: Sequence[Path]) -> bytes:
 
 def create_argument_parser() -> ArgumentParser:  # pragma: no cover
     """Create the argument parser for the standalone MAVFTP browser."""
-    return create_standalone_argument_parser(_("Browse and transfer files on an ArduPilot flight controller."))
+    parser = create_standalone_argument_parser(_("Browse and transfer files on an ArduPilot flight controller."))
+    return AmcMcpServer.add_argparse_arguments(parser)
 
 
 def argument_parser() -> Namespace:  # pragma: no cover
@@ -2112,13 +2139,28 @@ def main() -> None:  # pragma: no cover
         args.allow_editing_template_files,
         args.save_component_to_system_templates,
     )
-    # pylint: enable=duplicate-code
     parameter_editor = ParameterEditor("", flight_controller, filesystem)
-    if not connect_standalone_flight_controller(args, flight_controller, error_popup=show_error_popup):
-        return
+    try:
+        with mcp_session(args, ToolKind.FILE_TRANSFER) as mcp:
+            if not connect_standalone_flight_controller(args, flight_controller, error_popup=show_error_popup):
+                return
 
-    window = FileBrowserWindow(None, parameter_editor, _standalone_ui_services())
-    window.run()
+            window = FileBrowserWindow(None, parameter_editor, _standalone_ui_services())
+            binding = (
+                mcp.bind(
+                    window.root,
+                    editor_context(parameter_editor),
+                    {ToolKind.FILE_TRANSFER: window.reserve_operation},
+                    refresh_files={"local": window.refresh_local_panel, "remote": window.refresh_remote_panel},
+                )
+                if mcp is not None
+                else nullcontext()
+            )
+            with binding:
+                window.root.mainloop()
+    finally:
+        flight_controller.disconnect()
+    # pylint: enable=duplicate-code
 
 
 if __name__ == "__main__":  # pragma: no cover
