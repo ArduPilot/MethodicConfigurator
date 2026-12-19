@@ -215,6 +215,13 @@ To semi-automate the steps and processes on that guide the following *system des
   - The user can extend that using his own locally saved component templates
     - These do not get overwritten when a new SW version is installed
 
+## 10. Local assistant access
+
+- Enable MCP only on request. Bind to loopback and authenticate each HTTP request with a session token.
+- Offer only file transfer and flight-log analysis, limited to the tools supported by the active application.
+- Require confirmation in AMC for controller changes and local overwrites.
+- Keep the same access checks for [HTTP and stdio clients](USERMANUAL_mcp.md).
+
 <!-- Gurubase Widget -->
 <script async src="https://widget.gurubase.io/widget.latest.min.js"
     data-widget-id="uE4kxEE4LY3ZSyfNsF5bU6gIOnWGTBOL_e16KwDH-0g"
