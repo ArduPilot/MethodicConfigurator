@@ -50,7 +50,7 @@ jobs:
       INNO_SETUP_TAG: 'is-7_1_1'
     strategy:
       matrix:
-        python-version: ['3.15.2']
+        python-version: ['3.15.3']
 
     outputs:
       hashes: ${{ steps.hash.outputs.hashes }}
@@ -341,7 +341,7 @@ jobs:
     runs-on: 'macos-latest'
     strategy:
       matrix:
-        python-version: ['3.15.2']
+        python-version: ['3.15.3']
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -447,7 +447,7 @@ jobs:
     runs-on: 'ubuntu-22.04'  # Use a consistent Linux environment for building the AppImage
     strategy:
       matrix:
-        python-version: ['3.15.2']
+        python-version: ['3.15.3']
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
