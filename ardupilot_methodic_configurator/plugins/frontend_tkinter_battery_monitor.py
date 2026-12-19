@@ -260,6 +260,9 @@ class BatteryMonitorView(Frame):  # pylint: disable=too-many-instance-attributes
         if on_flight_controller:
             # The FC already holds the value, for example after it replaced an earlier staged one
             next_step = _("It is within tolerance of the flight controller's value, so there is nothing to upload.")
+        elif getattr(self.base_window, "gui_complexity", "simple") == "simple":
+            # Simple mode hides the upload column and uploads every row of the step
+            next_step = _('Press "Upload selected params to FC", then check the reported voltage again.')
         else:
             # Also when the table kept a value an earlier calibration staged but nobody uploaded
             next_step = _(
