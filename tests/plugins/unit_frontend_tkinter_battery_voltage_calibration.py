@@ -268,6 +268,23 @@ class TestCalibrationWorkflow:
         base_window.repopulate_parameter_table.assert_not_called()
         base_window.parameter_editor_table.repopulate_table.assert_not_called()
 
+    def test_simple_mode_reminder_does_not_mention_the_hidden_upload_box(self, view: BatteryMonitorView) -> None:
+        """
+        In Simple mode the reminder does not mention the upload box, which that mode hides.
+
+        GIVEN: The parameter editor is in Simple mode, which uploads every row of the step
+        WHEN: The user enters 12.3 V and confirms
+        THEN: The result tells the user to upload without mentioning an upload box
+        """
+        cast("MagicMock", view.base_window).gui_complexity = "simple"
+        view.measured_voltage.set("12.3")
+        with patch(f"{GUI_MODULE}.askyesno", return_value=True):
+            view._on_calibrate_voltage()
+
+        result = view.calibration_result.get()
+        assert 'Press "Upload selected params to FC"' in result
+        assert "upload box" not in result
+
     def test_user_can_calibrate_second_battery(self, view: BatteryMonitorView, parameter_editor: MagicMock) -> None:
         """
         User can calibrate second battery.

@@ -547,8 +547,8 @@ class BatteryMonitorDataModel:
                 )
             )
         proposal.warnings.extend(self._staged_options_warnings(battery_id))
-        table_value = parameter.get_new_value()
-        if abs(table_value - old_multiplier) > 10 ** (-VOLT_MULT_DECIMALS):
+        # Same comparison the editor uses, so the warning appears exactly when the row shows a difference
+        if parameter.is_different_from_fc:
             proposal.warnings.append(
                 _(
                     "The table's new value for {name} ({table}) differs from the flight controller's ({fc}). "

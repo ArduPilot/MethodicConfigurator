@@ -172,10 +172,11 @@ This is the same calculation as Mission Planner's power module calibration.
    in another, even after a catalogue later translates more of the text. The translations come from
    `translations_in_every_language()` in `internationalization.py`, so the data model reads no files. Recalibrating
    never stacks calibration entries or drops the user's notes. If the value is within the parameter's tolerance, the
-   table keeps its value and the result names it. Nothing is written to the FC; the user ticks the row's upload box,
-   uploads through the normal "Upload selected params to FC" flow and checks the reading again. If the table's value
-   is within tolerance of the FC, the result says there is nothing to upload; if it still differs, for example when a
-   repeated calibration keeps a value staged earlier but never uploaded, the result reminds the user to upload it.
+   table keeps its value and the result names it. Nothing is written to the FC; the user uploads it (ticking the row's
+   upload box first in Normal mode; Simple mode hides that column and uploads every row) through the normal "Upload
+   selected params to FC" flow and checks the reading again. If the table's value is within tolerance of the FC, the
+   result says there is nothing to upload; if it still differs, for example when a repeated calibration keeps a value
+   staged earlier but never uploaded, the result reminds the user to upload it.
 
 ## Integration
 

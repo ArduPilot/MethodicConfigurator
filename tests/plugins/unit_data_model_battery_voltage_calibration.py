@@ -642,6 +642,22 @@ class TestVoltageCalibrationProposal:
         assert proposal.old_multiplier == 10.1
         assert any("differs from the flight controller" in warning for warning in proposal.warnings)
 
+    def test_table_value_the_editor_treats_as_equal_is_not_flagged(self, model: BatteryMonitorDataModel) -> None:
+        """
+        A table value within the editor's tolerance of the FC is not flagged as a pending edit.
+
+        GIVEN: The file holds 10.1005 while the FC uses 10.1, which the editor shows as no difference
+        WHEN: The user calibrates
+        THEN: The proposal does not warn that the table value differs from the FC
+        """
+        model.parameter_editor.current_step_parameters["BATT_VOLT_MULT"] = ArduPilotParameter(  # type: ignore[union-attr]
+            "BATT_VOLT_MULT", Par(10.1005), metadata={}, fc_value=10.1
+        )
+
+        proposal = model.propose_voltage_multiplier(0, 12.3)
+
+        assert not any("differs from the flight controller" in warning for warning in proposal.warnings)
+
     @pytest.mark.parametrize(("staged", "expected"), [(64, ["bit 6"]), (256, ["bit 8"]), (320, ["bit 8", "bit 6"]), (1, [])])
     def test_staged_options_bit_that_stops_checking_is_flagged(
         self, model: BatteryMonitorDataModel, staged: int, expected: list[str]
