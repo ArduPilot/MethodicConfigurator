@@ -93,11 +93,12 @@ from ardupilot_methodic_configurator.log_analysis.backend_data_sources import lo
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
 from ardupilot_methodic_configurator.macos_utilities import is_macos_sequoia_or_older
+from ardupilot_methodic_configurator.plugins.plugin_constants import PLUGIN_CONTROL_SURFACE_SETUP, PLUGIN_MOTOR_TEST
 from ardupilot_methodic_configurator.plugins.plugin_factory import plugin_factory
 from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginPauseReason, resolve_plugin_lifecycle
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Generator, Iterable
 
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import FileUploadResult
     from ardupilot_methodic_configurator.data_model_file_upload import ProgressCallback, UploadTask
@@ -415,6 +416,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self._close_pending = False
         self._param_download_progress_window: ProgressWindow | None = None
         self._log_availability_report_window: LogAvailabilityReportWindow | None = None
+        self._external_operation_active = False
         self._log_analysis_running = False
         self._file_browser_window: FileBrowserWindow | None = None
         self._log_report_return_pending: bool = False
@@ -532,6 +534,45 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             return False
         self._connection_recovery = None
         return True
+
+    @contextlib.contextmanager
+    def reserve_operation(self, *, uses_controller: bool) -> Generator[bool]:
+        """Reserve the editor and controller while a tool uses the project."""
+        plugin_name = self.current_plugin.get("name") if self.current_plugin is not None else None
+        # Keep motor controls available and avoid resyncing unconfirmed control-surface edits.
+        if plugin_name == PLUGIN_MOTOR_TEST or (uses_controller and plugin_name == PLUGIN_CONTROL_SURFACE_SETUP):
+            yield False
+            return
+
+        recovery = self._connection_recovery
+        controller_busy = recovery is not None and recovery.operation_active
+        if (
+            controller_busy
+            or self._close_pending
+            or self._param_file_change_active
+            or self._log_analysis_running
+            or self._connection_reader_busy()
+        ):
+            yield False
+            return
+
+        owner = object()
+        self._external_operation_active = True
+        self.navigation_lock.acquire(owner)
+        try:
+            with contextlib.ExitStack() as cleanup:
+                if uses_controller:
+                    if recovery is not None:
+                        cleanup.enter_context(recovery.operation())
+                    cleanup.callback(self._lock_connection_plugin(owner))
+                    cleanup.callback(self._pause_plugin_receiver())
+                else:
+                    self._log_analysis_running = True
+                yield True
+        finally:
+            self._log_analysis_running = False
+            self.navigation_lock.release(owner)
+            self._external_operation_active = False
 
     def _connection_reader_busy(self) -> bool:
         """Open sub-applications and nested editor operations retain exclusive reception."""
@@ -3011,7 +3052,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def _finish_pending_close(self) -> None:
         """Wait for recovery through one retry chain, then offer to save once."""
-        if not self._stop_parameter_presence_check():
+        if getattr(self, "_external_operation_active", False) or not self._stop_parameter_presence_check():
             self.root.after(25, self._finish_pending_close)
             return
         if not self._stop_connection_monitor():

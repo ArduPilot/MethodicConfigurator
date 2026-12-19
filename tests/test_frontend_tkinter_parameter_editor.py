@@ -569,6 +569,81 @@ class _FakeEventQueue:
             callback(*args)
 
 
+@pytest.mark.parametrize("uses_controller", [False, True])
+def test_motor_test_keeps_emergency_keys_and_rejects_external_operations(
+    parameter_editor_window: ParameterEditorWindow, *, uses_controller: bool
+) -> None:
+    window = parameter_editor_window
+    window.current_plugin = {"name": "motor_test", "placement": "left"}
+    window._log_analysis_running = False
+    window._file_browser_window = None
+    with (
+        patch.object(window.root.tk, "call", return_value=""),
+        patch.object(window, "_pause_plugin_receiver") as pause,
+        window.reserve_operation(uses_controller=uses_controller) as acquired,
+    ):
+        assert not acquired
+        assert not window.navigation_lock.locked
+        pause.assert_not_called()
+
+
+@pytest.mark.parametrize("uses_controller", [False, True])
+def test_control_surface_setup_keeps_pending_edits_during_external_operations(
+    parameter_editor_window: ParameterEditorWindow, *, uses_controller: bool
+) -> None:
+    """
+    Preserve endpoint edits until the user confirms them.
+
+    GIVEN: The control-surface step is open
+    WHEN: An MCP tool requests the project
+    THEN: Controller tools are busy while log analysis leaves the receiver alone
+    """
+    window = parameter_editor_window
+    window.current_plugin = {"name": "control_surface_setup", "placement": "left"}
+    window._log_analysis_running = False
+    window._file_browser_window = None
+    with (
+        patch.object(window.root.tk, "call", return_value=""),
+        patch.object(window, "_pause_plugin_receiver") as pause,
+        window.reserve_operation(uses_controller=uses_controller) as acquired,
+    ):
+        assert acquired is not uses_controller
+        pause.assert_not_called()
+
+
+@pytest.mark.parametrize("uses_controller", [False, True])
+def test_external_reservation_releases_navigation_and_plugins_after_failure(
+    parameter_editor_window: ParameterEditorWindow, *, uses_controller: bool
+) -> None:
+    window = parameter_editor_window
+    window._log_analysis_running = False
+    window._file_browser_window = None
+    resume = MagicMock()
+    unlock = MagicMock()
+
+    def fail_while_reserved() -> None:
+        with window.reserve_operation(uses_controller=uses_controller) as acquired:
+            assert acquired
+            assert window.navigation_lock.locked
+            assert window._log_analysis_running is (not uses_controller)
+            with window.reserve_operation(uses_controller=True) as nested:
+                assert not nested
+            message = "operation failed"
+            raise RuntimeError(message)
+
+    with (
+        patch.object(window.root.tk, "call", return_value=""),
+        patch.object(window, "_pause_plugin_receiver", return_value=resume),
+        patch.object(window, "_lock_connection_plugin", return_value=unlock),
+        pytest.raises(RuntimeError, match="operation failed"),
+    ):
+        fail_while_reserved()
+    assert not window.navigation_lock.locked
+    assert not window._log_analysis_running
+    assert not window._external_operation_active
+    assert resume.call_count == unlock.call_count == int(uses_controller)
+
+
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
     """Wait for the worker and deliver its completion on the test's UI thread."""
     runner = window._parameter_presence_runner  # pylint: disable=protected-access
