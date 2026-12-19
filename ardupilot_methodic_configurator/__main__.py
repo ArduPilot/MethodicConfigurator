@@ -34,9 +34,13 @@ from logging import info as logging_info
 from logging import warning as logging_warning
 from pathlib import Path
 from sys import exit as sys_exit
-from tkinter import Tk, ttk
 
 import argcomplete
+
+from ardupilot_methodic_configurator.stdio_proxy_entrypoint import STDIO_PROXY_FLAG, run_stdio_proxy_if_requested
+
+if __name__ == "__main__" and run_stdio_proxy_if_requested():
+    raise SystemExit(0)
 
 from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.backend_bin_log_validation import validate_bin_log as _run_bin_log_validation
@@ -46,7 +50,7 @@ from ardupilot_methodic_configurator.backend_filesystem_parameter_metadata impor
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller import DEVICE_FC_PARAM_FROM_FILE, FlightController
 from ardupilot_methodic_configurator.backend_internet import verify_and_open_url, webbrowser_open_url
-from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer, validate_mcp_runtime
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
@@ -150,6 +154,8 @@ def validate_plugin_registration() -> None:
 
 def validate_tkinter_runtime() -> None:
     """Verify Tcl, Tk, and ttk initialize using the runtime's bundled library data."""
+    from tkinter import Tk, ttk  # pylint: disable=import-outside-toplevel  # noqa: PLC0415
+
     root = Tk()
     try:
         root.withdraw()
@@ -203,6 +209,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
     parser = LocalFilesystem.add_argparse_arguments(parser)
     parser = ComponentEditorWindow.add_argparse_arguments(parser)
     parser = ParameterEditorWindow.add_argparse_arguments(parser)
+    parser.add_argument(STDIO_PROXY_FLAG, action="store_true", help=_("Bridge stdio to a running AMC MCP server."))
     parser = add_common_arguments(AmcMcpServer.add_argparse_arguments(parser))
 
     argcomplete.autocomplete(parser)
@@ -827,6 +834,9 @@ def parameter_editor_and_uploader(state: ApplicationState, mcp: TkMcpBridge | No
 
 def _run_validation_command() -> bool:
     """Handle packaging validation modes before normal application startup."""
+    if sys.argv[1:] == ["--validate-mcp"]:
+        validate_mcp_runtime(TkMcpBridge())
+        return True
     if sys.argv[1:] == ["--validate-tkinter"]:
         validate_tkinter_runtime()
         return True

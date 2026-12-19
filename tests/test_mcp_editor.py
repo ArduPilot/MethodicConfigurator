@@ -47,6 +47,7 @@ from ardupilot_methodic_configurator.backend_filesystem_program_settings import 
 from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer, LocalAuthorization
 from ardupilot_methodic_configurator.backend_mcp_session import SessionToken, read_token, token_path
+from ardupilot_methodic_configurator.backend_mcp_stdio_proxy import create_argument_parser as proxy_parser
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_log_report
@@ -91,7 +92,7 @@ def test_entry_points_accept_mcp_flag(parser_factory: "Callable[[], ArgumentPars
     assert parser_factory().parse_args(["--mcp-server", "--mcp-port", "0"]).mcp_server
     defaults = parser_factory().parse_args([])
     assert not defaults.mcp_server
-    assert defaults.mcp_port == 8735
+    assert defaults.mcp_port == proxy_parser().parse_args([]).mcp_port == 8735
 
 
 def test_public_tool_names_are_unique_and_cover_the_operations() -> None:

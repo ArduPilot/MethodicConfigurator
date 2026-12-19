@@ -14,12 +14,17 @@ import hmac
 import logging
 import os
 import socket
+import sys
 import threading
 from collections.abc import Callable
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Protocol
 
+import httpx2
 import uvicorn
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
@@ -30,6 +35,7 @@ from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_mcp_session import DEFAULT_MCP_PORT, SessionToken
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, Tool, ToolKind
+from ardupilot_methodic_configurator.stdio_proxy_entrypoint import stdio_proxy_args
 
 if TYPE_CHECKING:
     from concurrent.futures import Future
@@ -188,3 +194,41 @@ class AmcMcpServer:
             "--mcp-port", type=int, default=DEFAULT_MCP_PORT, help=_("Local MCP HTTP port (default %(default)s).")
         )
         return parser
+
+
+def validate_mcp_runtime(bridge: ToolDispatcher) -> None:
+    """Exercise both tool families over authenticated HTTP before any GUI is bound."""
+    server = AmcMcpServer(bridge, frozenset(ToolKind), port=0)
+
+    async def check_tools(client: Client) -> None:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        expected = {tool.name: tool.policy for tool in TOOLS}
+        if tools.keys() != expected.keys():
+            message = f"Unexpected MCP tool catalogue: {tools.keys()!r}"
+            raise RuntimeError(message)
+        for name, tool in tools.items():
+            if tool.annotations is None or tool.annotations.open_world_hint != expected[name].open_world:
+                message = f"Missing or incorrect openWorldHint for {name}"
+                raise RuntimeError(message)
+        for name, arguments in (("amc_ftp_list", {}), ("amc_analyze_bin_log", {"path": "flight.bin"})):
+            reply = await client.call_tool(name, arguments)
+            if not reply.is_error or (reply.structured_content or {}).get("code") != McpErrorCode.NO_ACTIVE_EDITOR:
+                message = f"Unexpected response from {name}: {reply!r}"
+                raise RuntimeError(message)
+
+    async def verify(token: str) -> None:
+        async with (
+            asyncio.timeout(15),
+            httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, trust_env=False, timeout=5) as http,
+            Client(streamable_http_client(server.url, http_client=http), read_timeout_seconds=5) as client,
+        ):
+            await check_tools(client)
+        command = StdioServerParameters(command=sys.executable, args=stdio_proxy_args(server.port))
+        async with asyncio.timeout(25), Client(command, read_timeout_seconds=15) as client:
+            await check_tools(client)
+
+    token = server.start()
+    try:
+        asyncio.run(verify(token))
+    finally:
+        server.stop()
