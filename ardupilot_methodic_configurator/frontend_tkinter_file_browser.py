@@ -2146,7 +2146,7 @@ def main() -> None:  # pragma: no cover
                 return
 
             window = FileBrowserWindow(None, parameter_editor, _standalone_ui_services())
-            binding = (
+            with (
                 mcp.bind(
                     window.root,
                     editor_context(parameter_editor),
@@ -2155,8 +2155,7 @@ def main() -> None:  # pragma: no cover
                 )
                 if mcp is not None
                 else nullcontext()
-            )
-            with binding:
+            ):
                 window.root.mainloop()
     finally:
         flight_controller.disconnect()

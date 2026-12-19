@@ -28,11 +28,13 @@ from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPa
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, OperationContext, T, WindowContext
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import FileTarget, Tool, ToolKind
+from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import ask_yesno_popup
 
 if TYPE_CHECKING:
     from argparse import Namespace
 
+    from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
     from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
     from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 
@@ -49,6 +51,18 @@ def editor_context(
         analysis_inputs=editor.get_log_analysis_context_inputs,
         editor=editor,
         paths=LocalPathPolicy.for_window(ProgramSettings.mcp_allowed_log_dirs()),
+        show_report=show_report,
+    )
+
+
+def report_context(
+    filesystem: "LocalFilesystem", selected_log: str, show_report: Callable[["LogSummary"], object]
+) -> WindowContext:
+    """Expose the standalone report's project and selected file without a controller."""
+    return WindowContext(
+        vehicle_directory=lambda: filesystem.vehicle_dir,
+        analysis_inputs=partial(LogAnalysisInputs.from_filesystem, filesystem),
+        paths=LocalPathPolicy.for_window(ProgramSettings.mcp_allowed_log_dirs(), selected_log),
         show_report=show_report,
     )
 

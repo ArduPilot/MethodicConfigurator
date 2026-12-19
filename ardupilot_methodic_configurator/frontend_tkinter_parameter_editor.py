@@ -18,6 +18,7 @@ import tempfile
 import threading
 import tkinter as tk
 from argparse import ArgumentParser, Namespace
+from dataclasses import replace
 from enum import Enum, auto
 from functools import partial, wraps
 
@@ -182,7 +183,7 @@ class ParameterEditorUiServices:  # pylint: disable=too-many-instance-attributes
         def _load_apm_doc(vehicle_dir: str, vehicle_type: str, firmware_version: str) -> APMDoc | None:
             temp_parent = vehicle_dir if isinstance(vehicle_dir, str) else None
             with tempfile.TemporaryDirectory(dir=temp_parent) as temp_dir:
-                return load_apm_pdef(temp_dir, vehicle_type, firmware_version)
+                return load_apm_pdef(temp_dir, vehicle_type, firmware_version, use_current_directory_cache=False)
 
         return cls(
             create_progress_window=_create_progress_window,
@@ -1247,7 +1248,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         progress = self._create_log_analysis_progress(_("Downloading parameter metadata for this log, please wait..."))
         try:
             apm_doc = self.ui.load_apm_doc(self.parameter_editor.get_vehicle_directory(), log_vehicle_type, version_text)
-            return self.parameter_editor.get_log_analysis_context_inputs(apm_doc=apm_doc)
+            return replace(inputs, apm_doc=apm_doc)
         finally:
             progress.destroy()
 

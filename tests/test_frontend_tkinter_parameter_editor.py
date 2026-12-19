@@ -1176,8 +1176,15 @@ def editor_factory(parameter_editor: MagicMock, _synchronous_mock_editor: None) 
     return _factory
 
 
-class TestParameterEditorUiServices:  # pylint: disable=too-few-public-methods
+class TestParameterEditorUiServices:
     """Cover the ParameterEditorUiServices helper container."""
+
+    def test_mismatch_ignores_working_directory_metadata(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "apm.pdef.xml").write_text("<wrong-vehicle/>", encoding="utf-8")
+        with patch("ardupilot_methodic_configurator.annotate_params.download_parameter_metadata", return_value=False) as fetch:
+            ParameterEditorUiServices.default().load_apm_doc(str(tmp_path), "ArduCopter", "4.5.0")
+        assert fetch.called
 
     def test_user_creates_progress_window_with_default_services(self) -> None:
         """Default services should instantiate ProgressWindow on demand."""
@@ -2867,12 +2874,12 @@ class TestAnalyseLogClick:
         parameter_editor_window.ui.ask_yesno = MagicMock(return_value=True)
         parameter_editor_window.ui.extract_log_data = MagicMock(return_value=_log_data("ArduCopter", (4, 6, 3)))
         parameter_editor_window.ui.load_apm_doc = MagicMock(return_value={"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery"}}})
-        parameter_editor_window.ui.analyze_log_data = MagicMock(return_value=MagicMock())
+        analyze_log_data = MagicMock(return_value=MagicMock())
+        parameter_editor_window.ui.analyze_log_data = analyze_log_data
         parameter_editor_window.parameter_editor.get_vehicle_directory.return_value = "C:/vehicle"
-        parameter_editor_window.parameter_editor.get_log_analysis_context_inputs.side_effect = [
-            LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, None),
-            LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, {"LOG_BITMASK": {}}),
-        ]
+        parameter_editor_window.parameter_editor.get_log_analysis_context_inputs = MagicMock(
+            return_value=LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, None)
+        )
 
         captured_targets = []
 
@@ -2899,12 +2906,31 @@ class TestAnalyseLogClick:
             check_done()
 
         parameter_editor_window.ui.load_apm_doc.assert_called_once_with("C:/vehicle", "ArduCopter", "4.6.3")
-        parameter_editor_window.parameter_editor.get_log_analysis_context_inputs.assert_any_call(
-            apm_doc={"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery"}}}
-        )
+        assert analyze_log_data.call_args.kwargs["apm_doc"] == {"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery"}}}
         assert parameter_editor_window._test_progress_windows[0].destroy.call_count == 1  # type: ignore[attr-defined]
         assert parameter_editor_window._test_progress_windows[1].destroy.call_count == 1  # type: ignore[attr-defined]
         mock_thread.assert_called_once()
+
+    def test_accepted_mismatch_with_unavailable_metadata_uses_numeric_modes(
+        self, parameter_editor_window: ParameterEditorWindow
+    ) -> None:
+        """
+        Keep the unrelated project's mode names out of the report.
+
+        GIVEN: A Plane project with mode definitions and a Copter flight log
+        WHEN: The user accepts the mismatch and the metadata download returns None
+        THEN: The Copter analysis receives no mode definitions
+        """
+        window = parameter_editor_window
+        inputs = LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, {"FLTMODE1": {"values": {0: "Manual"}}})
+        window.parameter_editor.get_log_analysis_context_inputs = MagicMock(return_value=inputs)
+        window.ui.ask_yesno = MagicMock(return_value=True)
+        window.ui.load_apm_doc = MagicMock(return_value=None)
+
+        resolved = window._resolve_log_analysis_inputs("ArduCopter", (4, 6, 3), inputs)
+
+        assert resolved is not None
+        assert resolved.apm_doc is None
 
     def test_analysis_mismatch_metadata_failure_destroys_each_progress_once(
         self, parameter_editor_window: ParameterEditorWindow

@@ -79,11 +79,13 @@ class RecordingParameterDeriver:
         self.expected_call: tuple[str, str] | None = None
         self.matching_pattern: str | None = None
 
-    def expected_parameter_value(self, step_filename: str, param_name: str, _inputs: object) -> tuple[float, str]:
+    def expected_parameter_value(self, step_filename: str, param_name: str, inputs: object) -> tuple[float, str]:
+        del inputs
         self.expected_call = (step_filename, param_name)
         return 42.0, "derived"
 
-    def derived_and_forced_parameters_matching(self, pattern: str, _inputs: object) -> dict[str, str]:
+    def derived_and_forced_parameters_matching(self, pattern: str, inputs: object) -> dict[str, str]:
+        del inputs
         self.matching_pattern = pattern
         return {"TEST_PARAM": "01_test.param"}
 
@@ -144,6 +146,30 @@ def test_analyze_log_passes_context_to_availability_models(monkeypatch: Any) -> 
     assert summary.hardware_report is sentinel_hardware_report
     assert [result.name for result in summary.availability_results] == ["System Performance", "Recording"]
     assert seen_steps == [context.configuration_steps]
+
+
+def test_cancelling_analysis_skips_the_next_subsystem() -> None:
+    completed: list[str] = []
+
+    class FirstSubsystem(RecordingAvailabilityModel):
+        """Record the first availability check so cancellation can stop the next one."""
+
+        def check(self) -> LogAvailabilityResult:
+            completed.append("first")
+            return super().check()
+
+    def check_cancelled() -> None:
+        if completed:
+            raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        analyze_log(
+            LogData(msg_count={}),
+            LogAnalysisContext(parameters={}, configuration_steps={}),
+            availability_and_analysis_models=[(FirstSubsystem, None), (FirstSubsystem, None)],
+            check_cancelled=check_cancelled,
+        )
+    assert completed == ["first"]
 
 
 def test_base_availability_model_reads_fields_from_context() -> None:

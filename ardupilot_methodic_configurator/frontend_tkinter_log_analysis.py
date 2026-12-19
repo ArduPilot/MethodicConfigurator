@@ -12,7 +12,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import tkinter as tk
 from argparse import ArgumentParser, Namespace
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from enum import Enum
 from functools import partial
 from logging import basicConfig as logging_basicConfig
@@ -23,11 +24,14 @@ from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_bin_log import extract_log
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.backend_internet import webbrowser_open_url
+from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
 from ardupilot_methodic_configurator.data_model_par_dict import Par
 from ardupilot_methodic_configurator.formatting import format_elapsed_time
 from ardupilot_methodic_configurator.frontend_tkinter_autoresize_combobox import AutoResizeCombobox
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session, report_context
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
@@ -132,6 +136,8 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
         upload_callback: Callable[[dict[str, Par]], bool | None] | None = None,
     ) -> None:
         super().__init__(root_tk)
+        self._operation_active = False
+        self._close_pending = False
         self.summary = summary
         self.report = report
         self.is_fc_connected = is_fc_connected
@@ -430,12 +436,32 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
         link.pack(side=tk.LEFT)
         link.bind("<Button-1>", lambda _event: webbrowser_open_url(url))
 
+    @contextmanager
+    def reserve_operation(self) -> Generator[bool]:
+        """Keep the Tk event loop alive until the report worker returns."""
+        if self._operation_active or self._close_pending:
+            yield False
+            return
+        self._operation_active = True
+        try:
+            yield True
+        finally:
+            self._operation_active = False
+            if self._close_pending:
+                self.root.after_idle(self.root.destroy)
+
+    def close(self) -> None:
+        if self._operation_active:
+            self._close_pending = True
+        elif not self._close_pending:
+            self.root.destroy()
+
     def run(self) -> None:
         self.root.mainloop()
 
 
-def argument_parser() -> Namespace:  # pragma: no cover
-    """Parse command-line arguments for the standalone log-analysis report."""
+def create_argument_parser() -> ArgumentParser:
+    """Build the command-line parser for the standalone log-analysis report."""
     parser = ArgumentParser(description=_("Display the detailed analysis of an ArduPilot flight log."))
     parser.add_argument(
         "logfile",
@@ -443,7 +469,12 @@ def argument_parser() -> Namespace:  # pragma: no cover
         help=_("ArduPilot binary flight log (.bin) to analyse; opens a file selector when omitted"),
     )
     parser = LocalFilesystem.add_argparse_arguments(parser)
-    return add_common_arguments(parser).parse_args()
+    return add_common_arguments(AmcMcpServer.add_argparse_arguments(parser))
+
+
+def argument_parser() -> Namespace:  # pragma: no cover
+    """Parse command-line arguments for the standalone log-analysis report."""
+    return create_argument_parser().parse_args()
 
 
 def main() -> None:  # pragma: no cover
@@ -451,6 +482,11 @@ def main() -> None:  # pragma: no cover
     args = argument_parser()
     logging_basicConfig(level=args.loglevel, format="%(asctime)s - %(levelname)s - %(message)s")
 
+    with mcp_session(args, ToolKind.LOG_ANALYSIS) as mcp:
+        _run_standalone_report(args, mcp)
+
+
+def _run_standalone_report(args: Namespace, mcp: TkMcpBridge | None) -> None:
     logfile = args.logfile
     if not logfile:
         selector_root = tk.Tk()
@@ -483,7 +519,18 @@ def main() -> None:  # pragma: no cover
         apm_doc=filesystem.doc_dict or None,
         validate_project=False,
     )
-    LogAnalysisReportWindow(None, summary).run()
+    window = LogAnalysisReportWindow(None, summary)
+    if mcp is None:
+        window.run()
+        return
+
+    window.root.protocol("WM_DELETE_WINDOW", window.close)
+    with mcp.bind(
+        window.root,
+        report_context(filesystem, logfile, partial(LogAnalysisReportWindow, window.root)),
+        {ToolKind.LOG_ANALYSIS: window.reserve_operation},
+    ):
+        window.run()
 
 
 if __name__ == "__main__":  # pragma: no cover

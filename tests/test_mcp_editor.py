@@ -9,6 +9,8 @@ SPDX-FileCopyrightText: 2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+# pylint: disable=too-many-lines
+
 import _tkinter
 import asyncio
 import errno
@@ -30,12 +32,15 @@ import httpx2
 import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp_types import TextContent
 from starlette.responses import Response
 
 from ardupilot_methodic_configurator import (
     __main__,
+    annotate_params,
     data_model_mcp_operations,
     frontend_tkinter_file_browser,
+    frontend_tkinter_log_analysis,
     frontend_tkinter_mcp_bridge,
 )
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
@@ -44,13 +49,29 @@ from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer, Loc
 from ardupilot_methodic_configurator.backend_mcp_session import SessionToken, read_token, token_path
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
-from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, OperationContext, WindowContext
+from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_log_report
+from ardupilot_methodic_configurator.data_model_mcp_operations import (
+    AmcMcpOperations,
+    LogAnalysisPipeline,
+    OperationContext,
+    WindowContext,
+)
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, Tool, ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
 from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import (
     TkMcpBridge,
     editor_context,
     mcp_session,
+    report_context,
+)
+from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
+from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_file
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis, LogAnalysisResult
+from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import (
+    AvailabilityIssue,
+    LogAvailabilityResult,
+    LogAvailabilityState,
 )
 
 if TYPE_CHECKING:
@@ -63,6 +84,7 @@ if TYPE_CHECKING:
     [
         __main__.create_argument_parser,
         frontend_tkinter_file_browser.create_argument_parser,
+        frontend_tkinter_log_analysis.create_argument_parser,
     ],
 )
 def test_entry_points_accept_mcp_flag(parser_factory: "Callable[[], ArgumentParser]") -> None:
@@ -112,7 +134,25 @@ def test_server_is_opt_in(caplog: pytest.LogCaptureFixture) -> None:
     assert "MCP server URL" not in caplog.text
 
 
-async def use_tools(url: str, token: str, kinds: tuple[ToolKind, ...]) -> None:
+async def check_log_report(session: ClientSession, log: Path) -> None:
+    reply = await session.call_tool("amc_analyze_bin_log", {"path": log.name})
+    report = reply.structured_content
+    assert isinstance(reply.content[0], TextContent)
+    assert json.loads(reply.content[0].text) == report
+    assert report is not None
+    assert report["ok"], report
+    assert report["log"]["total_messages"] > 0
+    details = await session.call_tool(
+        "amc_get_log_analysis_details",
+        {"analysis_key": report["analysis"][0]["key"], "analysis_id": report["analysis_id"]},
+    )
+    assert details.structured_content is not None
+    assert details.structured_content["ok"]
+    assert details.structured_content["log"]["path"] == report["log"]["path"]
+    assert details.structured_content["analysis_id"] == report["analysis_id"]
+
+
+async def use_tools(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path) -> None:
     async with httpx2.AsyncClient(trust_env=False) as unauthorized:
         response = await unauthorized.post(url)
         assert response.status_code == 401
@@ -145,15 +185,25 @@ async def use_tools(url: str, token: str, kinds: tuple[ToolKind, ...]) -> None:
             )
             files = await session.call_tool("amc_ftp_list", {"remote_dir": "/", "offset": 0})
             assert files.structured_content == {"ok": True, "entries": [], "truncated": False, "next_offset": None}
+        if ToolKind.LOG_ANALYSIS in kinds:
+            expected.update({"amc_analyze_bin_log", "amc_get_log_analysis_details"})
+            await check_log_report(session, log)
         assert available == expected
 
 
-def run_client(url: str, token: str, kinds: tuple[ToolKind, ...]) -> None:
+def run_client(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path) -> None:
     with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
-        runner.run(asyncio.wait_for(use_tools(url, token, kinds), timeout=12))
+        runner.run(asyncio.wait_for(use_tools(url, token, kinds, log), timeout=12))
 
 
-def window_for_tools(log: Path) -> WindowContext:
+def window_for_tools(kinds: tuple[ToolKind, ...], log: Path) -> WindowContext:
+    if kinds == (ToolKind.LOG_ANALYSIS,):
+        filesystem = Mock(vehicle_dir=str(log.parent), vehicle_type="", fw_version="", configuration_steps={}, doc_dict={})
+        filesystem.vehicle_components_fs.data = {}
+        window = report_context(filesystem, str(log), Mock())
+        assert window.editor is None
+        return window
+
     editor = create_autospec(ParameterEditor, instance=True)
     editor.get_vehicle_directory.return_value = str(log.parent)
     editor.is_fc_link_connected = True
@@ -169,12 +219,7 @@ def window_for_tools(log: Path) -> WindowContext:
     return editor_context(editor)
 
 
-@pytest.mark.parametrize(
-    "kinds",
-    [
-        (ToolKind.FILE_TRANSFER,),
-    ],
-)
+@pytest.mark.parametrize("kinds", [(ToolKind.FILE_TRANSFER,), (ToolKind.LOG_ANALYSIS,), tuple(ToolKind)])
 def test_authenticated_client_can_use_the_tools_offered_by_its_window(
     kinds: tuple[ToolKind, ...],
     tmp_path: Path,
@@ -201,8 +246,8 @@ def test_authenticated_client_can_use_the_tools_offered_by_its_window(
         assert token not in caplog.text
 
         reservations = dict.fromkeys(kinds, lambda: nullcontext(enter_result=True))
-        with bridge.bind(tk_root, window_for_tools(log), reservations), ThreadPoolExecutor(max_workers=1) as pool:
-            result = pool.submit(run_client, server.url, token, kinds)
+        with bridge.bind(tk_root, window_for_tools(kinds, log), reservations), ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(run_client, server.url, token, kinds, log)
             while not wait([result], timeout=0.01).done:
                 tk_root.tk.dooneevent(_tkinter.TIMER_EVENTS | _tkinter.DONT_WAIT)
             result.result()
@@ -276,6 +321,81 @@ def test_invalid_local_paths_are_rejected_before_filesystem_access(
     resolve.assert_not_called()
 
 
+@pytest.mark.parametrize("cancel_at", ["progress", "extraction", "metadata"])
+def test_cancelled_log_analysis_stops_before_next_stage(
+    cancel_at: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "flight.bin"
+    log.touch()
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "apm.pdef.xml").write_text("<wrong-vehicle/>", encoding="utf-8")
+    editor = create_autospec(ParameterEditor, instance=True)
+    editor.get_vehicle_directory.return_value = str(tmp_path)
+    editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs("ArduPlane", "4.5.0", {}, {}, None)
+    check = Mock()
+    expired = McpRequestError(McpErrorCode.TIMEOUT, "Cancelled")
+
+    def extract(_path: str, progress: "Callable[[int, int], None]") -> Mock:
+        if cancel_at == "progress":
+            check.side_effect = expired
+            progress(1, 100)
+            pytest.fail("Extraction continued after cancellation")
+        if cancel_at == "extraction":
+            check.side_effect = expired
+        return Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0))
+
+    def download_metadata(_url: str, _file_path: str) -> bool:
+        assert cancel_at == "metadata", "Metadata download started after cancellation"
+        assert check.side_effect is None, "A fallback download started after cancellation"
+        check.side_effect = expired
+        return False
+
+    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
+    pipeline.extract.side_effect = extract
+    pipeline.load_metadata.side_effect = load_apm_pdef
+    pipeline.analyze.side_effect = AssertionError("Analysis started after cancellation")
+    monkeypatch.setattr(annotate_params, "download_parameter_metadata", download_metadata)
+    window = WindowContext(editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor, analysis=pipeline)
+    services = AmcMcpOperations(OperationContext(window, lambda work: work(), check, Mock(), notify_progress=Mock()))
+    with pytest.raises(McpRequestError) as failed:
+        services.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
+    assert failed.value is expired
+    pipeline.analyze.assert_not_called()
+    assert pipeline.load_metadata.call_count == int(cancel_at == "metadata")
+    assert not window.log_cache
+
+
+@pytest.mark.parametrize("log_vehicle_type", ["ArduCopter", "ArduPlane"])
+def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(tmp_path: Path, log_vehicle_type: str) -> None:
+    """
+    Use project inputs only for matching vehicle types.
+
+    GIVEN an ArduPlane project and a log with different firmware
+    WHEN the user allows a mismatch
+    THEN only a log from the same vehicle type uses the project's components and steps.
+    """
+    log = tmp_path / "flight.bin"
+    log.touch()
+    components = {"Flight Controller": {"Firmware": {"Type": "ArduPlane"}}}
+    steps = {"01_setup.param": {"Description": "Plane setup"}}
+    project = LogAnalysisInputs("ArduPlane", "4.5.0", components, steps, None)
+    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
+    pipeline.extract.return_value = Mock(vehicle_type=log_vehicle_type, firmware_version=(4, 6, 0))
+    pipeline.load_metadata.return_value = {}
+    pipeline.analyze.return_value = log_summary(0, "")
+    window = WindowContext(lambda: str(tmp_path), lambda: project, analysis=pipeline)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+
+    result = operations.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
+
+    assert not result.is_error
+    assert result.data["log"]["vehicle_type"] == log_vehicle_type
+    assert pipeline.load_metadata.call_args.args[1:] == (log_vehicle_type, "4.6.0")
+    analysis_inputs = pipeline.analyze.call_args.kwargs
+    assert analysis_inputs["vehicle_components"] == (components if log_vehicle_type == "ArduPlane" else {})
+    assert analysis_inputs["configuration_steps"] == (steps if log_vehicle_type == "ArduPlane" else {})
+
+
 def test_partial_download_failure_preserves_file_results_in_both_representations() -> None:
     result = WireResult.failure(
         McpErrorCode.REMOTE_ERROR, "Download failed", files=[{"path": Path("log.bin"), "size": float("nan")}]
@@ -292,6 +412,242 @@ def test_partial_download_failure_preserves_file_results_in_both_representations
             "files": [{"path": "log.bin", "size": None}],
         }
     )
+
+
+def log_summary(count: int, message: str) -> LogSummary:
+    summary = analyze_log_file(
+        str(Path(__file__).parent / "fixtures" / "backend_log_80k.bin"),
+        project_vehicle_type="",
+        project_firmware_version="",
+        vehicle_components={},
+        configuration_steps={},
+        apm_doc=None,
+    )
+    outcomes = [LogAnalysis(message, param_name="TEST", suggested_value=index) for index in range(count)]
+    summary.analysis_results[:] = [
+        LogAnalysisResult(available=True, outcomes=outcomes, name="Test", reason="", subsystem_key="test")
+    ]
+    return summary
+
+
+@pytest.mark.parametrize(("detail", "count"), [("summary", 20), ("full", 21)])
+def test_report_limits_preserve_full_analysis_for_detail_requests(detail: str, count: int) -> None:
+    summary = log_summary(21, "suggestion")
+    summary.analysis_results[0].outcomes[0].severity = "informational"
+    summary.analysis_results[0].outcomes[1].severity = "warning"
+    summary.analysis_results[0].outcomes[-1].severity = "critical"
+    result = build_log_report(
+        summary,
+        LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
+        detail=detail,
+        check_request=Mock(),
+    )
+    entry = result.data["analysis"][0]
+    assert entry["key"] == "test"
+    assert len(entry["outcomes"]) == count
+    assert entry["outcomes"][0]["parameter"] == "TEST"
+    assert sum(change["parameter"] == "TEST" for change in result.data["suggested_parameter_changes"]) == 21
+    assert result.data["status"]["severity_counts"] == {"informational": 1, "warning": 1, "critical": 1}
+    assert result.data["truncated"] is (count < 21)
+    assert ("hardware" in result.data) is (detail == "full")
+    assert json.loads(result.text) == result.data
+    assert len(summary.analysis_results[0].outcomes) == 21
+
+
+def test_log_report_merges_availability_suggestions_for_each_parameter() -> None:
+    """
+    Export one correction per availability parameter.
+
+    GIVEN multiple subsystems recommending logging changes for the same parameters
+    WHEN the MCP report exports the recommendations
+    THEN one correction per parameter preserves all required bits and reports both reasons.
+    """
+    summary = log_summary(0, "")
+    summary.related_parameter_values.update(LOG_BITMASK=8.0, INS_LOG_BAT_MASK=0.0)
+    summary.availability_results[:] = [
+        LogAvailabilityResult(
+            available=False,
+            state=LogAvailabilityState.WARNING,
+            reason="",
+            issues=[AvailabilityIssue(reason, "logging.param", parameter, value)],
+            name=name,
+        )
+        for name, reason, parameter, value in (
+            ("RATE", "Enable RATE", "LOG_BITMASK", 10.0),
+            ("PID", "Enable PID", "LOG_BITMASK", 4104.0),
+            ("FFT", "Enable FFT batch logging", "INS_LOG_BAT_MASK", 1.0),
+            ("Auto notch", "Enable notch batch logging", "INS_LOG_BAT_MASK", 1.0),
+        )
+    ]
+
+    result = build_log_report(
+        summary,
+        LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
+        detail="summary",
+        check_request=Mock(),
+    )
+
+    changes = result.data["suggested_parameter_changes"]
+    assert [(change["parameter"], change["suggested_value"]) for change in changes] == [
+        ("LOG_BITMASK", 4106.0),
+        ("INS_LOG_BAT_MASK", 1.0),
+    ]
+    assert all(reason in changes[0]["reason"] for reason in ("Enable RATE", "Enable PID"))
+    assert all(reason in changes[1]["reason"] for reason in ("Enable FFT batch logging", "Enable notch batch logging"))
+
+
+def test_log_report_includes_availability_parameter_suggestions() -> None:
+    """Expose the logging fix alongside suggestions from detailed analysis."""
+    summary = log_summary(0, "")
+    issue = AvailabilityIssue("Enable raw IMU batch logging", "logging.param", "INS_LOG_BAT_MASK", 1.0)
+    summary.availability_results[:] = [
+        LogAvailabilityResult(
+            available=False, state=LogAvailabilityState.WARNING, reason=issue.message, issues=[issue], name="FFT"
+        )
+    ]
+    summary.related_parameter_values["INS_LOG_BAT_MASK"] = 0.0
+
+    result = build_log_report(
+        summary,
+        LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
+        detail="summary",
+        check_request=Mock(),
+    )
+
+    assert result.data["suggested_parameter_changes"] == [
+        {
+            "parameter": "INS_LOG_BAT_MASK",
+            "suggested_value": 1.0,
+            "current_log_value": 0.0,
+            "related_step": "logging.param",
+            "reason": "Enable raw IMU batch logging",
+        }
+    ]
+
+
+@pytest.mark.parametrize(("count", "message_size"), [(110, 2500), (1, 500_000)])
+def test_oversized_log_report_retains_identity_and_fits_the_wire_budget(count: int, message_size: int) -> None:
+    summary = log_summary(count, "x" * message_size)
+    summary.analysis_results[0].outcomes[-1].severity = "critical"
+    result = build_log_report(
+        summary,
+        LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
+        detail="full",
+        check_request=Mock(),
+    )
+    assert result.data["truncated"]
+    assert result.data["analysis_keys"] == ["test"]
+    assert result.data["analysis_id"] == "test-analysis"
+    assert result.data["log"]["path"] == "flight.bin"
+    assert result.data["log"]["firmware_version"] == "4.5.0"
+    assert result.data["status"]["severity_counts"]["critical"] == 1
+    assert "hardware" not in result.data
+    assert "related_parameter_values" not in result.data
+    if count > 1:
+        assert len(result.data["analysis"][0]["outcomes"]) == 5
+        assert len(result.data["suggested_parameter_changes"]) == 100
+    else:
+        assert not result.data["analysis"]
+        assert not result.data["suggested_parameter_changes"]
+    assert len(result.text.encode()) <= 500_000
+    assert json.loads(result.text) == result.data
+    assert len(summary.analysis_results[0].outcomes) == count
+
+
+def test_replaced_log_invalidates_details_even_with_matching_metadata(tmp_path: Path) -> None:
+    log = tmp_path / "flight.bin"
+    log.touch()
+    window = WindowContext(lambda: str(tmp_path), Mock())
+    stat = log.stat()
+    window.log_cache.update(analysis_id="test-analysis", path=log, summary=log_summary(1, "old"), stat=stat)
+    replacement = tmp_path / "new.bin"
+    replacement.touch()
+    os.utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    replacement.replace(log)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+    with pytest.raises(McpRequestError) as failed:
+        operations.amc_get_log_analysis_details("test", analysis_id="test-analysis")
+    assert failed.value.code == McpErrorCode.LOG_ANALYSIS_FAILED
+
+
+def test_reanalysis_of_same_path_rejects_an_older_continuation(tmp_path: Path) -> None:
+    """
+    Keep a paginated report tied to the analysis that produced it.
+
+    GIVEN: A client has a continuation for a large analysis
+    WHEN: A second client analyzes newer log data at the same path
+    THEN: The old continuation is rejected and the current report can be paged
+    """
+    log = tmp_path / "flight.bin"
+    log.touch()
+    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
+    pipeline.extract.return_value = Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0))
+    pipeline.analyze.side_effect = [log_summary(190, "x" * 3000), log_summary(190, "y" * 3000)]
+    window = WindowContext(lambda: str(tmp_path), lambda: LogAnalysisInputs("", "", {}, {}, None), analysis=pipeline)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+
+    original = operations.amc_analyze_bin_log(log.name)
+    original_id = original.data["analysis_id"]
+    page = operations.amc_get_log_analysis_details("test", analysis_id=original_id)
+    offset = page.data["next_offset"]
+    assert isinstance(offset, int)
+    assert offset > 0
+
+    log.write_bytes(b"new flight log")
+    updated = operations.amc_analyze_bin_log(log.name)
+    updated_id = updated.data["analysis_id"]
+
+    assert updated.data["log"]["path"] == original.data["log"]["path"]
+    assert updated_id != original_id
+    with pytest.raises(McpRequestError) as failed:
+        operations.amc_get_log_analysis_details("test", offset=offset, analysis_id=original_id)
+    assert failed.value.code == McpErrorCode.LOG_ANALYSIS_FAILED
+    current_page = operations.amc_get_log_analysis_details("test", analysis_id=updated_id)
+    assert current_page.data["analysis_id"] == updated_id
+    assert current_page.data["analysis"]["outcomes"][0]["message"] == "y" * 3000
+
+
+def test_detail_pages_fit_byte_budget_and_recover_all_outcomes(tmp_path: Path) -> None:
+    log = tmp_path / "flight.bin"
+    log.touch()
+    window = WindowContext(lambda: str(tmp_path), Mock())
+    summary = log_summary(2000, "ä" * 200)
+    window.log_cache.update(analysis_id="test-analysis", path=log, stat=log.stat(), summary=summary)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+    page = operations.amc_get_log_analysis_details("test", analysis_id="test-analysis")
+    values: list[int] = []
+    while True:
+        assert len(page.text.encode()) <= 500_000
+        assert page.data["log"]["path"] == str(log)
+        assert page.data["analysis_id"] == "test-analysis"
+        values.extend(item["suggested_value"] for item in page.data["analysis"]["outcomes"])
+        offset = page.data["next_offset"]
+        if offset is None:
+            break
+        assert offset == len(values)
+        assert 0 < offset < 2000
+        page = operations.amc_get_log_analysis_details("test", analysis_id="test-analysis", offset=offset)
+    assert values == list(range(2000))
+    assert len(summary.analysis_results[0].outcomes) == 2000
+    for invalid in (-1, 2001):
+        with pytest.raises(McpRequestError) as failed:
+            operations.amc_get_log_analysis_details("test", analysis_id="test-analysis", offset=invalid)
+        assert failed.value.code == McpErrorCode.INVALID_VALUE
+
+
+@pytest.mark.parametrize("section", ["outcome", "reason"])
+def test_detail_page_rejects_an_indivisible_field_larger_than_the_budget(tmp_path: Path, section: str) -> None:
+    log = tmp_path / "flight.bin"
+    log.touch()
+    window = WindowContext(lambda: str(tmp_path), Mock())
+    summary = log_summary(int(section == "outcome"), "x" * 500_000)
+    if section == "reason":
+        summary.analysis_results[0].reason = "x" * 500_000
+    window.log_cache.update(analysis_id="test-analysis", path=log, stat=log.stat(), summary=summary)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+    with pytest.raises(McpRequestError) as failed:
+        operations.amc_get_log_analysis_details("test", analysis_id="test-analysis")
+    assert failed.value.code == McpErrorCode.LOG_ANALYSIS_FAILED
 
 
 def test_selected_log_does_not_grant_access_to_its_directory(tmp_path: Path) -> None:
