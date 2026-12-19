@@ -252,6 +252,16 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         )
 
     @property
+    def change_reason_on_file(self) -> str:
+        """Return the change reason as it was when the file was loaded or last saved."""
+        return self._change_reason_on_file
+
+    @property
+    def is_change_reason_dirty(self) -> bool:
+        """Return True if the change reason was edited since the file was loaded or saved."""
+        return self._change_reason != self._change_reason_on_file
+
+    @property
     def choices_dict(self) -> dict[str, str]:
         """Return the multiple choices dictionary for this parameter."""
         return dict[str, str](self._metadata.get("values", {}))

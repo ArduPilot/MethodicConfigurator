@@ -7,7 +7,7 @@ the Model-View separation pattern.
 The BatteryMonitorView class provides:
 - Real-time battery voltage and current display
 - Color-coded voltage status indication
-- Simple, focused interface showing only battery metrics
+- Voltage calibration of analog monitors from a multimeter reading
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
@@ -23,7 +23,7 @@ from logging import error as logging_error
 from logging import warning as logging_warning
 from math import isnan
 from tkinter import Frame, ttk
-from tkinter.messagebox import showerror
+from tkinter.messagebox import askyesno, showerror
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.__main__ import (
@@ -34,15 +34,19 @@ from ardupilot_methodic_configurator.__main__ import (
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
+from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
 from ardupilot_methodic_configurator.plugins.data_model_battery_monitor import (
     BATTERY_UPDATE_INTERVAL_MS,
     BatteryMonitorDataModel,
+    VoltageCalibrationProposal,
+    format_voltage,
 )
+from ardupilot_methodic_configurator.plugins.frontend_tkinter_helpers import refresh_parameter_editor_after_calibration
 from ardupilot_methodic_configurator.plugins.plugin_constants import PLUGIN_BATTERY_MONITOR
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
 
 
-class BatteryMonitorView(Frame):
+class BatteryMonitorView(Frame):  # pylint: disable=too-many-instance-attributes
     """GUI for battery monitor plugin."""
 
     def __init__(
@@ -65,9 +69,15 @@ class BatteryMonitorView(Frame):
         self.base_window = base_window
         self._timer_id: str | None = None
         self._battery_rows: dict[int, tuple[ttk.Label, ttk.Label, ttk.Label]] = {}
+        self._calibration_battery_ids: list[int] = []
+        self._calibration_battery_labels: list[str] = []
+        self._calibration_selected_id: int | None = None
+        self._calibration_paused = False
 
         # Create UI components (labels initialized in _setup_ui)
         self._setup_ui()
+        self._setup_calibration_ui(self.scroll_frame.view_port)
+        self._refresh_calibration_controls()
 
     def _setup_ui(self) -> None:
         """Set up the user interface."""
@@ -100,9 +110,191 @@ class BatteryMonitorView(Frame):
             {battery_id: (_("N/A"), _("N/A"), "gray") for battery_id in self.model.get_enabled_battery_ids() or [0]}
         )
 
+    def _setup_calibration_ui(self, parent: tk.Frame | ttk.Frame) -> None:
+        """Add the voltage calibration controls below the battery readings."""
+        frame = ttk.LabelFrame(parent, text=_("Voltage calibration"))
+        frame.pack(fill="x", padx=6, pady=10)
+        ttk.Label(
+            frame,
+            text=_(
+                "Measure the battery voltage with a multimeter, enter it here and press the button. "
+                "The new voltage multiplier goes into the parameter table; upload it to the flight controller."
+            ),
+            wraplength=320,
+            justify="left",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 6))
+
+        battery_label = ttk.Label(frame, text=_("Battery:"))
+        battery_label.grid(row=1, column=0, sticky="w", padx=6, pady=2)
+        self.calibration_battery = tk.StringVar(self)
+        self.calibration_battery_combobox = ttk.Combobox(
+            frame, textvariable=self.calibration_battery, state="readonly", width=12
+        )
+        self.calibration_battery_combobox.grid(row=1, column=1, sticky="w", padx=6, pady=2)
+        battery_tooltip = _("The battery whose voltage multiplier you want to calibrate")
+        show_tooltip(battery_label, battery_tooltip)
+        show_tooltip(self.calibration_battery_combobox, battery_tooltip)
+        self.calibration_battery_combobox.bind("<<ComboboxSelected>>", lambda _event: self._refresh_calibration_controls())
+
+        measured_label = ttk.Label(frame, text=_("Measured voltage (V):"))
+        measured_label.grid(row=2, column=0, sticky="w", padx=6, pady=2)
+        self.measured_voltage = tk.StringVar(self)
+        self.measured_voltage_entry = ttk.Entry(frame, textvariable=self.measured_voltage, width=10)
+        self.measured_voltage_entry.grid(row=2, column=1, sticky="w", padx=6, pady=2)
+        tooltip = _("The battery voltage measured with a multimeter while the flight controller shows its reading")
+        show_tooltip(measured_label, tooltip)
+        show_tooltip(self.measured_voltage_entry, tooltip)
+        self.measured_voltage_entry.bind("<Return>", lambda _event: self._on_calibrate_voltage())
+
+        self.calibrate_button = ttk.Button(frame, text=_("Calculate voltage multiplier"), command=self._on_calibrate_voltage)
+        self.calibrate_button.grid(row=3, column=0, columnspan=2, sticky="w", padx=6, pady=4)
+        show_tooltip(
+            self.calibrate_button,
+            _(
+                "Calculate the new voltage multiplier from the measured and reported voltages. "
+                "You confirm the value before it goes into the parameter table."
+            ),
+        )
+
+        self.calibration_status = tk.StringVar(self, value="")
+        ttk.Label(frame, textvariable=self.calibration_status, wraplength=320, justify="left").grid(
+            row=4, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 4)
+        )
+        self.calibration_result = tk.StringVar(self, value="")
+        ttk.Label(frame, textvariable=self.calibration_result, wraplength=320, justify="left").grid(
+            row=5, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 4)
+        )
+
+    def _selected_calibration_index(self) -> int:
+        """
+        Return the index of the selected battery, or -1 if none is selected.
+
+        Reads the text variable instead of Combobox.current(), which raises TclError on Tk 9 when nothing is selected.
+        """
+        selected = self.calibration_battery.get()
+        return self._calibration_battery_labels.index(selected) if selected in self._calibration_battery_labels else -1
+
+    def _selected_calibration_battery_id(self) -> int:
+        """Return the zero-based ID of the battery selected for calibration."""
+        index = self._selected_calibration_index()
+        if 0 <= index < len(self._calibration_battery_ids):
+            return self._calibration_battery_ids[index]
+        return self._calibration_battery_ids[0] if self._calibration_battery_ids else 0
+
+    def _refresh_calibration_controls(self) -> None:
+        """Follow battery configuration changes and enable calibration only where it applies."""
+        battery_ids = self.model.get_enabled_battery_ids() or [0]
+        selected_id = self._selected_calibration_battery_id() if self._calibration_battery_ids else battery_ids[0]
+        if battery_ids != self._calibration_battery_ids:
+            self._calibration_battery_ids = battery_ids
+            self._calibration_battery_labels = [
+                _("Battery %(number)d") % {"number": battery_id + 1} for battery_id in battery_ids
+            ]
+            self.calibration_battery_combobox["values"] = self._calibration_battery_labels
+        index = battery_ids.index(selected_id) if selected_id in battery_ids else 0
+        if self._selected_calibration_index() != index:
+            self.calibration_battery_combobox.current(index)
+        if battery_ids[index] != self._calibration_selected_id:
+            # A voltage measured on another battery must not be used for this one
+            if self._calibration_selected_id is not None:
+                self.measured_voltage.set("")
+                self.calibration_result.set("")
+            self._calibration_selected_id = battery_ids[index]
+
+        if self._calibration_paused:
+            reason = _("Voltage calibration is paused while another tool uses the flight controller connection.")
+        else:
+            reason = self.model.get_voltage_calibration_unavailable_reason(battery_ids[index])
+        self.calibration_status.set(reason)
+        state = "disabled" if reason else "normal"
+        self.calibrate_button.config(state=state)
+        self.measured_voltage_entry.config(state=state)
+
+    def _refresh_table_without_skipping(self) -> None:
+        """Refresh the parameter table but keep this step open, even if no row differs any more."""
+        refresh_parameter_editor_after_calibration(self.base_window, redownload=False, skip_when_no_differences=False)
+
+    def _on_calibrate_voltage(self) -> None:
+        """Calculate the new multiplier, ask the user to confirm it and stage it in the parameter table."""
+        if self._calibration_paused or str(self.calibrate_button.cget("state")) == "disabled":
+            return
+        title = _("Voltage calibration")
+        try:
+            measured_voltage = float(self.measured_voltage.get().strip().replace(",", "."))
+        except ValueError:
+            showerror(title, _("Enter the measured voltage as a number of volts, for example 12.6."), parent=self)
+            return
+        battery_id = self._selected_calibration_battery_id()
+        try:
+            proposal = self.model.propose_voltage_multiplier(battery_id, measured_voltage)
+        except ValueError as exc:
+            # A live read may have changed a row's FC value before the error, so the row may now differ and must show
+            # with "only changed" on
+            self._refresh_table_without_skipping()
+            showerror(title, str(exc), parent=self)
+            return
+        if not askyesno(
+            title,
+            self._calibration_confirmation_text(proposal),
+            icon="warning" if proposal.warnings else "question",
+            parent=self,
+        ):
+            # The live reads behind the proposal may have changed a row's FC value
+            self._refresh_table_without_skipping()
+            return
+        try:
+            changed = self.model.apply_voltage_calibration(proposal)
+        except ValueError as exc:
+            showerror(title, str(exc), parent=self)
+            return
+        on_flight_controller = self.model.table_value_matches_flight_controller(proposal.parameter_name)
+        if changed:
+            staged = _("{name}: {old} → {new} is in the parameter table.").format(
+                name=proposal.parameter_name, old=proposal.old_value_text, new=proposal.new_value_text
+            )
+        else:
+            staged = _("{name} is already {value} in the parameter table, within tolerance of {new}.").format(
+                name=proposal.parameter_name,
+                value=self.model.get_table_value_text(proposal.parameter_name),
+                new=proposal.new_value_text,
+            )
+        if on_flight_controller:
+            # The FC already holds the value, for example after it replaced an earlier staged one
+            next_step = _("It is within tolerance of the flight controller's value, so there is nothing to upload.")
+        elif getattr(self.base_window, "gui_complexity", "simple") == "simple":
+            # Simple mode hides the upload column and uploads every row of the step
+            next_step = _('Press "Upload selected params to FC", then check the reported voltage again.')
+        else:
+            # Also when the table kept a value an earlier calibration staged but nobody uploaded
+            next_step = _(
+                'Make sure its upload box is ticked, press "Upload selected params to FC", '
+                "then check the reported voltage again."
+            )
+        self.calibration_result.set(f"{staged} {next_step}")
+        # Staging can leave no row differing from the FC; the step must stay open to show the result
+        self._refresh_table_without_skipping()
+
+    @staticmethod
+    def _calibration_confirmation_text(proposal: VoltageCalibrationProposal) -> str:
+        """Describe the proposal, its before and after values, and any warnings to confirm."""
+        text = _(
+            "Battery {number}\nMultimeter: {measured} V\nFlight controller: {reported} V\n\n{name}: {old} → {new}\n"
+        ).format(
+            number=proposal.battery_id + 1,
+            measured=format_voltage(proposal.measured_voltage),
+            reported=format_voltage(proposal.reported_voltage),
+            name=proposal.parameter_name,
+            old=proposal.old_value_text,
+            new=proposal.new_value_text,
+        )
+        if proposal.warnings:
+            text += "\n" + "\n\n".join(proposal.warnings) + "\n"
+        return text + "\n" + _("Put the new value in the parameter table? Nothing is sent to the flight controller yet.")
+
     def _update_battery_status(self) -> None:
         """Update one display row for each configured battery monitor."""
         self._display_battery_rows(self._get_battery_display_rows())
+        self._refresh_calibration_controls()
 
     def _display_battery_rows(self, display_rows: dict[int, tuple[str, str, str]]) -> None:
         """Create, update and remove battery labels to reflect the current configuration."""
@@ -168,6 +360,7 @@ class BatteryMonitorView(Frame):
 
         Starts periodic updates and refreshes battery status to ensure the display is up-to-date.
         """
+        self._calibration_paused = False
         self._update_battery_status()
         # Start periodic updates if not already running
         if self._timer_id is None:
@@ -179,11 +372,15 @@ class BatteryMonitorView(Frame):
         Called when the plugin becomes inactive (hidden).
 
         Cancels the periodic update timer and stops data model monitoring to prevent resource leaks.
+        Also used to pause the plugin while another tool owns the connection, so calibration is disabled:
+        it would read telemetry from the shared link.
         """
         if self._timer_id:
             self.after_cancel(self._timer_id)
             self._timer_id = None
         self.model.stop_monitoring()
+        self._calibration_paused = True
+        self._refresh_calibration_controls()
         logging_debug(_("Battery monitor plugin deactivated"))
 
     def destroy(self) -> None:
@@ -225,7 +422,7 @@ def _create_battery_monitor_view(
 
 def _create_battery_monitor_model(context: PluginModelContext) -> BatteryMonitorDataModel:
     """Create the plugin data model from registered application dependencies."""
-    return BatteryMonitorDataModel(context.flight_controller)
+    return BatteryMonitorDataModel(context.flight_controller, context.parameter_editor)
 
 
 def register_battery_monitor_plugin() -> None:

@@ -15,7 +15,12 @@ from os import path as os_path
 
 import pytest
 
-from ardupilot_methodic_configurator.internationalization import LANGUAGE_CHOICES, identity_function, load_translation
+from ardupilot_methodic_configurator.internationalization import (
+    LANGUAGE_CHOICES,
+    identity_function,
+    load_translation,
+    translations_in_every_language,
+)
 
 
 @pytest.fixture
@@ -176,3 +181,45 @@ def test_identity_function_is_callable_and_transparent_for_multiple_inputs() -> 
     """
     for s in ["", "hello", "ArduPilot", "日本語", "  spaces  "]:
         assert identity_function(s) == s
+
+
+def test_translations_in_every_language_lists_english_then_each_shipped_translation() -> None:
+    """
+    Text saved in any UI language can be recognised.
+
+    GIVEN: A msgid that every shipped catalogue translates
+    WHEN: Its translations in every language are requested
+    THEN: The English text comes first, followed by each shipped translation once
+    """
+    translations = translations_in_every_language("Calibrated:")
+
+    assert translations[0] == "Calibrated:"
+    assert "Kalibriert:" in translations
+    assert len(translations) == len(set(translations))
+
+
+def test_translations_in_every_language_returns_only_the_msgid_when_untranslated() -> None:
+    """
+    An untranslated msgid is returned once.
+
+    GIVEN: A msgid no catalogue knows
+    WHEN: Its translations in every language are requested
+    THEN: Only the msgid itself is returned
+    """
+    assert translations_in_every_language("No catalogue translates this text") == ("No catalogue translates this text",)
+
+
+def test_translations_in_every_language_skips_missing_catalogues(mocker) -> None:
+    """
+    A missing catalogue does not stop the others from being read.
+
+    GIVEN: No shipped catalogue file can be found
+    WHEN: The translations of a msgid are requested
+    THEN: Only the msgid itself is returned, without an error
+    """
+    mocker.patch("gettext.translation", side_effect=FileNotFoundError)
+    translations_in_every_language.cache_clear()
+    try:
+        assert translations_in_every_language("Calibrated:") == ("Calibrated:",)
+    finally:
+        translations_in_every_language.cache_clear()
