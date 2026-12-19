@@ -141,6 +141,19 @@ class LogAnalysisInputs:
     configuration_steps: dict[str, Any]
     apm_doc: APMDoc | None
 
+    @classmethod
+    def from_filesystem(cls, filesystem: LocalFilesystem, *, apm_doc: APMDoc | None = None) -> "LogAnalysisInputs":
+        """Snapshot analysis inputs for both the standalone report and the editor."""
+        resolved_apm_doc = apm_doc if apm_doc is not None else filesystem.doc_dict or None
+
+        return cls(
+            project_vehicle_type=str(filesystem.vehicle_type),
+            project_firmware_version=str(filesystem.fw_version),
+            vehicle_components=deepcopy((filesystem.vehicle_components_fs.data or {}).get("Components", {})),
+            configuration_steps=deepcopy(filesystem.configuration_steps or {}),
+            apm_doc=deepcopy(resolved_apm_doc) if resolved_apm_doc is not None else None,
+        )
+
 
 # Type aliases for callback functions used in workflow methods
 AskConfirmationCallback = Callable[[str, str], bool]  # (title, message) -> bool
@@ -3098,15 +3111,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         was already loaded for a selected log. The data model only snapshots
         already available values; it does not fetch files or network resources.
         """
-        resolved_apm_doc = apm_doc if apm_doc is not None else self._local_filesystem.doc_dict or None
-
-        return LogAnalysisInputs(
-            project_vehicle_type=str(self._local_filesystem.vehicle_type),
-            project_firmware_version=str(self._local_filesystem.fw_version),
-            vehicle_components=deepcopy((self._local_filesystem.vehicle_components_fs.data or {}).get("Components", {})),
-            configuration_steps=deepcopy(self._local_filesystem.configuration_steps or {}),
-            apm_doc=deepcopy(resolved_apm_doc) if resolved_apm_doc is not None else None,
-        )
+        return LogAnalysisInputs.from_filesystem(self._local_filesystem, apm_doc=apm_doc)
 
     def get_current_component(self) -> str | None:
         """Get the component name associated with the current configuration step, or None."""

@@ -9,6 +9,7 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from collections.abc import Callable
 from json import JSONDecodeError
 from json import load as json_load
 from logging import error as logging_error
@@ -48,7 +49,14 @@ def load_configuration_steps(vehicle_type: str = "ArduCopter") -> dict[str, Any]
     return None
 
 
-def load_apm_pdef(vehicle_dir: str, vehicle_type: str = "ArduCopter", firmware_version: str = "") -> APMDoc | None:
+def load_apm_pdef(
+    vehicle_dir: str,
+    vehicle_type: str = "ArduCopter",
+    firmware_version: str = "",
+    *,
+    use_current_directory_cache: bool = True,
+    check_cancelled: Callable[[], None] | None = None,
+) -> APMDoc | None:
     """
     Fetch (or use cached) apm.pdef.xml and return a parameter documentation dictionary.
 
@@ -56,6 +64,8 @@ def load_apm_pdef(vehicle_dir: str, vehicle_type: str = "ArduCopter", firmware_v
         vehicle_dir: Directory where apm.pdef.xml is cached, or should be downloaded.
         vehicle_type: Vehicle type, e.g. "ArduCopter".
         firmware_version: Optional firmware version, e.g. "4.6.3".
+        use_current_directory_cache: Allow metadata from the working directory for this lookup.
+        check_cancelled: Optional callback that raises if the request has expired.
 
     Returns:
         Parameter dictionary, or None if the file cannot be obtained.
@@ -65,8 +75,20 @@ def load_apm_pdef(vehicle_dir: str, vehicle_type: str = "ArduCopter", firmware_v
     fallback_xml_url = get_fallback_xml_url(vehicle_type, firmware_version) if firmware_version else None
 
     try:
-        xml_root = get_xml_data(xml_url, vehicle_dir, PARAM_DEFINITION_XML_FILE, vehicle_type, fallback_xml_url)
+        xml_root = get_xml_data(
+            xml_url,
+            vehicle_dir,
+            PARAM_DEFINITION_XML_FILE,
+            vehicle_type,
+            fallback_xml_url,
+            use_current_directory_cache=use_current_directory_cache,
+            check_cancelled=check_cancelled,
+        )
     except (OSError, SystemExit, ValueError):
+        if check_cancelled is not None:
+            check_cancelled()
         return None
 
+    if check_cancelled is not None:
+        check_cancelled()
     return create_doc_dict(xml_root, vehicle_type)

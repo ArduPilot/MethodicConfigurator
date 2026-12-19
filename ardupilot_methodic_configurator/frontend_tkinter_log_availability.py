@@ -35,6 +35,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_availability im
     StepValidationResult,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_report import (
+    availability_parameter_fixes,
     build_report_status,
     firmware_release_link,
     format_duration,
@@ -248,36 +249,13 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
         self._parent_root.focus_force()
 
     def _fixes_for_issues(self, issues: list[AvailabilityIssue]) -> list[tuple[str, float, float, list[str]]]:
-        """
-        Compute proposed parameter changes for a specific set of issues.
-
-        Returns (param_name, current_value, proposed_value, reasons) tuples.
-        LOG_BITMASK entries within the given issues are OR-merged; every other
-        parameter takes its first suggested value.
-        """
-        by_param: dict[str, list[AvailabilityIssue]] = {}
-        for issue in issues:
-            if issue.param_name is not None and issue.suggested_value is not None:
-                by_param.setdefault(issue.param_name, []).append(issue)
-
-        fixes: list[tuple[str, float, float, list[str]]] = []
-        for param_name, param_issues in by_param.items():
-            current = self.summary.related_parameter_values.get(param_name)
-            if current is None:
-                continue
-
-            if param_name == "LOG_BITMASK":
-                proposed = int(current)
-                for issue in param_issues:
-                    proposed |= int(issue.suggested_value)  # type: ignore[arg-type]
-                proposed_value = float(proposed)
-            else:
-                proposed_value = cast("float", param_issues[0].suggested_value)
-
-            if proposed_value != current:
-                fixes.append((param_name, current, proposed_value, [i.message for i in param_issues]))
-
-        return fixes
+        """Return proposed parameter changes and their reasons for the GUI."""
+        return [
+            (name, current, proposed, [issue.message for issue in param_issues])
+            for name, current, proposed, param_issues in availability_parameter_fixes(
+                issues, self.summary.related_parameter_values
+            )
+        ]
 
     def _build_stats_cards(self) -> None:
         card_container = ttk.Frame(self.main_frame)

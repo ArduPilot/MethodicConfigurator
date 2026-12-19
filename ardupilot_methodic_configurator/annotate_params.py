@@ -28,6 +28,7 @@ import argparse
 import glob
 import logging
 import re
+from collections.abc import Callable
 from os import path as os_path
 from sys import exit as sys_exit
 from typing import Any
@@ -154,6 +155,7 @@ def get_xml_data(  # pylint: disable=too-many-arguments
     fallback_xml_url: str | None = None,
     *,
     use_current_directory_cache: bool = True,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> ET.Element:
     """
     Fetch XML data from a local file or a URL.
@@ -165,6 +167,7 @@ def get_xml_data(  # pylint: disable=too-many-arguments
         vehicle_type (str): The type of the vehicle.
         fallback_xml_url (Optional[str]): Fallback URL if the main URL fails.
         use_current_directory_cache: Whether an XML file in the working directory may be reused.
+        check_cancelled: Optional callback that raises before each download attempt.
 
     Returns:
         ET.Element: The root element of the parsed XML data.
@@ -191,7 +194,12 @@ def get_xml_data(  # pylint: disable=too-many-arguments
         # 3. Dev URL (Master branch)
         urls_to_try.append(BASE_URL + vehicle_type + "/" + PARAM_DEFINITION_XML_FILE)
 
-        if not any(download_parameter_metadata(url, file_path) for url in urls_to_try):
+        for url in urls_to_try:
+            if check_cancelled is not None:
+                check_cancelled()
+            if download_parameter_metadata(url, file_path):
+                break
+        else:
             logging.critical("Unable to fetch online XML documentation from any source.")
             msg = "Download failed."
             raise SystemExit(msg)
@@ -206,6 +214,8 @@ def get_xml_data(  # pylint: disable=too-many-arguments
             msg = "permission denied to write online XML documentation to file"
             raise SystemExit(msg) from e
 
+    if check_cancelled is not None:
+        check_cancelled()
     # Parse the XML data
     return DET.fromstring(xml_data)  # type: ignore[no-any-return]
 

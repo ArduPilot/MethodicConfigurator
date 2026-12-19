@@ -73,6 +73,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_connectio
     FlightControllerConnectionProgress,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_info import FlightControllerInfoWindow
+from ardupilot_methodic_configurator.frontend_tkinter_log_analysis import LogAnalysisReportWindow
 from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, editor_context, mcp_session
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorAction, ParameterEditorWindow
 from ardupilot_methodic_configurator.frontend_tkinter_project_opener import VehicleProjectOpenerWindow
@@ -805,18 +806,18 @@ def parameter_editor_and_uploader(state: ApplicationState, mcp: TkMcpBridge | No
             export_fc_params_missing_or_different=state.args.export_fc_params_missing_or_different,
         )
         window = ParameterEditorWindow(parameter_editor)
-        binding = (
+        with (
             mcp.bind(
                 window.root,
-                editor_context(parameter_editor),
+                editor_context(parameter_editor, partial(LogAnalysisReportWindow, window.root)),
                 {
                     ToolKind.FILE_TRANSFER: partial(window.reserve_operation, uses_controller=True),
+                    ToolKind.LOG_ANALYSIS: partial(window.reserve_operation, uses_controller=False),
                 },
             )
             if mcp is not None
             else nullcontext()
-        )
-        with binding:
+        ):
             if window.run() is ParameterEditorAction.FINISHED:
                 return
 
@@ -892,7 +893,7 @@ def main() -> None:
 
     setup_logging(state)
 
-    with mcp_session(args, ToolKind.FILE_TRANSFER) as mcp:
+    with mcp_session(args, ToolKind.FILE_TRANSFER, ToolKind.LOG_ANALYSIS) as mcp:
         _run_application(state, mcp)
     sys_exit(0)
 

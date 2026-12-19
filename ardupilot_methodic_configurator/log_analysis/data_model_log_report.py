@@ -11,10 +11,12 @@ SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
+from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import AvailabilityIssue
 from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview import VehicleInfo
 
 
@@ -58,6 +60,31 @@ def build_report_status(summary: LogSummary) -> ReportStatus:
         "darkorange",
         total_problems,
     )
+
+
+def availability_parameter_fixes(
+    issues: Iterable[AvailabilityIssue], current_values: Mapping[str, float]
+) -> list[tuple[str, float, float, list[AvailabilityIssue]]]:
+    """Combine LOG_BITMASK fixes and use the first proposal for other parameters."""
+    by_param: dict[str, list[tuple[AvailabilityIssue, float]]] = {}
+    for issue in issues:
+        if issue.param_name is not None and issue.suggested_value is not None:
+            by_param.setdefault(issue.param_name, []).append((issue, issue.suggested_value))
+
+    fixes = []
+    for name, proposals in by_param.items():
+        current = current_values.get(name)
+        if current is None:
+            continue
+        proposed = proposals[0][1]
+        if name == "LOG_BITMASK":
+            bits = int(current)
+            for _issue, value in proposals:
+                bits |= int(value)
+            proposed = float(bits)
+        if proposed != current:
+            fixes.append((name, current, proposed, [issue for issue, _ in proposals]))
+    return fixes
 
 
 def firmware_release_link(vehicle: VehicleInfo | None) -> FirmwareReleaseLink | None:

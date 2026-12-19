@@ -451,6 +451,29 @@ class TestWindowConstruction:
         mocker.patch(f"{MODULE}.BaseWindow.__init__", _fake_base_init)
         return LogAnalysisReportWindow(root, summary, report=report)
 
+    def test_close_waits_for_report_reservation_even_on_failure(
+        self, mocker: MockerFixture, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        window = self._build_window(mocker, patched_widgets, [], [])
+        destroy = mocker.patch.object(window.root, "destroy")
+        after_idle = mocker.patch.object(window.root, "after_idle")
+
+        def fail_during_analysis() -> None:
+            with window.reserve_operation() as available:
+                assert available
+                with window.reserve_operation() as nested:
+                    assert not nested
+                window.close()
+                window.close()
+                destroy.assert_not_called()
+                after_idle.assert_not_called()
+                message = "analysis failed"
+                raise RuntimeError(message)
+
+        with pytest.raises(RuntimeError, match="analysis failed"):
+            fail_during_analysis()
+        after_idle.assert_called_once_with(destroy)
+
     def test_selector_defaults_to_first_subsystem(self, mocker: MockerFixture, patched_widgets: dict[str, MagicMock]) -> None:
         """
         The subsystem selector is preset to the first available subsystem on open.
