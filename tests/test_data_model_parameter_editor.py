@@ -3699,7 +3699,7 @@ class TestIMUTemperatureCalibrationMethods:
             logfile="/path/to/logfile.bin",
             outfile="/path/to/25_imu_temperature_calibration.param",
             no_graph=False,
-            log_parm=False,
+            log_parm=True,
             online=False,
             tclr=False,
             figpath="/vehicle/dir",
