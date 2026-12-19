@@ -372,6 +372,8 @@ The complete instructions are in the [Vehicle Component Editor user manual](USER
 
 ### Step 4: Parameter File Editor and uploader interface
 
+To connect an AI assistant to this window, see [Connecting an AI assistant](USERMANUAL_mcp.md).
+
 Here you sequentially configure the parameters of your flight controller to meet your needs while having all the available documentation at your fingertips.
 
 For exporting the current flight-controller values, see the [Flight-Controller Parameter Export](USERMANUAL_fc_parameter_export.md) guide.
