@@ -363,6 +363,45 @@ def test_flight_controller_forwards_connection_and_parameter_operations() -> Non
     assert connection._retrieve_autopilot_version_and_banner.call_args_list == [call(3)]
 
 
+def test_cached_parameters_start_as_the_controllers_own() -> None:
+    """
+    Treat the cached parameter values as the controller's own until a .bin log import replaces them.
+
+    GIVEN: a newly created facade
+    WHEN: callers ask whether its cached parameter values came from a .bin log
+    THEN: they did not
+    """
+    fc, *_ = _build_flight_controller_with_mocks()
+
+    assert fc.fc_parameters_from_log is False
+
+
+@pytest.mark.parametrize(
+    ("downloaded", "from_log"),
+    [
+        pytest.param({"LOG_BITMASK": 1.0}, False, id="download-replaces-the-log-values"),
+        pytest.param({}, True, id="failed-download-keeps-the-log-values"),
+    ],
+)
+def test_download_marks_the_cached_parameters_as_the_controllers_own_again(
+    downloaded: dict[str, float], from_log: bool
+) -> None:
+    """
+    Mark the cached parameter values as the controller's own again once they are downloaded from it.
+
+    GIVEN: a facade whose cached parameter values were imported from a .bin log
+    WHEN: the parameters are downloaded from the controller
+    THEN: a download that returns values clears the mark, while one that returns none leaves the cache and the mark
+    """
+    fc, _connection, parameters, *_ = _build_flight_controller_with_mocks()
+    fc.fc_parameters_from_log = True
+    parameters.download_params.return_value = (downloaded, ParDict())
+
+    fc.download_params()
+
+    assert fc.fc_parameters_from_log is from_log
+
+
 def test_flight_controller_forwards_command_manager_operations() -> None:
     """
     The facade forwards vehicle commands to the command manager.

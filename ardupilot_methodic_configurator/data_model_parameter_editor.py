@@ -326,6 +326,11 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         return self._flight_controller.master is not None and bool(self._flight_controller.fc_parameters)
 
     @property
+    def fc_parameters_from_log(self) -> bool:
+        """Whether the cached flight controller values came from a .bin log import instead of the controller."""
+        return self._flight_controller.fc_parameters_from_log
+
+    @property
     def is_fc_link_connected(self) -> bool:
         """Whether a controller transport exists, independently of parameter download."""
         return self._flight_controller.master is not None
