@@ -38,7 +38,6 @@ from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
 from ardupilot_methodic_configurator.plugins.data_model_battery_monitor import (
     BATTERY_UPDATE_INTERVAL_MS,
     BatteryMonitorDataModel,
-    FlightControllerValuesChangedError,
     VoltageCalibrationProposal,
     format_voltage,
 )
@@ -229,9 +228,9 @@ class BatteryMonitorView(Frame):  # pylint: disable=too-many-instance-attributes
         try:
             proposal = self.model.propose_voltage_multiplier(battery_id, measured_voltage)
         except ValueError as exc:
-            if isinstance(exc, FlightControllerValuesChangedError):
-                # A row whose FC value just changed may now differ and must show with "only changed" on
-                self._refresh_table_without_skipping()
+            # A live read may have changed a row's FC value before the error, so the row may now differ and must show
+            # with "only changed" on
+            self._refresh_table_without_skipping()
             showerror(title, str(exc), parent=self)
             return
         if not askyesno(
@@ -240,6 +239,8 @@ class BatteryMonitorView(Frame):  # pylint: disable=too-many-instance-attributes
             icon="warning" if proposal.warnings else "question",
             parent=self,
         ):
+            # The live reads behind the proposal may have changed a row's FC value
+            self._refresh_table_without_skipping()
             return
         try:
             changed = self.model.apply_voltage_calibration(proposal)

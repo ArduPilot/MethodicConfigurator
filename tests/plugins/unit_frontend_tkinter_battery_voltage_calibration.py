@@ -307,7 +307,8 @@ class TestCalibrationWorkflow:
 
         GIVEN: A large difference that needs confirmation
         WHEN: The user declines
-        THEN: The dialog showed a warning and the table is unchanged.
+        THEN: The dialog showed a warning, the table is unchanged and it is refreshed without skipping the step,
+              because the live reads behind the proposal may have changed a row's FC value.
         """
         view.measured_voltage.set("16")
         with patch(f"{GUI_MODULE}.askyesno", return_value=False) as ask:
@@ -317,6 +318,7 @@ class TestCalibrationWorkflow:
         assert "33%" in ask.call_args.args[1]
         assert parameter_editor.current_step_parameters["BATT_VOLT_MULT"].get_new_value() == 10.1
         assert view.calibration_result.get() == ""
+        cast("MagicMock", view.base_window).repopulate_parameter_table_without_skipping.assert_called_once()
 
     @pytest.mark.parametrize("text", ["", "twelve", "12.6V"])
     def test_non_numeric_input_shows_guidance(self, view: BatteryMonitorView, text: str) -> None:
@@ -340,7 +342,8 @@ class TestCalibrationWorkflow:
 
         GIVEN: The FC reports 0.1 V
         WHEN: The user enters a voltage and presses the button
-        THEN: The near-zero error is shown and nothing is staged.
+        THEN: The near-zero error is shown, nothing is staged and the table is refreshed without skipping the step,
+              because a live read before the error may have changed a row's FC value.
         """
         flight_controller.get_battery_statuses.return_value = ({0: (0.1, 0.0)}, "")
         view.measured_voltage.set("12.3")
@@ -349,6 +352,7 @@ class TestCalibrationWorkflow:
 
         assert "too low" in error.call_args.args[1]
         ask.assert_not_called()
+        cast("MagicMock", view.base_window).repopulate_parameter_table_without_skipping.assert_called_once()
 
     def test_table_is_refreshed_when_a_live_read_changes_a_rows_fc_value(
         self, view: BatteryMonitorView, flight_controller: MagicMock
