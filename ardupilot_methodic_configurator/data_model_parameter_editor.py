@@ -13,6 +13,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import contextlib
+import math
 import platform
 import subprocess
 import textwrap
@@ -470,7 +471,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             else False
         )
 
-    def handle_imu_temperature_calibration_workflow(  # pylint: disable=too-many-arguments, too-many-positional-arguments
+    def handle_imu_temperature_calibration_workflow(  # pylint: disable=too-many-arguments, too-many-positional-arguments, too-many-locals
         self,
         selected_file: str,
         ask_user_confirmation: AskConfirmationCallback,
@@ -478,6 +479,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         show_warning: ShowWarningCallback,
         show_error: ShowErrorCallback,
         get_progress_callback: Callable[[], Callable | None] | None = None,
+        show_figures: Callable[[list], None] | None = None,
     ) -> bool:
         """
         Complete IMU temperature calibration workflow with user interaction via callbacks.
@@ -493,6 +495,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             show_warning: Callback function for showing warning messages.
             show_error: Callback function for showing error messages.
             get_progress_callback: Optional factory function that creates and returns a progress callback.
+            show_figures: Optional callback that displays the result figures.
 
         Returns:
             bool: True if calibration was performed successfully, False otherwise.
@@ -532,21 +535,28 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         progress_callback = get_progress_callback() if get_progress_callback else None
 
         # Perform the actual IMU temperature calibration
-        IMUfit(
-            logfile=log_file,
-            outfile=tempcal_imu_result_param_fullpath,
-            no_graph=False,
-            log_parm=False,
-            online=False,
-            tclr=False,
-            figpath=self._local_filesystem.vehicle_dir,
-            progress_callback=progress_callback,
-        )
+        calibrated = True
+        try:
+            IMUfit(
+                logfile=log_file,
+                outfile=tempcal_imu_result_param_fullpath,
+                no_graph=False,
+                log_parm=False,
+                online=False,
+                tclr=False,
+                figpath=self._local_filesystem.vehicle_dir,
+                progress_callback=progress_callback,
+                show_figures=show_figures,
+            )
+        except (ValueError, KeyError, OSError, ZeroDivisionError) as e:
+            show_error(_("Error while performing the calibration itself"), f"{e}")
+            calibrated = False
 
+        # Reload even after a failure: saving a graph can fail after the results file was written
         try:
             # Reload parameter files after calibration
             self._local_filesystem.file_parameters = self._local_filesystem.read_params_from_files()
-            return True
+            return calibrated
         except ParamFileError as exp:
             show_error(_("Fatal error reading parameter files"), f"{exp}")
             raise
@@ -1178,8 +1188,12 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                     # SID_AXIS only requires a possible reset when changing from 0 to a non-zero value
                     elif param_name.endswith(("_TYPE", *_ENABLE_PARAMETER_SUFFIXES)) or (
                         param_name == "SID_AXIS"
-                        and float(self._flight_controller.fc_parameters.get("SID_AXIS", 0.0)) == 0.0
-                        and float(param.value) != 0.0
+                        and math.isclose(
+                            float(self._flight_controller.fc_parameters.get("SID_AXIS", 0.0)),
+                            0.0,
+                            abs_tol=1e-6,
+                        )
+                        and not math.isclose(float(param.value), 0.0, abs_tol=1e-6)
                     ):
                         success, error_msg = self._flight_controller.set_param(param_name, float(param.value))
                         if not success:
@@ -2312,7 +2326,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             show_error(_("Zip file creation failed"), error_msg)
             return False
 
-        except (PermissionError, OSError) as e:
+        except OSError as e:
             error_msg = _("Failed to create zip file due to file system error: {error}").format(error=str(e))
             logging_error(error_msg)
             show_error(_("Zip file creation failed"), error_msg)
