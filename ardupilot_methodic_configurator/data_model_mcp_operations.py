@@ -8,13 +8,21 @@ SPDX-FileCopyrightText: 2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import os
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from shutil import copyfileobj
+from stat import S_ISREG
+from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
+from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_flightcontroller_files import (
+    LastLogDownloadResult,
+    is_safe_local_entry_name,
     normalize_remote_path,
 )
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
@@ -94,10 +102,22 @@ class AmcMcpOperations:
             raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Remote root is not a file or mutable directory.")
         return path
 
-    def _list_remote_files(self, directory: str) -> list["FlightControllerLogFile"]:
+    def _transfer(self, operation: Callable[[], T]) -> T:
+        def transfer() -> T:
+            self.context.check_request()
+            return operation()
+
+        result = self.context.run_worker(transfer)
+        if result is None or result is False:
+            raise McpRequestError(McpErrorCode.REMOTE_ERROR, "The flight controller did not acknowledge the operation.")
+        return result
+
+    def _list_remote_files(self, directory: str, *, missing_ok: bool = False) -> list["FlightControllerLogFile"]:
         try:
             files = self.editor.get_remote_files(directory)
         except FileNotFoundError as exc:
+            if missing_ok:
+                return []
             raise McpRequestError(
                 McpErrorCode.FILE_NOT_FOUND, "Remote directory does not exist.", remote_dir=directory
             ) from exc
@@ -105,8 +125,239 @@ class AmcMcpOperations:
             raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Directory listing failed.", remote_dir=directory)
         return files
 
-    def amc_ftp_list(self, remote_dir: str = "/") -> WireResult:
-        """List a remote directory on the connected controller."""
+    def amc_ftp_list(self, remote_dir: str = "/", offset: int = 0) -> WireResult:
+        """List up to 1,000 remote entries. Pass next_offset as offset until it is null."""
         path = self._remote(remote_dir, root=True)
         files = self.context.run_worker(partial(self._list_remote_files, path))
-        return WireResult.success(entries=files[:1000], truncated=len(files) > 1000)
+        if not 0 <= offset <= len(files):
+            raise McpRequestError(McpErrorCode.INVALID_VALUE, "Offset is outside the directory listing.")
+        end = offset + 1000
+        next_offset = end if end < len(files) else None
+        return WireResult.success(entries=files[offset:end], truncated=next_offset is not None, next_offset=next_offset)
+
+    def amc_ftp_mkdir(self, remote_dir: str) -> WireResult:
+        """Create a controller directory after confirmation in AMC."""
+        path = self._remote(remote_dir)
+        self.context.confirm(f"{_('New remote directory')}\n\n{path}")
+        self._transfer(partial(self.editor.make_remote_directory, path))
+        return WireResult.success(remote_path=path)
+
+    def amc_ftp_delete(self, remote_path: str, is_directory: bool = False) -> WireResult:
+        """Delete a file or empty directory after confirmation in AMC. Deletion is non-recursive."""
+        path = self._remote(remote_path)
+        entry_type = _("Directory") if is_directory else _("File")
+        self.context.confirm(f"{_('Delete remote entries?')}\n\n{entry_type}\n{path}")
+        self._transfer(partial(self.editor.delete_remote_path, path, is_directory))
+        return WireResult.success(remote_path=path)
+
+    def amc_ftp_rename(self, remote_path: str, new_remote_path: str) -> WireResult:
+        """Rename one remote entry within its directory after confirmation in AMC."""
+        old, new = self._remote(remote_path), self._remote(new_remote_path)
+        if PurePosixPath(old).parent != PurePosixPath(new).parent:
+            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Rename within one directory.")
+        self.context.confirm(f"{_('Rename remote entry')}\n\n{old} → {new}")
+        self._transfer(partial(self.editor.rename_remote_path, old, new))
+        return WireResult.success(remote_path=new)
+
+    def amc_ftp_verify(self, local_path: str, remote_path: str) -> WireResult:
+        """Compare a local file with the controller file's CRC."""
+        local, remote = self._local(local_path), self._remote(remote_path)
+        if not local.is_file():
+            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Local file is missing.")
+        return WireResult.success(
+            verified=self.context.run_worker(partial(self.editor.verify_remote_file, remote, str(local)))
+        )
+
+    def amc_ftp_upload(self, local_path: str, remote_path: str, overwrite: bool = False) -> WireResult:
+        """Upload a local file to the controller after confirmation in AMC."""
+        local, remote = self._local(local_path), self._remote(remote_path)
+        if not local.is_file():
+            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Local file is missing.")
+        message = f"{_('Upload file to FC')}\n\n{local} → {remote}"
+        if overwrite:
+            message += f"\n\n{_('Uploading may overwrite remote files. Continue?')}"
+        self.context.confirm(message)
+
+        def transfer() -> WireResult:
+            target = PurePosixPath(remote)
+            files = self._list_remote_files(str(target.parent), missing_ok=True)
+            # The controller may use a case-insensitive filesystem.
+            target_name = target.name.casefold()
+            if any(f.name.casefold() == target_name and (f.is_directory or not overwrite) for f in files):
+                raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Destination already exists.")
+            self.context.check_request()
+            if not self.editor.upload_file_to_fc(str(local), remote, self.context.notify_progress):
+                raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Upload failed.")
+            self.context.check_request()
+            verified = self.editor.verify_remote_file(remote, str(local))
+            if verified is False:
+                raise McpRequestError(
+                    McpErrorCode.REMOTE_ERROR,
+                    "The file was uploaded, but CRC verification failed.",
+                    remote_path=remote,
+                    uploaded=True,
+                    verified=False,
+                )
+            return WireResult.success(remote_path=remote, verified=verified)
+
+        return self._transfer(transfer)
+
+    def amc_ftp_download(
+        self,
+        remote_paths: list[str],
+        local_dir: str = "logs",
+        overwrite: bool = False,
+        verify_crc: bool = True,
+    ) -> WireResult:
+        """Download remote files into an allowed directory. Existing files require explicit overwrite."""
+        root = self._local(local_dir)
+        if not 1 <= len(remote_paths) <= 50:
+            raise McpRequestError(McpErrorCode.INVALID_VALUE, "Provide between 1 and 50 remote paths.")
+        plan = []
+        destinations: set[Path | tuple[int, int]] = set()
+        for remote in map(self._remote, remote_paths):
+            name = PurePosixPath(remote).name
+            if not is_safe_local_entry_name(name):
+                raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Unsafe local filename.")
+            destination = self._local(str(root / name))
+            try:
+                existing = destination.lstat()
+            except FileNotFoundError:
+                existing = None
+                destinations.add(destination)
+            else:
+                if not overwrite or not S_ISREG(existing.st_mode):
+                    raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Destination already exists.")
+                destinations.add((existing.st_dev, existing.st_ino))
+            plan.append((remote, destination, existing))
+
+        if len(destinations) != len(plan):
+            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Multiple downloads have the same local filename.")
+        for _remote, destination, existing in plan:
+            if existing is not None:
+                self.context.confirm(f"{_('Overwrite existing local entries?')}\n\n{destination}")
+
+        def transfer() -> WireResult:
+            root.mkdir(parents=True, exist_ok=True)
+            files = []
+            for index, (remote, destination, existing) in enumerate(plan):
+                self.context.check_request()
+                try:
+                    file = self._download_one(
+                        remote, destination, existing=existing, verify_crc=verify_crc, batch=(index, len(plan))
+                    )
+                except (McpRequestError, OSError) as exc:
+                    if isinstance(exc, McpRequestError) and exc.code == McpErrorCode.TIMEOUT:
+                        raise
+                    file = {
+                        "remote_path": remote,
+                        "local_path": str(destination),
+                        "status": "error",
+                        "message": str(exc),
+                        "size_bytes": None,
+                        "verified": None,
+                    }
+                files.append(file)
+            if any(file["status"] == "error" for file in files):
+                return WireResult.failure(McpErrorCode.REMOTE_ERROR, "One or more downloads failed.", files=files)
+            return WireResult.success(files=files)
+
+        return self._transfer(transfer)
+
+    def _download_one(
+        self, remote: str, destination: Path, *, existing: os.stat_result | None, verify_crc: bool, batch: tuple[int, int]
+    ) -> dict[str, Any]:
+        def report(current: int, total: int) -> None:
+            index, count = batch
+            if self.context.notify_progress is None:
+                return
+            if count == 1:
+                self.context.notify_progress(current, total)
+            elif total > 0:
+                # Each file contributes 100 units, regardless of its byte count.
+                self.context.notify_progress(index * 100 + min(100, current * 100 // total), count * 100)
+
+        with NamedTemporaryFile(dir=destination.parent, delete=False) as temp:
+            tmp = Path(temp.name)
+        try:
+            if not self.editor.download_remote_file(remote, str(tmp), report):
+                raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Download failed.")
+            self.context.check_request()
+            verified = self.editor.verify_remote_file(remote, str(tmp)) if verify_crc else None
+            if verified is False:
+                raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Downloaded CRC mismatch.")
+            size = tmp.stat().st_size
+            self.context.check_request()
+            if existing is None:
+                self._publish_new_download(tmp, destination)
+            else:
+                self._replace_approved_download(tmp, destination, existing)
+            return {
+                "remote_path": remote,
+                "local_path": str(destination),
+                "size_bytes": size,
+                "verified": verified,
+                "status": "downloaded",
+                "message": "",
+            }
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    @staticmethod
+    def _replace_approved_download(source: Path, destination: Path, existing: os.stat_result) -> None:
+        """Check that the file is still the one the user approved replacing."""
+        try:
+            current = destination.lstat()
+        except FileNotFoundError as exc:
+            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "The approved destination no longer exists.") from exc
+        if not os.path.samestat(existing, current) or (existing.st_size, existing.st_mtime_ns, existing.st_ctime_ns) != (
+            current.st_size,
+            current.st_mtime_ns,
+            current.st_ctime_ns,
+        ):
+            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "The approved destination changed during the download.")
+        source.replace(destination)
+
+    def _publish_new_download(self, source: Path, destination: Path) -> None:
+        """Publish the verified download without overwriting a file created during transfer."""
+        try:
+            os.link(source, destination)
+        except FileExistsError:
+            raise
+        except OSError:
+            # Some filesystems (including exFAT) support exclusive creation but lack hard links.
+            with source.open("rb") as downloaded:
+                descriptor = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                created = None
+                try:
+                    with os.fdopen(descriptor, "wb") as output:
+                        created = os.fstat(output.fileno())
+                        copyfileobj(downloaded, output)
+                    self.context.check_request()
+                except BaseException:
+                    # Windows requires closing the output before unlinking it.
+                    with suppress(OSError):
+                        if created is not None and os.path.samestat(created, destination.lstat()):
+                            destination.unlink(missing_ok=True)
+                    raise
+
+    def amc_ftp_download_last_log(self, local_dir: str = "logs") -> WireResult:
+        """Download the most recent flight log using a new local filename."""
+        self._remote("/", root=True)
+        directory = self._local(local_dir)
+
+        def transfer() -> WireResult:
+            directory.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(prefix="flight-", suffix=".bin", dir=directory, delete=False) as temp:
+                path = Path(temp.name)
+            try:
+                outcome = self.editor.download_last_flight_log(str(path), self.context.notify_progress)
+                self.context.check_request()
+                if outcome != LastLogDownloadResult.SUCCESS:
+                    raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Last flight log could not be downloaded.")
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
+            return WireResult.success(local_path=str(path))
+
+        return self._transfer(transfer)

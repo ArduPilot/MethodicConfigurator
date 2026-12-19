@@ -10,6 +10,8 @@ SPDX-FileCopyrightText: 2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import _tkinter
+import asyncio
 import contextlib
 import struct
 import sys
@@ -25,6 +27,8 @@ from unittest.mock import ANY, MagicMock, call, patch
 import pytest
 
 from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile, LastLogDownloadResult
+from ardupilot_methodic_configurator.data_model_mcp_operations import WindowContext
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
 from ardupilot_methodic_configurator.data_model_transfer_progress import TransferDirection, TransferPhase, TransferProgress
 from ardupilot_methodic_configurator.frontend_tkinter_file_browser import FileBrowserWindow, _dropfiles_payload, _PanelState
@@ -42,6 +46,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_file_browser_tasks import 
     Task,
     TaskCompletion,
 )
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge
 from ardupilot_methodic_configurator.frontend_tkinter_navigation_lock import NavigationLock
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorWindow
 from ardupilot_methodic_configurator.frontend_tkinter_progress_window import ProgressWindow
@@ -145,6 +150,7 @@ def _bare_window() -> FileBrowserWindow:
     window._local_refresh_request = None
     window._analyse_log_callback = None
     window._all_controls_locked = False
+    window._panel_navigation_enabled = True
     window._panel_states = {"remote": _PanelState(), "local": _PanelState()}
     window._last_listed_remote_directory = None
     window.verify_transfers_var = MagicMock()
@@ -816,6 +822,90 @@ class TestFileBrowserWindow:
                 window.root.grab_release()
             with contextlib.suppress(tk.TclError):
                 window.root.destroy()
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            ("amc_ftp_download", {"remote_paths": ["/first.bin", "/second.bin"]}, "local", False),
+            ("amc_ftp_download", {"remote_paths": ["/first.bin"]}, "local", True),
+            ("amc_ftp_mkdir", {"remote_dir": "/new"}, "remote", False),
+            ("amc_ftp_upload", {"local_path": "first.bin", "remote_path": "/first.bin"}, "remote", False),
+            ("amc_ftp_list", {}, None, False),
+        ],
+    )
+    # pylint: disable-next=too-many-locals
+    def test_external_transfer_refreshes_only_the_changed_panel(
+        self,
+        case: tuple[str, dict[str, object], str | None, bool],
+        tmp_path: Path,
+        tk_root: tk.Tk,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """
+        Preserve the transfer result when a panel refresh fails.
+
+        GIVEN an external request that can change the file browser
+        WHEN the request finishes and the affected panel is refreshed
+        THEN a refresh failure is logged and preserves the successful transfer result.
+        """
+        name, arguments, panel, refresh_fails = case
+        window = _bare_window()
+        window.root = tk_root
+        window.close_button = MagicMock()
+        editor = MagicMock()
+        editor.get_remote_files.return_value = []
+        editor.download_remote_file.side_effect = [True, False]
+        editor.verify_remote_file.return_value = name != "amc_ftp_upload"
+        (tmp_path / "first.bin").write_bytes(b"flight data")
+        context = WindowContext(lambda: str(tmp_path), MagicMock(), editor)
+        tool = next(entry for entry in TOOLS if entry.name == name)
+        bridge = TkMcpBridge()
+
+        async def invoke() -> None:
+            pending = asyncio.create_task(bridge.call(tool, arguments, MagicMock()))
+            async with asyncio.timeout(2):
+                while not pending.done():
+                    tk_root.tk.dooneevent(_tkinter.TIMER_EVENTS | _tkinter.DONT_WAIT)
+                    await asyncio.sleep(0.01)
+            result = await pending
+            if name == "amc_ftp_upload":
+                assert result.is_error
+                assert result.data["details"]["uploaded"]
+                return
+            if refresh_fails:
+                assert (tmp_path / "logs" / "first.bin").is_file()
+                assert not result.is_error
+                assert "Could not refresh" in caplog.text
+            elif panel == "local":
+                assert [file["status"] for file in result.data["files"]] == ["downloaded", "error"]
+            else:
+                assert not result.is_error
+
+        with (
+            patch.object(
+                window, "refresh_local_panel", side_effect=RuntimeError("Could not expand home") if refresh_fails else None
+            ) as local,
+            patch.object(window, "refresh_remote_panel") as remote,
+            patch("ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge.ask_yesno_popup", return_value=True),
+            bridge.bind(
+                tk_root,
+                context,
+                {ToolKind.FILE_TRANSFER: window.reserve_operation},
+                refresh_files={"local": local, "remote": remote},
+            ),
+        ):
+            asyncio.run(invoke())
+            assert local.call_count == int(panel == "local")
+            assert remote.call_count == int(panel == "remote")
+
+    def test_external_transfer_cannot_interrupt_a_browser_task(self) -> None:
+        window = _bare_window()
+        window.root = MagicMock()
+        window._task_runner = MagicMock(active=True)
+
+        with window.reserve_operation() as available:
+            assert not available
+        assert window._task_runner.active
 
     def test_close_is_disabled_during_remote_listing(self) -> None:
         """The browser stays open and explains why it cannot close during a listing."""
@@ -2338,7 +2428,9 @@ class TestFileBrowserWindow:
         window = _bare_window()
         window.remote_tree = MagicMock()
         window.remote_tree.bbox.return_value = (1, 2, 100, 20)
-        window._panel_navigation_enabled = True
+        root = MagicMock()
+        root.tk.call.return_value = ""
+        window.root = root
         window.ui = MagicMock()
         window.parameter_editor = MagicMock()
         window.parameter_editor.rename_remote_path.return_value = True
@@ -2354,6 +2446,8 @@ class TestFileBrowserWindow:
 
         focus_out = next(bind_call.args[1] for bind_call in editor.bind.call_args_list if bind_call.args[0] == "<FocusOut>")
         assert window._panel_navigation_enabled is False
+        with window.reserve_operation() as available:
+            assert not available
 
         assert focus_out(SimpleNamespace()) == "break"
         editor.destroy.assert_called_once_with()
