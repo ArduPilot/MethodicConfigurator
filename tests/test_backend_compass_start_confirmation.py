@@ -100,8 +100,9 @@ def discovered_compass_controller(monkeypatch: pytest.MonkeyPatch) -> tuple[Flig
     connection.set_master_for_testing(master)
     # pylint: enable=duplicate-code
     detected = connection._detect_vehicles_from_heartbeats(1, return_after_first_heartbeat=True)
-    assert connection._select_supported_autopilot(detected) == ""
     assert (master.target_system, master.target_component) == (1, 0)
+    assert connection._select_supported_autopilot(detected) == ""
+    assert (master.target_system, master.target_component) == (1, 1)
     return connection, wire
 
 
@@ -129,7 +130,7 @@ def test_discovered_controller_can_confirm_compass_start_without_ack(  # pylint:
     """
     Compass startup works with the application's actual discovered connection defaults.
 
-    GIVEN an application-selected controller with target component zero,
+    GIVEN a controller selected from its heartbeat,
     WHEN only fresh calibration progress arrives after sending the command,
     THEN active progress from that controller confirms startup, not foreign or failed progress.
     """

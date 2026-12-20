@@ -16,6 +16,7 @@ from logging import debug as logging_debug
 from logging import error as logging_error
 from logging import info as logging_info
 from logging import warning as logging_warning
+from operator import is_not
 from os import name as os_name
 from os import path as os_path
 from os import readlink as os_readlink
@@ -50,7 +51,7 @@ from ardupilot_methodic_configurator.backend_radio_status import RadioStatusBack
 from ardupilot_methodic_configurator.data_model_fc_diagnostics import StatusTextAssembler, message_source
 from ardupilot_methodic_configurator.data_model_fc_ids import APJ_BOARD_ID_NAME_DICT, VID_PID_PRODUCT_DICT, VID_VENDOR_DICT
 from ardupilot_methodic_configurator.data_model_firmware_upload import FirmwareUploadError
-from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo, autopilot_request_target
 
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.backend_flightcontroller_bootloader import SerialDeviceIdentity
@@ -187,6 +188,8 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
     CONNECTION_RETRY_DELAY: ClassVar[float] = 1.0
     HEARTBEAT_POLL_DELAY: ClassVar[float] = 0.1
     BANNER_RECEIVE_TIMEOUT: ClassVar[float] = 1.0
+    AUTOPILOT_ADDRESS_PROBE_TIMEOUT: ClassVar[float] = 1.0
+    RECENT_SYSTEM_TRAFFIC_SECONDS: ClassVar[float] = 3.0
     # Bootloader-only probe: the bootloader's own serial rate and per-read timeout
     BOOTLOADER_PROBE_BAUDRATE: ClassVar[int] = 115200
     BOOTLOADER_PROBE_TIMEOUT: ClassVar[float] = 2.0
@@ -300,8 +303,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         if not callable(get_message_type) or get_message_type() != "STATUSTEXT":
             return
         source = message_source(message)
-        target_system = int(self.info.system_id) if self.info.system_id else getattr(master, "target_system", None)
-        target_component = int(self.info.component_id) if self.info.component_id else getattr(master, "target_component", None)
+        target_system, target_component = autopilot_request_target(self.info, master)
         if isinstance(target_system, int) and target_system > 0 and (source is None or source[0] != target_system):
             return
         if isinstance(target_component, int) and target_component > 0 and (source is None or source[1] != target_component):
@@ -473,6 +475,8 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         *,
         timeout: int = 5,
         allow_bootloader: bool = False,
+        expected_target: tuple[int, int] | None = None,
+        expected_uid: str = "",
     ) -> str:
         """
         Establishes a connection to the FlightController using a specified device.
@@ -495,6 +499,8 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             allow_bootloader: Only for firmware upload. When no MAVLink heartbeat is received,
                      accept a serial port whose only answer is the bootloader. Such a connection
                      has no MAVLink master and can only be used to flash firmware.
+            expected_target: Restrict heartbeat selection on the specified device.
+            expected_uid: Require the original controller's hardware identity.
 
         Returns:
             str: An error message if the connection fails, otherwise an empty string indicating
@@ -515,7 +521,14 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             if device == "none":
                 return ""
             return self._connect_explicit_device(
-                device, progress_callback, connection_baudrate, log_errors, timeout, allow_bootloader
+                device,
+                progress_callback,
+                connection_baudrate,
+                log_errors,
+                timeout,
+                allow_bootloader,
+                expected_target=expected_target,
+                expected_uid=expected_uid,
             )
 
         if progress_callback:
@@ -540,12 +553,20 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         log_errors: bool,
         timeout: int,
         allow_bootloader: bool,
+        *,
+        expected_target: tuple[int, int] | None,
+        expected_uid: str,
     ) -> str:
         """Connect to a user-selected device; return an error message, or an empty string on success."""
         self.add_connection(device)
         self.comport = mavutil.SerialPort(device=device, description=device)
         err = self.create_connection_with_retry(
-            progress_callback=progress_callback, baudrate=baudrate, log_errors=log_errors, timeout=timeout
+            progress_callback=progress_callback,
+            baudrate=baudrate,
+            log_errors=log_errors,
+            timeout=timeout,
+            expected_target=expected_target,
+            expected_uid=expected_uid,
         )
         # Only a silent port can be a bootloader; a port that answered MAVLink or failed to open cannot
         if (
@@ -700,7 +721,11 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         )
 
     def _detect_vehicles_from_heartbeats(
-        self, timeout: int, return_after_first_heartbeat: bool = False
+        self,
+        timeout: int,
+        return_after_first_heartbeat: bool = False,
+        expected_target: tuple[int, int] | None = None,
+        expected_uid: str = "",
     ) -> dict[tuple[int, int], Any]:
         """
         Detect all vehicles by collecting HEARTBEAT messages within timeout period.
@@ -708,6 +733,8 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         Args:
             timeout: Time in seconds to wait for HEARTBEAT messages.
             return_after_first_heartbeat: Stop when a supported vehicle responds.
+            expected_target: Ignore other vehicles while waiting for a reboot.
+            expected_uid: Identify the original hardware if it boots at an unexpected address.
 
         Returns:
             dict[tuple[int, int], Any]: Dictionary mapping (system_id, component_id) to HEARTBEAT message
@@ -715,6 +742,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         """
         start_time = time_time()
         detected_vehicles: dict[tuple[int, int], Any] = {}
+        alternatives: dict[tuple[int, int], Any] = {}
         while time_time() - start_time < timeout:
             try:
                 m = (
@@ -736,12 +764,35 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
                 continue
             sysid = m.get_srcSystem()
             compid = m.get_srcComponent()
+            if expected_target and expected_target[0] > 0:
+                if expected_target[1] not in (0, compid):
+                    continue
+                if sysid != expected_target[0]:
+                    if expected_uid and sysid > 0 and m.autopilot == mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA:
+                        alternatives[(sysid, compid)] = m
+                    continue
             detected_vehicles[(sysid, compid)] = m
             logging_debug(_("Detected vehicle %u:%u (autopilot=%u, type=%u)"), sysid, compid, m.autopilot, m.type)
             if return_after_first_heartbeat and m.autopilot == mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA:
                 return detected_vehicles
 
+        if not detected_vehicles and alternatives:
+            return self._find_original_hardware(alternatives, expected_uid, timeout)
         return detected_vehicles
+
+    def _find_original_hardware(
+        self, candidates: dict[tuple[int, int], Any], expected_uid: str, timeout: int
+    ) -> dict[tuple[int, int], Any]:
+        """Check alternate boot addresses within one budget before binding any of them."""
+        deadline = monotonic() + timeout
+        for target, heartbeat in candidates.items():
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            version = self._request_autopilot_version(target, min(remaining, self.AUTOPILOT_ADDRESS_PROBE_TIMEOUT))
+            if version is not None and self.info.hardware_uid_from_version(version) == expected_uid:
+                return {target: heartbeat}
+        return {}
 
     def _select_supported_autopilot(self, detected_vehicles: dict[tuple[int, int], Any]) -> str:
         """
@@ -759,13 +810,15 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             return _("No MAVLink heartbeat received, connection failed.")
 
         for (sysid, compid), m in detected_vehicles.items():
-            self.info.set_system_id_and_component_id(str(sysid), str(compid))
+            self.info.set_autopilot(m.autopilot)
+            if self.info.is_supported:
+                self._bind_autopilot_address((sysid, compid))
+            else:
+                self.info.set_system_id_and_component_id(str(sysid), str(compid))
             logging_debug(
                 _("Connection established with systemID %s, componentID %s."), self.info.system_id, self.info.component_id
             )
-            self.info.set_autopilot(m.autopilot)
             if self.info.is_supported:
-                # Discovery can encounter several vehicles before selecting this one.
                 self._clear_diagnostics()
                 msg = _("Autopilot type {self.info.autopilot}")
                 logging_info(msg.format(**locals()))
@@ -778,12 +831,96 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
 
         return _("No supported autopilots found")
 
-    def _retrieve_autopilot_version_and_banner(self, timeout: int) -> str:
+    def _bind_autopilot_address(self, target: tuple[int, int]) -> None:
+        """Keep the selected identity and pymavlink's per-system cache on the same address."""
+        system_id, component_id = target
+        self.info.set_system_id_and_component_id(str(system_id), str(component_id))
+        if self.master is not None and system_id > 0:
+            self.master.target_system = system_id
+            self.master.target_component = component_id
+
+    @staticmethod
+    def _matches_source(packet: object, system_id: int, component_id: int = 0) -> bool:
+        """Match any component for an occupancy check, or a specific one for identity verification."""
+        source = message_source(packet)
+        if source is None:
+            return False
+        system, component = source
+        return system == system_id and component_id in (0, component)
+
+    def autopilot_address_in_use(self, target: tuple[int, int]) -> bool:
+        """Check the GCS and traffic from every component using the proposed system ID."""
+        master = self.master
+        if master is None:
+            return False
+        system_id = target[0]
+        if system_id in (master.source_system, master.mav.srcSystem):
+            return True
+        state = getattr(master, "sysid_state", {}).get(system_id)
+        if state is not None:
+            cutoff = time_time() - self.RECENT_SYSTEM_TRAFFIC_SECONDS
+            # pymavlink also copies radio packets into every system's cache.
+            for packet in tuple(state.messages.values()):
+                if self._matches_source(packet, system_id) and getattr(packet, "_timestamp", 0) >= cutoff:
+                    return True
+
+        self._request_message(mavlink.MAVLINK_MSG_ID_AUTOPILOT_VERSION, target=target)
+        deadline = monotonic() + self.AUTOPILOT_ADDRESS_PROBE_TIMEOUT
+        while (remaining := deadline - monotonic()) > 0:
+            if is_not(self.master, master):
+                return False
+            packet = master.recv_match(type=None, blocking=True, timeout=remaining)
+            if packet is None:
+                break
+            if self._matches_source(packet, system_id):
+                return True
+        return False
+
+    def confirm_autopilot_address(self, target: tuple[int, int]) -> bool:
+        """Switch the live address only after the original hardware answers at the new one."""
+        master = self.master
+        uid = self.info.hw_unique_id
+        if master is None or not uid:
+            return False
+        # A request queued just after PARAM_SET can reach the board before its send loop applies the new ID.
+        for _attempt in range(3):
+            message = self._request_autopilot_version(target, self.AUTOPILOT_ADDRESS_PROBE_TIMEOUT)
+            if self.master is not master:
+                return False
+            if message is not None:
+                if self.info.hardware_uid_from_version(message) != uid:
+                    return False
+                self._bind_autopilot_address(target)
+                return True
+        return False
+
+    def _request_autopilot_version(self, target: tuple[int, int], timeout: float) -> MAVLink_autopilot_version_message | None:
+        """Read a version response from the addressed autopilot within one deadline."""
+        master = self.master
+        if master is None:
+            return None
+        self._request_message(mavlink.MAVLINK_MSG_ID_AUTOPILOT_VERSION, target=target)
+        deadline = monotonic() + timeout
+        system_id, component_id = target
+        while (remaining := deadline - monotonic()) > 0:
+            if is_not(self.master, master):
+                return None
+            message = master.recv_match(type="AUTOPILOT_VERSION", blocking=True, timeout=remaining)
+            if message is None or is_not(self.master, master):
+                return None
+            if not isinstance(system_id, int) or system_id <= 0:
+                return message
+            if self._matches_source(message, system_id, component_id):
+                return message
+        return None
+
+    def _retrieve_autopilot_version_and_banner(self, timeout: int, *, expected_uid: str = "") -> str:
         """
         Request and process autopilot version and banner information.
 
         Args:
             timeout: Timeout in seconds for receiving messages
+            expected_uid: Hardware UID of the original controller during a reconnect, when known.
 
         Returns:
             str: Error message if processing failed, empty string on success
@@ -794,16 +931,9 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         self._banner_text_buffer.clear()
         banner_msgs = self._receive_banner_text()
 
-        # Request AUTOPILOT_VERSION message
-        self._request_message(mavlink.MAVLINK_MSG_ID_AUTOPILOT_VERSION)
-        m = (
-            self.master.recv_match(  # pyright: ignore[reportAttributeAccessIssue]
-                type="AUTOPILOT_VERSION", blocking=True, timeout=timeout
-            )
-            if self.master
-            else None
-        )
-
+        m = self._request_autopilot_version(autopilot_request_target(self.info, self.master), timeout)
+        if expected_uid and m is not None and self.info.hardware_uid_from_version(m) != expected_uid:
+            return _("The connected flight controller has a different or unknown hardware ID. Waiting for the original FC.")
         return self._process_autopilot_version(m, banner_msgs)
 
     def _request_banner(self) -> None:
@@ -853,24 +983,20 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             self._receiving_banner = False
         return self.banner_text_buffer
 
-    def _request_message(self, message_id: int) -> None:
+    def _request_message(self, message_id: int, *, target: tuple[int, int] | None = None) -> None:
         """
         Request a specific message from the flight controller.
 
         Args:
             message_id: MAVLink message ID to request
+            target: Optional address for a controller identity probe.
 
         """
         if self.master is not None:
             # Note: Don't wait for ACK here as this is used internally for autopilot version requests
             # and the response comes as the requested message itself
-            # Convert system_id and component_id from string to int for MAVLink
-            system_id = int(self.info.system_id) if self.info.system_id else 0
-            component_id = int(self.info.component_id) if self.info.component_id else 0
-
             self.master.mav.command_long_send(  # pyright: ignore[reportAttributeAccessIssue]
-                system_id,
-                component_id,
+                *(target if target is not None else autopilot_request_target(self.info, self.master)),
                 mavlink.MAV_CMD_REQUEST_MESSAGE,
                 0,  # confirmation
                 message_id,
@@ -1017,17 +1143,7 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         self.info.set_board_version(m.board_version)
         self.info.set_flight_custom_version(m.flight_custom_version)
         self.info.set_os_custom_version(m.os_custom_version)
-        uid2_value = getattr(m, "uid2", None)
-        try:
-            uid2 = bytes(uid2_value) if uid2_value is not None else b""
-        except (TypeError, ValueError):
-            uid2 = b""
-        uid = getattr(m, "uid", 0)
-        self.info.hw_unique_id = ""
-        if any(uid2):
-            self.info.hw_unique_id = f"0x{uid2.hex().upper()}"
-        elif isinstance(uid, int) and uid:
-            self.info.hw_unique_id = f"0x{uid:016X}"
+        self.info.hw_unique_id = self.info.hardware_uid_from_version(m)
 
     def _process_autopilot_version(self, m: MAVLink_autopilot_version_message | None, banner_msgs: list[str]) -> str:
         """
@@ -1176,6 +1292,8 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
         log_errors: bool = True,
         reconnect_progress_callback: Callable[[int, int], None] | None = None,
         is_reconnect: bool = False,
+        expected_target: tuple[int, int] | None = None,
+        expected_uid: str = "",
     ) -> str:
         """
         Attempts to create a connection to the flight controller with retries.
@@ -1194,6 +1312,8 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
             log_errors (bool): log errors.
             reconnect_progress_callback: Optional reset/reconnect UI progress callback.
             is_reconnect: Use reconnect retry behavior even without a UI callback.
+            expected_target: Restrict discovery to the rebooted controller when known.
+            expected_uid: Verify the original controller's hardware identity before reconnecting.
 
         Returns:
             str: An error message if the connection fails after all retries, otherwise an empty string
@@ -1239,7 +1359,13 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
                     msg = f"Failed to create mavlink connect to {comport.device}"
                     raise ConnectionError(msg)
                 self._register_status_text_hook(self.master)
-                detected_vehicles = self._detect_vehicles_from_heartbeats(timeout, reconnecting)
+                # Only reboot workflows may look for the board at an alternate address.
+                detected_vehicles = self._detect_vehicles_from_heartbeats(
+                    timeout,
+                    reconnecting or expected_target is not None,
+                    expected_target=expected_target,
+                    expected_uid=expected_uid if reconnecting else "",
+                )
                 if not detected_vehicles:
                     error = self._select_supported_autopilot(detected_vehicles)
                     raise ConnectionError(error)
@@ -1249,11 +1375,13 @@ class FlightControllerConnection:  # pylint: disable=too-many-instance-attribute
                     if reconnecting:
                         raise ConnectionError(error)
                     return error
-                retryable_failure = False
+                retryable_failure = bool(expected_uid)
                 if reconnect_progress_callback:
                     reconnect_progress_callback(90, 100)
-                error = self._retrieve_autopilot_version_and_banner(timeout)
+                error = self._retrieve_autopilot_version_and_banner(timeout, expected_uid=expected_uid)
                 if error:
+                    if reconnecting and expected_uid:
+                        raise ConnectionError(error)
                     self.disconnect()
                     return error
                 if reconnect_progress_callback:

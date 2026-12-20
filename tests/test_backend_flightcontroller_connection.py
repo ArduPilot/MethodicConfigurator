@@ -2391,6 +2391,34 @@ def test_user_endpoint_is_classified_as_network_or_serial(device: str, expected:
     assert is_network_endpoint(device) is expected
 
 
+def test_shared_link_selection_switches_pymavlink_target_and_cached_telemetry() -> None:
+    """GNSS requests and cached battery readings follow the selected heartbeat."""
+    connection = FlightControllerConnection(info=FlightControllerInfo())
+    master = mavutil.mavfile(None, "test")
+    master.target_system, master.target_component = 2, 191
+    connection.master = master
+    heartbeat = Mock(autopilot=mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA, type=mavutil.mavlink.MAV_TYPE_GROUND_ROVER)
+    assert connection._select_supported_autopilot({(3, 1): heartbeat}) == ""
+    assert (master.target_system, master.target_component) == (3, 1)
+    assert master.messages is master.sysid_state[3].messages
+
+
+def test_shared_link_reconnect_waits_for_rebooted_vehicle() -> None:
+    """The first supported heartbeat may belong to another vehicle."""
+    connection = FlightControllerConnection(info=FlightControllerInfo())
+    master = Mock()
+    connection.master = master
+    packets = []
+    for system, component in [(2, 1), (3, 191), (3, 1)]:
+        heartbeat = Mock(autopilot=mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA, type=mavutil.mavlink.MAV_TYPE_GROUND_ROVER)
+        heartbeat.get_srcSystem.return_value, heartbeat.get_srcComponent.return_value = system, component
+        packets.append(heartbeat)
+    master.recv_match.side_effect = packets
+    assert connection._detect_vehicles_from_heartbeats(1, return_after_first_heartbeat=True, expected_target=(3, 1)) == {
+        (3, 1): packets[-1]
+    }
+
+
 def test_select_supported_autopilot_with_string_ids_does_not_raise() -> None:
     """
     Ensure that system/component IDs stored as strings do not cause logging to raise (previously %d was used).
@@ -3461,6 +3489,45 @@ class TestFlightControllerConnectionRetrieveAutopilotVersion:  # pylint: disable
         mock_req_msg.assert_called_once()
         mock_process.assert_called_once()
         assert result == ""
+
+
+def test_version_and_hardware_identity_come_from_the_selected_autopilot() -> None:
+    """
+    Read metadata only from the selected controller.
+
+    GIVEN a selected controller and two AUTOPILOT_VERSION responses on the same connection
+    WHEN the other controller responds first
+    THEN AMC reports the selected controller's firmware version and hardware UID.
+    """
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id("5", "1")
+    connection = FlightControllerConnection(info=info)
+    version_responses = [
+        Mock(
+            get_srcSystem=lambda: 3,
+            get_srcComponent=lambda: 1,
+            uid=0x333,
+            flight_sw_version=0x040504FF,
+        ),
+        Mock(
+            get_srcSystem=lambda: 5,
+            get_srcComponent=lambda: 1,
+            uid=0x555,
+            flight_sw_version=0x040704FF,
+        ),
+    ]
+    for version in version_responses:
+        version.uid2 = None
+        version.capabilities = version.vendor_id = version.product_id = version.board_version = 0
+        version.flight_custom_version = version.os_custom_version = []
+    connection.master = Mock(recv_match=Mock(side_effect=version_responses))
+
+    with patch.object(connection, "_receive_banner_text", return_value=[]):
+        error = connection._retrieve_autopilot_version_and_banner(timeout=1)
+
+    assert error == ""
+    assert info.hw_unique_id == "0x0000000000000555"
+    assert info.flight_sw_version == "4.7.4"
 
 
 def test_populate_flight_controller_info_stores_mavlink_uid2() -> None:

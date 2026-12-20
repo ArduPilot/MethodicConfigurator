@@ -63,6 +63,28 @@ def make_context() -> Callable[..., LogAnalysisContext]:
 
 
 @pytest.fixture
+def make_autopilot_version() -> Callable[[int], MagicMock]:
+    """Build an AUTOPILOT_VERSION message from the selected controller."""
+
+    def make(system_id: int) -> MagicMock:
+        return MagicMock(
+            capabilities=0,
+            flight_sw_version=0x040704FF,
+            vendor_id=0,
+            product_id=0,
+            board_version=0,
+            flight_custom_version=[],
+            os_custom_version=[],
+            uid2=None,
+            uid=0x555,
+            get_srcSystem=lambda: system_id,
+            get_srcComponent=lambda: 1,
+        )
+
+    return make
+
+
+@pytest.fixture
 def mock_connected_master() -> tuple[MagicMock, Mock]:
     """
     Provide a connected mock master and connection manager for flight controller tests.

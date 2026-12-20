@@ -36,8 +36,16 @@ from ardupilot_methodic_configurator.backend_flightcontroller_protocols import (
     FlightControllerParamsProtocol,
     MavlinkConnection,
 )
-from ardupilot_methodic_configurator.data_model_fc_diagnostics import StatusTextAssembler, decode_status_text, message_source
+from ardupilot_methodic_configurator.data_model_fc_diagnostics import (
+    StatusTextAssembler,
+    decode_status_text,
+    message_source,
+)
 from ardupilot_methodic_configurator.data_model_firmware_upload import FirmwareBootloaderEntryUnconfirmedError
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import (
+    autopilot_request_target,
+    selected_autopilot_source,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -136,7 +144,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
             raise ValueError(msg)
         self._params_manager: FlightControllerParamsProtocol = params_manager
         self._connection_manager: FlightControllerConnectionProtocol = connection_manager
-        self._battery_status_connection: MavlinkConnection | None = None
+        self._battery_status_session: tuple[MavlinkConnection | None, tuple[int, int] | None] = (None, None)
         self._last_battery_statuses: dict[int, tuple[float, float, float]] = {}
         self._last_accel_cal_vehicle_pos: int | None = None
         self._level_calibration = _LevelCalibrationState()
@@ -147,7 +155,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         """Get master connection - delegates to connection manager."""
         return self._connection_manager.master
 
-    def send_command_and_wait_ack(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def send_command_and_wait_ack(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         command: int,
         param1: float = 0,
@@ -158,6 +166,8 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         param6: float = 0,
         param7: float = 0,
         timeout: float = 5.0,
+        *,
+        target: tuple[int, int] | None = None,
     ) -> tuple[bool, str]:
         """
         Send a MAVLink command and wait for acknowledgment.
@@ -172,12 +182,22 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
             param6: Command parameter 6
             param7: Command parameter 7
             timeout: Timeout in seconds to wait for acknowledgment
+            target: Optional destination and expected acknowledgment source
 
         Returns:
             tuple[bool, str]: (success, error_message) - success is True if command was acknowledged successfully,
                              error_message is empty string on success or contains error description on failure
 
         """
+        master = self.master
+        if (
+            target is None
+            and master is not None
+            and command in (mavlink.MAV_CMD_PREFLIGHT_STORAGE, mavlink.MAV_CMD_DO_MOTOR_TEST)
+        ):
+            target = self._autopilot_target(master)
+        if target is not None and (not isinstance(target[0], int) or target[0] <= 0):
+            return False, _("Unable to identify flight controller for command")
         success, error_msg, _result_code = self._send_command_and_wait_ack_with_result(
             command,
             param1=param1,
@@ -188,6 +208,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
             param6=param6,
             param7=param7,
             timeout=timeout,
+            ack_source=target,
         )
         return success, error_msg
 
@@ -215,6 +236,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
             logging_debug(error_msg)
             return False, error_msg, None
 
+        ack_source = ack_source or self._selected_command_target()
         command_sent = False
         try:
             message_types = self._prepare_command_receive(capture_status_text, start_confirmation)
@@ -225,6 +247,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                 command,
                 (param1, param2, param3, param4, param5, param6, param7),
                 verify_serial_write=allow_reboot_serial_disconnect,
+                target=ack_source,
             )
             command_sent = True
 
@@ -248,6 +271,8 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                 if msg is None:
                     time_sleep(0.1)  # Sleep briefly to reduce CPU usage
                     continue
+                if not self._matches_autopilot(msg, ack_source):
+                    continue
                 get_message_type = getattr(msg, "get_type", None)
                 message_type = get_message_type() if callable(get_message_type) else None
                 if start_confirmation is not None and message_type == start_confirmation[0]:
@@ -259,9 +284,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                     if status_text and capture_status_text:
                         status_texts.append(status_text)
                     continue
-                if getattr(msg, "command", None) == command and (ack_source is None or message_source(msg) == ack_source):
-                    if failure is not None:
-                        continue
+                if failure is None and getattr(msg, "command", None) == command and self._ack_targets_gcs(msg, master):
                     # Map result codes to error messages
                     result_messages = {
                         mavlink.MAV_RESULT_ACCEPTED: ("", True),
@@ -303,7 +326,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                     )
                     continue
 
-                time_sleep(0.1)  # Sleep briefly to reduce CPU usage
+                time_sleep(0.1)  # Pause after an unrelated acknowledgment.
 
             # Timeout occurred
             if start_confirmed:
@@ -321,6 +344,34 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
             logging_debug(error_msg)
             return False, error_msg, None
 
+    def _selected_command_target(self) -> tuple[int, int] | None:
+        """Bind replies to the selected heartbeat once discovery has identified the autopilot."""
+        info = getattr(self._connection_manager, "info", None)
+        system_id = getattr(info, "system_id", None)
+        if self.master is None or not isinstance(system_id, str):
+            return None
+        target = self._autopilot_target(self.master)
+        return target if isinstance(target[0], int) and target[0] > 0 else None
+
+    @staticmethod
+    def _matches_autopilot(message: object, target: tuple[int, int] | None) -> bool:
+        if target is None:
+            return True
+        source = message_source(message)
+        return source is not None and source[0] == target[0] and (target[1] == 0 or source[1] == target[1])
+
+    @staticmethod
+    def _ack_targets_gcs(message: object, master: MavlinkConnection) -> bool:
+        """Accept legacy ACKs with absent or zero destination fields."""
+        for target_field, source_field in (
+            ("target_system", "srcSystem"),
+            ("target_component", "srcComponent"),
+        ):
+            target_id = getattr(message, target_field, 0)
+            if isinstance(target_id, int) and target_id != 0 and target_id != getattr(master.mav, source_field):
+                return False
+        return True
+
     @staticmethod
     def _write_command_long(
         master: MavlinkConnection,
@@ -328,6 +379,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         params: tuple[float, float, float, float, float, float, float],
         *,
         verify_serial_write: bool,
+        target: tuple[int, int] | None = None,
     ) -> None:
         """Send COMMAND_LONG and optionally surface a write failure swallowed by pymavlink."""
         serial_master = master if verify_serial_write and isinstance(master, mavutil.mavserial) else None
@@ -342,8 +394,9 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                 serial_master.portdead = False
             try:
                 master.mav.command_long_send(  # pyright: ignore[reportAttributeAccessIssue]
-                    master.target_system,  # pyright: ignore[reportAttributeAccessIssue]
-                    master.target_component,  # pyright: ignore[reportAttributeAccessIssue]
+                    *(
+                        target if target is not None else (master.target_system, master.target_component)  # pyright: ignore[reportAttributeAccessIssue]
+                    ),
                     command,
                     0,  # confirmation
                     *params,
@@ -387,19 +440,8 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         master = self.master
         if master is None:
             return False
-        # PyMAVLink learns the system from HEARTBEAT but leaves target_component at
-        # zero (broadcast). Discovery metadata identifies the selected autopilot.
-        info = self._connection_manager.info
-        system_id = getattr(info, "system_id", None)
-        component_id = getattr(info, "component_id", None)
-        target_system = int(system_id) if isinstance(system_id, str) and system_id else getattr(master, "target_system", None)
-        target_component = (
-            int(component_id) if isinstance(component_id, str) and component_id else getattr(master, "target_component", None)
-        )
-        source = message_source(message)
-        if source is None or not isinstance(target_system, int) or target_system <= 0 or source[0] != target_system:
-            return False
-        if isinstance(target_component, int) and target_component > 0 and source[1] != target_component:
+        target = self._autopilot_target(master)
+        if not isinstance(target[0], int) or target[0] <= 0 or not self._matches_autopilot(message, target):
             return False
         return getattr(message, "cal_status", None) in (
             mavlink.MAG_CAL_WAITING_TO_START,
@@ -417,13 +459,16 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         )
         return success, error_message
 
-    def reset_all_parameters_to_default(self) -> tuple[bool, str]:
+    def reset_all_parameters_to_default(self, *, target: tuple[int, int] | None = None) -> tuple[bool, str]:
         """
         Reset all parameters to their factory default values.
 
         This function sends a MAV_CMD_PREFLIGHT_STORAGE command to reset all parameters
         to their factory defaults and waits for acknowledgment from the flight controller.
         The flight controller will need to be rebooted after this operation to apply the changes.
+
+        Args:
+            target: Optional destination to reuse for the reboot.
 
         Returns:
             tuple[bool, str]: (success, error_message) - success is True if command was acknowledged successfully,
@@ -453,6 +498,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
             param6=0,  # unused
             param7=0,  # unused
             timeout=10.0,  # Give more time for parameter reset
+            target=target,
         )
 
         if success:
@@ -534,16 +580,19 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                              error_message is empty string on success or contains error description on failure
 
         """
-        if self.master is None:
+        master = self.master
+        if master is None:
             error_msg = _("No flight controller connection available for motor test")
             logging_error(error_msg)
             return False, error_msg
 
+        target = self._autopilot_target(master)
+        if not isinstance(target[0], int) or target[0] <= 0:
+            return False, _("Unable to identify flight controller for command")
         for i in range(nr_of_motors):
             # MAV_CMD_DO_MOTOR_TEST command for all motors
-            self.master.mav.command_long_send(  # pyright: ignore[reportAttributeAccessIssue]
-                self.master.target_system,  # pyright: ignore[reportAttributeAccessIssue]
-                self.master.target_component,  # pyright: ignore[reportAttributeAccessIssue]
+            master.mav.command_long_send(  # pyright: ignore[reportAttributeAccessIssue]
+                *target,
                 mavlink.MAV_CMD_DO_MOTOR_TEST,
                 0,  # confirmation
                 param1=i + 1,  # motor number (1-based)
@@ -757,18 +806,22 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
 
     def _drain_abandoned_level_messages(self) -> None:
         """Discard queued old replies and wait for the old operation before starting another."""
-        if self.master is None:
+        master = self.master
+        if master is None:
             self._abandoned_level_deadline = None
             return
         try:
             while True:
-                msg = self.master.recv_match(  # pyright: ignore[reportAttributeAccessIssue]
+                msg = master.recv_match(  # pyright: ignore[reportAttributeAccessIssue]
                     type=["COMMAND_ACK", "STATUSTEXT"], blocking=False
                 )
                 if msg is None:
                     break
+                if not self._matches_autopilot(msg, self._selected_command_target()):
+                    continue
                 if (
                     getattr(msg, "command", None) == mavlink.MAV_CMD_PREFLIGHT_CALIBRATION
+                    and self._ack_targets_gcs(msg, master)
                     and msg.result != mavlink.MAV_RESULT_IN_PROGRESS
                 ):
                     self._abandoned_level_deadline = None
@@ -785,8 +838,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         try:
             # pylint: disable=duplicate-code
             self.master.mav.command_long_send(  # pyright: ignore[reportAttributeAccessIssue]
-                self.master.target_system,  # pyright: ignore[reportAttributeAccessIssue]
-                self.master.target_component,  # pyright: ignore[reportAttributeAccessIssue]
+                *self._autopilot_target(self.master),
                 mavlink.MAV_CMD_PREFLIGHT_CALIBRATION,
                 0,
                 0,
@@ -842,14 +894,17 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
 
     def _receive_level_calibration_ack(self) -> tuple[bool, str] | None:
         """Drain queued level-calibration ACK/STATUSTEXT messages once."""
-        if self.master is None:
+        master = self.master
+        if master is None:
             return self._finish_level_calibration(success=False, error_msg=_("No flight controller connection available"))
         while True:
-            msg = self.master.recv_match(  # pyright: ignore[reportAttributeAccessIssue]
+            msg = master.recv_match(  # pyright: ignore[reportAttributeAccessIssue]
                 type=["COMMAND_ACK", "STATUSTEXT"], blocking=False
             )
             if msg is None:
                 return None
+            if not self._matches_autopilot(msg, self._selected_command_target()):
+                continue
             message_type = getattr(msg, "get_type", None)
             if callable(message_type) and message_type() == "STATUSTEXT":
                 raw_text = msg.text
@@ -861,7 +916,9 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                 if status_text:
                     self._level_calibration.status_texts.append(status_text)
                 continue
-            if getattr(msg, "command", None) != mavlink.MAV_CMD_PREFLIGHT_CALIBRATION:
+            if getattr(msg, "command", None) != mavlink.MAV_CMD_PREFLIGHT_CALIBRATION or not self._ack_targets_gcs(
+                msg, master
+            ):
                 continue
             result = int(msg.result)
             if result == mavlink.MAV_RESULT_ACCEPTED:
@@ -961,8 +1018,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
 
         try:
             self.master.mav.command_long_send(  # pyright: ignore[reportAttributeAccessIssue]
-                self.master.target_system,  # pyright: ignore[reportAttributeAccessIssue]
-                self.master.target_component,  # pyright: ignore[reportAttributeAccessIssue]
+                *self._autopilot_target(self.master),
                 mavlink.MAV_CMD_PREFLIGHT_CALIBRATION,
                 # pylint: disable=duplicate-code
                 0,  # confirmation
@@ -1010,6 +1066,8 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                 )
                 if msg is None:
                     break
+                if not self._matches_autopilot(msg, self._selected_command_target()):
+                    continue
                 if msg.command == mavlink.MAV_CMD_ACCELCAL_VEHICLE_POS:
                     latest_pos = int(msg.param1)
 
@@ -1050,8 +1108,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
 
         try:
             self.master.mav.command_long_send(  # pyright: ignore[reportAttributeAccessIssue]
-                self.master.target_system,  # pyright: ignore[reportAttributeAccessIssue]
-                self.master.target_component,  # pyright: ignore[reportAttributeAccessIssue]
+                *self._autopilot_target(self.master),
                 mavlink.MAV_CMD_ACCELCAL_VEHICLE_POS,
                 0,  # confirmation
                 float(position),  # param1: position enum value
@@ -1090,6 +1147,8 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                 )
                 if msg is None:
                     break
+                if not self._matches_autopilot(msg, self._selected_command_target()):
+                    continue
                 latest = msg
             if latest is None:
                 return None
@@ -1165,6 +1224,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                 command,
                 (param1, param2, 0, 0, 0, 0, 0),
                 verify_serial_write=False,
+                target=target,
             )
             deadline = time_time() + self.COMMAND_ACK_TIMEOUT_MESSAGE_INTERVAL
             while time_time() < deadline:
@@ -1178,9 +1238,10 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                     interval = getattr(msg, "interval_us", 0)
                     if getattr(msg, "message_id", None) == message_id:
                         return interval if isinstance(interval, int) and (interval == -1 or interval > 0) else None
-                elif getattr(msg, "command", None) == command and getattr(msg, "result", None) not in (
-                    mavlink.MAV_RESULT_ACCEPTED,
-                    mavlink.MAV_RESULT_IN_PROGRESS,
+                elif (
+                    getattr(msg, "command", None) == command
+                    and self._ack_targets_gcs(msg, master)
+                    and getattr(msg, "result", None) not in (mavlink.MAV_RESULT_ACCEPTED, mavlink.MAV_RESULT_IN_PROGRESS)
                 ):
                     return None
         except Exception as error:  # pylint: disable=broad-exception-caught
@@ -1189,28 +1250,10 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
 
     def _message_interval_target(self) -> tuple[int, int] | None:
         """Resolve the selected autopilot's source for interval replies."""
-        master = self.master
-        if master is None:
-            return None
-        info = getattr(self._connection_manager, "info", None)
-        system_id = getattr(info, "system_id", None)
-        component_id = getattr(info, "component_id", None)
-        target_system = (
-            int(system_id) if isinstance(system_id, str) and system_id.isdecimal() else getattr(master, "target_system", None)
-        )
-        target_component = (
-            int(component_id)
-            if isinstance(component_id, str) and component_id.isdecimal()
-            else getattr(master, "target_component", None)
-        )
-        if (
-            not isinstance(target_system, int)
-            or target_system <= 0
-            or not isinstance(target_component, int)
-            or target_component <= 0
-        ):
-            return None
-        return target_system, target_component
+        return selected_autopilot_source(getattr(self._connection_manager, "info", None), self.master)
+
+    def _autopilot_target(self, master: MavlinkConnection) -> tuple[int, int]:
+        return autopilot_request_target(getattr(self._connection_manager, "info", None), master)
 
     def set_message_interval(self, message_id: int, interval_microseconds: int) -> tuple[bool, str, bool]:
         """Set one message interval and return success, error text, and whether the controller rejected it."""
@@ -1258,11 +1301,13 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                              error_message is empty string on success or contains error description on failure
 
         """
-        if self.master is None:
+        master = self.master
+        if master is None:
             error_msg = _("No flight controller connection available for battery status request")
             logging_debug(error_msg)
             return False, error_msg
 
+        target = self._autopilot_target(master)
         last_error = ""
         request_succeeded = False
         for attempt in range(self.BATTERY_STATUS_REQUEST_ATTEMPTS):
@@ -1276,6 +1321,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                 param6=0,
                 param7=0,
                 timeout=self.COMMAND_ACK_TIMEOUT_BATTERY,
+                target=target,
             )
             if success:
                 request_succeeded = True
@@ -1314,14 +1360,18 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         )
         self._last_battery_statuses[battery_id] = (voltage, current, received_at)
 
-    def _read_cached_battery_statuses(self) -> None:
+    def _read_cached_battery_statuses(self, target: tuple[int, int] | None) -> None:
         """Recover packets parsed by other readers without extending their freshness."""
         messages = getattr(self.master, "messages", {})
         if not isinstance(messages, dict):
             return
         for battery_id in get_enabled_battery_ids(self._params_manager.fc_parameters):
             battery_status = messages.get(f"BATTERY_STATUS[{battery_id}]", messages.get("BATTERY_STATUS"))
-            if battery_status is None or battery_status.id != battery_id:
+            if (
+                battery_status is None
+                or battery_status.id != battery_id
+                or not self._matches_autopilot(battery_status, target)
+            ):
                 continue
             received_at = getattr(battery_status, "_timestamp", 0)
             if isinstance(received_at, (int, float)) and received_at > 0:
@@ -1329,21 +1379,26 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
 
     def get_battery_statuses(self) -> tuple[dict[int, tuple[float, float]] | None, str]:
         """Get recent battery voltage and current readings, keyed by MAVLink battery ID."""
-        if self.master is not self._battery_status_connection:
+        master = self.master
+        target = self._autopilot_target(master) if master is not None else None
+        if target is not None and (not isinstance(target[0], int) or target[0] <= 0):
+            target = None
+        if (master, target) != self._battery_status_session:
             self._last_battery_statuses.clear()
-            self._battery_status_connection = self.master
-        if not self._params_manager.fc_parameters or self.master is None:
+            self._battery_status_session = (master, target)
+        if not self._params_manager.fc_parameters or master is None:
             return None, _("No flight controller connection or parameters available")
         if not self.is_battery_monitoring_enabled():
             self._last_battery_statuses.clear()
             return None, _("Battery monitoring is not enabled")
 
         try:
-            while battery_status := self.master.recv_match(  # pyright: ignore[reportAttributeAccessIssue]
+            while battery_status := master.recv_match(  # pyright: ignore[reportAttributeAccessIssue]
                 type="BATTERY_STATUS", blocking=False, timeout=self.BATTERY_STATUS_TIMEOUT
             ):
-                self._store_battery_status(battery_status, time_time())
-            self._read_cached_battery_statuses()
+                if self._matches_autopilot(battery_status, target):
+                    self._store_battery_status(battery_status, time_time())
+            self._read_cached_battery_statuses(target)
         except Exception as e:  # pylint: disable=broad-exception-caught
             logging_debug(_("Failed to get battery statuses from telemetry: %(error)s"), {"error": str(e)})
 
@@ -1407,14 +1462,15 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
             logging_error(error_msg)
             return False, error_msg
 
+        target = self._autopilot_target(self.master)
         logging_debug(
             _(
                 "Sending compass calibration start command to target %(system)s/%(component)s with params p1=%(p1)s p2=%(p2)s "
                 "p3=%(p3)s"
             ),
             {
-                "system": self.master.target_system,
-                "component": self.master.target_component,
+                "system": target[0],
+                "component": target[1],
                 "p1": 0,
                 "p2": 1,
                 "p3": 1,
@@ -1494,6 +1550,8 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
                 if msg is None:
                     break
 
+                if not self._matches_autopilot(msg, self._selected_command_target()):
+                    continue
                 msg_type = msg.get_type()
 
                 if msg_type in ["HEARTBEAT", "TIMESYNC", "PARAM_VALUE"]:

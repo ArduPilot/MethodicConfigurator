@@ -3645,6 +3645,26 @@ class TestFileUploadWorkflows:
 class TestParameterUploadNewWorkflows:
     """Test newly refactored parameter upload workflows."""
 
+    @pytest.mark.parametrize(("previous", "expected_changed"), [(5.0, 1), (7.0, 0), (None, 1)])
+    def test_upload_counts_value_before_system_id_readback(self, parameter_editor, previous, expected_changed) -> None:
+        """The readback can update the FC cache before the editor reports the change."""
+        fc = parameter_editor._flight_controller
+        fc.fc_parameters = {} if previous is None else {"SYSID_THISMAV": previous}
+
+        def set_param(name: str, value: float) -> tuple[bool, str]:
+            fc.fc_parameters[name] = value
+            return True, ""
+
+        fc.set_param.side_effect = set_param
+        show_error = MagicMock()
+
+        assert (
+            parameter_editor._upload_parameters_to_fc({"SYSID_THISMAV": Par(7.0)}, show_error, update_tuning_report=False)
+            == expected_changed
+        )
+        assert fc.fc_parameters["SYSID_THISMAV"] == 7.0
+        show_error.assert_not_called()
+
     def test_user_can_upload_selected_parameters_successfully(self, parameter_editor) -> None:
         """
         User can upload selected parameters to flight controller.
