@@ -4,7 +4,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #     "beautifulsoup4==4.15.0",
-#     "httpx2==2.16.2",
+#     "httpx2==2.18.0",
 # ]
 # ///
 
