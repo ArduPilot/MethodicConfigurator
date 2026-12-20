@@ -889,8 +889,7 @@ Complete the applicable aircraft setup, preflight and control-direction checks b
 
 ### 7.1.1 Conventional Plane
 
-Complete the applicable [Plane first-flight preparation](https://ardupilot.org/plane/docs/first-flight-landing-page.html) and [controller ground checks](https://ardupilot.org/plane/docs/new-roll-and-pitch-tuning.html#ground-checks). Establish safe, stable flight before proceeding.
-Once safe, stable flight is established, perform initial [AUTOTUNE following the official Plane procedure](https://ardupilot.org/plane/docs/automatic-tuning-with-autotune.html), observing its aircraft suitability, setup and flight requirements. Initial AUTOTUNE need not wait until harmonic notch-filter calibration is complete.
+Complete the applicable [Plane first-flight preparation](https://ardupilot.org/plane/docs/first-flight-landing-page.html) and [controller ground checks](https://ardupilot.org/plane/docs/new-roll-and-pitch-tuning.html#ground-checks). Following the [official Plane AUTOTUNE procedure](https://ardupilot.org/plane/docs/automatic-tuning-with-autotune.html), you may take off in AUTOTUNE or activate AUTOTUNE after reaching a suitable altitude in stable flight. Choose the approach appropriate to the aircraft and pilot, observing the procedure's suitability, setup and flight requirements. Initial AUTOTUNE need not wait until harmonic notch-filter calibration is complete.
 
 Collect representative logs during cruise, gentle manoeuvres and representative throttle settings, within the aircraft's safe operating envelope. These logging segments complement the AUTOTUNE procedure; they do not replace its prescribed pilot inputs.
 Review the flight and logs for attitude oscillations, excessive control surface activity and vibration. Correct abnormal behaviour before proceeding, using further flights as necessary to verify the correction.

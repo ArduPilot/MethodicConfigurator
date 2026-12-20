@@ -1059,7 +1059,7 @@
               "msg": "This step is optional. Review conventional Plane initial controller settings for safe, stable flight; do not use multicopter size-based PID scaling. See the first-flight guidance for initial AUTOTUNE."
             },
             "why": "Conventional Plane initial controller settings must suit the aircraft; multicopter size-based PID scaling does not apply.",
-            "why_now": "Review initial settings before flight; conventional Plane initial AUTOTUNE follows once safe, stable flight is established.",
+            "why_now": "Review initial settings before flight; following the official Plane procedure, take off in AUTOTUNE or activate it after reaching a suitable altitude in stable flight.",
             "blog_text": "Review conventional Plane initial settings and first-flight guidance; use official references for QuadPlane VTOL tuning",
             "blog_url": "https://ardupilot.github.io/MethodicConfigurator/TUNING_GUIDE_ArduPlane#615-optional-pid-adjustment",
             "wiki_text": "Plane controller setup and ground checks",
