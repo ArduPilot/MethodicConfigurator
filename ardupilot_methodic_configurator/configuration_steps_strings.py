@@ -36,6 +36,7 @@ def configuration_steps_strings() -> None:  # noqa: PLR0915 # pylint: disable=to
     _config_steps_strings = _("Configure the common accelerometer filter; for enabled QuadPlane, propeller size estimates initial gyro-filter and attitude-controller values")
     _config_steps_strings = _("Configure the rangefinder and related landing and airspeed parameters used by the aircraft.")
     _config_steps_strings = _("Configuring RC controller options ensures correct arming behavior and channel function assignments for the specific RC system in use")
+    _config_steps_strings = _("Conventional Plane initial controller settings must suit the aircraft; multicopter size-based PID scaling does not apply.")
     _config_steps_strings = _("Correct orientation ensures that the flight controller accurately interprets the vehicle's movements and orientation, which is fundamental for stable flight and navigation.")
     _config_steps_strings = _("Disarmed and replay logging must be disabled after windspeed estimation flights to avoid filling the storage with unnecessary logs")
     _config_steps_strings = _("Ensures the vehicle operates within safe voltage limits and can trigger appropriate failsafe actions to protect the vehicle and its surroundings. It also helps by scaling the PIDs to provide a constant flight behavior, independent of the battery state-of-charge")
@@ -151,6 +152,7 @@ def configuration_steps_strings() -> None:  # noqa: PLR0915 # pylint: disable=to
     _config_steps_strings = _("Requires a basic tune (provided by the previous step) in order to be able to safely navigate in a figure eight flight path.")
     _config_steps_strings = _("Requires the setup (provided by the previous step) and should be done before the second quicktune.")
     _config_steps_strings = _("Requires the setup step. It is easier to do before the FC is mounted in the vehicle")
+    _config_steps_strings = _("Review initial settings before flight; conventional Plane initial AUTOTUNE follows once safe, stable flight is established.")
     _config_steps_strings = _("Review motor thrust and spin limits before configuring the motor notch filter")
     _config_steps_strings = _("Servo outputs are configured after the connected hardware and aircraft type are known.")
     _config_steps_strings = _("Set the full and minimum motor battery voltages before configuring the battery failsafe thresholds")
@@ -235,6 +237,7 @@ def configuration_steps_strings() -> None:  # noqa: PLR0915 # pylint: disable=to
     _config_steps_strings = _("Results of the built-in in-flight VTOL Quicktune PIDs before the MAGFit flight.")
     _config_steps_strings = _("Results of the in-flight VTOL-quicktune lua script PIDs before the MAGFit flight.")
     _config_steps_strings = _("Review QuadPlane hover throttle tuning using FC-provided Q_M_THST_HOVER. Conventional Plane throttle control is configured separately")
+    _config_steps_strings = _("Review conventional Plane initial settings and first-flight guidance; use official references for QuadPlane VTOL tuning")
     _config_steps_strings = _("Review motor thrust scaling and spin limits")
     _config_steps_strings = _("Review staged helicopter angle P autotune results")
     _config_steps_strings = _("Review staged helicopter rate P and D autotune results")
@@ -283,7 +286,9 @@ def configuration_steps_strings() -> None:  # noqa: PLR0915 # pylint: disable=to
     _config_steps_strings = _("Motor Thrust Scaling")
     _config_steps_strings = _("Mounting the Autopilot - AHRS_ORIENTATION parameter")
     _config_steps_strings = _("OSD (On Screen Display)")
+    _config_steps_strings = _("Plane controller setup and ground checks")
     _config_steps_strings = _("Precision Landing and Loiter")
+    _config_steps_strings = _("QuadPlane VTOL tuning references")
     _config_steps_strings = _("Radio Control Systems")
     _config_steps_strings = _("Rangefinders")
     _config_steps_strings = _("Remote ID (aka Drone ID)")
@@ -372,6 +377,7 @@ Only execute this step once per vehicle setup, otherwise you will overwrite alre
     _config_steps_strings = _("This step is optional, only perform it if your vehicle is tiny, huge, or its motor outputs oscillate")
     _config_steps_strings = _("""This step is optional, only perform it if your vehicle is tiny, huge, or its motor outputs oscillate.
 It must be repeated multiple times until outputs no longer oscillate.""")
+    _config_steps_strings = _("This step is optional. Review conventional Plane initial controller settings for safe, stable flight; do not use multicopter size-based PID scaling. See the first-flight guidance for initial AUTOTUNE.")
 
     # change_reasons
     _config_steps_strings = _("'Set the harmonic notch reference value to hover thrust for throttle-based frequency scaling' if vehicle_components['ESC']['ESC->FC Telemetry']['Protocol'] == 'None' else 'Set the reference value to 1 to enable ESC telemetry tracking without scaling'")

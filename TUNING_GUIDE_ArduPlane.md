@@ -589,14 +589,14 @@ GNSS receivers very often contain a magnetometer (compass) sensor. So they need 
 
 Repeat the steps from [Section 6.1.1](#611-use-ardupilot-methodic-configurator-to-edit-the-parameter-file-and-upload-it-to-the-flight-controller) to edit and upload the `18_gnss.param` file
 
-## 6.7 Initial attitude PID gains (vehicle size dependent)
+## 6.7 Initial controller settings
 
 The propeller-size tuning estimates apply only to QuadPlane when `Q_ENABLE` is nonzero (including 1 and 2).
 Conventional Plane gyro-filter selection should be informed by flight-log evidence; `INS_ACCEL_FILTER=10` remains common to both configurations.
 
 Repeat the steps from [Section 6.1.1](#611-use-ardupilot-methodic-configurator-to-edit-the-parameter-file-and-upload-it-to-the-flight-controller) to edit and upload the `13_initial_atc.param` file
 
-When asked *Update file with values from FC?* select `Close` to close the application and go perform the experiment.
+Continue with the remaining basic configuration and preflight checks before the first-flight data collection in [Section 7.1](#71-first-flight-and-log-review).
 
 ## 6.8 Configure "Mandatory Hardware" Parameters
 
@@ -845,28 +845,31 @@ The table below explains which bit is responsible for which `.bin` dataflash log
 
 ## 6.15 Optional PID adjustment
 
-If you have a very small, or a very large vehicle that requires non-default PID values for a safe flight.
-Usually, smaller vehicles require lower than default PID rate values. Larger vehicles usually require higher than default PID rate values.
+For conventional Plane, review initial controller settings using the setup prerequisites and ground checks in the [Plane controller guidance](https://ardupilot.org/plane/docs/new-roll-and-pitch-tuning.html#preconditions). Do not scale fixed-wing PID gains from multicopter size or propeller diameter assumptions.
+Use `27_optional_pid_adjustment.param` if an initial correction is needed for safe, stable flight, recording the reason for each change as described in [Section 6.1.1](#611-use-ardupilot-methodic-configurator-to-edit-the-parameter-file-and-upload-it-to-the-flight-controller). Initial AUTOTUNE is covered in [Section 7.1.1](#711-conventional-plane).
 
-Repeat the steps from [Section 6.1.1](#611-use-ardupilot-methodic-configurator-to-edit-the-parameter-file-and-upload-it-to-the-flight-controller) to edit and upload the `27_optional_pid_adjustment.param` file
+QuadPlane VTOL tuning is outside the scope of this conventional Plane guidance. Refer to the [official QuadPlane VTOL tuning overview](https://ardupilot.org/plane/docs/quadplane-vtol-tuning.html) and the aircraft-specific guidance linked there.
 
 # 7. Assemble propellers and perform the first flight
 
-Assemble the propellers in the vehicle ensuring that they are [balanced in order to reduce vibrations](https://www.youtube.com/watch?v=zTDkCZ698uA).
-High vibrations will cause your vehicle to behave erratically endangering people and property.
+Complete the applicable aircraft setup, preflight and control-direction checks before fitting the propellers for flight. Ensure the propellers are balanced to reduce vibration. Completing AMC's parameter steps alone does not establish flight readiness.
 
-Now that all mandatory configuration steps are done and the props are on you can perform the first flight.
+## 7.1 First flight and log review
 
-## 7.1 First flight: Motor Thrust Hover and Harmonic Notch data collection
+### 7.1.1 Conventional Plane
 
-For more detailed information visit the [First flight](https://ardupilot.org/copter/docs/flying-arducopter.html)
+Complete the applicable [Plane first-flight preparation](https://ardupilot.org/plane/docs/first-flight-landing-page.html) and [controller ground checks](https://ardupilot.org/plane/docs/new-roll-and-pitch-tuning.html#ground-checks). Establish safe, stable flight before proceeding.
+Once safe, stable flight is established, perform initial [AUTOTUNE following the official Plane procedure](https://ardupilot.org/plane/docs/automatic-tuning-with-autotune.html), observing its aircraft suitability, setup and flight requirements. Initial AUTOTUNE need not wait until harmonic notch-filter calibration is complete.
 
-Test the initial setup on the ground in [stabilize flight mode](https://ardupilot.org/copter/docs/stabilize-mode.html) by using as little RC transmitter throttle as possible without taking off.
-At this sweet spot, inspect all axes (roll, pitch and yaw) by providing small RC transmitter stick inputs.
-If the multicopter behaves correspondingly, the setup is good to go.
+Collect representative logs during cruise, gentle manoeuvres and representative throttle settings, within the aircraft's safe operating envelope. These logging segments complement the AUTOTUNE procedure; they do not replace its prescribed pilot inputs.
+Review the flight and logs for attitude oscillations, excessive control surface activity and vibration. Correct abnormal behaviour before proceeding, using further flights as necessary to verify the correction.
 
-After some careful test maneuvers switch to `ALTHOLD` and hover for 30 to 40 seconds one to two meters above the ground.
-Land and disarm.
+Use [Section 8.1](#81-notch-filter-calibration) to retrieve the logs and review harmonic notch filtering with AMC's **Filter Review** and log-analysis workflow. Refine filtering and controller tuning as necessary in light of the results; the first flight and initial AUTOTUNE are not the end of tuning.
+
+### 7.1.2 QuadPlane references
+
+The conventional Plane recommendations above do not prescribe a QuadPlane VTOL tuning sequence. Refer to the [official QuadPlane VTOL tuning overview](https://ardupilot.org/plane/docs/quadplane-vtol-tuning.html) and [tuning process](https://ardupilot.org/plane/docs/quadplane-vtol-tuning-process.html) for aircraft-specific instructions.
+AMC's existing [QuadPlane hover-controller review](#82-configure-the-throttle-controller) and [flight-log retrieval and Filter Review workflow](#81-notch-filter-calibration) remain available. Their parameter recommendations and QuadPlane gating are unchanged by this guidance correction.
 
 # 8. Minimalistic mandatory tuning
 
