@@ -30,7 +30,7 @@ jobs:
 
     - name: Install REUSE tool
       run: |
-        uv pip install reuse==6.2.0
+        uv pip install reuse==6.3.0
 
     - name: Check REUSE compliance
       run: reuse lint
