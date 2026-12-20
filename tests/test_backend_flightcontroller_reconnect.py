@@ -11,14 +11,19 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 from collections.abc import Callable
+from itertools import count
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from pymavlink import mavutil
 from pymavlink.dialects.v20 import ardupilotmega as mavlink
+from serial.serialutil import SerialException
 from serial.tools.list_ports_common import ListPortInfo
 
+from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
+from ardupilot_methodic_configurator.backend_flightcontroller_connection import FlightControllerConnection
 from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import FlightControllerReconnect
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 
@@ -250,7 +255,9 @@ def test_same_hardware_reconnects_at_selected_baudrate_and_refreshes_values(link
     """GIVEN a lost link, WHEN the original UID returns, THEN fresh parameters become available without writes."""
     fc, monitor, _clock, _enqueue = link
     assert monitor.reconnect() == ""
-    fc.connect.assert_called_once_with("udp:localhost:14550", log_errors=False, baudrate=57600)
+    fc.connect.assert_called_once_with(
+        "udp:localhost:14550", log_errors=False, baudrate=57600, expected_target=(1, 1), expected_uid="original-uid"
+    )
     assert fc.fc_parameters == {"TEST": 2.0}
     assert monitor.poll(read=False)
     fc.set_param.assert_not_called()
@@ -258,6 +265,54 @@ def test_same_hardware_reconnects_at_selected_baudrate_and_refreshes_values(link
     # Recovery must use the backend's link-aware budget, including slow serial links.
     assert fc.download_params.call_args.kwargs.get("response_timeout") is None
     assert fc.download_params.call_args.kwargs["cancellation_requested"] == monitor.cancelled.is_set
+
+
+@pytest.mark.parametrize("returning_id", [5, 7])
+def test_shared_link_recovery_waits_for_the_original_autopilot(
+    returning_id: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, make_autopilot_version: Callable[[int], MagicMock]
+) -> None:
+    """GIVEN a second vehicle speaks first, WHEN recovering, THEN only the original address and UID are accepted."""
+    factory = MagicMock()
+    connection = FlightControllerConnection(info=FlightControllerInfo(), mavlink_connection_factory=factory)
+    params = MagicMock()
+    params.download_params.return_value = ({"TEST": 2.0}, {})
+    fc = FlightController(connection_manager=connection, params_manager=params)
+    connection.comport = mavutil.SerialPort(device="udpin:localhost:14550", description="Shared link")
+    connection.master = MagicMock(message_hooks=[])
+    fc.info.set_system_id_and_component_id("5", "1")
+    fc.info.hw_unique_id = "0x0000000000000555"
+    monkeypatch.setattr(fc, "get_serial_ports", list)
+    monkeypatch.setattr(ProgramSettings, "_user_config_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(connection, "_receive_banner_text", list)
+    ticks = count()
+    monkeypatch.setattr("ardupilot_methodic_configurator.backend_flightcontroller_connection.time_time", lambda: next(ticks))
+    monkeypatch.setattr("ardupilot_methodic_configurator.backend_flightcontroller_connection.time_sleep", lambda _delay: None)
+    monitor = FlightControllerReconnect(fc)
+    heartbeats = iter(
+        MagicMock(
+            autopilot=mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA,
+            type=mavlink.MAV_TYPE_QUADROTOR,
+            get_srcSystem=MagicMock(return_value=system),
+            get_srcComponent=lambda: 1,
+        )
+        for system in (3, returning_id)
+    )
+    master = factory.create.return_value
+    master.recv_match.side_effect = lambda **kwargs: (
+        next(heartbeats, None) if kwargs["type"] == "HEARTBEAT" else make_autopilot_version(returning_id)
+    )
+
+    error = monitor.reconnect()
+
+    if returning_id == 5:
+        assert error == ""
+        assert master.target_system == 5
+        params.download_params.assert_called_once()
+    else:
+        assert error
+        assert fc.master is None
+        master.mav.command_long_send.assert_not_called()
+        params.download_params.assert_not_called()
 
 
 @pytest.mark.parametrize("uid", ["replacement-uid", ""])
@@ -289,6 +344,61 @@ def test_failed_attempt_can_be_retried_until_original_controller_returns(link: t
     assert fc.master is None
     fc.connect.side_effect = connect
     assert monitor.reconnect() == ""
+
+
+@pytest.mark.parametrize("readback", [7.0, TimeoutError("timeout"), OSError("read failed"), SerialException("unplugged")])
+@pytest.mark.parametrize("returning_uid", ["0x555", "0x777"])
+def test_requested_legacy_id_survives_reconnect_retries_and_requires_original_uid(
+    readback: float | Exception, returning_uid: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A power cycle can apply an ID even when readback failed; a different board must still be rejected."""
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id("5", "1")
+    info.hw_unique_id = "0x555"
+    connection = FlightControllerConnection(info=info)
+    connection.comport = mavutil.SerialPort(device="udpin:localhost:14550", description="Shared link")
+    connection.master = MagicMock(message_hooks=[], portdead=False)
+    params = MagicMock()
+    params.set_param.return_value = (True, "")
+    params.fetch_param.side_effect = [readback]
+    params.download_params.return_value = ({"SYSID_THISMAV": 7.0}, {})
+    fc = FlightController(connection_manager=connection, params_manager=params)
+    monkeypatch.setattr(connection, "autopilot_address_in_use", lambda _target: False)
+    monkeypatch.setattr(fc, "get_serial_ports", list)
+    monitor = FlightControllerReconnect(fc)
+
+    success, error = fc.set_param("SYSID_THISMAV", 7.0)
+    assert success == (readback == 7.0)
+    assert bool(error) != success
+
+    available = False
+    attempted: list[tuple[int, int]] = []
+
+    def connect(_device: str, **kwargs: object) -> str:
+        target = kwargs["expected_target"]
+        assert isinstance(target, tuple)
+        attempted.append(target)
+        if not available or target != (7, 1):
+            return "Unavailable"
+        connection.master = MagicMock(message_hooks=[], portdead=False)
+        info.set_system_id_and_component_id("7", "1")
+        info.hw_unique_id = returning_uid
+        return ""
+
+    monkeypatch.setattr(fc, "connect", connect)
+    assert monitor.reconnect()
+    available = True
+    error = monitor.reconnect()
+    assert attempted == [(5, 1), (7, 1), (5, 1), (7, 1)]
+    if returning_uid == "0x555":
+        assert error == ""
+        assert monitor.poll(read=False)
+        params.download_params.assert_called_once()
+    else:
+        assert "hardware ID" in error
+        assert fc.master is None
+        params.download_params.assert_not_called()
+    monitor.close()
 
 
 @pytest.mark.parametrize("target", [("2", "1"), ("1", "100"), ("", "")])
@@ -340,7 +450,9 @@ def test_usb_renumbering_uses_endpoint_metadata_but_still_verifies_fc_uid(link: 
     monitor = FlightControllerReconnect(fc, clock=lambda: clock[0])
     fc.get_serial_ports.return_value = [new]
     assert monitor.reconnect() == ""
-    fc.connect.assert_called_once_with(new.device, log_errors=False, baudrate=57600)
+    fc.connect.assert_called_once_with(
+        new.device, log_errors=False, baudrate=57600, expected_target=(1, 1), expected_uid="original-uid"
+    )
 
 
 def test_closing_removes_only_our_hook_and_cancels_further_attempts(link: tuple) -> None:
@@ -430,7 +542,9 @@ def test_usb_interface_description_changes_do_not_prevent_recovery(link: tuple) 
     monitor = FlightControllerReconnect(fc, clock=lambda: clock[0])
     fc.get_serial_ports.return_value = [returned]
     assert monitor.reconnect() == ""
-    fc.connect.assert_called_once_with(returned.device, log_errors=False, baudrate=57600)
+    fc.connect.assert_called_once_with(
+        returned.device, log_errors=False, baudrate=57600, expected_target=(1, 1), expected_uid="original-uid"
+    )
 
 
 def test_wrong_hardware_on_one_candidate_does_not_hide_original_fc_on_another(link: tuple) -> None:
@@ -470,7 +584,9 @@ def test_usb_without_a_serial_number_can_recover_using_vid_pid_and_fc_uid(link: 
     monitor = FlightControllerReconnect(fc, clock=lambda: clock[0])
     fc.get_serial_ports.return_value = [returned]
     assert monitor.reconnect() == ""
-    fc.connect.assert_called_once_with(returned.device, log_errors=False, baudrate=57600)
+    fc.connect.assert_called_once_with(
+        returned.device, log_errors=False, baudrate=57600, expected_target=(1, 1), expected_uid="original-uid"
+    )
 
 
 def test_failed_candidate_is_closed_and_its_error_is_logged(link: tuple, caplog: pytest.LogCaptureFixture) -> None:

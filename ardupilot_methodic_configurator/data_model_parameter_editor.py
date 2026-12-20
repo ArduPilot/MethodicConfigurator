@@ -1390,20 +1390,19 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             if progress_callback:
                 progress_callback(idx, total_params)
             try:
+                previous_value = self._flight_controller.fc_parameters.get(param_name)
                 success, error_msg = self._flight_controller.set_param(param_name, param.value)
                 if not success:
                     error_messages.append(
                         _("Failed to set parameter %(name)s: %(error)s") % {"name": param_name, "error": error_msg}
                     )
                     continue
-                if param_name not in self._flight_controller.fc_parameters or not is_within_tolerance(
-                    self._flight_controller.fc_parameters[param_name], param.value
-                ):
-                    if param_name in self._flight_controller.fc_parameters:
+                if previous_value is None or not is_within_tolerance(previous_value, param.value):
+                    if previous_value is not None:
                         logging_info(
                             _("Parameter %s changed from %f to %f"),
                             param_name,
-                            self._flight_controller.fc_parameters[param_name],
+                            previous_value,
                             param.value,
                         )
                     else:

@@ -30,7 +30,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_protocols import (
     FileUploadResult,
 )
 from ardupilot_methodic_configurator.backend_mavftp import FtpError
-from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo, autopilot_request_target
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -181,7 +181,7 @@ class FlightControllerFiles:
         self._mavftp_lock = RLock()
         self._mavftp_operation_active = False
         self._verified_remote_directories: set[str] = set()
-        self._directory_cache_master = self.master
+        self._directory_cache_session: tuple[MavlinkConnection, tuple[int, int]] | None = None
 
     @property
     def master(self) -> Optional["MavlinkConnection"]:
@@ -192,6 +192,17 @@ class FlightControllerFiles:
     def info(self) -> FlightControllerInfo:
         """Get flight controller info."""
         return self._connection_manager.info
+
+    def _create_mavftp_session(self) -> "MAVFTP | None":
+        """Open a session and keep directory checks tied to its controller."""
+        master = self.master
+        if master is None:
+            return None
+        target = autopilot_request_target(self.info, master)
+        if (master, target) != self._directory_cache_session:
+            self._verified_remote_directories.clear()
+            self._directory_cache_session = (master, target)
+        return create_mavftp_safe(master, target=target)
 
     @contextmanager
     def _mavftp_operation(self) -> Generator[None, None, None]:
@@ -246,7 +257,7 @@ class FlightControllerFiles:
             logging_error(_("Invalid remote file: %(error)s"), {"error": str(error)})
             return False
 
-        mavftp_instance = create_mavftp_safe(self.master)
+        mavftp_instance = self._create_mavftp_session()
         if mavftp_instance is None:
             logging_error(_("MAVFTP is not available for file upload"))
             return False
@@ -260,9 +271,7 @@ class FlightControllerFiles:
                 logging_error(_("Local file does not exist or is not a regular file: %(local)s"), {"local": local_filename})
                 return False
 
-            cached_parent = self._directory_cache_master is self.master and any(
-                parent in self._verified_remote_directories for parent in self._remote_parent_directories(remote_filename)
-            )
+            cached_parent = self._verified_remote_directories.intersection(self._remote_parent_directories(remote_filename))
             for attempt in range(2 if cached_parent else 1):
                 if not self._ensure_remote_directory_exists(mavftp_instance, remote_filename):
                     return False
@@ -311,10 +320,6 @@ class FlightControllerFiles:
         parent_directories = self._remote_parent_directories(remote_filename)
         if not parent_directories:
             return True
-
-        if self._directory_cache_master is not self.master:
-            self._verified_remote_directories.clear()
-            self._directory_cache_master = self.master
 
         for current_dir in parent_directories:
             if current_dir in self._verified_remote_directories:
@@ -391,7 +396,7 @@ class FlightControllerFiles:
             logging_error(error_msg)
             return LastLogDownloadResult.FAILED
 
-        mavftp_instance = create_mavftp_safe(self.master)
+        mavftp_instance = self._create_mavftp_session()
         if mavftp_instance is None:
             logging_error(_("MAVFTP is not available for file download"))
             return LastLogDownloadResult.FAILED
@@ -450,7 +455,7 @@ class FlightControllerFiles:
             logging_error(_("Invalid remote directory: %(error)s"), {"error": str(error)})
             return None
 
-        mavftp_instance = create_mavftp_safe(self.master)
+        mavftp_instance = self._create_mavftp_session()
         if mavftp_instance is None:
             logging_error(_("MAVFTP is not available for file listing"))
             return None
@@ -510,7 +515,7 @@ class FlightControllerFiles:
         if normalized_directory == "/":
             return True
 
-        mavftp_instance = create_mavftp_safe(self.master)
+        mavftp_instance = self._create_mavftp_session()
         if mavftp_instance is None:
             return False
         try:
@@ -549,7 +554,7 @@ class FlightControllerFiles:
             logging_error(_("Invalid remote path: %(error)s"), {"error": str(error)})
             return False
 
-        mavftp_instance = create_mavftp_safe(self.master)
+        mavftp_instance = self._create_mavftp_session()
         if mavftp_instance is None:
             return False
         try:
@@ -583,7 +588,7 @@ class FlightControllerFiles:
             logging_error(_("Invalid remote path: %(error)s"), {"error": str(error)})
             return False
 
-        mavftp_instance = create_mavftp_safe(self.master)
+        mavftp_instance = self._create_mavftp_session()
         if mavftp_instance is None:
             return False
         try:
@@ -620,7 +625,7 @@ class FlightControllerFiles:
         with self._mavftp_operation():
             if self.master is None or not self.info.is_mavftp_supported:
                 return False
-            mavftp_instance = create_mavftp_safe(self.master)
+            mavftp_instance = self._create_mavftp_session()
             if mavftp_instance is None:
                 return False
             try:
@@ -661,9 +666,6 @@ class FlightControllerFiles:
                 return FileUploadCheckStatus.VERIFICATION_FAILED
             # Reuse verified parent directories during upload. The transfer call
             # repeats preflight while holding this same lock before writing.
-            if self._directory_cache_master is not self.master:
-                self._verified_remote_directories.clear()
-                self._directory_cache_master = self.master
             self._verified_remote_directories.update(self._remote_parent_directories(normalized_path))
             needs_upload = self._remote_target_needs_upload(normalized_path, local_filename, entries)
             if needs_upload is None:
@@ -738,7 +740,7 @@ class FlightControllerFiles:
 
     def _remote_crc_needs_upload(self, normalized_path: str, local_filename: str) -> bool | None:
         """Compare CRCs when the listed remote file matches the local file size."""
-        mavftp_instance = create_mavftp_safe(self.master)
+        mavftp_instance = self._create_mavftp_session()
         if mavftp_instance is None:
             return None
         local_crc = mavftp_instance.local_file_crc(local_filename)
@@ -770,7 +772,7 @@ class FlightControllerFiles:
             logging_error(_("Invalid remote file: %(error)s"), {"error": str(error)})
             return False
 
-        mavftp_instance = create_mavftp_safe(self.master)
+        mavftp_instance = self._create_mavftp_session()
         if mavftp_instance is None:
             logging_error(_("MAVFTP is not available for file download"))
             return False

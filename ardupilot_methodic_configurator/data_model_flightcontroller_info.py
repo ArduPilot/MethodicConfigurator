@@ -33,6 +33,35 @@ def _get_mavlink() -> Any:  # noqa: ANN401
     return cast("Any", mavutil.mavlink)
 
 
+def autopilot_request_target(info: object, master: object) -> tuple[int, int]:
+    """Resolve the selected autopilot's address, falling back to the transport before discovery."""
+    system_id = getattr(info, "system_id", "")
+    component_id = getattr(info, "component_id", "")
+    if not isinstance(system_id, str) or not system_id.isdecimal() or int(system_id) == 0:
+        return getattr(master, "target_system", 0), getattr(master, "target_component", 0)
+    return (
+        int(system_id),
+        int(component_id)
+        if isinstance(component_id, str) and component_id.isdecimal()
+        else getattr(master, "target_component", 0),
+    )
+
+
+def selected_autopilot_source(info: object, master: object) -> tuple[int, int] | None:
+    """Return the connected autopilot's address when both IDs are known."""
+    if master is None:
+        return None
+    target_system, target_component = autopilot_request_target(info, master)
+    if (
+        not isinstance(target_system, int)
+        or target_system <= 0
+        or not isinstance(target_component, int)
+        or target_component <= 0
+    ):
+        return None
+    return target_system, target_component
+
+
 class FlightControllerInfo:  # pylint: disable=too-many-instance-attributes
     """
     Handle flight controller information.
@@ -120,6 +149,25 @@ class FlightControllerInfo:  # pylint: disable=too-many-instance-attributes
     def set_system_id_and_component_id(self, system_id: str, component_id: str) -> None:
         self.system_id = system_id
         self.component_id = component_id
+
+    @staticmethod
+    def hardware_uid_from_version(message: object) -> str:
+        """Decode the board's hardware UID from AUTOPILOT_VERSION, preferring UID2."""
+        uid2_value = getattr(message, "uid2", None)
+        try:
+            uid2 = bytes(uid2_value) if uid2_value is not None else b""
+        except (TypeError, ValueError):
+            uid2 = b""
+        if any(uid2):
+            return f"0x{uid2.hex().upper()}"
+        uid = getattr(message, "uid", 0)
+        return f"0x{uid:016X}" if isinstance(uid, int) and uid else ""
+
+    def applies_system_id_immediately(self, param_name: str) -> bool:
+        """ArduPilot 4.7 and later refresh the live address from MAV_SYSID."""
+        major, _, rest = self.flight_sw_version.partition(".")
+        minor, _, _patch = rest.partition(".")
+        return param_name == "MAV_SYSID" and major.isdecimal() and minor.isdecimal() and (int(major), int(minor)) >= (4, 7)
 
     def set_autopilot(self, autopilot: int) -> None:
         self.autopilot = self.__decode_mav_autopilot(autopilot)

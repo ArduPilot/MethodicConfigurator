@@ -382,6 +382,8 @@ def test_failed_ack_without_status_capture_returns_immediately(
     """Commands that do not collect STATUSTEXT must not wait through its grace period."""
     master, connection = mock_connected_master
     ack = MagicMock(command=mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST, result=result)
+    ack.get_srcSystem.return_value = 1
+    ack.get_srcComponent.return_value = 1
     master.recv_match.return_value = ack
     commands = FlightControllerCommands(params_manager=Mock(), connection_manager=connection)
 
@@ -411,6 +413,8 @@ class TestFlightControllerCommandsMotorTest:
         # Given: Connected FC
         mock_master, mock_conn_mgr = mock_connected_master
         mock_ack = MagicMock(command=mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST)
+        mock_ack.get_srcSystem.return_value = 1
+        mock_ack.get_srcComponent.return_value = 1
         mock_ack.result = mavutil.mavlink.MAV_RESULT_ACCEPTED
         mock_master.recv_match.return_value = mock_ack
         commands_mgr = FlightControllerCommands(params_manager=Mock(), connection_manager=mock_conn_mgr)
@@ -469,6 +473,8 @@ class TestFlightControllerCommandsBatteryStatus:
         """
         mock_master, mock_conn_mgr = mock_connected_master
         mock_ack = MagicMock(command=mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL)
+        mock_ack.get_srcSystem.return_value = 1
+        mock_ack.get_srcComponent.return_value = 1
         mock_ack.result = mavutil.mavlink.MAV_RESULT_ACCEPTED
         mock_master.recv_match.return_value = mock_ack
         commands_mgr = FlightControllerCommands(params_manager=Mock(), connection_manager=mock_conn_mgr)
@@ -490,6 +496,8 @@ class TestFlightControllerCommandsBatteryStatus:
         # Given: FC with battery data
         mock_master, mock_conn_mgr = mock_connected_master
         mock_battery_msg = MagicMock(id=0, voltages_ext=[0] * 4)
+        mock_battery_msg.get_srcSystem.return_value = 1
+        mock_battery_msg.get_srcComponent.return_value = 1
         mock_battery_msg.voltages = [4200, 4180, 4190]
         mock_battery_msg.current_battery = 2500
         mock_master.recv_match.side_effect = [mock_battery_msg, None]
@@ -521,6 +529,8 @@ class TestFlightControllerCommandsParameterReset:  # pylint: disable=too-few-pub
         # Given: Connected FC
         mock_master, mock_conn_mgr = mock_connected_master
         mock_ack = MagicMock(command=mavutil.mavlink.MAV_CMD_PREFLIGHT_STORAGE)
+        mock_ack.get_srcSystem.return_value = 1
+        mock_ack.get_srcComponent.return_value = 1
         mock_ack.result = mavutil.mavlink.MAV_RESULT_ACCEPTED
         mock_master.recv_match.return_value = mock_ack
         commands_mgr = FlightControllerCommands(params_manager=Mock(), connection_manager=mock_conn_mgr)
@@ -629,6 +639,8 @@ class TestFlightControllerCommandsEdgeCases:
         mock_master, mock_conn_mgr = mock_connected_master
         mock_ack = MagicMock()
         mock_ack.command = mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL
+        mock_ack.get_srcSystem.return_value = 1
+        mock_ack.get_srcComponent.return_value = 1
         mock_ack.result = mavutil.mavlink.MAV_RESULT_DENIED
         mock_master.recv_match.return_value = mock_ack
 
@@ -653,7 +665,7 @@ class TestFlightControllerCommandsEdgeCases:
 
         # Inject a recent cached battery reading
         commands_mgr._last_battery_statuses = {0: (11.1, 2.2, time.time())}  # pylint: disable=protected-access
-        commands_mgr._battery_status_connection = mock_master  # pylint: disable=protected-access
+        commands_mgr._battery_status_session = (mock_master, (1, 1))  # pylint: disable=protected-access
 
         data, _ = commands_mgr.get_battery_statuses()
 
@@ -663,6 +675,8 @@ class TestFlightControllerCommandsEdgeCases:
         """Unavailable BATTERY_STATUS readings should remain unknown."""
         mock_master, mock_conn_mgr = mock_connected_master
         mock_battery_msg = MagicMock(id=0, voltages_ext=[0] * 4)
+        mock_battery_msg.get_srcSystem.return_value = 1
+        mock_battery_msg.get_srcComponent.return_value = 1
         mock_battery_msg.voltages = [-1]
         mock_battery_msg.current_battery = -1
         mock_master.recv_match.side_effect = [mock_battery_msg, None]
@@ -682,6 +696,8 @@ class TestFlightControllerCommandsEdgeCases:
         mock_master, mock_conn_mgr = mock_connected_master
         mock_ack = MagicMock()
         mock_ack.command = mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST
+        mock_ack.get_srcSystem.return_value = 1
+        mock_ack.get_srcComponent.return_value = 1
         mock_ack.result = mavutil.mavlink.MAV_RESULT_DENIED
         mock_master.recv_match.return_value = mock_ack
 
@@ -731,6 +747,40 @@ class TestFlightControllerCommandsEdgeCases:
 
         assert success is True
         assert error == ""
+
+
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("test_all_motors", (4, 10, 2)),
+        ("test_motor", (0, "A", 1, 10, 2)),
+        ("test_motors_in_sequence", (1, 4, 10, 2)),
+        ("stop_all_motors", ()),
+    ],
+)
+def test_motor_commands_target_the_controller_whose_parameters_were_checked(
+    method: str, args: tuple[object, ...], mock_connected_master: tuple[MagicMock, Mock]
+) -> None:
+    """Every motor-test action uses the same controller, including the stop command."""
+    master, connection = mock_connected_master
+    connection.info = SimpleNamespace(system_id="3", component_id="2")
+    commands = FlightControllerCommands(
+        params_manager=Mock(fc_parameters={"BATT_MONITOR": 4.0}), connection_manager=connection
+    )
+    master.recv_match.return_value = MagicMock(
+        command=mavlink2.MAV_CMD_DO_MOTOR_TEST,
+        result=mavlink2.MAV_RESULT_ACCEPTED,
+        get_srcSystem=MagicMock(return_value=3),
+        get_srcComponent=MagicMock(return_value=2),
+    )
+
+    with patch("ardupilot_methodic_configurator.backend_flightcontroller_commands.time_sleep"):
+        assert commands.is_battery_monitoring_enabled()
+        assert getattr(commands, method)(*args) == (True, "")
+
+    sent = master.mav.command_long_send.call_args_list
+    assert len(sent) == (4 if method == "test_all_motors" else 1)
+    assert all(packet.args[:3] == (3, 2, mavlink2.MAV_CMD_DO_MOTOR_TEST) for packet in sent)
 
 
 class TestFlightControllerCommandsAllMotors:
@@ -805,6 +855,8 @@ class TestFlightControllerCommandsSequencedMotors:
 
         mock_ack = MagicMock()
         mock_ack.command = mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST
+        mock_ack.get_srcSystem.return_value = 1
+        mock_ack.get_srcComponent.return_value = 1
         mock_ack.result = mavutil.mavlink.MAV_RESULT_ACCEPTED
         mock_master.recv_match.return_value = mock_ack
 
@@ -876,6 +928,8 @@ class TestFlightControllerCommandsStopMotors:  # pylint: disable=too-few-public-
 
         mock_ack = MagicMock()
         mock_ack.command = mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST
+        mock_ack.get_srcSystem.return_value = 1
+        mock_ack.get_srcComponent.return_value = 1
         mock_ack.result = mavutil.mavlink.MAV_RESULT_ACCEPTED
         mock_master.recv_match.return_value = mock_ack
 
@@ -1798,6 +1852,8 @@ class TestFlightControllerCommandsBatteryEdgeCases:
         # Given: Setup with working telemetry first
         mock_master = MagicMock()
         mock_battery_msg = MagicMock(id=0, voltages_ext=[0] * 4)
+        mock_battery_msg.get_srcSystem.return_value = 1
+        mock_battery_msg.get_srcComponent.return_value = 1
         mock_battery_msg.voltages = [12000]  # 12V in millivolts
         mock_battery_msg.current_battery = 1050  # 10.5A in centiamps
         mock_master.recv_match.side_effect = [mock_battery_msg, None]
@@ -2328,12 +2384,90 @@ class TestCompassCalibrationTelemetryRequests:
         master.mav.command_long_send.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("method", "args", "command"),
+    [
+        ("set_flight_mode", (5,), mavlink2.MAV_CMD_DO_SET_MODE),
+        ("start_compass_calibration", (), mavlink2.MAV_CMD_DO_START_MAG_CAL),
+        ("cancel_compass_calibration", (), mavlink2.MAV_CMD_DO_CANCEL_MAG_CAL),
+        ("start_accel_calibration_simple", (), mavlink2.MAV_CMD_PREFLIGHT_CALIBRATION),
+    ],
+)
+def test_shared_link_commands_wait_for_selected_autopilot(method: str, args: tuple[int, ...], command: int) -> None:
+    """A different vehicle or companion cannot reject the selected controller's command."""
+    master = MagicMock(target_system=2, target_component=1)
+    connection = Mock(master=master, info=SimpleNamespace(system_id="3", component_id="1"))
+    commands = FlightControllerCommands(Mock(), connection)
+    replies = []
+    for system, component, result in [(2, 1, 2), (3, 191, 2), (3, 1, 0)]:
+        ack = mavlink2.MAVLink_command_ack_message(command, result)
+        ack.pack(mavlink2.MAVLink(None, srcSystem=system, srcComponent=component))
+        replies.append(ack)
+    master.recv_match.side_effect = lambda **_kwargs: (
+        replies.pop(0) if replies and master.mav.command_long_send.called else None
+    )
+
+    assert getattr(commands, method)(*args) == (True, "")
+    assert master.mav.command_long_send.call_args.args[:3] == (3, 1, command)
+
+
+def test_shared_link_level_and_accel_ignore_foreign_completion() -> None:
+    """Only the selected vehicle can finish leveling or advance the accelerometer wizard."""
+    master = MagicMock(target_system=2, target_component=1)
+    connection = Mock(master=master, info=SimpleNamespace(system_id="3", component_id="1"))
+    commands = FlightControllerCommands(Mock(), connection)
+    ack = mavlink2.MAVLink_command_ack_message(mavlink2.MAV_CMD_PREFLIGHT_CALIBRATION, 0)
+    ack.pack(mavlink2.MAVLink(None, srcSystem=2, srcComponent=1))
+    assert commands.start_accel_calibration_level() == (True, "")
+    master.recv_match.side_effect = [ack, None]
+    assert commands.poll_accel_calibration_level() is None
+    master.recv_match.side_effect = [None]
+    commands.abort_level_calibration()
+    assert commands.send_accel_calibration_full_start() == (True, "")
+    position = Mock(command=mavlink2.MAV_CMD_ACCELCAL_VEHICLE_POS, param1=167)
+    position.get_srcSystem.return_value, position.get_srcComponent.return_value = 3, 191
+    master.recv_match.side_effect = [position, None]
+    assert commands.poll_accel_cal_vehicle_pos() is None
+    assert commands.confirm_accel_vehicle_pos(1) == (True, "")
+    assert [call.args[:2] for call in master.mav.command_long_send.call_args_list] == [(3, 1)] * 3
+
+
+def test_shared_link_compass_ignores_foreign_reports_and_progress() -> None:
+    """Another vehicle's calibration cannot update the compass wizard."""
+    master = MagicMock(target_system=2, target_component=1)
+    connection = Mock(master=master, info=SimpleNamespace(system_id="3", component_id="1"))
+    commands = FlightControllerCommands(Mock(), connection)
+    progress, report = Mock(), Mock()
+    progress.get_type.return_value, report.get_type.return_value = "MAG_CAL_PROGRESS", "MAG_CAL_REPORT"
+    for packet in (progress, report):
+        packet.get_srcSystem.return_value, packet.get_srcComponent.return_value = 2, 1
+    master.recv_msg.side_effect = [progress, report, None]
+    assert not commands.get_compass_calibration_progress()
+
+
 class TestMultipleBatteryTelemetry:
     """Keep each battery's readings independent through actual MAVLink message handling."""
 
     @staticmethod
     def _battery_message(battery_id: int, voltage: int, current: int = 210) -> mavlink2.MAVLink_battery_status_message:
         return mavlink2.MAVLink_battery_status_message(battery_id, 0, 0, 32767, [voltage] + [65535] * 9, current, -1, -1, -1)
+
+    def test_motor_test_reads_battery_telemetry_only_from_the_selected_controller(self) -> None:
+        """A foreign reading cannot replace the selected controller's battery voltage."""
+        selected = self._battery_message(0, 12400)
+        foreign = self._battery_message(0, 16000)
+        selected.pack(mavlink2.MAVLink(None, srcSystem=3, srcComponent=1))
+        foreign.pack(mavlink2.MAVLink(None, srcSystem=2, srcComponent=1))
+        foreign._timestamp = 100  # pylint: disable=protected-access
+        master = MagicMock(target_system=2, target_component=1, messages={"BATTERY_STATUS": foreign})
+        master.recv_match.side_effect = [selected, foreign, None]
+        commands = FlightControllerCommands(
+            params_manager=Mock(fc_parameters={"BATT_MONITOR": 4}),
+            connection_manager=Mock(master=master, info=SimpleNamespace(system_id="3", component_id="1")),
+        )
+
+        with patch("ardupilot_methodic_configurator.backend_flightcontroller_commands.time_time", return_value=100):
+            assert commands.get_battery_statuses() == ({0: (12.4, 2.1)}, "")
 
     def test_cached_battery_packets_expire_independently_without_refreshing_their_age(self) -> None:
         """
@@ -2539,6 +2673,7 @@ def test_successful_command_diagnostics_preserve_the_requested_operation(  # pyl
     """
     master, connection = mock_connected_master
     ack = mavlink2.MAVLink_command_ack_message(command, mavlink2.MAV_RESULT_ACCEPTED)
+    ack.pack(mavlink2.MAVLink(None, srcSystem=1, srcComponent=1))
     master.recv_match.side_effect = [None, ack]
     commands = FlightControllerCommands(params_manager=Mock(), connection_manager=connection)
     with caplog.at_level("INFO"):
@@ -2611,6 +2746,7 @@ def test_rejected_commands_report_the_requested_operation_and_preserve_cached_pa
     """
     master, connection = mock_connected_master
     ack = mavlink2.MAVLink_command_ack_message(command, mavlink2.MAV_RESULT_DENIED)
+    ack.pack(mavlink2.MAVLink(None, srcSystem=1, srcComponent=1))
     replies = iter([None, ack])
     master.recv_match.side_effect = lambda **_kwargs: next(replies, None)
     parameters = Mock(fc_parameters={"KEEP": 42})
@@ -2687,6 +2823,7 @@ def test_battery_cache_uses_original_valid_receipt_times_and_skips_missing_prima
     """
     master, connection = mock_connected_master
     battery = mavlink2.MAVLink_battery_status_message(1, 0, 0, 32767, [24800] + [65535] * 9, 210, -1, -1, -1)
+    battery.pack(mavlink2.MAVLink(None, srcSystem=1, srcComponent=1))
     battery._timestamp = timestamp  # pylint: disable=protected-access
     master.messages = {"BATTERY_STATUS": battery}
     master.recv_match.return_value = None
@@ -2951,9 +3088,12 @@ def test_battery_stream_retries_preserve_payload_interval_and_each_acknowledgeme
     THEN: Three complete requests and their diagnostics retain the chosen interval and result
     """
     master, connection = mock_connected_master
-    master.recv_match.return_value = mavlink2.MAVLink_command_ack_message(
+    connection.info = SimpleNamespace(system_id="3", component_id="2")
+    ack = mavlink2.MAVLink_command_ack_message(
         mavlink2.MAV_CMD_SET_MESSAGE_INTERVAL, mavlink2.MAV_RESULT_ACCEPTED if accepted else mavlink2.MAV_RESULT_DENIED
     )
+    ack.pack(mavlink2.MAVLink(None, srcSystem=3, srcComponent=2))
+    master.recv_match.return_value = ack
     commands = FlightControllerCommands(params_manager=Mock(), connection_manager=connection)
     expected_interval = 1000000 if interval is None else interval
     with (
@@ -2971,9 +3111,16 @@ def test_battery_stream_retries_preserve_payload_interval_and_each_acknowledgeme
         else "Failed to request periodic battery status: Command denied"
     )
     assert result == ((True, "") if accepted else (False, final_message))
-    expected_header = (1, 1, mavlink2.MAV_CMD_SET_MESSAGE_INTERVAL, 0)
-    expected_parameters = (mavlink2.MAVLINK_MSG_ID_BATTERY_STATUS, expected_interval, *(0,) * 5)
-    assert [entry.args for entry in master.mav.command_long_send.call_args_list] == [expected_header + expected_parameters] * 3
+    expected_command = (
+        3,
+        2,
+        mavlink2.MAV_CMD_SET_MESSAGE_INTERVAL,
+        0,
+        mavlink2.MAVLINK_MSG_ID_BATTERY_STATUS,
+        expected_interval,
+        *(0,) * 5,
+    )
+    assert [entry.args for entry in master.mav.command_long_send.call_args_list] == [expected_command] * 3
     expected_logs = []
     for attempt in (1, 2, 3):
         if accepted:
@@ -3316,10 +3463,9 @@ def test_mavlink_one_battery_status_without_extension_cells_still_reports_pack_v
     THEN: Missing MAVLink 2 extension cells do not discard the measurement.
     """
     master, connection = mock_connected_master
-    master.recv_match.side_effect = [
-        mavlink1.MAVLink_battery_status_message(0, 0, 0, 32767, [12400] + [65535] * 9, 210, -1, -1, -1),
-        None,
-    ]
+    battery = mavlink1.MAVLink_battery_status_message(0, 0, 0, 32767, [12400] + [65535] * 9, 210, -1, -1, -1)
+    battery.pack(mavlink1.MAVLink(None, srcSystem=1, srcComponent=1))
+    master.recv_match.side_effect = [battery, None]
     master.messages = {}
     commands = FlightControllerCommands(params_manager=Mock(fc_parameters={"BATT_MONITOR": 4}), connection_manager=connection)
     assert commands.get_battery_statuses() == ({0: (12.4, 2.1)}, "")
@@ -3376,10 +3522,12 @@ def test_compass_start_does_not_ignore_a_rejection_after_progress_telemetry(
     connection.info = SimpleNamespace(system_id="1", component_id="1")
     progress = mavlink2.MAVLink_mag_cal_progress_message(0, 1, 2, 0, 10, [0] * 10, 0, 0, 0)
     progress._header.srcSystem, progress._header.srcComponent = 1, 1  # pylint: disable=protected-access
+    rejection = mavlink2.MAVLink_command_ack_message(mavlink2.MAV_CMD_DO_START_MAG_CAL, 2)
+    rejection.pack(mavlink2.MAVLink(None, srcSystem=1, srcComponent=1))
     master.recv_match.side_effect = [
         None,
         progress,
-        mavlink2.MAVLink_command_ack_message(mavlink2.MAV_CMD_DO_START_MAG_CAL, 2),
+        rejection,
         None,
     ]
     now = [0.0]
@@ -3427,6 +3575,7 @@ def test_missing_primary_instance_does_not_hide_cached_secondary_battery(
     """
     master, connection = mock_connected_master
     battery = mavlink2.MAVLink_battery_status_message(1, 0, 0, 32767, [24800] + [65535] * 9, 210, -1, -1, -1)
+    battery.pack(mavlink2.MAVLink(None, srcSystem=1, srcComponent=1))
     battery._timestamp = 1.0  # pylint: disable=protected-access
     master.messages = {"BATTERY_STATUS[1]": battery}
     master.recv_match.return_value = None

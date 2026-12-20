@@ -224,6 +224,8 @@ class TestFlightControllerCommandsFailureBranches:
 
             mock_ack = MagicMock()
             mock_ack.command = mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST
+            mock_ack.get_srcSystem.return_value = mock_master.target_system
+            mock_ack.get_srcComponent.return_value = mock_master.target_component
             mock_ack.result = result_code
 
             mock_master.recv_match.return_value = mock_ack
@@ -249,6 +251,8 @@ class TestFlightControllerCommandsFailureBranches:
 
         mock_ack = MagicMock()
         mock_ack.command = mavutil.mavlink.MAV_CMD_PREFLIGHT_STORAGE
+        mock_ack.get_srcSystem.return_value = mock_master.target_system
+        mock_ack.get_srcComponent.return_value = mock_master.target_component
         mock_ack.result = mavutil.mavlink.MAV_RESULT_DENIED
         mock_master.recv_match.return_value = mock_ack
 

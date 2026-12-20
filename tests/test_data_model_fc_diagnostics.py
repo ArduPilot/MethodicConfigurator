@@ -17,6 +17,7 @@ import pytest
 from pymavlink.dialects.v20.ardupilotmega import MAVLink_statustext_message
 
 from ardupilot_methodic_configurator import data_model_fc_diagnostics as diagnostics
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import selected_autopilot_source
 
 # pylint: disable=protected-access
 
@@ -433,6 +434,46 @@ def test_incomplete_source_identifiers_are_reported_as_unknown(system: object, c
     assert diagnostics.message_source(SimpleNamespace()) is None
     assert diagnostics.message_source(SimpleNamespace(get_srcSystem=lambda: 1)) is None
     assert diagnostics.message_source(SimpleNamespace(get_srcComponent=lambda: 1)) is None
+
+
+@pytest.mark.parametrize(
+    ("info", "master", "expected"),
+    [
+        pytest.param(SimpleNamespace(system_id="1", component_id="1"), None, None, id="disconnected"),
+        pytest.param(
+            SimpleNamespace(system_id="2", component_id="1"),
+            SimpleNamespace(target_system=1, target_component=0),
+            (2, 1),
+            id="selected-ids-win",
+        ),
+        pytest.param(
+            SimpleNamespace(system_id="", component_id=""),
+            SimpleNamespace(target_system=1, target_component=1),
+            (1, 1),
+            id="connection-target-fallback",
+        ),
+        pytest.param(
+            SimpleNamespace(system_id="x", component_id="1"),
+            SimpleNamespace(target_system=3, target_component=0),
+            None,
+            id="nondecimal-id-falls-back",
+        ),
+        pytest.param(None, SimpleNamespace(target_system=1, target_component=0), None, id="broadcast-component-unknown"),
+        pytest.param(None, SimpleNamespace(target_system=0, target_component=1), None, id="system-unknown"),
+        pytest.param(None, SimpleNamespace(), None, id="no-targets"),
+    ],
+)
+def test_selected_autopilot_source_prefers_heartbeat_ids(
+    info: object, master: object, expected: tuple[int, int] | None
+) -> None:
+    """
+    The selected autopilot is identified by its HEARTBEAT IDs, else by the connection target.
+
+    GIVEN: Stored autopilot IDs and pymavlink connection targets in various states
+    WHEN: The selected autopilot's source is resolved
+    THEN: A source is returned only when both IDs are known and non-zero
+    """
+    assert selected_autopilot_source(info, master) == expected
 
 
 def test_padded_chunk_without_source_or_sequence_metadata_completes_immediately() -> None:
