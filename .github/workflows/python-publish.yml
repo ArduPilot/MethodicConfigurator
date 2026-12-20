@@ -96,6 +96,8 @@ jobs:
       publish-stable: true
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
   pypi_upload:
     if: github.event_name == 'push' || inputs.channel == 'both' || inputs.channel == 'pypi'
