@@ -52,9 +52,6 @@ jobs:
       matrix:
         python-version: ['3.15.3']
 
-    outputs:
-      hashes: ${{ steps.hash.outputs.hashes }}
-
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -65,6 +62,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-tags: true
+          persist-credentials: false
 
       # https://docs.astral.sh/uv/guides/integration/github/
       - name: Install uv and set the python version
@@ -264,21 +262,6 @@ jobs:
           }
           Get-Content -Raw git_hash.txt
 
-      - name: Debug GitHub token and permissions
-        run: |
-          Write-Host "Checking GitHub token and permissions"
-          # Don't print the actual token, just check if it exists
-          if ([string]::IsNullOrEmpty("${{ secrets.GITHUB_TOKEN }}")) {
-            Write-Host "::warning::GITHUB_TOKEN is empty or not accessible"
-          } else {
-            Write-Host "GITHUB_TOKEN is available"
-          }
-
-          # Check if running in fork (which may have limited permissions)
-          if ("${{ github.repository }}" -ne "${{ github.repository_owner }}/${{ github.event.repository.name }}") {
-            Write-Host "::warning::Running in a fork which may have limited permissions"
-          }
-
       - name: Build installer
         run: |
           cd windows
@@ -319,16 +302,6 @@ jobs:
           }
           if (Test-Path "$app/credits/update_credits_licenses.py") { throw 'Development updater was included.' }
 
-      # https://github.com/slsa-framework/slsa-github-generator/blob/main/internal/builders/generic/README.md
-      - name: Generate hashes
-        id: hash
-        shell: bash
-        run: |
-          cd windows/Output
-          # Generate SHA256 hashes in the format expected by SLSA (sha256sum format)
-          sha256sum *.exe > checksums.txt
-          echo "hashes=$(cat checksums.txt | base64 -w0)" >> "$GITHUB_OUTPUT"
-
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -351,6 +324,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         id: setup-python
@@ -441,6 +416,7 @@ jobs:
         with:
           name: macos-dmg
           path: macos/Output/*.dmg
+          if-no-files-found: error
           retention-days: 7
 
   build_linux:
@@ -457,6 +433,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install system dependencies for tkinter
         run: |
@@ -532,9 +510,10 @@ jobs:
           chmod +x "$APPDIR/AppRun"
 
           # Download appimagetool (use --appimage-extract-and-run since FUSE is unavailable in CI)
-          # Use a pinned release for security and reproducibility
+          # Renovate updates only the version in the URL. Update the SHA-256 below from the same upstream release before merging.
           wget -q "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
             -O appimagetool
+          echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool' | sha256sum --check
           chmod +x appimagetool
 
           ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "$OUTPUT_DIR/$APPIMAGE_NAME"
@@ -544,41 +523,28 @@ jobs:
         with:
           name: linux-appimage
           path: linux/Output/*.AppImage
+          if-no-files-found: error
           retention-days: 7
 
-  # Generate SLSA provenance using the official generic workflow
-#  provenance:
-#    needs: [build_windows]
-#    permissions:
-#      actions: read    # To read the workflow path
-#      id-token: write  # To sign the provenance
-#      contents: write  # To add assets to a release
-#    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@4876e96b8268fd8b7b8d8574718d06c0d0426d40 # latest commit
-#    with:
-#      base64-subjects: "${{ needs.build_windows.outputs.hashes }}"
-#      upload-assets: ${{ startsWith(github.ref, 'refs/tags/v') }}  # Only upload to releases for v* tags
-#      continue-on-error: false  # Explicit error handling - fail fast for security issues
-
-  # Release job that depends on provenance generation
-  release:
-    #    needs: [build_windows, provenance]
+  attest:
     needs: [build_windows, build_macos, build_linux]
-    runs-on: windows-latest
+    runs-on: ubuntu-24.04
     if: >-
       (inputs.publish-stable && github.ref_type == 'tag') ||
       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     permissions:
-      contents: write
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download Windows build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -608,7 +574,7 @@ jobs:
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         shell: pwsh
         run: |
-          $files = Get-ChildItem release-artifacts\*.* | Where-Object { $_.Extension -in '.exe', '.dmg', '.AppImage' }
+          $files = Get-ChildItem release-artifacts -File | Where-Object { $_.Extension -in '.exe', '.dmg', '.AppImage' }
           foreach ($file in $files) {
             if ($file.Extension -eq '.exe') {
               $newName = $file.Name -replace 'ardupilot_methodic_configurator_.*_windows_setup\.exe$', 'ardupilot_methodic_configurator_latest_pre_release_windows_setup.exe'
@@ -627,13 +593,108 @@ jobs:
             }
           }
 
+      - name: Validate release asset set
+        id: assets
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for suffix in _windows_setup.exe _macos_setup.dmg _linux_setup.AppImage -src.tar.gz -dependencies.uv.lock -sbom.spdx.json; do
+            matches=(release-artifacts/*"$suffix")
+            if [[ ${#matches[@]} -ne 1 || ! -s "${matches[0]}" ]]; then
+              echo "::error::Expected one nonempty release asset ending in $suffix"
+              exit 1
+            fi
+          done
+          files=(release-artifacts/*)
+          if [[ ${#files[@]} -ne 6 ]]; then
+            echo "::error::Unexpected release assets"
+            exit 1
+          fi
+          printf 'sbom=%s\n' "${matches[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign release asset provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-artifacts/*
+
+      - name: Sign source SBOM attestation
+        id: source-sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            release-artifacts/*-src.tar.gz
+            release-artifacts/*-dependencies.uv.lock
+          predicate-type: https://spdx.dev/Document/v3
+          predicate-path: ${{ steps.assets.outputs.sbom }}
+
+      - name: Include Sigstore bundles with release assets
+        shell: bash
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.source-sbom.outputs.bundle-path }}
+        run: |
+          cp -- "$PROVENANCE_BUNDLE" release-artifacts/provenance.sigstore.json
+          cp -- "$SBOM_BUNDLE" release-artifacts/source-sbom.sigstore.json
+
+      - name: Upload signed release assets
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-release-assets-${{ github.run_attempt }}
+          path: release-artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: attest
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      attestations: read
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Download signed release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.attest.outputs.artifact-id }}
+          path: release-artifacts
+
+      - name: Verify release asset attestations
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $provenance = 'release-artifacts/provenance.sigstore.json'
+          $sbom = 'release-artifacts/source-sbom.sigstore.json'
+          $policy = @('--repo', $env:GITHUB_REPOSITORY,
+            '--signer-workflow', "$env:GITHUB_REPOSITORY/.github/workflows/package_and_release.yml",
+            '--source-ref', $env:GITHUB_REF, '--source-digest', $env:GITHUB_SHA,
+            '--deny-self-hosted-runners')
+          $assets = @(Get-ChildItem release-artifacts -File |
+            Where-Object { $_.Name -notin 'provenance.sigstore.json', 'source-sbom.sigstore.json' })
+          if ($assets.Count -ne 6) { throw 'Expected six release assets to verify.' }
+          foreach ($asset in $assets) {
+            gh attestation verify $asset.FullName @policy --bundle $provenance
+            if ($LASTEXITCODE -ne 0) { throw "Provenance verification failed for $($asset.Name)." }
+            if ($asset.Name -like '*-src.tar.gz' -or $asset.Name -like '*-dependencies.uv.lock') {
+              gh attestation verify $asset.FullName @policy --bundle $sbom --predicate-type https://spdx.dev/Document/v3
+              if ($LASTEXITCODE -ne 0) { throw "Source SBOM verification failed for $($asset.Name)." }
+            }
+          }
+
       - name: Generate categorized release notes
         id: release_notes
         shell: pwsh
         run: |
           # Determine if this is a pre-release or stable release
-          $isPreRelease = "${{ github.ref }}" -eq "refs/heads/${{ github.event.repository.default_branch }}"
-          $isStableRelease = "${{ github.ref }}" -like "refs/tags/v*"
+          $isPreRelease = $env:GITHUB_REF_TYPE -eq 'branch'
+          $isStableRelease = $env:GITHUB_REF_TYPE -eq 'tag'
 
           try {
             if ($isPreRelease) {
@@ -743,7 +804,7 @@ jobs:
 
               if (-not $releases) {
                 Write-Host "All methods failed to fetch releases, using fallback"
-                $currentVersion = "${{ github.ref }}" -replace "refs/tags/", ""
+                $currentVersion = $env:GITHUB_REF_NAME
                 $fallbackNotes = @"
           ## 🎉 Stable Release
 
@@ -764,7 +825,7 @@ jobs:
               }
 
               $allReleases = $releases | ConvertFrom-Json
-              $currentTag = "${{ github.ref }}" -replace "refs/tags/", ""
+              $currentTag = $env:GITHUB_REF_NAME
               $previousRelease = $allReleases | Where-Object { $_.tagName -ne $currentTag -and $_.tagName -like "v*" } | Select-Object -First 1
 
               if ($previousRelease -and $previousRelease.tagName) {
@@ -970,7 +1031,7 @@ jobs:
           **Full Changelog**: https://github.com/${{ github.repository }}/compare/${compareFrom}...${{ github.sha }}
           "@
             } else {
-              $currentVersion = "${{ github.ref }}" -replace "refs/tags/", ""
+              $currentVersion = $env:GITHUB_REF_NAME
               $fullNotes = @"
           ### Changes since previous release (${compareFrom}):
           ${changesSummary}${contributorsSection}
@@ -1018,21 +1079,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Debug Pre Release Condition
-        shell: pwsh
-        run: |
-          $formatted = "refs/heads/${{ github.event.repository.default_branch }}"
-          Write-Host "github.ref == format('refs/heads/{{0}}', github.event.repository.default_branch):"
-          if ("${{ github.ref }}" -eq $formatted) { Write-Host 'true' } else { Write-Host 'false' }
-          Write-Host "steps.check_tags.outputs.has_stable_tag == 'false':"
-          if ("${{ steps.check_tags.outputs.has_stable_tag }}" -eq 'false') { Write-Host 'true' } else { Write-Host 'false' }
-          Write-Host "github.ref == 'refs/heads/master' && steps.check_tags.outputs.has_stable_tag == 'false':"
-          if (("${{ github.ref }}" -eq $formatted) -and ("${{ steps.check_tags.outputs.has_stable_tag }}" -eq 'false')) { Write-Host 'true' } else { Write-Host 'false' }
-
       - name: Delete previous Pre Release
         if: startsWith(github.ref, 'refs/tags/v') || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.check_tags.outputs.has_stable_tag == 'false')
         run: |
-          gh release delete latest-development-build --cleanup-tag
+          gh release delete latest-development-build --cleanup-tag --repo "$env:GITHUB_REPOSITORY"
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Successfully deleted previous release"
           } else {
@@ -1047,9 +1097,11 @@ jobs:
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.check_tags.outputs.has_stable_tag == 'false'
         with:
           tag_name: "latest-development-build"
+          target_commitish: ${{ github.sha }}
           prerelease: true
           name: "🚧 Development Build 🚧"
           files: release-artifacts/*
+          fail_on_unmatched_files: true
           body: ${{ steps.release_notes.outputs.notes || '' }}
           generate_release_notes: ${{ steps.release_notes.outputs.notes == '' }}
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -1060,6 +1112,7 @@ jobs:
         with:
           prerelease: false
           files: release-artifacts/*
+          fail_on_unmatched_files: true
           body: ${{ steps.release_notes.outputs.notes || '' }}
           generate_release_notes: ${{ steps.release_notes.outputs.notes == '' }}
           token: ${{ secrets.GITHUB_TOKEN }}
