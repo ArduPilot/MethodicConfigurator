@@ -13,7 +13,7 @@ if %errorLevel% neq 0 (
 )
 
 :: Set download URL and temp file
-set "GETTEXT_RELEASE=v0.26-v1.17"
+set "GETTEXT_RELEASE=v1.0-v1.19"
 for /f "tokens=1,2 delims=-v" %%G in ("%GETTEXT_RELEASE%") do (
     set "URL=https://github.com/mlocati/gettext-iconv-windows/releases/download/%GETTEXT_RELEASE%/gettext%%G-iconv%%H-shared-64.exe"
 )
