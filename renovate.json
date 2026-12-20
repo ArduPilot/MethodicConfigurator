@@ -184,7 +184,7 @@
     {
       "customType": "regex",
       "description": "Update the Inno Setup 7 release used by the Windows build",
-      "managerFilePatterns": ["/^\\.github\\/workflows\\/build_windows_macos\\.yml$/"],
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/package_and_release\\.yml$/"],
       "matchStrings": [
         "INNO_SETUP_TAG: '(?<currentValue>is-7_\\d+_\\d+)'"
       ],
@@ -206,7 +206,7 @@
     {
       "customType": "regex",
       "description": "Keep both lxml wheel fallback URLs on the same upstream release",
-      "managerFilePatterns": ["/^pyproject\\.toml$/", "/^\\.github\\/workflows\\/build_windows_macos\\.yml$/"],
+      "managerFilePatterns": ["/^pyproject\\.toml$/", "/^\\.github\\/workflows\\/package_and_release\\.yml$/"],
       "matchStrings": [
         "github\\.com/lxml/lxml/releases/expanded_assets/lxml-(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
