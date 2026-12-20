@@ -13,6 +13,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 from argparse import ArgumentParser
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from functools import partial
 from logging import debug as logging_debug
 from logging import info as logging_info
@@ -24,6 +25,7 @@ from time import sleep as time_sleep
 from typing import TYPE_CHECKING, Any, cast
 
 from pymavlink import mavutil
+from pymavlink.dialects.v20 import ardupilotmega as mavlink
 from serial.tools.list_ports_common import ListPortInfo
 
 from ardupilot_methodic_configurator import _
@@ -85,7 +87,7 @@ from ardupilot_methodic_configurator.data_model_firmware_upload import (
     verify_expected_firmware_digest,
     verify_reconnected_firmware,
 )
-from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo, autopilot_request_target
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 
 if TYPE_CHECKING:
@@ -93,6 +95,16 @@ if TYPE_CHECKING:
 
 DEFAULT_REBOOT_TIME: int = 8
 FIRMWARE_RECONNECT_RESOLVE_TIMEOUT: float = 15.0
+
+
+@dataclass(frozen=True)
+class _PendingAutopilotAddress:
+    """Track a requested address change until it takes effect at reboot."""
+
+    master: MavlinkConnection
+    previous: tuple[int, int]
+    expected: tuple[int, int]
+    factory_reset: bool = False
 
 
 class _BootloaderEntryCoordinator:  # pylint: disable=too-few-public-methods
@@ -286,6 +298,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             progress_callback(5, 100)
 
         self._reboot_time = reboot_time
+        self._pending_system_id: _PendingAutopilotAddress | None = None
+        self._address_listeners: set[Callable[[str, tuple[int, int], tuple[int, int]], None]] = set()
         self._sleep = time_sleep if sleep is None else sleep
         self._clock = time_monotonic if clock is None else clock
         self._network_ports = network_ports if network_ports is not None else FlightControllerConnection.DEFAULT_NETWORK_PORTS
@@ -451,6 +465,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         self,
         progress_callback: Callable[[int, int], None] | None = None,
         extra_sleep_time: int | None = None,
+        *,
+        target: tuple[int, int] | None = None,
     ) -> str:
         """
         Reset the flight controller and reconnect.
@@ -458,6 +474,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         Args:
             progress_callback: Callback for reset and reconnect progress stages.
             extra_sleep_time (int, optional): The time in seconds to wait before reconnecting.
+            target: Optional destination already used for the factory erase.
 
         """
         master = self.master
@@ -465,9 +482,21 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             logging_warning(_("Cannot reset flight controller: not connected"))
             return ""
         connection_baudrate = self.active_baudrate
-        # Issue a reset
-        reboot_autopilot = cast("Callable[[], None]", getattr(master, "reboot_autopilot"))  # noqa: B009
-        reboot_autopilot()
+        expected_uid = self.info.hw_unique_id
+        # Param1 requests an autopilot reboot. The remaining command parameters are unused.
+        if target is None:
+            target = autopilot_request_target(self.info, master)
+        pending = self._pending_system_id
+        if pending is not None and (pending.master is not master or pending.previous != target):
+            pending = None
+        expected_target = pending.expected if pending is not None else target
+        reboot_parameters = (1, 0, 0, 0, 0, 0, 0)
+        master.mav.command_long_send(
+            *target,
+            mavlink.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
+            0,  # confirmation
+            *reboot_parameters,
+        )
         logging_info(_("Reset command sent to ArduPilot."))
         self._sleep(0.3)  # Short delay for command to be sent
 
@@ -487,12 +516,33 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
                 self._sleep(1)
 
         # Reconnect to the flight controller
-        return self.create_connection_with_retry(
+        error = self.create_connection_with_retry(
             progress_callback=None,
             baudrate=connection_baudrate,
             reconnect_progress_callback=progress_callback,
             is_reconnect=True,
+            expected_target=expected_target,
+            expected_uid=expected_uid,
         )
+        if not error and pending is not None and expected_uid and self.info.hw_unique_id == expected_uid:
+            current = autopilot_request_target(self.info, self.master)
+            # A factory erase can restore an OEM system ID even when its default was unavailable.
+            if current == expected_target or pending.factory_reset:
+                self._notify_autopilot_address_change(expected_uid, target, current)
+        return error
+
+    def observe_autopilot_address_changes(
+        self, listener: Callable[[str, tuple[int, int], tuple[int, int]], None]
+    ) -> Callable[[], None]:
+        """Subscribe to verified address changes and return a callback that unsubscribes."""
+        self._address_listeners.add(listener)
+        return lambda: self._address_listeners.discard(listener)
+
+    def _notify_autopilot_address_change(self, uid: str, previous: tuple[int, int], current: tuple[int, int]) -> None:
+        """Notify listeners after a requested change has been verified."""
+        if previous != current:
+            for listener in tuple(self._address_listeners):
+                listener(uid, previous, current)
 
     def discover_connections(
         self,
@@ -510,6 +560,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
 
     def disconnect(self) -> None:
         """Close the connection to the flight controller - delegates to connection manager."""
+        self._pending_system_id = None
         self._connection_manager.disconnect()
         # Clear parameter cache via params manager
         self._params_manager.clear_parameters()
@@ -741,7 +792,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         """Retrieve autopilot version and banner - delegates to connection manager (testing only)."""
         return self._connection_manager._retrieve_autopilot_version_and_banner(timeout)  # noqa: SLF001 # pylint: disable=protected-access
 
-    def connect(
+    def connect(  # pylint: disable=too-many-arguments
         self,
         device: str,
         progress_callback: Callable[[int, int], None] | None = None,
@@ -749,6 +800,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         baudrate: int | None = None,
         *,
         allow_bootloader: bool = False,
+        expected_target: tuple[int, int] | None = None,
+        expected_uid: str = "",
     ) -> str:
         """
         Establishes a MAVLink connection to the FlightController - delegates to connection manager.
@@ -764,6 +817,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             allow_bootloader: Only for firmware upload. Also accept a serial port that answers just
                 with the bootloader. Such a connection has no MAVLink master (see bootloader_only),
                 can only flash firmware, and is never remembered as the last successful connection.
+            expected_target: Restrict heartbeat selection on the specified device.
+            expected_uid: Require the original controller's hardware identity.
 
         Returns:
             str: An error message if the connection fails, otherwise an empty string indicating
@@ -795,6 +850,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             log_errors=log_errors,
             baudrate=baudrate,
             allow_bootloader=allow_bootloader,
+            expected_target=expected_target,
+            expected_uid=expected_uid,
         )
         if not error:
             self._remember_successful_connection(device)
@@ -818,6 +875,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         log_errors: bool = True,
         reconnect_progress_callback: Callable[[int, int], None] | None = None,
         is_reconnect: bool = False,
+        expected_target: tuple[int, int] | None = None,
+        expected_uid: str = "",
     ) -> str:
         """
         Attempts to create a connection to the flight controller - delegates to connection manager.
@@ -830,6 +889,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             log_errors: Whether to log errors
             reconnect_progress_callback: Optional callback for reset/reconnect progress stages.
             is_reconnect: Use reconnect retry behavior even without a UI callback.
+            expected_target: Restrict discovery to the rebooted controller when known.
+            expected_uid: Verify the original controller's hardware identity before reconnecting.
 
         Returns:
             str: An error message if connection fails, otherwise empty string
@@ -843,6 +904,8 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             log_errors=log_errors,
             reconnect_progress_callback=reconnect_progress_callback,
             is_reconnect=is_reconnect,
+            expected_target=expected_target,
+            expected_uid=expected_uid,
         )
 
     @staticmethod
@@ -881,8 +944,54 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         return params, defaults
 
     def set_param(self, param_name: str, param_value: float) -> tuple[bool, str]:
-        """Set a parameter on the flight controller - delegates to params manager."""
-        return self._params_manager.set_param(param_name, param_value)
+        """Send a parameter write and handle any change to the autopilot's address."""
+        master = self.master
+        if param_name not in ("MAV_SYSID", "SYSID_THISMAV") or master is None:
+            return self._params_manager.set_param(param_name, param_value)
+        return self._set_system_id(master, param_name, param_value)
+
+    def _set_system_id(self, master: MavlinkConnection, param_name: str, param_value: float) -> tuple[bool, str]:
+        """Verify the new address before using it, or track it for reboot on older firmware."""
+        if not isinstance(param_value, (int, float)) or not 1 <= param_value <= 255 or param_value != int(param_value):
+            return False, _("The MAVLink system ID must be an integer from 1 to 255.")
+        target = autopilot_request_target(self.info, master)
+        new_target = int(param_value), target[1]
+        if address_error := self._system_id_change_error(master, target, new_target):
+            return False, address_error
+        success, error = self._params_manager.set_param(param_name, param_value)
+        if not success or self.master is not master:
+            return False, error or _("The flight controller connection changed during the operation.")
+        if new_target != target and self.info.applies_system_id_immediately(param_name):
+            if not self._connection_manager.confirm_autopilot_address(new_target):
+                if self.master is master:
+                    self.disconnect()
+                return False, _("Could not verify the flight controller at its new MAVLink system ID. Reconnect to continue.")
+            self._pending_system_id = None
+            self._notify_autopilot_address_change(self.info.hw_unique_id, target, new_target)
+        elif new_target != target or self._pending_system_id is not None:
+            # Older firmware keeps responding at the old address until reboot.
+            # PARAM_SET returning successfully only confirms that the packet was sent.
+            try:
+                stored_id = self.fetch_param(param_name)
+            except TimeoutError:
+                stored_id = None
+            if self.master is not master or stored_id != param_value:
+                return False, _("Could not verify the stored MAVLink system ID.")
+            self._pending_system_id = _PendingAutopilotAddress(master, target, new_target)
+        return True, ""
+
+    def _system_id_change_error(
+        self, master: MavlinkConnection, current_target: tuple[int, int], new_target: tuple[int, int]
+    ) -> str:
+        """Check that the original board is identifiable and the proposed address is available."""
+        if new_target != current_target:
+            if not self.info.hw_unique_id:
+                return _("Cannot change the MAVLink system ID without a known flight controller hardware ID.")
+            if self._connection_manager.autopilot_address_in_use(new_target):
+                return _("MAVLink system ID %(system_id)s is already in use.") % {"system_id": new_target[0]}
+        if self.master is not master:
+            return _("The flight controller connection changed during the operation.")
+        return ""
 
     def fetch_param(self, param_name: str, timeout: int = 5) -> float | None:
         """Fetch a parameter from the flight controller - delegates to params manager."""
@@ -896,9 +1005,25 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             param_names, timeout, cancellation_requested=cancellation_requested
         )
 
-    def reset_all_parameters_to_default(self) -> tuple[bool, str]:
-        """Reset all parameters to their factory default values - delegates to commands manager."""
-        return self._commands_manager.reset_all_parameters_to_default()
+    def reset_all_parameters_to_default(self, *, target: tuple[int, int] | None = None) -> tuple[bool, str]:
+        """Reset parameters and expect ArduPilot's default system ID after reboot."""
+        master = self.master
+        if master is None:
+            return self._commands_manager.reset_all_parameters_to_default()
+        if target is None:
+            target = autopilot_request_target(self.info, master)
+        default_system_id = self._params_manager.default_system_id
+        if default_system_id is None:
+            default_system_id = 2 if self.info.vehicle_type == "AntennaTracker" else 1
+        default_target = default_system_id, target[1]
+        if address_error := self._system_id_change_error(master, target, default_target):
+            return False, address_error
+        success, error = self._commands_manager.reset_all_parameters_to_default(target=target)
+        if success and self.master is not master:
+            return False, _("The flight controller connection changed during the operation.")
+        if success:
+            self._pending_system_id = _PendingAutopilotAddress(master, target, default_target, factory_reset=True)
+        return success, error
 
     def reset_all_parameters_to_default_and_reconnect(
         self,
@@ -906,13 +1031,18 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         extra_sleep_time: int | None = None,
     ) -> tuple[bool, str]:
         """Reset all parameters to defaults, then reboot and reconnect the flight controller."""
-        success, error_message = self.reset_all_parameters_to_default()
+        master = self.master
+        if master is None:
+            return self.reset_all_parameters_to_default()
+        target = autopilot_request_target(self.info, master)
+        success, error_message = self.reset_all_parameters_to_default(target=target)
         if not success:
             return False, error_message
 
         reconnect_error = self.reset_and_reconnect(
             progress_callback,
             extra_sleep_time,
+            target=target,
         )
         return (False, reconnect_error) if reconnect_error else (True, "")
 

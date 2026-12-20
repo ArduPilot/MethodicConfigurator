@@ -16,12 +16,16 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import tempfile
 from argparse import ArgumentParser
 from collections.abc import Callable
+from io import BytesIO
+from itertools import count
 from pathlib import Path
+from time import time
 from typing import Any, cast  # pylint: disable=unused-import
 from unittest.mock import MagicMock, call, patch
 
 import pytest
 from pymavlink import mavutil
+from pymavlink.dialects.v20 import ardupilotmega as mavlink
 
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
@@ -37,10 +41,11 @@ from ardupilot_methodic_configurator.backend_flightcontroller_factory_serial imp
 )
 from ardupilot_methodic_configurator.backend_flightcontroller_files import LastLogDownloadResult
 from ardupilot_methodic_configurator.backend_flightcontroller_protocols import FileUploadCheckStatus, FileUploadResult
+from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import FlightControllerReconnect
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import (
     FlightControllerInfo,
 )
-from ardupilot_methodic_configurator.data_model_par_dict import ParDict
+from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 
 # pylint: disable=protected-access, too-many-lines
 
@@ -100,7 +105,13 @@ def test_remembered_blocking_endpoint_does_not_delay_automatic_discovery(discove
     assert fc.connect("", progress_callback=progress) == discovery_error
 
     manager.connect.assert_called_once_with(
-        device="", progress_callback=progress, log_errors=True, baudrate=None, allow_bootloader=False
+        device="",
+        progress_callback=progress,
+        log_errors=True,
+        baudrate=None,
+        allow_bootloader=False,
+        expected_target=None,
+        expected_uid="",
     )
     expected_pair = (device, 57600) if discovery_error else ("COM2", 115200)
     assert ProgramSettings.get_last_successful_connection() == expected_pair
@@ -118,7 +129,13 @@ def test_remembered_blocking_endpoint_can_still_be_selected_explicitly(device: s
     assert fc.connect(device, baudrate=57600) == ""
 
     manager.connect.assert_called_once_with(
-        device=device, progress_callback=None, log_errors=True, baudrate=57600, allow_bootloader=False
+        device=device,
+        progress_callback=None,
+        log_errors=True,
+        baudrate=57600,
+        allow_bootloader=False,
+        expected_target=None,
+        expected_uid="",
     )
     assert ProgramSettings.get_last_successful_connection() == (device, 57600)
 
@@ -140,7 +157,15 @@ def test_failed_remembered_connection_falls_back_and_only_success_replaces_it(tm
                     baudrate=57600,
                     timeout=FlightControllerConnection.CONNECTION_RETRY_TIMEOUT,
                 ),
-                call(device="", progress_callback=None, log_errors=True, baudrate=None, allow_bootloader=False),
+                call(
+                    device="",
+                    progress_callback=None,
+                    log_errors=True,
+                    baudrate=None,
+                    allow_bootloader=False,
+                    expected_target=None,
+                    expected_uid="",
+                ),
             ]
         )
         manager.connect.side_effect = ["unavailable", ""]
@@ -176,7 +201,13 @@ def test_invalid_saved_connection_is_ignored(tmp_path: Path, saved: object) -> N
         manager.connect.return_value = "no ports"
         assert fc.connect("") == "no ports"
         manager.connect.assert_called_once_with(
-            device="", progress_callback=None, log_errors=True, baudrate=None, allow_bootloader=False
+            device="",
+            progress_callback=None,
+            log_errors=True,
+            baudrate=None,
+            allow_bootloader=False,
+            expected_target=None,
+            expected_uid="",
         )
 
 
@@ -191,7 +222,13 @@ def test_explicit_connection_overrides_saved_pair_and_preserves_other_settings(t
         manager.active_baudrate = 1200
         assert fc.connect("COM2", baudrate=1200) == ""
         manager.connect.assert_called_once_with(
-            device="COM2", progress_callback=None, log_errors=True, baudrate=1200, allow_bootloader=False
+            device="COM2",
+            progress_callback=None,
+            log_errors=True,
+            baudrate=1200,
+            allow_bootloader=False,
+            expected_target=None,
+            expected_uid="",
         )
         assert ProgramSettings.get_last_successful_connection() == ("COM2", 1200)
         assert ProgramSettings.get_setting("gui_complexity") == "normal"
@@ -229,7 +266,13 @@ def test_settings_io_failure_does_not_prevent_connecting(caplog: pytest.LogCaptu
     ):
         assert fc.connect("") == ""
         manager.connect.assert_called_once_with(
-            device="", progress_callback=None, log_errors=True, baudrate=None, allow_bootloader=False
+            device="",
+            progress_callback=None,
+            log_errors=True,
+            baudrate=None,
+            allow_bootloader=False,
+            expected_target=None,
+            expected_uid="",
         )
         assert "Could not read last successful connection: read failed" in caplog.messages
         assert "Could not save last successful connection: write failed" in caplog.messages
@@ -253,7 +296,13 @@ def test_firmware_connection_accepts_bootloader_but_never_remembers_it(tmp_path:
         assert fc.connect("COM2", baudrate=57600, allow_bootloader=True) == ""
 
         manager.connect.assert_called_once_with(
-            device="COM2", progress_callback=None, log_errors=True, baudrate=57600, allow_bootloader=True
+            device="COM2",
+            progress_callback=None,
+            log_errors=True,
+            baudrate=57600,
+            allow_bootloader=True,
+            expected_target=None,
+            expected_uid="",
         )
         assert ProgramSettings.get_last_successful_connection() is None
 
@@ -289,7 +338,7 @@ def _build_flight_controller_with_mocks(
     mock_conn_mgr._populate_flight_controller_info = MagicMock()
     mock_conn_mgr._retrieve_autopilot_version_and_banner.return_value = "1.0"
 
-    mock_params_mgr = MagicMock()
+    mock_params_mgr = MagicMock(default_system_id=None)
     mock_params_mgr.PARAM_FETCH_POLL_DELAY = 0.01
     mock_params_mgr.fc_parameters = {}
     mock_params_mgr.download_params.return_value = ({}, ParDict())
@@ -497,13 +546,15 @@ def test_reset_and_reconnect_reboots_disconnects_and_reconnects(active_baudrate:
         events.append("disconnect")
         connection.active_baudrate = connection.baudrate
 
-    master.reboot_autopilot.side_effect = lambda: events.append("reboot")
+    master.mav.command_long_send.side_effect = lambda *_args: events.append("reboot")
     connection.disconnect.side_effect = disconnect
     connection.create_connection_with_retry.side_effect = reconnect
 
     assert fc.reset_and_reconnect(extra_sleep_time=0) == "RECONNECTED"
 
-    master.reboot_autopilot.assert_called_once_with()
+    master.mav.command_long_send.assert_called_once_with(
+        1, 1, mavlink.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 0, 1, 0, 0, 0, 0, 0, 0
+    )
     connection.disconnect.assert_called_once_with()
     connection.create_connection_with_retry.assert_called_once_with(
         progress_callback=None,
@@ -513,8 +564,501 @@ def test_reset_and_reconnect_reboots_disconnects_and_reconnects(active_baudrate:
         log_errors=True,
         reconnect_progress_callback=None,
         is_reconnect=True,
+        expected_target=(1, 1),
+        expected_uid="",
     )
     assert events == ["reboot", ("sleep", 0.3), "disconnect", ("sleep", 1), ("sleep", 1), "reconnect"]
+
+
+@pytest.mark.parametrize(
+    ("selected_ids", "connection_target", "expected_target"),
+    [
+        pytest.param(("1", "1"), (2, 1), (1, 1), id="different-system"),
+        pytest.param(("1", "1"), (1, 191), (1, 1), id="different-component"),
+        pytest.param(("1", ""), (2, 0), (1, 0), id="unknown-component"),
+        pytest.param(("", ""), (2, 0), (2, 0), id="connection-fallback"),
+        pytest.param(("0", "1"), (2, 0), (2, 0), id="broadcast-heartbeat-fallback"),
+    ],
+)
+def test_parameter_write_and_reboot_target_the_same_autopilot(
+    selected_ids: tuple[str, str], connection_target: tuple[int, int], expected_target: tuple[int, int]
+) -> None:
+    """
+    Reboot the controller that received the configuration change.
+
+    GIVEN: The selected autopilot IDs and the connection defaults may differ
+    WHEN: A parameter is written and the controller is rebooted
+    THEN: Both MAVLink packets have the same expected destination
+    """
+    wire = BytesIO()
+    master = mavutil.mavfile(None, "test")
+    master.target_system, master.target_component = connection_target
+    master.mav = mavlink.MAVLink(wire, srcSystem=255, srcComponent=190)
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id(*selected_ids)
+    connection = MagicMock(master=master, info=info, active_baudrate=57600)
+    connection.create_connection_with_retry.return_value = ""
+    fc = FlightController(connection_manager=connection, reboot_time=0, sleep=MagicMock())
+
+    assert fc.set_param("BATT_MONITOR", 4.0) == (True, "")
+    assert fc.reset_and_reconnect() == ""
+
+    packets = mavlink.MAVLink(None).parse_buffer(wire.getvalue())
+    assert packets is not None
+    write, reboot = packets
+    assert isinstance(write, mavlink.MAVLink_param_set_message)
+    assert isinstance(reboot, mavlink.MAVLink_command_long_message)
+    assert reboot.command == mavlink.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN
+    assert reboot.param1 == 1
+    assert (write.target_system, write.target_component) == expected_target
+    assert (reboot.target_system, reboot.target_component) == expected_target
+    assert connection.create_connection_with_retry.call_args.kwargs["expected_target"] == expected_target
+
+
+@pytest.mark.parametrize("selected_accepts", [True, False])
+def test_factory_reset_uses_the_selected_autopilot_ack_and_reboots_only_on_success(selected_accepts: bool) -> None:
+    """Only an acceptance from the selected controller addressed to AMC can trigger a reboot."""
+    master = MagicMock(target_system=2, target_component=191, messages={})
+    master.mav.srcSystem = 255
+    master.mav.srcComponent = 190
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id("1", "1")
+    connection = MagicMock(master=master, info=info, active_baudrate=57600)
+    connection.create_connection_with_retry.return_value = ""
+    fc = FlightController(connection_manager=connection, reboot_time=0, sleep=MagicMock())
+    fc.fc_parameters = {"BATT_MONITOR": 4.0}
+
+    def ack(system: int, component: int, result: int, destination: tuple[int, int] = (0, 0)) -> MagicMock:
+        return MagicMock(
+            command=mavlink.MAV_CMD_PREFLIGHT_STORAGE,
+            result=result,
+            target_system=destination[0],
+            target_component=destination[1],
+            get_srcSystem=MagicMock(return_value=system),
+            get_srcComponent=MagicMock(return_value=component),
+        )
+
+    master.recv_match.side_effect = [
+        ack(2, 191, mavlink.MAV_RESULT_ACCEPTED),
+        ack(1, 191, mavlink.MAV_RESULT_ACCEPTED),
+        ack(1, 1, mavlink.MAV_RESULT_ACCEPTED, (254, 190)),
+        ack(1, 1, mavlink.MAV_RESULT_ACCEPTED, (255, 191)),
+        ack(1, 1, mavlink.MAV_RESULT_ACCEPTED if selected_accepts else mavlink.MAV_RESULT_DENIED, (255, 190)),
+    ]
+
+    success, error = fc.reset_all_parameters_to_default_and_reconnect()
+
+    reset, *reboots = master.mav.command_long_send.call_args_list
+    assert reset.args[:5] == (1, 1, mavlink.MAV_CMD_PREFLIGHT_STORAGE, 0, 2)
+    assert success is selected_accepts
+    if selected_accepts:
+        assert [reboot.args[:5] for reboot in reboots] == [(1, 1, mavlink.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 0, 1)]
+        assert not fc.fc_parameters
+    else:
+        assert not reboots
+        assert "denied" in error
+        assert fc.fc_parameters == {"BATT_MONITOR": 4.0}
+
+
+@pytest.mark.parametrize(
+    ("system_id_parameter", "vehicle_type", "rebooted_system_id"),
+    [
+        (None, mavlink.MAV_TYPE_QUADROTOR, 1),
+        (None, mavlink.MAV_TYPE_ANTENNA_TRACKER, 2),
+        ("MAV_SYSID", mavlink.MAV_TYPE_QUADROTOR, 7),
+        ("SYSID_THISMAV", mavlink.MAV_TYPE_QUADROTOR, 7),
+    ],
+)
+def test_reboot_reconnects_to_the_controllers_new_system_id(
+    system_id_parameter: str | None, vehicle_type: int, rebooted_system_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Reconnect to a controller whose system ID changed during reboot.
+
+    GIVEN: The selected controller uses system ID 5 on a shared MAVLink link
+    WHEN: A factory reset or system ID write takes effect at reboot
+    THEN: The controller returns under its new ID and unrelated heartbeats are ignored
+    """
+    master = MagicMock(messages={})
+    reset_ack = MagicMock(
+        command=mavlink.MAV_CMD_PREFLIGHT_STORAGE,
+        result=mavlink.MAV_RESULT_ACCEPTED,
+        get_srcSystem=MagicMock(return_value=5),
+        get_srcComponent=MagicMock(return_value=1),
+    )
+
+    def receive(**kwargs: object) -> MagicMock | None:
+        if kwargs["type"] == "PARAM_VALUE":
+            return MagicMock(
+                param_id=system_id_parameter or "MAV_SYSID",
+                param_value=float(rebooted_system_id if system_id_parameter else 9),
+                get_srcSystem=lambda: 5,
+                get_srcComponent=lambda: 1,
+            )
+        return reset_ack if kwargs["type"] == "COMMAND_ACK" else None
+
+    master.recv_match.side_effect = receive
+    heartbeats = iter(
+        MagicMock(
+            autopilot=mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA,
+            type=vehicle_type,
+            get_srcSystem=MagicMock(return_value=system),
+            get_srcComponent=MagicMock(return_value=component),
+        )
+        for system, component in ((3, 1), (rebooted_system_id, 191), (rebooted_system_id, 1))
+    )
+    rebooted_master = MagicMock(message_hooks=[], portdead=False)
+    version = MagicMock(
+        capabilities=0,
+        flight_sw_version=0x040704FF,
+        vendor_id=0,
+        product_id=0,
+        board_version=0,
+        flight_custom_version=[],
+        os_custom_version=[],
+        uid2=None,
+        uid=0x555,
+        get_srcSystem=lambda: rebooted_system_id,
+        get_srcComponent=lambda: 1,
+    )
+    rebooted_master.recv_match.side_effect = lambda **kwargs: (
+        next(heartbeats, None) if kwargs["type"] == "HEARTBEAT" else version
+    )
+    factory = MagicMock()
+    factory.create.return_value = rebooted_master
+    info = FlightControllerInfo()
+    connection = FlightControllerConnection(info=info, mavlink_connection_factory=factory)
+    fc = FlightController(connection_manager=connection, reboot_time=0, sleep=MagicMock())
+    connection.comport = mavutil.SerialPort(device="udpin:localhost:14550", description="Shared MAVLink link")
+    connection.master = master
+    info.set_system_id_and_component_id("5", "1")
+    info.set_type(vehicle_type)
+    info.hw_unique_id = "0x0000000000000555"
+    ticks = count()
+    monkeypatch.setattr("ardupilot_methodic_configurator.backend_flightcontroller_connection.time_time", lambda: next(ticks))
+    monkeypatch.setattr("ardupilot_methodic_configurator.backend_flightcontroller_connection.time_sleep", MagicMock())
+    monkeypatch.setattr(connection, "_receive_banner_text", list)
+    monkeypatch.setattr(fc, "get_serial_ports", list)
+    clock = MagicMock(return_value=0.0)
+    monitor = FlightControllerReconnect(fc, clock=clock)
+
+    if system_id_parameter is None:
+        assert fc.set_param("MAV_SYSID", 9.0) == (True, "")
+        assert fc.reset_all_parameters_to_default_and_reconnect() == (True, "")
+    else:
+        assert fc.set_param(system_id_parameter, float(rebooted_system_id)) == (True, "")
+        assert fc.reset_and_reconnect() == ""
+
+    assert master.mav.command_long_send.call_args.args[:3] == (5, 1, mavlink.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN)
+    assert (fc.info.system_id, fc.info.component_id) == (str(rebooted_system_id), "1")
+    assert fc.master is rebooted_master
+    assert monitor.poll(read=False)  # Attach to the transport reopened by the reboot.
+    clock.return_value = 10.0
+    heartbeat = MagicMock(get_type=lambda: "HEARTBEAT", get_srcSystem=lambda: rebooted_system_id, get_srcComponent=lambda: 1)
+    for hook in rebooted_master.message_hooks:
+        hook(rebooted_master, heartbeat)
+    assert monitor.poll(read=False)
+
+
+@pytest.mark.parametrize(("parameter", "live_id"), [("MAV_SYSID", 9), ("SYSID_THISMAV", 5)])
+def test_factory_reset_checks_and_reconnects_at_the_downloaded_default(parameter: str, live_id: int) -> None:
+    """GIVEN OEM defaults WHEN erasing parameters THEN check and reconnect at the board's default ID."""
+    _, connection, _, commands, _, master = _build_flight_controller_with_mocks()
+    fc = FlightController(connection_manager=connection, commands_manager=commands, reboot_time=0, sleep=MagicMock())
+    connection.info.set_system_id_and_component_id("5", "1")
+    connection.info.hw_unique_id = "0x555"
+    connection.info.is_mavftp_supported = True
+    connection.autopilot_address_in_use.return_value = False
+    connection.create_connection_with_retry.return_value = ""
+    download = ({parameter: 5.0}, ParDict({parameter: Par(17.0)}))
+    with patch.object(fc._params_manager, "_download_params_via_mavftp", return_value=download):
+        fc.download_params()
+    # A verified live address change leaves the board's factory defaults intact.
+    connection.info.set_system_id_and_component_id(str(live_id), "1")
+
+    assert fc.reset_all_parameters_to_default_and_reconnect() == (True, "")
+
+    connection.autopilot_address_in_use.assert_called_once_with((17, 1))
+    commands.reset_all_parameters_to_default.assert_called_once_with(target=(live_id, 1))
+    assert master.mav.command_long_send.call_args.args[:2] == (live_id, 1)
+    assert connection.create_connection_with_retry.call_args.kwargs["expected_target"] == (17, 1)
+
+
+@pytest.mark.parametrize("readback", [5.0, TimeoutError()])
+def test_failed_legacy_id_write_keeps_the_original_reboot_address(readback: float | TimeoutError) -> None:
+    """GIVEN a lost write or readback WHEN changing a legacy ID THEN reboot still looks for the original controller."""
+    fc, connection, parameters, *_ = _build_flight_controller_with_mocks(reboot_time=0, sleep=MagicMock())
+    connection.info.set_system_id_and_component_id("5", "1")
+    connection.info.hw_unique_id = "0x555"
+    connection.autopilot_address_in_use.return_value = False
+    parameters.fetch_param.side_effect = [readback]
+    connection.create_connection_with_retry.return_value = ""
+
+    success, error = fc.set_param("SYSID_THISMAV", 7.0)
+
+    assert not success
+    assert error
+    assert fc.reset_and_reconnect() == ""
+    assert connection.create_connection_with_retry.call_args.kwargs["expected_target"] == (5, 1)
+
+
+@pytest.mark.parametrize("occupied_id", [255, 17, 23])
+def test_system_id_change_rejects_the_local_gcs_and_other_active_components(occupied_id: int) -> None:
+    """GIVEN local, cached or incoming GCS traffic WHEN assigning its ID THEN reject the write before sending it."""
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id("5", "1")
+    info.hw_unique_id = "0x555"
+    connection = FlightControllerConnection(info=info)
+    master = MagicMock(source_system=255)
+    master.mav.srcSystem = 255
+    connection.master = master
+    fc = FlightController(connection_manager=connection)
+    other_gcs = MagicMock(get_srcSystem=lambda: 23, get_srcComponent=lambda: 190, get_type=lambda: "HEARTBEAT")
+    master.recv_match.side_effect = [other_gcs, None]
+    cached = MagicMock(get_srcSystem=lambda: 17, get_srcComponent=lambda: 190, _timestamp=time())
+    master.sysid_state = {17: MagicMock(messages={"HEARTBEAT": cached})}
+
+    success, error = fc.set_param("SYSID_THISMAV", float(occupied_id))
+
+    assert not success
+    assert "already in use" in error
+    master.mav.param_set_send.assert_not_called()
+
+
+def test_stale_traffic_and_shared_radio_packets_do_not_reserve_an_address() -> None:
+    """GIVEN a departed vehicle WHEN probing its old ID THEN shared radio updates do not keep that ID occupied."""
+    connection = FlightControllerConnection(info=FlightControllerInfo())
+    master = MagicMock(source_system=255)
+    connection.master = master
+    old = MagicMock(get_srcSystem=lambda: 17, get_srcComponent=lambda: 1, _timestamp=time() - 60)
+    radio = MagicMock(get_srcSystem=lambda: 51, get_srcComponent=lambda: 68, _timestamp=time())
+    master.sysid_state = {17: MagicMock(messages={"HEARTBEAT": old, "RADIO_STATUS": radio})}
+    master.recv_match.side_effect = [radio, None]
+
+    assert not connection.autopilot_address_in_use((17, 1))
+    assert master.mav.command_long_send.call_args.args[:3] == (17, 1, mavlink.MAV_CMD_REQUEST_MESSAGE)
+
+
+@pytest.mark.parametrize("original_returns", [False, True])
+def test_reset_without_downloaded_defaults_finds_the_original_board_at_an_oem_id(
+    monkeypatch: pytest.MonkeyPatch, original_returns: bool
+) -> None:
+    """GIVEN unknown defaults WHEN the expected heartbeat is absent THEN only the original UID permits recovery."""
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id("5", "1")
+    info.hw_unique_id = "0x0000000000000555"
+    master = MagicMock()
+    factory = MagicMock()
+    connection = FlightControllerConnection(info=info, mavlink_connection_factory=factory)
+    connection.master = master
+    connection.comport = mavutil.SerialPort(device="COM7", description="Controller")
+    commands = MagicMock()
+    commands.reset_all_parameters_to_default.return_value = (True, "")
+    fc = FlightController(connection_manager=connection, commands_manager=commands, reboot_time=0, sleep=MagicMock())
+    master.recv_match.return_value = None
+    heartbeat = MagicMock(
+        autopilot=mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA,
+        type=mavlink.MAV_TYPE_QUADROTOR,
+        get_srcSystem=lambda: 17,
+        get_srcComponent=lambda: 1,
+    )
+    version = MagicMock(
+        capabilities=0,
+        flight_sw_version=0x040704FF,
+        vendor_id=0,
+        product_id=0,
+        board_version=0,
+        flight_custom_version=[],
+        os_custom_version=[],
+        uid2=None,
+        uid=0x555 if original_returns else 0x777,
+        get_srcSystem=lambda: 17,
+        get_srcComponent=lambda: 1,
+    )
+    rebooted_master = factory.create.return_value
+    rebooted_master.portdead = False
+    rebooted_master.recv_match.side_effect = lambda **kwargs: heartbeat if kwargs["type"] == "HEARTBEAT" else version
+    ticks = count()
+    monkeypatch.setattr("ardupilot_methodic_configurator.backend_flightcontroller_connection.time_time", lambda: next(ticks))
+    monkeypatch.setattr("ardupilot_methodic_configurator.backend_flightcontroller_connection.time_sleep", MagicMock())
+    monkeypatch.setattr(connection, "_receive_banner_text", list)
+    monkeypatch.setattr(fc, "get_serial_ports", list)
+    monitor = FlightControllerReconnect(fc)
+
+    success, _error = fc.reset_all_parameters_to_default_and_reconnect()
+
+    assert success is original_returns
+    if original_returns:
+        assert info.system_id == "17"
+        assert monitor.poll(read=False)
+    else:
+        assert fc.master is None
+        assert not monitor.poll(read=False)
+
+
+@pytest.mark.parametrize("original_returns", [False, True])
+def test_factory_reset_reconnects_only_to_the_original_hardware(
+    monkeypatch: pytest.MonkeyPatch, original_returns: bool
+) -> None:
+    """
+    Reject a different controller at the expected post-reset address.
+
+    GIVEN a controller on system 5 and a different controller already on system 1
+    WHEN the other controller answers at the expected address before the original returns
+    THEN AMC reconnects only if the original hardware answers on a later attempt.
+    """
+    master = MagicMock()
+    reset_ack = MagicMock(
+        command=mavlink.MAV_CMD_PREFLIGHT_STORAGE,
+        result=mavlink.MAV_RESULT_ACCEPTED,
+        get_srcSystem=lambda: 5,
+        get_srcComponent=lambda: 1,
+    )
+    master.recv_match.side_effect = lambda **kwargs: reset_ack if kwargs["type"] == "COMMAND_ACK" else None
+    factory = MagicMock()
+    heartbeat = MagicMock(
+        autopilot=mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA,
+        type=mavlink.MAV_TYPE_QUADROTOR,
+        get_srcSystem=lambda: 1,
+        get_srcComponent=lambda: 1,
+    )
+
+    def rebooted_connection(uid: int) -> MagicMock:
+        version = MagicMock(
+            capabilities=0,
+            flight_sw_version=0x040704FF,
+            vendor_id=0,
+            product_id=0,
+            board_version=0,
+            flight_custom_version=[],
+            os_custom_version=[],
+            uid2=None,
+            uid=uid,
+            get_srcSystem=lambda: 1,
+            get_srcComponent=lambda: 1,
+        )
+        return MagicMock(recv_match=MagicMock(side_effect=[heartbeat, version]))
+
+    rebooted_connections = [rebooted_connection(uid) for uid in (0x111, 0x111, 0x555 if original_returns else 0x111)]
+    factory.create.side_effect = rebooted_connections
+    info = FlightControllerInfo()
+    connection = FlightControllerConnection(info=info, mavlink_connection_factory=factory)
+    fc = FlightController(connection_manager=connection, reboot_time=0, sleep=lambda _delay: None)
+    connection.comport = mavutil.SerialPort(device="udpin:localhost:14550", description="Shared MAVLink link")
+    connection.master = master
+    info.set_system_id_and_component_id("5", "1")
+    info.set_type(mavlink.MAV_TYPE_QUADROTOR)
+    info.hw_unique_id = "0x0000000000000555"
+    monkeypatch.setattr(connection, "_receive_banner_text", list)
+    monkeypatch.setattr("ardupilot_methodic_configurator.backend_flightcontroller_connection.time_sleep", lambda _delay: None)
+
+    success, error = fc.reset_all_parameters_to_default_and_reconnect()
+
+    if original_returns:
+        assert (success, error) == (True, "")
+        assert fc.master is rebooted_connections[-1]
+        assert info.hw_unique_id == "0x0000000000000555"
+    else:
+        assert not success
+        assert "hardware ID" in error
+        assert fc.master is None
+
+
+@pytest.mark.parametrize("factory_reset", [False, True])
+def test_system_id_change_leaves_the_controller_untouched_if_the_destination_is_occupied(factory_reset: bool) -> None:
+    """
+    Preserve the original vehicle's configuration on a shared link.
+
+    GIVEN another autopilot answers at the proposed address
+    WHEN the user requests a system ID change directly or through factory reset
+    THEN AMC rejects the change before sending a write or erase.
+    """
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id("5", "1")
+    info.set_type(mavlink.MAV_TYPE_QUADROTOR)
+    info.hw_unique_id = "0x0000000000000555"
+    connection = FlightControllerConnection(info=info)
+    fc = FlightController(connection_manager=connection)
+    master = MagicMock()
+    connection.master = master
+    master.recv_match.return_value = MagicMock(get_srcSystem=lambda: 1, get_srcComponent=lambda: 1, uid2=None, uid=0x111)
+
+    result = fc.reset_all_parameters_to_default_and_reconnect() if factory_reset else fc.set_param("MAV_SYSID", 1.0)
+
+    assert result == (False, "MAVLink system ID 1 is already in use.")
+    assert fc.master is master
+    assert info.system_id == "5"
+    master.mav.param_set_send.assert_not_called()
+    assert [entry.args[:3] for entry in master.mav.command_long_send.call_args_list] == [
+        (1, 1, mavlink.MAV_CMD_REQUEST_MESSAGE)
+    ]
+
+
+@pytest.mark.parametrize("matching_uid", [True, False])
+def test_live_system_id_change_requires_matching_hardware_before_follow_up_operations(matching_uid: bool) -> None:
+    """
+    Keep the next write and reboot on the original hardware after its address changes.
+
+    GIVEN firmware that applies MAV_SYSID without rebooting
+    WHEN AMC changes the system ID and then writes a parameter and reboots
+    THEN both operations reach the original controller only when its new identity is verified.
+    """
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id("5", "1")
+    info.set_flight_sw_version(0x040700FF)
+    info.hw_unique_id = "0x0000000000000555"
+    connection = FlightControllerConnection(info=info)
+    fc = FlightController(connection_manager=connection, reboot_time=0, sleep=lambda _delay: None)
+    master = MagicMock(message_hooks=[], portdead=False)
+    connection.master = master
+    connection.comport = mavutil.SerialPort(device="udpin:localhost:14550", description="Shared MAVLink link")
+    clock = MagicMock(return_value=0.0)
+    with patch.object(fc, "get_serial_ports", return_value=[]):
+        monitor = FlightControllerReconnect(fc, clock=clock)
+    live_system_id = 5
+    values: dict[bytes, float] = {}
+    rebooted = False
+
+    def write_parameter(system: int, component: int, name: bytes, value: float, _param_type: int) -> None:
+        nonlocal live_system_id
+        if (system, component) == (live_system_id, 1):
+            values[name] = value
+            if name == b"MAV_SYSID":
+                live_system_id = int(value)
+
+    def send_command(system: int, component: int, command: int, *_params: float) -> None:
+        nonlocal rebooted
+        if (system, component, command) == (live_system_id, 1, mavlink.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN):
+            rebooted = True
+
+    master.mav.param_set_send.side_effect = write_parameter
+    master.mav.command_long_send.side_effect = send_command
+    version = MagicMock(get_srcSystem=lambda: 7, get_srcComponent=lambda: 1, uid2=None, uid=0x555 if matching_uid else 0x777)
+    master.recv_match.side_effect = lambda **_kwargs: version if live_system_id == 7 else None
+
+    success, error = fc.set_param("MAV_SYSID", 7.0)
+
+    if not matching_uid:
+        assert not success
+        assert "verify" in error
+        assert fc.master is None
+        assert not monitor.poll(read=False)
+        assert fc.set_param("LOG_DISARMED", 1.0)[0] is False
+        assert not rebooted
+        return
+    assert (success, error) == (True, "")
+    assert (fc.info.system_id, fc.info.hw_unique_id, fc.info.flight_sw_version) == ("7", "0x0000000000000555", "4.7.0")
+    assert master.target_system == 7
+    clock.return_value = 10.0
+    for hook in master.message_hooks:
+        hook(master, MagicMock(get_type=lambda: "HEARTBEAT", get_srcSystem=lambda: 7, get_srcComponent=lambda: 1))
+    assert monitor.poll(read=False)
+    assert fc.set_param("LOG_DISARMED", 1.0) == (True, "")
+    with patch.object(fc, "create_connection_with_retry", return_value=""):
+        assert fc.reset_and_reconnect() == ""
+
+    assert values.get(b"LOG_DISARMED") == 1.0
+    assert rebooted
 
 
 def test_reset_and_reconnect_returns_without_reboot_when_disconnected() -> None:
@@ -525,7 +1069,7 @@ def test_reset_and_reconnect_returns_without_reboot_when_disconnected() -> None:
 
     assert fc.reset_and_reconnect() == ""
 
-    master.reboot_autopilot.assert_not_called()
+    master.mav.command_long_send.assert_not_called()
     connection.disconnect.assert_not_called()
     connection.create_connection_with_retry.assert_not_called()
     assert sleeps == []  # pylint: disable=use-implicit-booleaness-not-comparison
@@ -701,14 +1245,14 @@ class TestFlightControllerParameterManagement:
         # Given: Connected flight controller ready for configuration
         mock_discover.return_value = None
         fc = FlightController(reboot_time=2, baudrate=115200)
-        mock_master = MagicMock()
+        mock_master = MagicMock(target_system=1, target_component=1)
         fc.set_master_for_testing(mock_master)
 
         # When: Modify battery monitoring parameter
         fc.set_param("BATT_MONITOR", 4.0)  # Enable battery monitoring
 
         # Then: Parameter change sent to flight controller
-        mock_master.param_set_send.assert_called_once_with("BATT_MONITOR", 4.0)
+        mock_master.mav.param_set_send.assert_called_once_with(1, 1, b"BATT_MONITOR", 4.0, mavlink.MAV_PARAM_TYPE_REAL32)
         # Note: Parameter is NOT cached by set_param - cache only updates from actual FC reads
 
 
@@ -728,6 +1272,8 @@ class TestFlightControllerMotorTestingWorkflow:
             # Mock successful COMMAND_ACK response
             mock_ack = MagicMock()
             mock_ack.command = mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST
+            mock_ack.get_srcSystem.return_value = 1
+            mock_ack.get_srcComponent.return_value = 1
             mock_ack.result = mavutil.mavlink.MAV_RESULT_ACCEPTED
             mock_ack.progress = 100
             mock_ack.result_param2 = 0
@@ -1089,8 +1635,8 @@ class TestFlightControllerResetAndDelegation:
 
         assert success is True
         assert error_message == ""
-        mock_commands_mgr.reset_all_parameters_to_default.assert_called_once_with()
-        fc.reset_and_reconnect.assert_called_once_with(None, None)
+        mock_commands_mgr.reset_all_parameters_to_default.assert_called_once_with(target=(1, 1))
+        fc.reset_and_reconnect.assert_called_once_with(None, None, target=(1, 1))
 
     def test_resetting_all_parameters_reports_a_reconnect_failure(self) -> None:
         """The combined workflow returns the reconnect error after a successful reset."""
@@ -1137,7 +1683,7 @@ class TestFlightControllerResetAndDelegation:
             extra_sleep_time=1,
         )
 
-        mock_master.reboot_autopilot.assert_called_once()
+        mock_master.mav.command_long_send.assert_called_once()
         mock_conn_mgr.disconnect.assert_called_once()
         mock_conn_mgr.create_connection_with_retry.assert_called_once_with(
             progress_callback=None,
@@ -1147,6 +1693,8 @@ class TestFlightControllerResetAndDelegation:
             log_errors=True,
             reconnect_progress_callback=progress_callback,
             is_reconnect=True,
+            expected_target=(1, 1),
+            expected_uid="",
         )
         assert progress_callback.call_args_list == [
             call(10, 100),
@@ -1238,6 +1786,8 @@ class TestFlightControllerResetAndDelegation:
             log_errors=False,
             reconnect_progress_callback=None,
             is_reconnect=False,
+            expected_target=None,
+            expected_uid="",
         )
 
     def test_user_can_request_serial_port_listing(self) -> None:

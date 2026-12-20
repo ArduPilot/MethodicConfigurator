@@ -60,6 +60,34 @@ def _create_files_manager() -> FlightControllerFiles:
 # pylint: disable=protected-access, too-few-public-methods, too-many-lines
 
 
+def test_lua_upload_targets_the_selected_controller_and_rechecks_its_directories(tmp_path: Path) -> None:
+    """An upload on a shared link uses the selected controller's FTP session and directory cache."""
+    master = MagicMock(target_system=2, target_component=191)
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id("1", "1")
+    manager = FlightControllerFiles(connection_manager=Mock(master=master, info=info))
+    script = tmp_path / "esc_rpm_scale.lua"
+    script.write_text("-- ESC RPM scale\n", encoding="utf-8")
+    with patch("ardupilot_methodic_configurator.backend_flightcontroller_factory_mavftp.MAVFTP") as factory:
+        first, second = MagicMock(), MagicMock()
+        factory.side_effect = [first, second]
+        for client in (first, second):
+            client.cmd_mkdir.return_value.error_code = FtpError.Success
+            client.cmd_put.return_value.error_code = FtpError.Success
+            client.process_ftp_reply.return_value.error_code = FtpError.Success
+
+        assert manager.upload_file(str(script), "/APM/scripts/esc_rpm_scale.lua")
+        info.set_system_id_and_component_id("3", "1")
+        assert manager.upload_file(str(script), "/APM/scripts/esc_rpm_scale.lua")
+
+    assert [(entry.kwargs["target_system"], entry.kwargs["target_component"]) for entry in factory.call_args_list] == [
+        (1, 1),
+        (3, 1),
+    ]
+    for client in (first, second):
+        assert [entry.args[0] for entry in client.cmd_mkdir.call_args_list] == [["/APM"], ["/APM/scripts"]]
+
+
 class TestFlightControllerFilesInitialization:
     """Test file operations manager initialization."""
 
@@ -1451,7 +1479,9 @@ class TestFlightControllerFilesResilience:  # pylint: disable=too-many-public-me
         assert files_mgr.list_remote_files("relative") is None
         with patch(create_path, return_value=None) as create_mavftp:
             assert files_mgr.list_remote_files() is None
-            create_mavftp.assert_called_once_with(files_mgr.master)
+            create_mavftp.assert_called_once_with(
+                files_mgr.master, target=(files_mgr.master.target_system, files_mgr.master.target_component)
+            )
 
     def test_remote_listing_handles_protocol_errors_and_skips_hostile_entries(self) -> None:
         """
@@ -1724,21 +1754,20 @@ class TestFlightControllerFilesResilience:  # pylint: disable=too-many-public-me
         """Successful preflight listing establishes the parent for the following upload."""
         files_mgr = _create_files_manager()
         mavftp = MagicMock()
+        mavftp.cmd_list.return_value = SimpleNamespace(error_code=FtpError.Success, directory_listing=[])
         mavftp.cmd_put.return_value = SimpleNamespace(error_code=FtpError.Success)
         mavftp.process_ftp_reply.return_value = SimpleNamespace(error_code=FtpError.Success)
         create_path = "ardupilot_methodic_configurator.backend_flightcontroller_files.create_mavftp_safe"
 
         with (
-            patch.object(files_mgr, "_list_remote_files", return_value=[]) as list_files,
             patch(create_path, return_value=mavftp),
             patch("ardupilot_methodic_configurator.backend_flightcontroller_files.os.path.isfile", return_value=True),
         ):
             assert files_mgr.check_file_upload("/APM/Scripts/helper.lua", "helper.lua") is FileUploadCheckStatus.NEEDS_UPLOAD
             assert files_mgr.upload_file("helper.lua", "/APM/Scripts/helper.lua") is True
 
-        list_files.assert_called_once_with("/APM/Scripts")
+        mavftp.cmd_list.assert_called_once_with(["/APM/Scripts/"])
         mavftp.cmd_mkdir.assert_not_called()
-        mavftp.cmd_list.assert_not_called()
         mavftp.cmd_put.assert_called_once()
 
     def test_empty_or_partial_remote_upload_target_skips_crc(self) -> None:

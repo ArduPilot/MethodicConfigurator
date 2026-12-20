@@ -157,6 +157,8 @@ class FlightControllerConnectionProtocol(Protocol):  # pylint: disable=too-many-
         *,
         timeout: int = 5,
         allow_bootloader: bool = False,
+        expected_target: tuple[int, int] | None = None,
+        expected_uid: str = "",
     ) -> str: ...
 
     def create_connection_with_retry(  # pylint: disable=too-many-arguments, too-many-positional-arguments
@@ -168,7 +170,13 @@ class FlightControllerConnectionProtocol(Protocol):  # pylint: disable=too-many-
         log_errors: bool,
         reconnect_progress_callback: Callable[[int, int], None] | None = None,
         is_reconnect: bool = False,
+        expected_target: tuple[int, int] | None = None,
+        expected_uid: str = "",
     ) -> str: ...
+
+    def autopilot_address_in_use(self, target: tuple[int, int]) -> bool: ...
+
+    def confirm_autopilot_address(self, target: tuple[int, int]) -> bool: ...
 
     def get_serial_ports(self) -> list[serial.tools.list_ports_common.ListPortInfo]:
         """Get all available serial ports."""
@@ -231,6 +239,11 @@ class FlightControllerParamsProtocol(Protocol):
 
     # Class constant exposed as property for backward compatibility
     PARAM_FETCH_POLL_DELAY: float
+
+    @property
+    def default_system_id(self) -> int | None:
+        """Return the controller's downloaded default system ID when available."""
+        ...
 
     @property
     def fc_parameters(self) -> dict[str, float]:
@@ -297,7 +310,7 @@ class FlightControllerCommandsProtocol(Protocol):  # pylint: disable=too-many-pu
 
     def reboot_to_bootloader(self) -> tuple[bool, str]: ...
 
-    def reset_all_parameters_to_default(self) -> tuple[bool, str]: ...
+    def reset_all_parameters_to_default(self, *, target: tuple[int, int] | None = None) -> tuple[bool, str]: ...
 
     def test_motor(
         self, test_sequence_nr: int, motor_letters: str, motor_output_nr: int, throttle_percent: int, timeout_seconds: int
