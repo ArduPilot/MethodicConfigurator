@@ -653,12 +653,9 @@ Change the parameters according to your requirements.
 
 Do not make changes here, these parameters will be set later on the [Motor/Propeller order and direction test](#7-assemble-propellers-and-perform-the-first-flight) section
 
-### [Flight Modes](https://ardupilot.org/copter/docs/flight-modes.html)
+### [Flight Modes](https://ardupilot.org/plane/docs/flight-modes.html)
 
-Define the flight modes you plan to use.
-Do not use [`POSHOLD`](https://ardupilot.org/copter/docs/poshold-mode.html), use [`LOITER`](https://ardupilot.org/copter/docs/loiter-mode.html) instead.
-Both only work outdoors because they require a good GNSS signal quality with low variance.
-If that is not possible, [GPS glitches](https://ardupilot.org/copter/docs/common-diagnosing-problems-using-logs.html#gps-glitches) will occur and [`ALTHOLD` flight mode](https://ardupilot.org/copter/docs/altholdmode.html) is recommended instead.
+Configure and verify the aircraft's flight-mode assignments in [Basic Step 22](#681-flight-modes-22_flight_modesparam).
 
 ### [Failsafe](https://ardupilot.org/copter/docs/failsafe-landing-page.html)
 
@@ -678,6 +675,40 @@ Change the parameters according to your requirements.
 The changes you did in the steps above have been stored in your vehicle.
 Most of the changed parameters are vehicle-instance specific and can not be reused between two vehicles, no matter how similar they are.
 Close Mission Planner.
+
+## 6.8.1 Flight modes: `22_flight_modes.param`
+
+Open this parameter file in AMC to review the pilot-selected flight modes.
+Follow the official [transmitter flight-mode configuration](https://ardupilot.org/plane/docs/common-rc-transmitter-flight-mode-configuration.html).
+`FLTMODE_CH` selects the receiver input channel used for mode selection; verify that it matches the configured transmitter channel.
+Assign the desired modes to `FLTMODE1` through `FLTMODE6` in the parameter editor.
+These are six PWM slots, not a requirement for six physical switch positions: fewer positions may use a subset.
+Choose assignments appropriate to the aircraft, flying site and pilot experience; template assignments are examples to review.
+
+The flight-mode monitoring plugin displays the selected RC switch slot separately from the actual active flight mode reported by the controller.
+It does not assign modes. Failsafes, rejected mode changes or another control input can make the active mode differ from the switch assignment.
+On the ground, with propulsion safely disabled, check each intended transmitter position against the slot indication and actual active mode.
+Verify the configured channel and assignments before flight; an offline project alone cannot demonstrate transmitter operation.
+
+For a conventional Plane first flight, plan suitable pilot-controlled modes, such as [FBWA](https://ardupilot.org/plane/docs/fbwa-mode.html),
+and ready access to a recovery mode appropriate to the aircraft and pilot's ability.
+[MANUAL](https://ardupilot.org/plane/docs/manual-mode.html) is a possible recovery mode for direct pilot control if stabilized flight behavior is unsuitable,
+provided the aircraft is configured and the pilot is prepared to fly in MANUAL.
+Complete the applicable preflight and control-direction checks before flight.
+Provide deliberate access to [Plane AUTOTUNE](https://ardupilot.org/plane/docs/automatic-tuning-with-autotune.html),
+either as a selected flight mode or through supported auxiliary activation (`RCx_OPTION=107`) in an applicable mode.
+Following the official Plane procedure, you may take off in AUTOTUNE or activate AUTOTUNE after reaching a suitable altitude in stable flight.
+AUTOTUNE mode provides stabilized attitude control, as in FBWA, while retaining pilot throttle control.
+This preparation does not prescribe a switch layout or replace aircraft-specific first-flight checks and subsequent flight-log review.
+
+Before relying on navigation modes, verify the required GNSS/navigation solution and the controller's home position.
+Review [Plane RTL](https://ardupilot.org/plane/docs/rtl-mode.html), including return altitude, loiter behavior and any configured landing sequence,
+against the aircraft, launch site and recovery area. Verify the configuration rather than relying on a template's RTL assignment.
+RTL does not by itself guarantee an automatic landing.
+
+QuadPlane-specific modes apply only to appropriately configured aircraft.
+Use the official [QuadPlane flight-mode documentation](https://ardupilot.org/plane/docs/quadplane-flight-modes.html) for their applicability;
+this section provides no VTOL operating procedure.
 
 ## 6.9 General configuration
 
