@@ -272,7 +272,7 @@ If Cosign signatures are available, you can also verify using Cosign:
 
 ```bash
 # Install Cosign (if not already installed)
-curl -O -L "https://github.com/sigstore/cosign/releases/download/v3.0.6/cosign-linux-amd64"
+curl -O -L "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64"
 chmod +x cosign-linux-amd64
 sudo mv cosign-linux-amd64 /usr/local/bin/cosign
 
