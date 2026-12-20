@@ -845,7 +845,7 @@ The table below explains which bit is responsible for which `.bin` dataflash log
 
 ## 6.15 Optional PID adjustment
 
-For conventional Plane, review initial controller settings using the setup prerequisites and ground checks in the [Plane controller guidance](https://ardupilot.org/plane/docs/new-roll-and-pitch-tuning.html#preconditions). Do not scale fixed-wing PID gains from multicopter size or propeller diameter assumptions.
+For conventional Plane, review initial controller settings using the setup prerequisites and ground checks in the [Plane controller guidance](https://ardupilot.org/plane/docs/new-roll-and-pitch-tuning.html#preconditions).
 Use `27_optional_pid_adjustment.param` if an initial correction is needed for safe, stable flight, recording the reason for each change as described in [Section 6.1.1](#611-use-ardupilot-methodic-configurator-to-edit-the-parameter-file-and-upload-it-to-the-flight-controller). Initial AUTOTUNE is covered in [Section 7.1.1](#711-conventional-plane).
 
 QuadPlane VTOL tuning is outside the scope of this conventional Plane guidance. Refer to the [official QuadPlane VTOL tuning overview](https://ardupilot.org/plane/docs/quadplane-vtol-tuning.html) and the aircraft-specific guidance linked there.
