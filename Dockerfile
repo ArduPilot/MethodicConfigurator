@@ -29,7 +29,7 @@ COPY tests/ ./tests/
 COPY scripts/ ./scripts/
 
 # Bootstrap uv, then install test and frozen-archive dependencies using project pins.
-RUN pip install "uv==0.13.4" && \
+RUN pip install "uv==0.13.13" && \
     uv pip install --system -e ".[dev,linux_dist]" && \
     python -c "from PyInstaller.archive.readers import ZlibArchiveReader; from PyInstaller.archive.writers import ZlibArchiveWriter"
 
