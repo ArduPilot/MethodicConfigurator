@@ -1,4 +1,4 @@
-name: Build Windows and macOS Installers
+name: Package and release the application
 
 on:
   workflow_call:
@@ -18,7 +18,7 @@ on:
       - 'linux/**'
       - 'ardupilot_methodic_configurator_command_line_completion.psm1'
       - 'tests/fixtures/backend_log_80k.bin'
-      - '.github/workflows/build_windows_macos.yml'
+      - '.github/workflows/package_and_release.yml'
   push:
     branches: [master]
     paths:
@@ -29,7 +29,7 @@ on:
       - 'linux/**'
       - 'ardupilot_methodic_configurator_command_line_completion.psm1'
       - 'tests/fixtures/backend_log_80k.bin'
-      - '.github/workflows/build_windows_macos.yml' # Re-run build if workflow file itself changes
+      - '.github/workflows/package_and_release.yml' # Re-run build if workflow file itself changes
 
 concurrency:
   group: ci-installers-${{ inputs.publish-stable && 'publish' || 'build' }}-${{ github.ref }}

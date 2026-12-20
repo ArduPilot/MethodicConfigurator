@@ -91,7 +91,7 @@ jobs:
   installers:
     if: github.event_name == 'push' || inputs.channel == 'both' || inputs.channel == 'installers'
     needs: [ruff, pylint, mypy, pyright, pytest, docker-ci, codeql]
-    uses: ./.github/workflows/build_windows_macos.yml
+    uses: ./.github/workflows/package_and_release.yml
     with:
       publish-stable: true
     permissions:
