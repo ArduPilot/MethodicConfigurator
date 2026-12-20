@@ -229,7 +229,8 @@ class BatteryMonitorView(Frame):  # pylint: disable=too-many-instance-attributes
             proposal = self.model.propose_voltage_multiplier(battery_id, measured_voltage)
         except ValueError as exc:
             # A live read may have changed a row's FC value before the error, so the row may now differ and must show
-            # with "only changed" on
+            # with "only changed" on. The previous result may no longer match the table, so it is cleared.
+            self.calibration_result.set("")
             self._refresh_table_without_skipping()
             showerror(title, str(exc), parent=self)
             return

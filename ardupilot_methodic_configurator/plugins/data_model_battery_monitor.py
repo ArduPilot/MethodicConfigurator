@@ -77,11 +77,11 @@ class _CalibrationState:
 _CALIBRATION_STATE: WeakKeyDictionary[FlightController, _CalibrationState] = WeakKeyDictionary()
 
 # A number as it appears in a generated calibration change reason
-# (format_voltage and old_value_text give plain decimals with no trailing zeros)
+# (format_voltage and format_parameter_value give plain decimals with no trailing zeros)
 _REASON_NUMBER_PATTERN = r"\d+(?:\.\d+)?"
 # The untranslated change reason text, which must match the msgids in apply_voltage_calibration()
 _ENGLISH_CALIBRATED_PREFIX = "Calibrated:"
-_ENGLISH_CALIBRATION_DETAILS = "multimeter {measured} V, flight controller reported {reported} V with {old}."
+_ENGLISH_CALIBRATION_DETAILS = "multimeter {measured} V, flight controller reported {reported} V with {old} as multiplier."
 
 
 def _generated_reason_pattern(prefix: str, details: str) -> str:
@@ -152,6 +152,11 @@ def _same_voltage_parameters(previous: tuple[object, ...], current: tuple[object
     return len(previous) == len(current) and all(same(before, after) for before, after in zip(previous, current, strict=True))
 
 
+def format_parameter_value(value: float) -> str:
+    """Format a parameter value with up to six decimals, so differences the voltage format would hide still show."""
+    return format(value, ".6f").rstrip("0").rstrip(".")
+
+
 def format_voltage(voltage: float) -> str:
     """Format a voltage with millivolt resolution, the resolution of MAVLink BATTERY_STATUS, without trailing zeros."""
     return format(voltage, ".3f").rstrip("0").rstrip(".")
@@ -177,7 +182,7 @@ class VoltageCalibrationProposal:
     @property
     def old_value_text(self) -> str:
         """Return the multiplier the flight controller used for the reported voltage."""
-        return format(self.old_multiplier, ".6f").rstrip("0").rstrip(".")
+        return format_parameter_value(self.old_multiplier)
 
 
 class BatteryMonitorDataModel:
@@ -515,6 +520,10 @@ class BatteryMonitorDataModel:
         reported_voltage = status[0]
         name = self.get_voltage_multiplier_parameter_name(battery_id)
         old_multiplier = self._read_voltage_multiplier_from_flight_controller(name)
+        # The live reads update the rows' FC values: a sensor row within tolerance of the download can differ now
+        table_issue = self._parameter_table_calibration_issue(battery_id)
+        if table_issue:
+            raise FlightControllerValuesChangedError(table_issue)
         new_multiplier = calculate_voltage_multiplier(old_multiplier, reported_voltage, measured_voltage)
 
         proposal = VoltageCalibrationProposal(
@@ -662,12 +671,12 @@ class BatteryMonitorDataModel:
                 changed = changed or _(
                     "{name} was missing from the last download; the flight controller has {live}. "
                     "Waiting for a new voltage reading, then try again."
-                ).format(name=parameter_name, live=format_voltage(live))
+                ).format(name=parameter_name, live=format_parameter_value(live))
             elif not is_within_tolerance(live, cached):
                 changed = changed or _(
                     "{name} on the flight controller is {live}, not {cached} as last downloaded. "
                     "Waiting for a new voltage reading, then try again."
-                ).format(name=parameter_name, live=format_voltage(live), cached=format_voltage(cached))
+                ).format(name=parameter_name, live=format_parameter_value(live), cached=format_parameter_value(cached))
         if changed:
             # Recording the values read starts the wait for a voltage reading taken with them
             self._record_voltage_parameters()
@@ -698,9 +707,9 @@ class BatteryMonitorDataModel:
             raise ValueError(_("{name} is not in this step's parameter table.").format(name=proposal.parameter_name))
         parameter = self.parameter_editor.current_step_parameters[proposal.parameter_name]
         # Notes the user typed but has not saved yet are kept; text from an earlier calibration is replaced.
-        # The text ends with a full stop, so digits typed straight after the old multiplier are not read as part of it.
+        # Every number is followed by words, so digits typed straight after the text are not read as part of a number.
         calibrated_prefix = _("Calibrated:")
-        details_template = _("multimeter {measured} V, flight controller reported {reported} V with {old}.")
+        details_template = _("multimeter {measured} V, flight controller reported {reported} V with {old} as multiplier.")
         # Text saved with any shipped UI language is recognised. Every prefix is paired with every details text, because
         # a catalogue may translate one before the other, and text saved before that must still match after it.
         prefixes = dict.fromkeys((calibrated_prefix, *translations_in_every_language(_ENGLISH_CALIBRATED_PREFIX)))

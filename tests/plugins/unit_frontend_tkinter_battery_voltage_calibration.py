@@ -342,16 +342,18 @@ class TestCalibrationWorkflow:
 
         GIVEN: The FC reports 0.1 V
         WHEN: The user enters a voltage and presses the button
-        THEN: The near-zero error is shown, nothing is staged and the table is refreshed without skipping the step,
-              because a live read before the error may have changed a row's FC value.
+        THEN: The near-zero error is shown, nothing is staged, an earlier result is cleared and the table is refreshed
+              without skipping the step, because a live read before the error may have changed a row's FC value.
         """
         flight_controller.get_battery_statuses.return_value = ({0: (0.1, 0.0)}, "")
+        view.calibration_result.set("BATT_VOLT_MULT is already 10.1 in the parameter table.")
         view.measured_voltage.set("12.3")
         with patch(f"{GUI_MODULE}.showerror") as error, patch(f"{GUI_MODULE}.askyesno") as ask:
             view._on_calibrate_voltage()
 
         assert "too low" in error.call_args.args[1]
         ask.assert_not_called()
+        assert view.calibration_result.get() == ""
         cast("MagicMock", view.base_window).repopulate_parameter_table_without_skipping.assert_called_once()
 
     def test_table_is_refreshed_when_a_live_read_changes_a_rows_fc_value(
