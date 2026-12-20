@@ -1,4 +1,4 @@
-name: Version Bump and Tag
+name: Bump Version and Tag
 
 on:
   workflow_dispatch:
