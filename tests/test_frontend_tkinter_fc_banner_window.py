@@ -183,7 +183,8 @@ def test_diagnostics_sections_cannot_be_resized_below_the_minimum_height(
 
     assert all(frame.winfo_height() >= 60 for frame in frames)
     shrinking_index = sash_index if direction < 0 else sash_index + 1
-    assert frames[shrinking_index].winfo_height() == 60
+    # Tk may round the requested minimum to the next pixel on some window managers.
+    assert frames[shrinking_index].winfo_height() == pytest.approx(60, abs=1)
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="Real widget geometry updates are unsafe on headless macOS.")
