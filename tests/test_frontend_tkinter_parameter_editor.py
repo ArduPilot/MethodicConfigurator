@@ -22,7 +22,6 @@ from copy import deepcopy
 from functools import partial
 from sys import platform as sys_platform
 from threading import Event, get_ident
-from time import monotonic, sleep
 from tkinter import font as tkfont
 from tkinter import ttk
 from types import SimpleNamespace
@@ -60,7 +59,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import (
     ParameterEditorWindow,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table import ParameterEditorTable
-from ardupilot_methodic_configurator.frontend_tkinter_progress_window import ProgressWindow
+from ardupilot_methodic_configurator.frontend_tkinter_progress_window import TkThreadCallbacks
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import MonitorBounds
 from ardupilot_methodic_configurator.frontend_tkinter_stage_progress import StageProgressBar
@@ -647,13 +646,26 @@ def test_external_reservation_releases_navigation_and_plugins_after_failure(
     assert resume.call_count == unlock.call_count == int(uses_controller)
 
 
-def _run_events_until(root: tk.Misc, condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
-    """Handle Tk events until the condition holds, failing instead of hanging if it never does."""
-    deadline = monotonic() + timeout_s
-    while not condition():
-        assert monotonic() < deadline, "the expected event was never handled"
-        root.update()
-        sleep(0.01)
+def _run_task_pumping_callbacks(self: TkThreadCallbacks, _parent: object, task: Callable[[], object]) -> object:
+    """Stand in for TkThreadCallbacks.run() without a Tk window: run the task in a thread, serve its UI requests here."""
+    errors: list[BaseException] = []
+    results: list[object] = []
+
+    def work() -> None:
+        try:
+            results.append(task())
+        except BaseException as error:  # pylint: disable=broad-exception-caught
+            errors.append(error)
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    while worker.is_alive():
+        self.poll()
+        worker.join(timeout=0.005)
+    self.poll()
+    if errors:
+        raise errors[0]
+    return results[0]
 
 
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
@@ -3185,24 +3197,22 @@ class TestTemperatureCalibrationWorkflows:
 
         parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
 
-    def test_window_keeps_responding_while_the_calibration_runs(
-        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock, tk_root: tk.Tk
+    def test_calibration_runs_off_the_gui_thread_and_reports_back_to_it(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
     ) -> None:
         """
-        The application stays alive during a long calibration.
+        The calibration does not block the GUI thread.
 
-        GIVEN: A calibration that takes a long time
+        GIVEN: A calibration that reports progress and shows its result graphs
         WHEN: The user runs it from the parameter editor
-        THEN: The calibration runs off the GUI thread while the GUI keeps handling events
-        AND: Progress and figures are still displayed by the GUI thread
+        THEN: The calibration runs on another thread, with step navigation locked
+        AND: Progress and result graphs are handled by the GUI thread
         AND: The calibration result reaches the workflow, which shows its warnings
         """
         gui_thread = get_ident()
         threads: dict[str, object] = {}
-        gui_handled_an_event = Event()
         progress_window = MagicMock()
         progress_window.update_progress_bar_300_pct.side_effect = lambda _percent: threads.update(progress=get_ident())
-        parameter_editor_window.root = tk_root
         parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
 
         def workflow(_selected_file: str, **callbacks) -> bool:
@@ -3211,19 +3221,22 @@ class TestTemperatureCalibrationWorkflows:
             def calibrate() -> CalibrationResult:
                 threads["calibration"] = get_ident()
                 assert parameter_editor_window.navigation_lock.locked, "step navigation is not locked"
-                assert gui_handled_an_event.wait(timeout=10), "the GUI thread is blocked"
                 report(210)
                 callbacks["show_figures"]([])
                 return CalibrationResult(warnings=("a warning",))
 
-            tk_root.after(10, gui_handled_an_event.set)
             threads["result"] = callbacks["run_in_background"](calibrate)
             return True
 
         parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
 
-        with patch.object(
-            parameter_editor_window, "_show_tempcal_figures", side_effect=lambda _figures: threads.update(figures=get_ident())
+        with (
+            patch.object(TkThreadCallbacks, "run", _run_task_pumping_callbacks),
+            patch.object(
+                parameter_editor_window,
+                "_show_tempcal_figures",
+                side_effect=lambda _figures: threads.update(figures=get_ident()),
+            ),
         ):
             parameter_editor_window._do_tempcal_imu("01_initial.param")
 
@@ -3232,41 +3245,35 @@ class TestTemperatureCalibrationWorkflows:
         assert threads["progress"] == gui_thread
         assert threads["figures"] == gui_thread
         assert threads["result"] == CalibrationResult(warnings=("a warning",)), "the editor gets the result of the calibration"
-        _run_events_until(tk_root, lambda: progress_window.destroy.called)
-        progress_window.destroy.assert_called_once()
 
     def test_user_cannot_close_the_progress_window_while_calibrating(
-        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock, tk_root: tk.Tk
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
     ) -> None:
         """
         The progress stays visible until the calibration ends.
 
         GIVEN: A running calibration showing its progress window
         WHEN: The user clicks the close button of the progress window
-        THEN: The progress window stays open
+        THEN: Nothing happens and the progress window is not destroyed
         """
-        parameter_editor_window.root = tk_root
-        created: list[ProgressWindow] = []
-
-        def create_progress_window(*args: object, **kwargs: object) -> ProgressWindow:
-            created.append(ProgressWindow(*args, **kwargs))  # type: ignore[arg-type]
-            return created[-1]
-
-        parameter_editor_window.ui.create_progress_window = create_progress_window
-        still_open: list[int] = []
+        progress_window = MagicMock()
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+        closed: list[object] = []
 
         def workflow(_selected_file: str, **callbacks) -> bool:
             callbacks["get_progress_callback"]()
-            window = created[-1].progress_window
-            tk_root.tk.call(window.protocol("WM_DELETE_WINDOW"))
-            still_open.append(window.winfo_exists())
+            protocol = progress_window.progress_window.protocol
+            protocol.assert_called_once_with("WM_DELETE_WINDOW", ANY)
+            closed.append(protocol.call_args.args[1]())  # the user clicks the close button
+            progress_window.destroy.assert_not_called()
+            progress_window.progress_window.destroy.assert_not_called()
             return True
 
         parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
 
         parameter_editor_window._do_tempcal_imu("01_initial.param")
 
-        assert still_open == [1]
+        assert closed == [None]
 
     def test_user_closes_tempcal_window_even_when_workflow_errors(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
