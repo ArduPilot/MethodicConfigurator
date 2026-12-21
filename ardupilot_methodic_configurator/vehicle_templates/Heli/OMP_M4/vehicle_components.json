@@ -129,6 +129,16 @@
             },
             "Notes": "Installed on the tail boom.  "
         },
+        "Rangefinder": {
+            "Product": {
+                "Manufacturer": "",
+                "Model": ""
+            },
+            "FC Connection": {
+                "Type": "None",
+                "Protocol": "None"
+            }
+        },
         "RC Controller": {
             "Product": {
                 "Manufacturer": "Radiomaster",

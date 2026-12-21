@@ -129,6 +129,16 @@
             },
             "Notes": "A very good receiver with an excellent antenna https://docs.holybro.com/gps-and-rtk-system/gps-led-and-buzzer/status-led-changes"
         },
+        "Rangefinder": {
+            "Product": {
+                "Manufacturer": "",
+                "Model": ""
+            },
+            "FC Connection": {
+                "Type": "None",
+                "Protocol": "None"
+            }
+        },
         "RC Controller": {
             "Product": {
                 "Manufacturer": "Radiomaster",

@@ -129,6 +129,16 @@
             },
             "Notes": "RTK GNSS receiver HERE 4"
         },
+        "Rangefinder": {
+            "Product": {
+                "Manufacturer": "",
+                "Model": ""
+            },
+            "FC Connection": {
+                "Type": "None",
+                "Protocol": "None"
+            }
+        },
         "RC Controller": {
             "Product": {
                 "Manufacturer": "SIYI",
