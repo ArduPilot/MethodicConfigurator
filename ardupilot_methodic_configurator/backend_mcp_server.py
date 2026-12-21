@@ -205,7 +205,7 @@ class AmcMcpServer:
 
 
 def validate_mcp_runtime(bridge: ToolDispatcher) -> None:
-    """Exercise both tool families over authenticated HTTP before any GUI is bound."""
+    """Exercise all tool families over authenticated HTTP before any GUI is bound."""
     server = AmcMcpServer(bridge, frozenset(ToolKind), port=0)
 
     async def check_tools(client: Client) -> None:
@@ -218,7 +218,15 @@ def validate_mcp_runtime(bridge: ToolDispatcher) -> None:
             if tool.annotations is None or tool.annotations.open_world_hint != expected[name].open_world:
                 message = f"Missing or incorrect openWorldHint for {name}"
                 raise RuntimeError(message)
-        for name, arguments in (("amc_ftp_list", {}), ("amc_analyze_bin_log", {"path": "flight.bin"})):
+        status = await client.call_tool("amc_get_status", {})
+        if status.is_error or (status.structured_content or {}).get("editor_active") is not False:
+            message = f"Expected an inactive editor: {status!r}"
+            raise RuntimeError(message)
+        for name, arguments in (
+            ("amc_get_current_step", {}),
+            ("amc_ftp_list", {}),
+            ("amc_analyze_bin_log", {"path": "flight.bin"}),
+        ):
             reply = await client.call_tool(name, arguments)
             if not reply.is_error or (reply.structured_content or {}).get("code") != McpErrorCode.NO_ACTIVE_EDITOR:
                 message = f"Unexpected response from {name}: {reply!r}"
@@ -231,7 +239,9 @@ def validate_mcp_runtime(bridge: ToolDispatcher) -> None:
             Client(streamable_http_client(server.url, http_client=http), read_timeout_seconds=5) as client,
         ):
             await check_tools(client)
-        command = StdioServerParameters(command=sys.executable, args=stdio_proxy_args(server.port))
+        # The SDK filters the child environment. Both processes must locate the same per-user credential.
+        config_env = {key: os.environ[key] for key in ("XDG_CONFIG_HOME", "APPDATA") if key in os.environ}
+        command = StdioServerParameters(command=sys.executable, args=stdio_proxy_args(server.port), env=config_env)
         async with asyncio.timeout(25), Client(command, read_timeout_seconds=15) as client:
             await check_tools(client)
 
