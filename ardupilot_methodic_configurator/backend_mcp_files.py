@@ -17,8 +17,6 @@ from stat import S_ISREG
 from tempfile import TemporaryDirectory
 
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError
-from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
-from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 
 
 def require_file(path: Path, missing_message: str = "Local file is missing.") -> os.stat_result:
@@ -40,12 +38,6 @@ def check_analyzed_log(path: Path, previous: os.stat_result) -> None:
         previous.st_size,
     ):
         raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Log changed; analyze it again.")
-
-
-def load_log_metadata(vehicle_dir: str, vehicle_type: str, firmware_version: str) -> APMDoc | None:
-    """Fetch metadata for a mismatched log without reading or overwriting project metadata."""
-    with TemporaryDirectory(dir=vehicle_dir or None) as temp_dir:
-        return load_apm_pdef(temp_dir, vehicle_type, firmware_version, use_current_directory_cache=False)
 
 
 def download_destination(path: Path, *, overwrite: bool) -> os.stat_result | None:
