@@ -33,11 +33,15 @@ from ardupilot_methodic_configurator.backend_mavftp import FtpError
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import (
         FlightControllerConnectionProtocol,
         MavlinkConnection,
     )
     from ardupilot_methodic_configurator.backend_mavftp import MAVFTP, DirectoryEntry
+
+# pylint: disable=too-many-lines
 
 
 WINDOWS_RESERVED_ENTRY_NAMES = frozenset(
@@ -69,6 +73,29 @@ class LastLogDownloadResult(Enum):
     SUCCESS = auto()
     NO_LOGS = auto()
     FAILED = auto()
+
+
+class LoadedStepFiles:  # pylint: disable=too-few-public-methods
+    """Match cached step names (even if missing) and aliases of existing files."""
+
+    def __init__(self, paths: tuple["Path", ...]) -> None:
+        self.paths = {path.resolve() for path in paths}
+        self.identities = {self._identity(path) for path in self.paths}
+
+    @staticmethod
+    def _identity(path: "Path") -> tuple[int, int] | None:
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return None
+        return info.st_dev, info.st_ino
+
+    def contains(self, target: "Path") -> bool:
+        """Compare device and inode without calling stat on every step for each target."""
+        if target.resolve() in self.paths:
+            return True
+        identity = self._identity(target)
+        return identity is not None and identity in self.identities
 
 
 def is_safe_local_entry_name(name: str) -> bool:

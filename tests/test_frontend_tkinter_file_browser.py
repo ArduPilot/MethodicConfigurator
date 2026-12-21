@@ -852,6 +852,19 @@ class TestFileBrowserWindow:
         window = _bare_window()
         window.root = tk_root
         window.close_button = MagicMock()
+        window.local_parent_button = MagicMock()
+        window.local_directory_var = MagicMock()
+        unexpanded = "~amc-nonexistent-test-user"
+        window.local_directory_var.get.return_value = unexpanded
+        expanduser = Path.expanduser
+
+        def expand(path: Path) -> Path:
+            if str(path) == unexpanded:
+                # Windows can guess a sibling home directory for the same text.
+                message = "Could not determine home directory."
+                raise RuntimeError(message)
+            return expanduser(path)
+
         editor = MagicMock()
         editor.get_remote_files.return_value = []
         editor.download_remote_file.side_effect = [True, False]
@@ -882,6 +895,7 @@ class TestFileBrowserWindow:
                 assert not result.is_error
 
         with (
+            patch.object(Path, "expanduser", autospec=True, side_effect=expand),
             patch.object(
                 window, "refresh_local_panel", side_effect=RuntimeError("Could not expand home") if refresh_fails else None
             ) as local,
@@ -897,6 +911,7 @@ class TestFileBrowserWindow:
             asyncio.run(invoke())
             assert local.call_count == int(panel == "local")
             assert remote.call_count == int(panel == "remote")
+            window.local_parent_button.configure.assert_called_with(state="disabled")
 
     def test_external_transfer_cannot_interrupt_a_browser_task(self) -> None:
         window = _bare_window()
@@ -1368,6 +1383,95 @@ class TestFileBrowserWindow:
             "Overwrite existing local entries?", "Some local entries already exist. Overwrite them?"
         )
         window._run_transfer_batch.assert_not_called()
+
+    @pytest.mark.parametrize("last_log", [False, True])
+    @pytest.mark.parametrize("kind", ["open", "cached", "alias"])
+    def test_download_cannot_replace_a_loaded_configuration_step(self, tmp_path: Path, kind: str, *, last_log: bool) -> None:
+        """
+        Protect the step being edited from file-browser downloads.
+
+        GIVEN an open configuration step
+        WHEN a selected file or last log would replace the step
+        THEN AMC refuses the download and leaves the step intact.
+        """
+        target = tmp_path / "01_setup.param"
+        target.write_text("TEST,1\n", encoding="utf-8")
+        window = _bare_window()
+        window.parameter_editor = ParameterEditor(
+            target.name if kind == "open" else "02_next.param",
+            MagicMock(),
+            MagicMock(vehicle_dir=str(tmp_path), file_parameters={target.name: {}}),
+        )
+        if kind == "alias":
+            alias = tmp_path / "alias.bin"
+            alias.hardlink_to(target)
+            target = alias
+        window.remote_entries = [FlightControllerLogFile(target.name, f"/{target.name}", 1)]
+        window.remote_tree = MagicMock(**{"selection.return_value": ("0",)})
+        window.local_directory_var = MagicMock(**{"get.return_value": str(tmp_path)})
+        ui = MagicMock()
+        ui.asksaveasfilename.return_value = str(target)
+        window.ui = ui
+
+        with (
+            patch.object(window, "_start_remote_task") as start_task,
+            patch.object(window, "_run_transfer_batch") as run_batch,
+            patch.object(window, "_start_transfer_operation") as start_transfer,
+            patch.object(window, "_show_summary") as summary,
+        ):
+            if last_log:
+                window.download_last_flight_log()
+                assert "loaded configuration step" in ui.show_error.call_args.args[1]
+            else:
+                window.download_selected_remote_entries()
+                worker, completion = start_task.call_args.args
+                completion(worker(), None)
+                assert "loaded configuration step" in summary.call_args.args[2][0]
+            ui.ask_yesno.assert_not_called()
+            run_batch.assert_not_called()
+            start_transfer.assert_not_called()
+        assert target.read_text(encoding="utf-8") == "TEST,1\n"
+
+    def test_standalone_browser_can_restore_a_configuration_step(self, tmp_path: Path) -> None:
+        """
+        Allow a standalone browser to restore project files.
+
+        GIVEN a standalone browser opened in an existing project
+        WHEN the user downloads a matching step file and confirms the overwrite
+        THEN the downloaded copy replaces the local step file.
+        """
+        target = tmp_path / "01_setup.param"
+        target.write_text("TEST,1\n", encoding="utf-8")
+        entry = FlightControllerLogFile(target.name, f"/{target.name}", 7)
+
+        def download(_remote: str, local: str, _progress: object) -> bool:
+            Path(local).write_text("TEST,2\n", encoding="utf-8")
+            return True
+
+        window = _bare_window()
+        window.parameter_editor = ParameterEditor.for_standalone_file_browser(
+            MagicMock(download_remote_file=MagicMock(side_effect=download)),
+            MagicMock(vehicle_dir=str(tmp_path), file_parameters={target.name: {}}),
+        )
+        window.remote_entries = [entry]
+        window.remote_tree = MagicMock(**{"selection.return_value": ("0",)})
+        window.local_directory_var = MagicMock(**{"get.return_value": str(tmp_path)})
+        window.ui = MagicMock(**{"ask_yesno.return_value": True})
+        window.verify_transfers_var = MagicMock(**{"get.return_value": False})
+
+        with (
+            patch.object(window, "_start_remote_task") as start_task,
+            patch.object(window, "_run_transfer_batch") as run_batch,
+        ):
+            window.download_selected_remote_entries()
+            worker, completion = start_task.call_args.args
+            completion(worker(), None)
+            (request,) = run_batch.call_args.args
+            attempt = request.operations.execute(request.batch, MagicMock())
+
+        window.ui.ask_yesno.assert_called_once()
+        assert attempt.files_succeeded == [entry.remote_path]
+        assert target.read_text(encoding="utf-8") == "TEST,2\n"
 
     def test_empty_download_plan_shows_the_download_summary(self, tmp_path: Path) -> None:
         """

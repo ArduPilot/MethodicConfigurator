@@ -647,6 +647,17 @@ PARAM_1\t100
             assert "stable-4.3" in url
             assert url.endswith("/")
 
+    def test_rover_firmware_name_selects_rover_metadata_sources(self) -> None:
+        """
+        Resolve the firmware name used by Rover logs.
+
+        GIVEN an ArduRover firmware name
+        WHEN looking up metadata URLs
+        THEN both the primary and fallback sources match Rover.
+        """
+        assert get_xml_url("ArduRover", "4.5.0") == get_xml_url("Rover", "4.5.0")
+        assert get_fallback_xml_url("ArduRover", "4.5.0") == get_fallback_xml_url("Rover", "4.5.0")
+
     def test_get_xml_url_invalid_vehicle(self) -> None:
         """Test get_xml_url with invalid vehicle type."""
         with pytest.raises(ValueError, match=r"Vehicle type 'InvalidVehicle' is not supported\."):

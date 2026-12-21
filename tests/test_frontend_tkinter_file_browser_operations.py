@@ -238,6 +238,25 @@ class TestFileBrowserOperations:  # pylint: disable=too-many-public-methods
         assert duplicate_targets == [nested_target]
         assert not existing_conflicts
 
+    def test_download_preflight_keeps_valid_siblings_of_a_symlink_loop(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A Python 3.11 resolution failure affects only the looping target."""
+        loop = FlightControllerLogFile("loop", "/loop", 1)
+        good = FlightControllerLogFile("good.bin", "/good.bin", 1)
+        resolve = Path.resolve
+
+        def resolve_target(path: Path, strict: bool = False) -> Path:
+            if path.name == loop.name:
+                raise RuntimeError
+            return resolve(path, strict=strict)
+
+        monkeypatch.setattr(Path, "resolve", resolve_target)
+        result = _prepare_remote_download([loop, good], tmp_path, MagicMock(), (tmp_path / "01_setup.param",))
+
+        assert result.plan.failed == (loop.remote_path,)
+        assert result.plan.files == ((good, tmp_path / good.name),)
+
     def test_download_preflight_prompts_for_existing_file_but_reuses_directory(self, tmp_path: Path) -> None:
         """A recursive download treats an existing directory differently from its file."""
         local_folder = tmp_path / "folder"

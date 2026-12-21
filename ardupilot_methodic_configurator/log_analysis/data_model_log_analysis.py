@@ -14,6 +14,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 from dataclasses import dataclass, field
 
 from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
 from ardupilot_methodic_configurator.data_model_stages import current_stages
 from ardupilot_methodic_configurator.log_analysis.data_model_auto_dynamic_notch import (
     AutoDynamicNotchLogAnalysis,
@@ -215,7 +216,11 @@ def validate_log_matches_vehicle(
     project_firmware_version: object,
 ) -> None:
     """Reject logs that clearly do not match the currently open vehicle project."""
-    if isinstance(project_vehicle_type, str) and project_vehicle_type and log_vehicle_type != project_vehicle_type:
+    if (
+        isinstance(project_vehicle_type, str)
+        and project_vehicle_type
+        and canonical_vehicle_type(log_vehicle_type) != canonical_vehicle_type(project_vehicle_type)
+    ):
         msg = _(
             "The selected log is from {log_vehicle_type}, but the currently open vehicle is {project_vehicle_type}."
         ).format(log_vehicle_type=log_vehicle_type, project_vehicle_type=project_vehicle_type)

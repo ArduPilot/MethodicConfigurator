@@ -241,6 +241,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         self._step_shortcuts = ConfigurationStepShortcuts(filesystem)
         self._flight_controller = flight_controller
         self._local_filesystem = filesystem
+        self._protect_loaded_steps = True
         self._parameter_download_dir = parameter_download_dir
         self._config_step_processor = ConfigurationStepProcessor(self._local_filesystem)
         self._should_export_fc_params_diff = export_fc_params_missing_or_different
@@ -284,6 +285,15 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         self._last_time_asked_to_save: float = 0
         self._step_ui_messages: tuple[set[tuple[str, str]], set[tuple[str, str]]] = (set(), set())
+
+    @classmethod
+    def for_standalone_file_browser(
+        cls, flight_controller: FlightController, filesystem: LocalFilesystem
+    ) -> "ParameterEditor":
+        """Create a browser model whose cached steps can be replaced by downloads."""
+        editor = cls("", flight_controller, filesystem)
+        editor._protect_loaded_steps = False
+        return editor
 
     @classmethod
     def for_connected_flight_controller(
@@ -2898,6 +2908,16 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
     def get_vehicle_directory(self) -> str:
         return self._local_filesystem.vehicle_dir
+
+    def loaded_step_paths(self) -> tuple[Path, ...]:
+        """Snapshot the step paths protected from downloads without accessing the filesystem."""
+        if not self._protect_loaded_steps:
+            return ()
+        names = set(self.parameter_files())
+        if self.current_file:
+            names.add(self.current_file)
+        directory = Path(self.get_vehicle_directory())
+        return tuple(directory / name for name in names)
 
     def parameter_files(self) -> list[str]:
         return list(self._local_filesystem.file_parameters.keys())

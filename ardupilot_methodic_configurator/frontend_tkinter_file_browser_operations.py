@@ -20,6 +20,7 @@ from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     FlightControllerLogFile,
     LastLogDownloadResult,
+    LoadedStepFiles,
     is_safe_local_entry_name,
 )
 from ardupilot_methodic_configurator.data_model_transfer_progress import (
@@ -358,9 +359,24 @@ def _prepare_remote_download(
     selected: Sequence[FlightControllerLogFile],
     local_directory: Path,
     get_remote_files: Callable[..., list[FlightControllerLogFile] | None],
+    step_paths: tuple[Path, ...] = (),
 ) -> RemoteDownloadPreflight:
     """Build a remote plan and inspect local targets without retaining a Tk window."""
     plan = _build_remote_download_plan(selected, local_directory, get_remote_files)
+    steps = LoadedStepFiles(step_paths)
+    files = []
+    failed = list(plan.failed)
+    for entry, target in plan.files:
+        try:
+            protected = steps.contains(target)
+        except (OSError, RuntimeError):
+            failed.append(entry.remote_path)
+            continue
+        if protected:
+            failed.append(_("%s would replace a loaded configuration step.") % entry.remote_path)
+        else:
+            files.append((entry, target))
+    plan = RemoteDownloadPlan(plan.directories, tuple(files), tuple(failed))
     duplicate_targets, existing_conflicts = _local_target_conflicts(plan)
     return RemoteDownloadPreflight(plan, tuple(duplicate_targets), tuple(existing_conflicts))
 

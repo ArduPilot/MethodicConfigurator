@@ -23,6 +23,7 @@ from ardupilot_methodic_configurator.annotate_params import (
     get_xml_data,
     get_xml_url,
 )
+from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
 from ardupilot_methodic_configurator.data_model_stages import current_stages
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 
@@ -69,6 +70,7 @@ def load_apm_pdef(
         Parameter dictionary, or None if the file cannot be obtained.
 
     """
+    vehicle_type = canonical_vehicle_type(vehicle_type)
     xml_url = get_xml_url(vehicle_type, firmware_version)
     fallback_xml_url = get_fallback_xml_url(vehicle_type, firmware_version) if firmware_version else None
 
