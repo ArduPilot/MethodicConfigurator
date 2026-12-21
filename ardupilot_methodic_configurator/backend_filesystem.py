@@ -72,6 +72,11 @@ from ardupilot_methodic_configurator.backend_internet import download_file_from_
 from ardupilot_methodic_configurator.data_model_configuration_step import parameter_without_serial_metadata
 from ardupilot_methodic_configurator.data_model_par_dict import MANUAL_OVERRIDE_PREFIX, Par, ParDict, is_within_tolerance
 from ardupilot_methodic_configurator.data_model_parameter_upgrade import upgrade_parameters_for_firmware_version
+from ardupilot_methodic_configurator.data_model_rangefinder import (
+    add_unset_rangefinder,
+    get_rangefinder_protocol_names,
+    migrate_renamed_rangefinder_protocol,
+)
 
 PARAMETER_FILE_REGEXP = r"^\d{2}_.*\.param$"
 _PARAMETER_FILE_PATTERN = re_compile(PARAMETER_FILE_REGEXP)
@@ -442,22 +447,10 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
 
     def _migrate_loaded_components(self, data: dict[str, Any]) -> None:
         """Bring components read from vehicle_components.json to the form this version works with."""
-        self._add_unset_rangefinder(data)
-        self._migrate_renamed_component_protocols(data)
-
-    @staticmethod
-    def _add_unset_rangefinder(data: dict[str, Any]) -> None:
-        """
-        Give a project saved before the Rangefinder component existed an unset one.
-
-        The component editor adds it anyway. Adding it on load keeps that from being an unsaved component edit.
-        """
         components = data.get("Components")
-        if isinstance(components, dict) and components:
-            components.setdefault(
-                "Rangefinder",
-                {"Product": {"Manufacturer": "", "Model": ""}, "FC Connection": {"Type": "None", "Protocol": "None"}},
-            )
+        if isinstance(components, dict):
+            add_unset_rangefinder(components)
+        self._migrate_renamed_component_protocols(data)
 
     def _migrate_renamed_component_protocols(self, data: dict[str, Any]) -> None:
         """
@@ -468,12 +461,6 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         """
         if "RNGFND1_TYPE" not in self.doc_dict:
             return
-        # Local import to avoid a circular import dependency
-        from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (  # pylint: disable=import-outside-toplevel, cyclic-import # noqa: PLC0415
-            get_rangefinder_protocol_names,
-            migrate_renamed_rangefinder_protocol,
-        )
-
         components = data.get("Components")
         if isinstance(components, dict):
             migrate_renamed_rangefinder_protocol(components, get_rangefinder_protocol_names(self.doc_dict))

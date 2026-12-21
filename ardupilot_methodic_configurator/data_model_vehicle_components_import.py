@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from logging import error as logging_error
 from logging import warning as logging_warning
 from math import isnan
-from typing import Any, cast
+from typing import Any
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import get_frame_info
@@ -23,26 +23,29 @@ from ardupilot_methodic_configurator.battery_cell_voltages import (
     BATTERY_DEFAULT_CHEMISTRY,
     BatteryCell,
 )
+from ardupilot_methodic_configurator.data_model_flight_controller_ports import CAN_PORTS, I2C_PORTS, SERIAL_PORTS
+from ardupilot_methodic_configurator.data_model_rangefinder import (
+    RANGEFINDER_CONNECTION,
+    RANGEFINDER_SERIAL_PROTOCOL,
+    get_rangefinder_protocol_names,
+    is_rangefinder_protocol_rename,
+    rangefinder_can_port,
+    rangefinder_parameter_integer,
+    rangefinder_ports_for_type,
+)
 from ardupilot_methodic_configurator.data_model_vehicle_components_base import ComponentDataModelBase
 from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (
     BATT_MONITOR_CONNECTION,
-    CAN_PORTS,
     ESC_TELEMETRY_ONLY_PROTOCOLS,
     GNSS_RECEIVER_CONNECTION,
-    I2C_PORTS,
     PWM_OUT_PORTS,
-    RANGEFINDER_CAN_PROTOCOLS,
-    RANGEFINDER_CONNECTION,
-    RANGEFINDER_RENAMED_PROTOCOLS,
     RC_PROTOCOLS_DICT,
-    SERIAL_PORTS,
     SERIAL_PROTOCOLS_DICT,
     SERVO_FUNCTION_ESC_CONTROL,
     ComponentDataModelValidation,
     get_esc_connection_sub_dict,
     get_frame_class_as_protocol_dict,
     get_motor_pwm_type_param_name,
-    get_rangefinder_protocol_names,
 )
 
 
@@ -128,7 +131,7 @@ class ComponentDataModelImport(ComponentDataModelBase):
             or (code_protocol == "Septentrio-DualAntenna(SBF)" and doc_protocol == "SBF-DualAntenna")
             or (code_protocol == "Gimbal" and doc_protocol == "SToRM32 Gimbal Serial")
             or (code_protocol == "INA2XX" and doc_protocol == "INA2XX (INA226 INA228 INA238 INA231 INA260)")
-            or any(code_protocol in names and doc_protocol in names for names in RANGEFINDER_RENAMED_PROTOCOLS.values())
+            or is_rangefinder_protocol_rename(code_protocol, doc_protocol)
         )
 
     def _verify_dict_is_uptodate(
@@ -284,17 +287,6 @@ class ComponentDataModelImport(ComponentDataModelBase):
             logging_error("%s value %u not in GNSS_RECEIVER_CONNECTION", param_name, gps1_type)
             self.set_component_value(("GNSS Receiver", "FC Connection", "Type"), "None")
 
-    @staticmethod
-    def _rangefinder_integer(value: object) -> int | None:
-        """Read a sensor type or driver number without truncating fractional or non-finite values."""
-        if not isinstance(value, (int, float, str)):
-            return None
-        try:
-            number = float(value)
-        except (ValueError, OverflowError):
-            return None
-        return int(number) if number.is_integer() else None
-
     def _set_rangefinder_type_from_fc_parameters(self, fc_parameters: dict, doc: dict[str, Any]) -> None:
         """
         Fill the Rangefinder component from RNGFND1_TYPE.
@@ -304,7 +296,7 @@ class ComponentDataModelImport(ComponentDataModelBase):
         """
         if "RNGFND1_TYPE" not in fc_parameters:
             return
-        type_nr = self._rangefinder_integer(fc_parameters["RNGFND1_TYPE"])
+        type_nr = rangefinder_parameter_integer(fc_parameters["RNGFND1_TYPE"])
         if type_nr is None:
             logging_error(_("Invalid non-integer value for RNGFND1_TYPE %s"), fc_parameters["RNGFND1_TYPE"])
             return
@@ -318,11 +310,11 @@ class ComponentDataModelImport(ComponentDataModelBase):
                 self._set_rangefinder_connection("None", "None")
             return
 
-        port_types = cast("tuple[str, ...]", RANGEFINDER_CONNECTION[str(type_nr)]["type"])
+        port_types = rangefinder_ports_for_type(type_nr)
         current_type = str(self.get_component_value(("Rangefinder", "FC Connection", "Type")) or "")
         if port_types == SERIAL_PORTS:
             # SERIALn_PROTOCOL 9 selects a rangefinder; ArduPilot gives the first such port to RNGFND1
-            ports = [port for port in SERIAL_PORTS if fc_parameters.get(f"{port}_PROTOCOL") == 9]
+            ports = [port for port in SERIAL_PORTS if fc_parameters.get(f"{port}_PROTOCOL") == RANGEFINDER_SERIAL_PROTOCOL]
             if not ports:
                 logging_error(_("No serial port is set to Rangefinder although RNGFND1_TYPE is %u"), type_nr)
                 if "Rangefinder" in components:
@@ -330,30 +322,13 @@ class ComponentDataModelImport(ComponentDataModelBase):
                 return
             connection = ports[0]
         elif port_types == CAN_PORTS:
-            connection = self._rangefinder_can_port(fc_parameters, type_nr)
+            connection = rangefinder_can_port(fc_parameters, type_nr)
         else:
             # RNGFND1_TYPE does not tell which I2C bus is used, so keep the bus the user chose
             connection = current_type if current_type in port_types else port_types[0]
 
         components.setdefault("Rangefinder", {"Product": {"Manufacturer": "", "Model": ""}})
         self._set_rangefinder_connection(connection, protocol)
-
-    @classmethod
-    def _rangefinder_can_port(cls, fc_parameters: dict, type_nr: int) -> str:
-        """Return the first CAN port whose driver speaks the sensor's protocol, else the first one in use, else CAN1."""
-        drivers = {
-            port: driver
-            for port in CAN_PORTS
-            if (driver := cls._rangefinder_integer(fc_parameters.get(f"CAN_P{port[-1]}_DRIVER"))) is not None and driver > 0
-        }
-        protocol = RANGEFINDER_CAN_PROTOCOLS[str(type_nr)]
-        # Each driver can have a second protocol, which uses 11-bit addressing
-        matching = [
-            port
-            for port, driver in drivers.items()
-            if protocol in {fc_parameters.get(f"CAN_D{driver}_PROTOCOL{slot}") for slot in ("", "2")}
-        ]
-        return next(iter((*matching, *drivers)), CAN_PORTS[0])
 
     def _set_rangefinder_connection(self, connection_type: str, protocol: str) -> None:
         """Store the Rangefinder connection type and protocol."""

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict, is_within_tolerance
+from ardupilot_methodic_configurator.data_model_rangefinder import RANGEFINDER_PWM_TYPES, RANGEFINDER_SERIAL_PROTOCOL
 from ardupilot_methodic_configurator.data_model_safe_evaluator import (
     ConfigurationStepEvalError,
     safe_evaluate,
@@ -180,8 +181,6 @@ class ConfigurationStepProcessor:
     # 9: Suppress CRSF mode/rate message for ELRS systems
     # 13: Use 420kbaud for ELRS protocol
     ELRS_RC_OPTIONS_BITS = (9, 13)
-    RANGEFINDER_PWM_TYPES = (5, 22)
-    RANGEFINDER_SERIAL_PROTOCOL = 9
 
     def __init__(self, local_filesystem: "LocalFilesystem") -> None:
         """
@@ -348,7 +347,7 @@ class ConfigurationStepProcessor:
             return None
         if self._rangefinder_connection().get("Protocol") != "PWM":
             return None
-        if rangefinder_type.get_new_value() in self.RANGEFINDER_PWM_TYPES:
+        if rangefinder_type.get_new_value() in RANGEFINDER_PWM_TYPES:
             return None
         return (
             _("Rangefinder Configuration Warning"),
@@ -370,12 +369,12 @@ class ConfigurationStepProcessor:
         """
         selected = str(self._rangefinder_connection().get("Type"))
         step_values = {name: row.get_new_value() for name, row in current_step_parameters.items()}
-        if step_values.get(f"{selected}_PROTOCOL") != self.RANGEFINDER_SERIAL_PROTOCOL:
+        if step_values.get(f"{selected}_PROTOCOL") != RANGEFINDER_SERIAL_PROTOCOL:
             return None
         ports = [
             port
             for name, value in {**fc_parameters, **step_values}.items()
-            if self.is_serial_port(port := name.removesuffix("_PROTOCOL")) and value == self.RANGEFINDER_SERIAL_PROTOCOL
+            if self.is_serial_port(port := name.removesuffix("_PROTOCOL")) and value == RANGEFINDER_SERIAL_PROTOCOL
         ]
         first = min(ports, key=lambda port: int(port.removeprefix("SERIAL")))
         if first == selected:

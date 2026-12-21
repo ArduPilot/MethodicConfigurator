@@ -21,6 +21,7 @@ from ardupilot_methodic_configurator.battery_cell_voltages import (
     BATTERY_DEFAULT_CHEMISTRY,
     BatteryCell,
 )
+from ardupilot_methodic_configurator.data_model_flight_controller_ports import OTHER_PORTS
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
 
@@ -378,7 +379,6 @@ class ComponentDataModelBase:
         # This is a local import to avoid a circular import dependency
         from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (  # pylint: disable=import-outside-toplevel, cyclic-import # noqa: PLC0415
             BATT_MONITOR_CONNECTION,
-            OTHER_PORTS,
         )
 
         # Calculate protocols that use OTHER_PORTS (don't require specific hardware connections)

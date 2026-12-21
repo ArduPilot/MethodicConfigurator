@@ -61,6 +61,7 @@ from ardupilot_methodic_configurator.data_model_file_upload import (
     FileUploadWorkflow,
     UploadExecutor,
 )
+from ardupilot_methodic_configurator.data_model_flight_controller_ports import SERIAL_PORTS
 from ardupilot_methodic_configurator.data_model_par_dict import (
     MANUAL_OVERRIDE_PREFIX,
     Par,
@@ -71,12 +72,13 @@ from ardupilot_methodic_configurator.data_model_par_dict import (
 from ardupilot_methodic_configurator.data_model_parameter_conversion import (
     parameters_as_par_dict as convert_parameters_to_par_dict,
 )
+from ardupilot_methodic_configurator.data_model_rangefinder import (
+    RANGEFINDER_SERIAL_PROTOCOL,
+    rangefinder_parameter_integer,
+    rangefinder_ports_for_type,
+)
 from ardupilot_methodic_configurator.data_model_safe_evaluator import ConfigurationStepEvalError, safe_evaluate
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
-from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (
-    RANGEFINDER_CONNECTION,
-    SERIAL_PORTS,
-)
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
 from ardupilot_methodic_configurator.tempcal_imu import IMUfit
@@ -3225,8 +3227,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         type_row = rows.get("RNGFND1_TYPE")
         sensor_type = type_row.value if type_row is not None else fc_parameters.get("RNGFND1_TYPE")
         if sensor_type is not None:
-            connection = RANGEFINDER_CONNECTION.get(str(int(sensor_type))) if float(sensor_type).is_integer() else None
-            if connection is None or connection["type"] != SERIAL_PORTS:
+            type_number = rangefinder_parameter_integer(sensor_type)
+            if type_number is None or rangefinder_ports_for_type(type_number) != SERIAL_PORTS:
                 return ""  # An unknown or non-serial first sensor cannot identify the port.
         selected = self._current_connection()
         if (
@@ -3244,7 +3246,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             port
             for name, value in values.items()
             if ConfigurationStepProcessor.is_serial_port(port := name.removesuffix("_PROTOCOL"))
-            and value == ConfigurationStepProcessor.RANGEFINDER_SERIAL_PROTOCOL
+            and value == RANGEFINDER_SERIAL_PROTOCOL
             and not self._is_kept_rangefinder_protocol(name)
         ]
 
@@ -3458,7 +3460,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         return (
             self._is_rangefinder_step()
             and saved is not None
-            and saved.value == ConfigurationStepProcessor.RANGEFINDER_SERIAL_PROTOCOL
+            and saved.value == RANGEFINDER_SERIAL_PROTOCOL
             and serial_kept_reason(name, SerialDetour.parameter_without_metadata(name, saved)) is not None
         )
 
@@ -3474,7 +3476,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             name
             for name, row in self.current_step_parameters.items()
             if (port := name.removesuffix("_PROTOCOL")) not in {selected, name}
-            and row.get_new_value() == ConfigurationStepProcessor.RANGEFINDER_SERIAL_PROTOCOL
+            and row.get_new_value() == RANGEFINDER_SERIAL_PROTOCOL
             and name not in self._parameter_membership_edits
             and (port in left_ports or self._is_kept_rangefinder_protocol(name))
         }
