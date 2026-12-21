@@ -721,6 +721,10 @@ class _MavftpScreenshotEditor:
     def get_vehicle_directory(self) -> str:
         return str(self.local_directory)
 
+    def loaded_step_paths(self) -> tuple[Path, ...]:
+        """Return the protected steps for this simulated browser."""
+        return ()
+
     def get_remote_files(self, directory: str) -> list[FlightControllerLogFile]:
         listings = {
             "/APM/LOGS": [

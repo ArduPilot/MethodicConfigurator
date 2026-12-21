@@ -216,6 +216,10 @@ class MemoryMavftp:  # pylint: disable=too-many-instance-attributes
         progress(len(content), len(content))
         return True
 
+    def loaded_step_paths(self) -> tuple[Path, ...]:
+        """Return no loaded configuration steps for the standalone browser."""
+        return ()
+
     def download_remote_file(self, remote: str, local: str, progress: Callable[[int, int], None]) -> bool:
         self.download_attempts.append(remote)
         remaining = self.download_failures.get(remote, 0)

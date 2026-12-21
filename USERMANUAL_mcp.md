@@ -88,6 +88,7 @@ Only grant access to directories you want the assistant to use.
   `next_offset` is `null`. If the directory changes between pages, start again with offset zero.
   New files can be written without a prompt. Replacing a file requires `overwrite=true` and your approval.
   If the approved file changes during the download, AMC reports an error for that file.
+  Downloads that target any configuration step loaded by the editor require a different destination.
 - Use `amc_ftp_verify` to compare checksums. A null result means verification was unavailable.
 - AMC asks before `amc_ftp_upload`, `amc_ftp_mkdir`, `amc_ftp_rename` or `amc_ftp_delete`.
   Check both paths before approving a transfer. Uploads can create missing parent directories.

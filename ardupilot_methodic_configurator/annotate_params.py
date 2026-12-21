@@ -38,6 +38,7 @@ import argcomplete
 from argcomplete.completers import FilesCompleter
 from defusedxml import ElementTree as DET  # noqa: N814, just parsing, no data-structure manipulation
 
+from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
 from ardupilot_methodic_configurator.backend_internet import download_file_from_url
 from ardupilot_methodic_configurator.data_model_par_dict import (
     PARAM_NAME_MAX_LEN,
@@ -564,6 +565,7 @@ def get_xml_dir(target: str) -> str:
 
 def get_xml_url(vehicle_type: str, firmware_version: str) -> str:
     """Select historical metadata before 4.7.2 and firmware-build metadata from 4.7.2."""
+    vehicle_type = canonical_vehicle_type(vehicle_type)
     vehicle_parm_subdir = {
         "ArduCopter": "Copter",
         "ArduPlane": "Plane",
@@ -604,7 +606,7 @@ def get_fallback_xml_url(vehicle_type: str, firmware_version: str) -> str | None
         "AP_Periph": "AP_Periph-",
         "Blimp": "Blimp-",
     }
-    vehicle_prefix = vehicle_parm_subdir.get(vehicle_type)
+    vehicle_prefix = vehicle_parm_subdir.get(canonical_vehicle_type(vehicle_type))
     version_match = re.match(r"(\d+)\.(\d+)(?:\.|$)", firmware_version)
     if vehicle_prefix is None or version_match is None:
         return None

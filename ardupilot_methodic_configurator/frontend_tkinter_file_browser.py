@@ -32,6 +32,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller import FlightContr
 from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     FlightControllerLogFile,
     LastLogDownloadResult,
+    LoadedStepFiles,
     is_safe_local_entry_name,
     is_safe_remote_entry_name,
     normalize_remote_path,
@@ -545,8 +546,12 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
         local_button = getattr(self, "local_parent_button", None)
         local_directory_var = getattr(self, "local_directory_var", None)
         if not self._all_controls_locked and local_button is not None and local_directory_var is not None:
-            local_directory = Path(local_directory_var.get()).expanduser()
-            local_button.configure(state="normal" if local_directory.parent != local_directory else "disabled")
+            try:
+                local_directory = Path(local_directory_var.get()).expanduser()
+            except RuntimeError:
+                local_button.configure(state="disabled")
+            else:
+                local_button.configure(state="normal" if local_directory.parent != local_directory else "disabled")
 
     def navigate_remote_parent(self) -> None:
         """Navigate the remote panel to its parent directory."""
@@ -1693,6 +1698,19 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
             direction=request.ui.direction,
         )
 
+    def _flight_log_target_blocked(self, target: Path) -> bool:
+        """Protect all steps cached by the editor, including aliases."""
+        try:
+            if not LoadedStepFiles(self.parameter_editor.loaded_step_paths()).contains(target):
+                return False
+        except (OSError, RuntimeError) as exc:
+            self.ui.show_error(_("Download error"), str(exc))
+            return True
+        self.ui.show_error(
+            _("Download error"), _("Cannot replace a loaded configuration step. Choose a different destination.")
+        )
+        return True
+
     def download_selected_remote_entries(self) -> None:
         """Recursively download selected remote entries into the local panel directory."""
         if self._controls_locked():
@@ -1762,8 +1780,9 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
             )
 
         get_remote_files = self.parameter_editor.get_remote_files
+        step_paths = self.parameter_editor.loaded_step_paths()
         self._start_remote_task(
-            lambda: _prepare_remote_download(selected, local_directory, get_remote_files),
+            lambda: _prepare_remote_download(selected, local_directory, get_remote_files, step_paths),
             complete_plan,
         )
 
@@ -2037,7 +2056,7 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
             defaultextension=".bin",
             filetypes=[(_("Binary log files"), "*.bin"), (_("All files"), "*.*")],
         )
-        if not filename:
+        if not filename or self._flight_log_target_blocked(Path(filename)):
             return
         download_last_flight_log = self.parameter_editor.download_last_flight_log
         outcome = LastLogDownloadResult.FAILED
@@ -2145,7 +2164,7 @@ def main() -> None:  # pragma: no cover
         args.allow_editing_template_files,
         args.save_component_to_system_templates,
     )
-    parameter_editor = ParameterEditor("", flight_controller, filesystem)
+    parameter_editor = ParameterEditor.for_standalone_file_browser(flight_controller, filesystem)
     try:
         with BROWSER_MCP.session(args) as bind:
             if not connect_standalone_flight_controller(args, flight_controller, error_popup=show_error_popup):
