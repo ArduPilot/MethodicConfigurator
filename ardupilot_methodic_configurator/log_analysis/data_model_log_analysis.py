@@ -11,10 +11,10 @@ SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator.data_model_stages import current_stages
 from ardupilot_methodic_configurator.log_analysis.data_model_auto_dynamic_notch import (
     AutoDynamicNotchLogAnalysis,
     AutoDynamicNotchLogAvailabilityModel,
@@ -181,16 +181,15 @@ def _run_subsystem_models(
     log_data: LogData,
     context: LogAnalysisContext,
     related_parameter_values: dict[str, float],
-    check_cancelled: Callable[[], None] | None,
 ) -> tuple[list[LogAvailabilityResult], list[LogAnalysisResult], list[str]]:
     """Run availability checks and any analysis supported by the available data."""
     availability_results: list[LogAvailabilityResult] = []
     analysis_results: list[LogAnalysisResult] = []
     analysis_subsystem_keys: list[str] = []
+    stages = current_stages()
     for availability_model_cls, analysis_model_cls, subsystem_key in resolved_models:
-        if check_cancelled is not None:
-            check_cancelled()
-        availability_result = availability_model_cls(log_data, context).check()
+        availability = stages.run(availability_model_cls, log_data, context)
+        availability_result = stages.run(availability.check)
         availability_result.subsystem_key = subsystem_key
         availability_results.append(availability_result)
         _add_related_parameter_values(related_parameter_values, availability_result.issues, context.parameters)
@@ -199,9 +198,8 @@ def _run_subsystem_models(
         analysis_subsystem_keys.append(subsystem_key)
         if not (availability_result.available or analysis_model_cls.supports_analysis_without_telemetry):
             continue
-        if check_cancelled is not None:
-            check_cancelled()
-        analysis_result = analysis_model_cls(log_data, context).analyse()
+        analysis = stages.run(analysis_model_cls, log_data, context)
+        analysis_result = stages.run(analysis.analyse)
         if not (availability_result.available or analysis_result.available):
             continue
         analysis_result.subsystem_key = subsystem_key
@@ -283,8 +281,6 @@ def analyze_log(  # pylint: disable=too-many-locals
     context: LogAnalysisContext,
     availability_and_analysis_models: list[tuple[type[BaseLogAvailabilityModel], type[BaseLogAnalysisModel] | None]]
     | None = None,
-    *,
-    check_cancelled: Callable[[], None] | None = None,
 ) -> LogSummary:
     """
     Run log analysis over already loaded datasource values.
@@ -296,15 +292,15 @@ def analyze_log(  # pylint: disable=too-many-locals
         availability_and_analysis_models: Optional (availability_model_cls, analysis_model_cls) pairs to run
             instead of the default registry. Pass None if the second element of a pair for
             subsystems with no analysis model.
-        check_cancelled: Optional callback that raises to stop between analysis stages.
 
     Returns:
         Complete log analysis summary.
 
     """
+    stages = current_stages()
     parameters = context.parameters
-    pm_status = get_pm_status(log_data)
-    pm_validation = check_cpu_performance_message(log_data)
+    pm_status = stages.run(get_pm_status, log_data)
+    pm_validation = stages.run(check_cpu_performance_message, log_data)
     resolved_models, subsystem_component_keys = _resolve_models(availability_and_analysis_models)
 
     availability_results: list[LogAvailabilityResult] = []
@@ -316,16 +312,12 @@ def analyze_log(  # pylint: disable=too-many-locals
     for result in availability_results:
         _add_related_parameter_values(related_parameter_values, result.issues, parameters)
     subsystem_availability_results, analysis_results, analysis_subsystem_keys = _run_subsystem_models(
-        resolved_models, log_data, context, related_parameter_values, check_cancelled
+        resolved_models, log_data, context, related_parameter_values
     )
     availability_results.extend(subsystem_availability_results)
 
-    if check_cancelled is not None:
-        check_cancelled()
-    step_results = validate_configuration_steps_data(log_data, context.configuration_steps)
-    if check_cancelled is not None:
-        check_cancelled()
-    hardware_report = extract_hardware_report(log_data, parameters, context.apm_doc)
+    step_results = stages.run(validate_configuration_steps_data, log_data, context.configuration_steps)
+    hardware_report = stages.run(extract_hardware_report, log_data, parameters, context.apm_doc)
 
     return LogSummary(
         flight_duration_sec=log_data.flight_duration_sec,

@@ -18,7 +18,7 @@ import struct
 import subprocess
 import sys
 import tkinter as tk
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -80,7 +80,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_file_browser_tasks import 
     Task,
     TaskRunner,
 )
-from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import editor_context, mcp_session
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import McpWindow, editor_context
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_application import (
     configure_standalone_logging,
     connect_standalone_flight_controller,
@@ -2080,6 +2080,12 @@ def _dropfiles_payload(paths: Sequence[Path]) -> bytes:
     return header + file_list.encode("utf-16-le")
 
 
+BROWSER_MCP: McpWindow[FileBrowserWindow] = McpWindow(
+    {ToolKind.FILE_TRANSFER: lambda window: window.reserve_operation},
+    refresh_files=lambda window: {"local": window.refresh_local_panel, "remote": window.refresh_remote_panel},
+)
+
+
 def create_argument_parser() -> ArgumentParser:  # pragma: no cover
     """Create the argument parser for the standalone MAVFTP browser."""
     parser = create_standalone_argument_parser(_("Browse and transfer files on an ArduPilot flight controller."))
@@ -2141,21 +2147,12 @@ def main() -> None:  # pragma: no cover
     )
     parameter_editor = ParameterEditor("", flight_controller, filesystem)
     try:
-        with mcp_session(args, ToolKind.FILE_TRANSFER) as mcp:
+        with BROWSER_MCP.session(args) as bind:
             if not connect_standalone_flight_controller(args, flight_controller, error_popup=show_error_popup):
                 return
 
             window = FileBrowserWindow(None, parameter_editor, _standalone_ui_services())
-            with (
-                mcp.bind(
-                    window.root,
-                    editor_context(parameter_editor),
-                    {ToolKind.FILE_TRANSFER: window.reserve_operation},
-                    refresh_files={"local": window.refresh_local_panel, "remote": window.refresh_remote_panel},
-                )
-                if mcp is not None
-                else nullcontext()
-            ):
+            with bind(window, partial(editor_context, parameter_editor)):
                 window.root.mainloop()
     finally:
         flight_controller.disconnect()

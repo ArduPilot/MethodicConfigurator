@@ -5,9 +5,12 @@ Both transports reach the same HTTP listener and the same confirmation dialogs.
 
 ## Startup and discovery
 
-The main application passes both tool families to `mcp_session`. The standalone file browser passes
-`FILE_TRANSFER` and the standalone log report passes `LOG_ANALYSIS`.
-`AmcMcpServer` registers only matching entries from `TOOLS`.
+Each entry point declares its tool families once with `McpWindow`.
+`EDITOR_MCP` reserves both tool families, `BROWSER_MCP` reserves file transfers and `REPORT_MCP` reserves log analysis.
+`McpWindow.session` uses the reservation keys to select the entries from `TOOLS` that `AmcMcpServer` registers.
+It returns a binding function that resolves and validates the callbacks for each new window.
+The listener survives editor replacements. When MCP is disabled or startup fails, binding skips context creation
+and leaves the normal Tk event loop in charge.
 Each entry binds a public name, policy and method. The server passes that entry to the Tk bridge,
 which invokes the registered method on the current request's operations object.
 At registration, `Tool.public_signature` checks that the first parameter is the operations receiver
@@ -36,7 +39,7 @@ The proxy tests use in-memory streams to exercise these cases without a running 
 
 1. The HTTP thread submits a request to the bounded queue in `TkMcpBridge`.
    An unbound window returns `NO_ACTIVE_EDITOR`. A full queue returns `BUSY`.
-2. The Tk event loop takes one request at a time. Each entry point maps tool families to window reservations.
+2. The Tk event loop takes one request at a time. The bridge acquires the reservation for the requested tool family.
    Each reservation yields a boolean and releases its locks when the operation exits, even on failure.
    The editor locks navigation, the browser disables controls, and the standalone report defers closing.
    The bridge translates a failed reservation to `BUSY` and runs confirmations on the Tk thread.
@@ -44,7 +47,10 @@ The proxy tests use in-memory streams to exercise these cases without a running 
    parameter editor or flight controller.
 3. Workers perform controller I/O and log analysis while Tk processes events.
    The window supplies the extraction, metadata and analysis functions through `LogAnalysisPipeline`.
-   The operation checks cancellation between stages and before publishing the report.
+   The worker installs a `StageRunner` with `cancellable_stages` for the duration of one analysis.
+   A Python context variable lets synchronous nested calls check the same request before and after each stage,
+   including each metadata download attempt and subsystem check. The scope restores the previous runner on exit.
+   Other callers use a default runner with no cancellation check. Tk checks the request again before publishing the report.
    Controller transfers use `notify_progress` to report progress without interrupting MAVFTP.
    Cancellation during a download lets the current controller transfer finish, then discards its
    temporary file before publication or the next transfer.
@@ -52,8 +58,9 @@ The proxy tests use in-memory streams to exercise these cases without a running 
    Analysis checks deadlines and cancellation
    before and after metadata retrieval and between subsystems. An in-flight network request can still finish.
    An operation already sent to the controller can still complete after a timeout.
-4. The bridge returns JSON-compatible results. Unbinding rejects queued requests and discards
-   the window's analysis cache.
+4. Both the Tk bridge and the HTTP handler use `WireResult.from_exception` to preserve expected errors and
+   log unexpected exceptions locally. Only the detached result crosses the thread boundary.
+   Unbinding rejects queued requests. The analysis cache belongs to the window context and expires with it.
 
 ## Files and reports
 
@@ -63,12 +70,16 @@ The standalone log window also allows its selected file. The policy snapshots co
 when the window binds and checks each request against the current project directory.
 `WindowContext` owns this policy and the window's report cache. Each call gets a new `OperationContext`
 with its own confirmation, cancellation, progress and worker callbacks.
-`amc_ftp_download` stages files, checks CRC when requested and available, and protects new files from competing writers.
+`backend_mcp_files` handles file checks, download staging and publication, and temporary metadata directories.
+`amc_ftp_download` shows both paths before an overwrite and checks CRC when requested and available.
+The backend checks that the approved destination is unchanged and protects new files from competing writers.
 `amc_ftp_download_last_log` saves the latest log under a unique filename without checking CRC.
 Analysis uses a snapshot of the project and the existing binary log reader.
 The analysis tool advertises `openWorldHint` because a vehicle mismatch can trigger a metadata download.
 `data_model_mcp_log_report` projects findings and suggested changes into report fields and applies
 summary and size limits to the projection, preserving cached outcomes.
+The status counts warnings and critical findings before truncation, alongside availability issues and failed steps.
+Shortened reports prioritize critical findings, then warnings, and retain the original order of the selected findings.
 `WireResult` builds success and failure envelopes, normalizes values and supplies matching JSON text
 and structured content to the server.
 Detail pages include the source path and analysis ID, and fit the same byte budget as the report.

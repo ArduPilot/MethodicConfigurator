@@ -8,19 +8,14 @@ SPDX-FileCopyrightText: 2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-import os
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
-from shutil import copyfileobj
-from stat import S_ISREG
-from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
 from uuid import uuid4
 
-from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator import _, backend_mcp_files
 from ardupilot_methodic_configurator.backend_bin_log import extract_log
 from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     LastLogDownloadResult,
@@ -30,11 +25,13 @@ from ardupilot_methodic_configurator.backend_flightcontroller_files import (
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_detail_page, build_log_report
-from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
+from ardupilot_methodic_configurator.data_model_stages import cancellable_stages, current_stages
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
 
 if TYPE_CHECKING:
+    import os
+
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
     from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
 
@@ -52,7 +49,7 @@ class LogAnalysisPipeline:  # pylint: disable=too-few-public-methods
     """Worker stages used to analyze a log against the current project."""
 
     extract = staticmethod(extract_log)
-    load_metadata = staticmethod(load_apm_pdef)
+    load_metadata = staticmethod(backend_mcp_files.load_log_metadata)
     analyze = staticmethod(analyze_log_data)
 
 
@@ -183,8 +180,7 @@ class AmcMcpOperations:
     def amc_ftp_verify(self, local_path: str, remote_path: str) -> WireResult:
         """Compare a local file with the controller file's CRC."""
         local, remote = self._local(local_path), self._remote(remote_path)
-        if not local.is_file():
-            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Local file is missing.")
+        backend_mcp_files.require_file(local)
         return WireResult.success(
             verified=self.context.run_worker(partial(self.editor.verify_remote_file, remote, str(local)))
         )
@@ -192,8 +188,7 @@ class AmcMcpOperations:
     def amc_ftp_upload(self, local_path: str, remote_path: str, overwrite: bool = False) -> WireResult:
         """Upload a local file to the controller after confirmation in AMC."""
         local, remote = self._local(local_path), self._remote(remote_path)
-        if not local.is_file():
-            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Local file is missing.")
+        backend_mcp_files.require_file(local)
         message = f"{_('Upload file to FC')}\n\n{local} → {remote}"
         if overwrite:
             message += f"\n\n{_('Uploading may overwrite remote files. Continue?')}"
@@ -241,25 +236,17 @@ class AmcMcpOperations:
             if not is_safe_local_entry_name(name):
                 raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Unsafe local filename.")
             destination = self._local(str(root / name))
-            try:
-                existing = destination.lstat()
-            except FileNotFoundError:
-                existing = None
-                destinations.add(destination)
-            else:
-                if not overwrite or not S_ISREG(existing.st_mode):
-                    raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Destination already exists.")
-                destinations.add((existing.st_dev, existing.st_ino))
+            existing = backend_mcp_files.download_destination(destination, overwrite=overwrite)
+            destinations.add(destination if existing is None else (existing.st_dev, existing.st_ino))
             plan.append((remote, destination, existing))
 
         if len(destinations) != len(plan):
             raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Multiple downloads have the same local filename.")
-        for _remote, destination, existing in plan:
+        for remote, destination, existing in plan:
             if existing is not None:
-                self.context.confirm(f"{_('Overwrite existing local entries?')}\n\n{destination}")
+                self.context.confirm(f"{_('Overwrite existing local entries?')}\n\n{remote} → {destination}")
 
         def transfer() -> WireResult:
-            root.mkdir(parents=True, exist_ok=True)
             files = []
             for index, (remote, destination, existing) in enumerate(plan):
                 self.context.check_request()
@@ -286,7 +273,7 @@ class AmcMcpOperations:
         return self._transfer(transfer)
 
     def _download_one(
-        self, remote: str, destination: Path, *, existing: os.stat_result | None, verify_crc: bool, batch: tuple[int, int]
+        self, remote: str, destination: Path, *, existing: "os.stat_result | None", verify_crc: bool, batch: tuple[int, int]
     ) -> dict[str, Any]:
         def report(current: int, total: int) -> None:
             index, count = batch
@@ -298,21 +285,16 @@ class AmcMcpOperations:
                 # Each file contributes 100 units, regardless of its byte count.
                 self.context.notify_progress(index * 100 + min(100, current * 100 // total), count * 100)
 
-        with NamedTemporaryFile(dir=destination.parent, delete=False) as temp:
-            tmp = Path(temp.name)
-        try:
+        with backend_mcp_files.staged_download(destination.parent) as tmp:
             if not self.editor.download_remote_file(remote, str(tmp), report):
                 raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Download failed.")
             self.context.check_request()
             verified = self.editor.verify_remote_file(remote, str(tmp)) if verify_crc else None
             if verified is False:
                 raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Downloaded CRC mismatch.")
-            size = tmp.stat().st_size
-            self.context.check_request()
-            if existing is None:
-                self._publish_new_download(tmp, destination)
-            else:
-                self._replace_approved_download(tmp, destination, existing)
+            size = backend_mcp_files.publish_download(
+                tmp, destination, existing=existing, check_request=self.context.check_request
+            )
             return {
                 "remote_path": remote,
                 "local_path": str(destination),
@@ -321,46 +303,6 @@ class AmcMcpOperations:
                 "status": "downloaded",
                 "message": "",
             }
-        finally:
-            tmp.unlink(missing_ok=True)
-
-    @staticmethod
-    def _replace_approved_download(source: Path, destination: Path, existing: os.stat_result) -> None:
-        """Check that the file is still the one the user approved replacing."""
-        try:
-            current = destination.lstat()
-        except FileNotFoundError as exc:
-            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "The approved destination no longer exists.") from exc
-        if not os.path.samestat(existing, current) or (existing.st_size, existing.st_mtime_ns, existing.st_ctime_ns) != (
-            current.st_size,
-            current.st_mtime_ns,
-            current.st_ctime_ns,
-        ):
-            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "The approved destination changed during the download.")
-        source.replace(destination)
-
-    def _publish_new_download(self, source: Path, destination: Path) -> None:
-        """Publish the verified download without overwriting a file created during transfer."""
-        try:
-            os.link(source, destination)
-        except FileExistsError:
-            raise
-        except OSError:
-            # Some filesystems (including exFAT) support exclusive creation but lack hard links.
-            with source.open("rb") as downloaded:
-                descriptor = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                created = None
-                try:
-                    with os.fdopen(descriptor, "wb") as output:
-                        created = os.fstat(output.fileno())
-                        copyfileobj(downloaded, output)
-                    self.context.check_request()
-                except BaseException:
-                    # Windows requires closing the output before unlinking it.
-                    with suppress(OSError):
-                        if created is not None and os.path.samestat(created, destination.lstat()):
-                            destination.unlink(missing_ok=True)
-                    raise
 
     def amc_ftp_download_last_log(self, local_dir: str = "logs") -> WireResult:
         """Download the most recent flight log using a new local filename."""
@@ -368,17 +310,11 @@ class AmcMcpOperations:
         directory = self._local(local_dir)
 
         def transfer() -> WireResult:
-            directory.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(prefix="flight-", suffix=".bin", dir=directory, delete=False) as temp:
-                path = Path(temp.name)
-            try:
+            with backend_mcp_files.new_flight_log(directory) as path:
                 outcome = self.editor.download_last_flight_log(str(path), self.context.notify_progress)
                 self.context.check_request()
                 if outcome != LastLogDownloadResult.SUCCESS:
                     raise McpRequestError(McpErrorCode.REMOTE_ERROR, "Last flight log could not be downloaded.")
-            except BaseException:
-                path.unlink(missing_ok=True)
-                raise
             return WireResult.success(local_path=str(path))
 
         return self._transfer(transfer)
@@ -392,20 +328,18 @@ class AmcMcpOperations:
     ) -> WireResult:
         """Analyze a local binary flight log and return subsystem availability and findings."""
         local = self._local(path)
-        if not local.is_file():
-            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Log does not exist.")
-        stat = local.stat()
+        stat = backend_mcp_files.require_file(local, "Log does not exist.")
         if local.suffix.lower() != ".bin" or stat.st_size > MAX_LOG_SIZE_BYTES:
             raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {MAX_LOG_SIZE_BYTES} bytes.")
-        pipeline = self.context.window.analysis
         inputs = self.context.window.analysis_inputs()
         vehicle_dir = self.context.window.vehicle_directory()
         analysis_id = uuid4().hex
 
+        @cancellable_stages(self.context.check_request)
         def analyze() -> tuple[LogSummary, WireResult]:
-            self.context.check_request()
-            data = pipeline.extract(str(local), self.context.cancellable_progress)
-            self.context.check_request()
+            stages = current_stages()
+            pipeline = self.context.window.analysis
+            data = stages.run(pipeline.extract, str(local), self.context.cancellable_progress)
             doc = inputs.apm_doc
             if data.vehicle_type is None or data.firmware_version is None:
                 raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.")
@@ -416,18 +350,15 @@ class AmcMcpOperations:
             except ValueError as exc:
                 if not allow_vehicle_mismatch:
                     raise McpRequestError(McpErrorCode.LOG_MISMATCH, str(exc)) from exc
-                with TemporaryDirectory(dir=vehicle_dir or None) as temp_dir:
-                    self.context.check_request()
-                    doc = pipeline.load_metadata(
-                        temp_dir,
-                        data.vehicle_type,
-                        ".".join(map(str, data.firmware_version)),
-                        use_current_directory_cache=False,
-                        check_cancelled=self.context.check_request,
-                    )
-            self.context.check_request()
+                doc = stages.run(
+                    pipeline.load_metadata,
+                    vehicle_dir,
+                    data.vehicle_type,
+                    ".".join(map(str, data.firmware_version)),
+                )
             use_project_context = data.vehicle_type == inputs.project_vehicle_type
-            summary = pipeline.analyze(
+            summary = stages.run(
+                pipeline.analyze,
                 data,
                 project_vehicle_type=inputs.project_vehicle_type,
                 project_firmware_version=inputs.project_firmware_version,
@@ -435,14 +366,12 @@ class AmcMcpOperations:
                 configuration_steps=inputs.configuration_steps if use_project_context else {},
                 apm_doc=doc,
                 validate_project=False,
-                check_cancelled=self.context.check_request,
             )
-            self.context.check_request()
-            return summary, build_log_report(
+            return summary, stages.run(
+                build_log_report,
                 summary,
                 LogIdentity(local, data.vehicle_type, data.firmware_version, analysis_id),
                 detail=detail,
-                check_request=self.context.check_request,
             )
 
         try:
@@ -466,16 +395,7 @@ class AmcMcpOperations:
             raise McpRequestError(
                 McpErrorCode.LOG_ANALYSIS_FAILED, "The analysis is no longer current; analyze the log again."
             )
-        try:
-            stat = cache["path"].stat()
-        except FileNotFoundError as exc:
-            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "The analyzed log no longer exists.") from exc
-        previous = cache["stat"]
-        if not os.path.samestat(stat, previous) or (stat.st_mtime_ns, stat.st_size) != (
-            previous.st_mtime_ns,
-            previous.st_size,
-        ):
-            raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Log changed; analyze it again.")
+        backend_mcp_files.check_analyzed_log(cache["path"], cache["stat"])
         for result in cache["summary"].analysis_results:
             if result.subsystem_key == analysis_key:
                 return build_detail_page(result, cache["path"], analysis_id, offset)
