@@ -9,6 +9,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, is_dataclass
 from enum import Enum, StrEnum
@@ -90,3 +91,11 @@ class WireResult:
         return cls.from_jsonable(
             to_jsonable({**payload, "ok": False, "code": code, "message": message, "details": details or {}})
         )
+
+    @classmethod
+    def from_exception(cls, tool_name: str, error: Exception) -> "WireResult":
+        """Preserve expected tool errors and keep unexpected exception details in the local log."""
+        if isinstance(error, McpRequestError):
+            return error.result
+        logging.error("MCP tool failed: %s", tool_name, exc_info=error)
+        return cls.failure(McpErrorCode.INTERNAL_ERROR, "AMC could not complete this operation.")

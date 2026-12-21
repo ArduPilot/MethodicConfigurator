@@ -2706,7 +2706,7 @@ class TestEditorBackupAndMainOrchestration:
             patch("ardupilot_methodic_configurator.__main__.backup_fc_parameters"),
             patch(
                 "ardupilot_methodic_configurator.__main__.parameter_editor_and_uploader",
-                side_effect=lambda _state: events.append("parameter_editor"),
+                side_effect=lambda _state, _bind: events.append("parameter_editor"),
             ),
             patch("ardupilot_methodic_configurator.__main__.sys_exit"),
         ):
@@ -2787,7 +2787,7 @@ class TestEditorBackupAndMainOrchestration:
             ),
             patch(
                 "ardupilot_methodic_configurator.__main__.parameter_editor_and_uploader",
-                side_effect=lambda _state: events.append("parameter_editor"),
+                side_effect=lambda _state, _bind: events.append("parameter_editor"),
             ),
             patch("ardupilot_methodic_configurator.__main__.sys_exit") as mock_exit,
         ):

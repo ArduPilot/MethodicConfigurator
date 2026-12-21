@@ -62,6 +62,10 @@ Keep the token private and out of shared configuration files.
    use `next_offset` as `offset` until `next_offset` is `null`. If another analysis supersedes it
    in that window, analyze the log again to obtain a new ID.
 
+The status counts warnings and critical findings across the entire analysis, even in a shortened report.
+AMC prioritizes critical findings and warnings in the summary. Start detail requests at offset zero
+to read the findings in their original order.
+
 While the editor shows the motor-test step, MCP tools return `BUSY` so the test and its emergency
 stop shortcuts remain under local control. Controller tools also return `BUSY` during control-surface
 setup to preserve pending endpoint edits.

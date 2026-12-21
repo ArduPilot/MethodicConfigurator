@@ -14,12 +14,12 @@ import threading
 import tkinter as tk
 from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import Future
-from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import partial
 from queue import Empty, Full, Queue
 from time import monotonic
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
@@ -36,10 +36,13 @@ if TYPE_CHECKING:
 
     from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
     from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
+    from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
     from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 
 
 Reservation = Callable[[], AbstractContextManager[bool]]
+Window = TypeVar("Window", bound="BaseWindow")
+BindWindow = Callable[[Window, Callable[[], WindowContext]], AbstractContextManager[None]]
 
 
 def editor_context(
@@ -157,11 +160,8 @@ class TkMcpBridge:
             if request.result.set_running_or_notify_cancel():
                 try:
                     result = dispatch(request)
-                except McpRequestError as exc:
-                    result = exc.result
-                except Exception:  # pylint: disable=broad-exception-caught
-                    logging.exception("MCP tool failed: %s", request.tool.name)
-                    result = WireResult.failure(McpErrorCode.INTERNAL_ERROR, "AMC could not complete this operation.")
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    result = WireResult.from_exception(request.tool.name, exc)
                 # Only detached data may cross threads. Tracebacks retain Tk objects.
                 request.result.set_result(result)
         self._after = root.after(40, partial(self._poll, root, dispatch))
@@ -221,23 +221,45 @@ class TkMcpBridge:
             root.after(40, TkMcpBridge._poll_worker, root, future, done)
 
 
-@contextmanager
-def mcp_session(args: "Namespace", *kinds: ToolKind) -> Generator[TkMcpBridge | None, None, None]:
-    """Start the optional HTTP server and stop it when this entry point finishes."""
-    if not getattr(args, "mcp_server", False):
-        yield None
-        return
+def unbound_window(_window: "BaseWindow", _context: Callable[[], WindowContext]) -> AbstractContextManager[None]:
+    """Run the ordinary window loop without reading MCP settings or installing timers."""
+    return nullcontext()
 
-    bridge = TkMcpBridge()
-    server = AmcMcpServer(bridge, frozenset(kinds), args.mcp_port)
-    try:
-        server.start()
-    except (OSError, ValueError, OverflowError) as exc:
-        logging.error(_("Cannot start MCP server: %s"), exc)
-        yield None
-        return
 
-    try:
-        yield bridge
-    finally:
-        server.stop()
+@dataclass(frozen=True)
+class McpWindow(Generic[Window]):
+    """Declare the tool families once, before the entry point has constructed a window."""
+
+    reservations: Mapping[ToolKind, Callable[[Window], Reservation]]
+    refresh_files: Callable[[Window], Mapping[FileTarget, Callable[[], None]]] | None = None
+
+    @contextmanager
+    def session(self, args: "Namespace") -> Generator[BindWindow[Window], None, None]:
+        """Keep the listener alive across window replacements and bind each new window lazily."""
+        if not getattr(args, "mcp_server", False):
+            yield unbound_window
+            return
+
+        factories = dict(self.reservations)
+        bridge = TkMcpBridge()
+        server = AmcMcpServer(bridge, frozenset(factories), args.mcp_port)
+        try:
+            server.start()
+        except (OSError, ValueError, OverflowError) as exc:
+            logging.error(_("Cannot start MCP server: %s"), exc)
+            yield unbound_window
+            return
+
+        def bind(window: Window, context: Callable[[], WindowContext]) -> AbstractContextManager[None]:
+            reservations = {kind: factory(window) for kind, factory in factories.items()}
+            for kind, reserve in reservations.items():
+                if not callable(reserve):
+                    message = f"Missing MCP reservation for {kind.name}"
+                    raise TypeError(message)
+            refresh = self.refresh_files(window) if self.refresh_files else None
+            return bridge.bind(window.root, context(), reservations, refresh_files=refresh)
+
+        try:
+            yield bind
+        finally:
+            server.stop()

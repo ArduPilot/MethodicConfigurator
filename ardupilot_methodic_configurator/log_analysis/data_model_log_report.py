@@ -48,10 +48,13 @@ def format_duration(sec: float | None) -> str:
 
 
 def build_report_status(summary: LogSummary) -> ReportStatus:
-    """Return the report header status from availability and step results."""
+    """Count availability issues, failed steps and actionable analysis findings."""
     issues_count = sum(len(res.issues) for res in summary.availability_results)
     failed_steps = sum(1 for res in summary.step_results if not res.valid)
-    total_problems = issues_count + failed_steps
+    findings = sum(
+        outcome.severity in {"warning", "critical"} for analysis in summary.analysis_results for outcome in analysis.outcomes
+    )
+    total_problems = issues_count + failed_steps + findings
 
     if total_problems == 0:
         return ReportStatus(_("Status: Log looks healthy. No major issues detected."), "darkgreen", 0)

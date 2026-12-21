@@ -33,7 +33,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_mcp_session import DEFAULT_MCP_PORT, SessionToken
-from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, Tool, ToolKind
 from ardupilot_methodic_configurator.stdio_proxy_entrypoint import stdio_proxy_args
 
@@ -125,12 +125,8 @@ class AmcMcpServer:
                 result = await self.bridge.call(tool, arguments, progress)
                 if pending is not None:
                     await asyncio.gather(asyncio.wrap_future(pending), return_exceptions=True)
-            except McpRequestError as exc:
-                result = exc.result
-            except Exception:  # pylint: disable=broad-exception-caught
-                # Preserve the JSON-RPC response even if an editor callback fails unexpectedly.
-                logging.exception("MCP tool failed: %s", name)
-                result = WireResult.failure(McpErrorCode.INTERNAL_ERROR, "AMC could not complete this operation.")
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                result = WireResult.from_exception(name, exc)
             return CallToolResult(
                 content=[TextContent(type="text", text=result.text)],
                 structured_content=result.data,

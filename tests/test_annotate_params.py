@@ -46,8 +46,43 @@ from ardupilot_methodic_configurator.annotate_params import (
     update_parameter_documentation,
 )
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParamFileError, ParDict
+from ardupilot_methodic_configurator.data_model_stages import cancellable_stages
 
 # pylint: disable=protected-access, too-many-lines
+
+
+def test_cancelled_metadata_fetch_stops_before_fallback_and_releases_scope(tmp_path: Path) -> None:
+    """
+    Cancel the current lookup without affecting subsequent lookups.
+
+    GIVEN an initial download that fails after cancellation
+    WHEN a fallback URL is available
+    THEN no fallback starts and the next lookup can still read a cached file.
+    """
+    attempts: list[str] = []
+
+    def download(url: str, _path: str) -> bool:
+        attempts.append(url)
+        return False
+
+    def check() -> None:
+        if attempts:
+            raise TimeoutError
+
+    with cancellable_stages(check), pytest.raises(TimeoutError):
+        get_xml_data(
+            "primary/",
+            str(tmp_path),
+            "file.xml",
+            "ArduCopter",
+            "fallback",
+            use_current_directory_cache=False,
+            download=download,
+        )
+
+    assert attempts == ["primary/file.xml"]
+    (tmp_path / "file.xml").write_text("<metadata/>", encoding="utf-8")
+    assert get_xml_data("primary/", str(tmp_path), "file.xml", "ArduCopter", download=download).tag == "metadata"
 
 
 @pytest.fixture

@@ -70,10 +70,7 @@ def test_analyze_log_file_loads_inputs_and_builds_context(monkeypatch: Any) -> N
     ) -> None:
         seen["validate"] = (log_vehicle_type, log_version, project_type, project_version)
 
-    def fake_analyze(
-        received_log_data: LogData, context: backend_log_analysis.LogAnalysisContext, *, check_cancelled: None
-    ) -> object:
-        assert check_cancelled is None
+    def fake_analyze(received_log_data: LogData, context: backend_log_analysis.LogAnalysisContext) -> object:
         seen["log_data"] = received_log_data
         seen["context"] = context
         return sentinel_summary

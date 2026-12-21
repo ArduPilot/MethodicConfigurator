@@ -25,8 +25,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from shutil import copyfile
 from threading import get_ident
-from typing import TYPE_CHECKING, BinaryIO
-from unittest.mock import Mock, create_autospec
+from typing import TYPE_CHECKING, BinaryIO, Literal
+from unittest.mock import Mock, call, create_autospec
+from urllib.parse import urlsplit
 
 import httpx2
 import pytest
@@ -37,15 +38,15 @@ from starlette.responses import Response
 
 from ardupilot_methodic_configurator import (
     __main__,
-    annotate_params,
-    data_model_mcp_operations,
+    backend_mcp_files,
     frontend_tkinter_file_browser,
     frontend_tkinter_log_analysis,
     frontend_tkinter_mcp_bridge,
 )
+from ardupilot_methodic_configurator.__main__ import EDITOR_MCP
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
-from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
-from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer, LocalAuthorization
+from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile, LastLogDownloadResult
+from ardupilot_methodic_configurator.backend_mcp_server import LocalAuthorization
 from ardupilot_methodic_configurator.backend_mcp_session import SessionToken, read_token, token_path
 from ardupilot_methodic_configurator.backend_mcp_stdio_proxy import create_argument_parser as proxy_parser
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
@@ -59,13 +60,15 @@ from ardupilot_methodic_configurator.data_model_mcp_operations import (
 )
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, Tool, ToolKind
 from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
+from ardupilot_methodic_configurator.data_model_stages import cancellable_stages
+from ardupilot_methodic_configurator.frontend_tkinter_file_browser import BROWSER_MCP
+from ardupilot_methodic_configurator.frontend_tkinter_log_analysis import REPORT_MCP
 from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import (
+    McpWindow,
     TkMcpBridge,
     editor_context,
-    mcp_session,
     report_context,
 )
-from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_file
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis, LogAnalysisResult
@@ -130,9 +133,68 @@ def test_tool_rejects_arguments_that_cannot_be_forwarded_as_client_keywords() ->
 
 
 def test_server_is_opt_in(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.INFO), mcp_session(Namespace(mcp_server=False), ToolKind.FILE_TRANSFER) as bridge:
-        assert bridge is None
+    context = Mock()
+    with caplog.at_level(logging.INFO), BROWSER_MCP.session(Namespace(mcp_server=False)) as bind, bind(Mock(), context):
+        context.assert_not_called()
     assert "MCP server URL" not in caplog.text
+
+
+def test_unavailable_listener_leaves_the_window_usable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Allow normal application startup after a port conflict.
+
+    GIVEN an occupied MCP port
+    WHEN the report starts
+    THEN the normal window loop runs without creating the MCP context.
+    """
+    server = Mock()
+    server.start.side_effect = OSError("port occupied")
+    monkeypatch.setattr(frontend_tkinter_mcp_bridge, "AmcMcpServer", Mock(return_value=server))
+    context = Mock()
+    window = Mock()
+    with REPORT_MCP.session(Namespace(mcp_server=True, mcp_port=8735)) as bind, bind(window, context):
+        window.run()
+    window.run.assert_called_once()
+    context.assert_not_called()
+    window.root.after.assert_not_called()
+
+
+def test_invalid_reservation_fails_before_polling_and_stops_listener(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Detect invalid window wiring during binding.
+
+    GIVEN a browser missing its reservation callback
+    WHEN the listener binds the window
+    THEN startup identifies the affected family and releases the listener.
+    """
+    server = Mock()
+    monkeypatch.setattr(frontend_tkinter_mcp_bridge, "AmcMcpServer", Mock(return_value=server))
+    window = Mock(reserve_operation=None)
+    with pytest.raises(TypeError, match="FILE_TRANSFER"), BROWSER_MCP.session(Namespace(mcp_server=True, mcp_port=0)) as bind:
+        bind(window, Mock())
+    window.root.after.assert_not_called()
+    server.stop.assert_called_once()
+
+
+def test_tool_errors_preserve_expected_details_and_log_only_unexpected_errors(caplog: pytest.LogCaptureFixture) -> None:
+    """
+    Keep error reporting consistent across transports.
+
+    GIVEN a known tool failure and an unexpected local exception
+    WHEN both are converted to wire results
+    THEN only the known error exposes details and only the unexpected error produces a traceback.
+    """
+    expected = McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Missing", remote_dir="/logs")
+    assert WireResult.from_exception("amc_ftp_list", expected) is expected.result
+    assert not caplog.records
+    diagnostic = "local diagnostic"
+    with pytest.raises(RuntimeError) as failed:
+        raise RuntimeError(diagnostic)
+    result = WireResult.from_exception("amc_ftp_list", failed.value)
+    assert result.data["code"] == McpErrorCode.INTERNAL_ERROR
+    assert diagnostic not in result.text
+    assert "amc_ftp_list" in caplog.text
+    assert diagnostic in caplog.text
 
 
 async def check_log_report(session: ClientSession, log: Path) -> None:
@@ -220,40 +282,58 @@ def window_for_tools(kinds: tuple[ToolKind, ...], log: Path) -> WindowContext:
     return editor_context(editor)
 
 
-@pytest.mark.parametrize("kinds", [(ToolKind.FILE_TRANSFER,), (ToolKind.LOG_ANALYSIS,), tuple(ToolKind)])
+def listener_details(caplog: pytest.LogCaptureFixture) -> tuple[str, Path]:
+    records = {
+        record.msg: record.args[0] for record in caplog.records if isinstance(record.args, tuple) and len(record.args) == 1
+    }
+    url = records["MCP server URL: %s"]
+    assert isinstance(url, str)
+    port = urlsplit(url).port
+    assert port
+    credential = token_path(port)
+    assert records["MCP authentication token file: %s"] == credential
+    return url, credential
+
+
+@pytest.mark.parametrize(
+    "case",
+    [(BROWSER_MCP, (ToolKind.FILE_TRANSFER,)), (REPORT_MCP, (ToolKind.LOG_ANALYSIS,)), (EDITOR_MCP, tuple(ToolKind))],
+)
 def test_authenticated_client_can_use_the_tools_offered_by_its_window(
-    kinds: tuple[ToolKind, ...],
+    case: tuple[McpWindow[Mock], tuple[ToolKind, ...]],
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
     tk_root: "tk.Tk",
 ) -> None:
+    profile, kinds = case
     log = tmp_path / "flight.bin"
     copyfile(Path(__file__).parent / "fixtures" / "backend_log_80k.bin", log)
-    bridge = TkMcpBridge()
     monkeypatch.setattr(ProgramSettings, "_user_config_dir", lambda: str(tmp_path))
     monkeypatch.setattr(ProgramSettings, "mcp_allowed_log_dirs", list)
-    server = AmcMcpServer(bridge, frozenset(kinds), 0)
+    window = Mock(root=tk_root)
+    window.reserve_operation.return_value = nullcontext(enter_result=True)
 
-    with caplog.at_level(logging.INFO):
-        server.start()
-    try:
-        log_records = {record.msg: record for record in caplog.records if record.levelno == logging.INFO}
-        assert log_records["MCP server URL: %s"].args == (server.url,)
-        credential = token_path(server.port)
-        assert log_records["MCP authentication token file: %s"].args == (credential,)
+    with caplog.at_level(logging.INFO), profile.session(Namespace(mcp_server=True, mcp_port=0)) as bind:
+        url, credential = listener_details(caplog)
         token = credential.read_text(encoding="ascii")
         assert len(token) >= 40
         assert token not in caplog.text
 
-        reservations = dict.fromkeys(kinds, lambda: nullcontext(enter_result=True))
-        with bridge.bind(tk_root, window_for_tools(kinds, log), reservations), ThreadPoolExecutor(max_workers=1) as pool:
-            result = pool.submit(run_client, server.url, token, kinds, log)
+        with bind(window, lambda: window_for_tools(kinds, log)), ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(run_client, url, token, kinds, log)
             while not wait([result], timeout=0.01).done:
                 tk_root.tk.dooneevent(_tkinter.TIMER_EVENTS | _tkinter.DONT_WAIT)
             result.result()
-    finally:
-        server.stop()
+    if profile is EDITOR_MCP:
+        assert window.reserve_operation.call_args_list == [
+            call(uses_controller=True),
+            call(uses_controller=False),
+            call(uses_controller=False),
+        ]
+    else:
+        assert window.reserve_operation.called
+        assert all(args == call() for args in window.reserve_operation.call_args_list)
     assert not credential.exists()
 
 
@@ -322,14 +402,10 @@ def test_invalid_local_paths_are_rejected_before_filesystem_access(
     resolve.assert_not_called()
 
 
-@pytest.mark.parametrize("cancel_at", ["progress", "extraction", "metadata"])
-def test_cancelled_log_analysis_stops_before_next_stage(
-    cancel_at: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.parametrize("cancel_at", ["progress", "extraction", "metadata", "analysis", "publication"])
+def test_cancelled_log_analysis_stops_before_next_stage(cancel_at: str, tmp_path: Path) -> None:
     log = tmp_path / "flight.bin"
     log.touch()
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "apm.pdef.xml").write_text("<wrong-vehicle/>", encoding="utf-8")
     editor = create_autospec(ParameterEditor, instance=True)
     editor.get_vehicle_directory.return_value = str(tmp_path)
     editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs("ArduPlane", "4.5.0", {}, {}, None)
@@ -345,24 +421,36 @@ def test_cancelled_log_analysis_stops_before_next_stage(
             check.side_effect = expired
         return Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0))
 
-    def download_metadata(_url: str, _file_path: str) -> bool:
-        assert cancel_at == "metadata", "Metadata download started after cancellation"
-        assert check.side_effect is None, "A fallback download started after cancellation"
-        check.side_effect = expired
-        return False
+    def download_metadata(_directory: str, _vehicle: str, _version: str) -> None:
+        if cancel_at == "metadata":
+            check.side_effect = expired
+
+    def analyze(*_args: object, **_kwargs: object) -> LogSummary:
+        if cancel_at == "analysis":
+            check.side_effect = expired
+        return log_summary(0, "")
+
+    def run_worker(work: "Callable[[], object]") -> object:
+        result = work()
+        if cancel_at == "publication":
+            check.side_effect = expired
+        return result
 
     pipeline = create_autospec(LogAnalysisPipeline, instance=True)
     pipeline.extract.side_effect = extract
-    pipeline.load_metadata.side_effect = load_apm_pdef
-    pipeline.analyze.side_effect = AssertionError("Analysis started after cancellation")
-    monkeypatch.setattr(annotate_params, "download_parameter_metadata", download_metadata)
-    window = WindowContext(editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor, analysis=pipeline)
-    services = AmcMcpOperations(OperationContext(window, lambda work: work(), check, Mock(), notify_progress=Mock()))
+    pipeline.load_metadata.side_effect = download_metadata
+    pipeline.analyze.side_effect = analyze
+    show = Mock()
+    window = WindowContext(
+        editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor, analysis=pipeline, show_report=show
+    )
+    services = AmcMcpOperations(OperationContext(window, Mock(side_effect=run_worker), check, Mock(), notify_progress=Mock()))
     with pytest.raises(McpRequestError) as failed:
-        services.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
+        services.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True, show_report_in_gui=True)
     assert failed.value is expired
-    pipeline.analyze.assert_not_called()
-    assert pipeline.load_metadata.call_count == int(cancel_at == "metadata")
+    assert pipeline.analyze.call_count == int(cancel_at in {"analysis", "publication"})
+    assert pipeline.load_metadata.call_count == int(cancel_at not in {"progress", "extraction"})
+    show.assert_not_called()
     assert not window.log_cache
 
 
@@ -431,6 +519,34 @@ def log_summary(count: int, message: str) -> LogSummary:
     return summary
 
 
+def test_log_status_counts_analysis_problems_even_when_all_data_is_available() -> None:
+    """
+    Report problems found in a complete log.
+
+    GIVEN a log with no missing data or failed steps
+    WHEN analysis produces informational, warning and critical findings
+    THEN the report counts the warning and critical finding and flags the log for review.
+    """
+    summary = log_summary(3, "finding")
+    summary.availability_results.clear()
+    summary.step_results.clear()
+    outcomes = summary.analysis_results[0].outcomes
+    outcomes[0].severity = "informational"
+    outcomes[1].severity = "warning"
+    outcomes[2].severity = "critical"
+
+    report = build_log_report(
+        summary,
+        LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
+        detail="summary",
+    )
+
+    status = report.data["status"]
+    assert status["problem_count"] == 2
+    assert "2 potential issue" in status["text"]
+    assert status["color"] != "darkgreen"
+
+
 @pytest.mark.parametrize(("detail", "count"), [("summary", 20), ("full", 21)])
 def test_report_limits_preserve_full_analysis_for_detail_requests(detail: str, count: int) -> None:
     summary = log_summary(21, "suggestion")
@@ -441,12 +557,14 @@ def test_report_limits_preserve_full_analysis_for_detail_requests(detail: str, c
         summary,
         LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
         detail=detail,
-        check_request=Mock(),
     )
     entry = result.data["analysis"][0]
     assert entry["key"] == "test"
     assert len(entry["outcomes"]) == count
     assert entry["outcomes"][0]["parameter"] == "TEST"
+    assert entry["outcomes"][-1]["severity"] == "critical"
+    assert entry["outcomes"][1]["severity"] == "warning"
+    assert [outcome.suggested_value for outcome in summary.analysis_results[0].outcomes] == list(range(21))
     assert sum(change["parameter"] == "TEST" for change in result.data["suggested_parameter_changes"]) == 21
     assert result.data["status"]["severity_counts"] == {"informational": 1, "warning": 1, "critical": 1}
     assert result.data["truncated"] is (count < 21)
@@ -485,7 +603,6 @@ def test_log_report_merges_availability_suggestions_for_each_parameter() -> None
         summary,
         LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
         detail="summary",
-        check_request=Mock(),
     )
 
     changes = result.data["suggested_parameter_changes"]
@@ -512,7 +629,6 @@ def test_log_report_includes_availability_parameter_suggestions() -> None:
         summary,
         LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
         detail="summary",
-        check_request=Mock(),
     )
 
     assert result.data["suggested_parameter_changes"] == [
@@ -526,6 +642,89 @@ def test_log_report_includes_availability_parameter_suggestions() -> None:
     ]
 
 
+@pytest.mark.parametrize("separate_subsystem", [False, True])
+@pytest.mark.parametrize("large_severity", ["informational", "critical"])
+@pytest.mark.parametrize("retained_severity", ["warning", "critical"])
+def test_oversized_report_keeps_readable_findings_after_large_messages(
+    *,
+    separate_subsystem: bool,
+    large_severity: Literal["informational", "critical"],
+    retained_severity: Literal["warning", "critical"],
+) -> None:
+    """
+    Preserve smaller findings when a single finding exceeds the report budget.
+
+    GIVEN an oversized result followed by a shorter failsafe finding
+    WHEN AMC reduces the report to fit the wire budget
+    THEN the shorter finding remains readable and the report retains the subsystem keys.
+    """
+    summary = log_summary(0, "")
+    summary.analysis_results[0].outcomes.append(LogAnalysis("x" * 500_000, severity=large_severity))
+    if separate_subsystem:
+        summary.analysis_results.append(
+            LogAnalysisResult(available=True, outcomes=[], name="Failsafes", reason="", subsystem_key="err")
+        )
+    summary.analysis_results[-1].outcomes.append(LogAnalysis("Radio failsafe", severity=retained_severity))
+
+    result = build_log_report(
+        summary,
+        LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
+        detail="full",
+    )
+
+    assert result.data["truncated"]
+    assert result.data["analysis_keys"] == [entry.subsystem_key for entry in summary.analysis_results]
+    assert any(o["message"] == "Radio failsafe" for entry in result.data["analysis"] for o in entry["outcomes"])
+    assert len(result.text) <= 500_000
+
+
+@pytest.mark.parametrize("description_size", [500_000, 490_000])
+def test_oversized_subsystem_description_keeps_findings_from_other_subsystems(description_size: int) -> None:
+    """
+    Preserve findings when subsystem metadata exceeds the report budget.
+
+    GIVEN an oversized subsystem description and a critical finding in another subsystem
+    WHEN AMC reduces the report to fit the wire budget
+    THEN the critical finding remains readable.
+    """
+    summary = log_summary(0, "")
+    summary.analysis_results[0].reason = "x" * description_size
+    summary.analysis_results.append(
+        LogAnalysisResult(
+            available=True,
+            outcomes=[LogAnalysis("Radio failsafe", severity="critical")],
+            name="Failsafes",
+            reason="y" * 15_000,
+            subsystem_key="err",
+        )
+    )
+
+    result = build_log_report(
+        summary,
+        LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
+        detail="full",
+    )
+
+    assert result.data["truncated"]
+    assert result.data["analysis_keys"] == ["test", "err"]
+    assert [entry["key"] for entry in result.data["analysis"]] == ["err"]
+    assert result.data["analysis"][0]["outcomes"][0]["message"] == "Radio failsafe"
+
+
+def test_cancelled_report_stops_before_reencoding_oversized_results() -> None:
+    """
+    Stop reducing a large report when its request expires.
+
+    GIVEN an oversized report and an expired request
+    WHEN the report needs another encoding pass
+    THEN cancellation prevents returning a truncated result.
+    """
+    summary = log_summary(1, "x" * 500_000)
+    identity = LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis")
+    with cancellable_stages(Mock(side_effect=TimeoutError)), pytest.raises(TimeoutError):
+        build_log_report(summary, identity, detail="full")
+
+
 @pytest.mark.parametrize(("count", "message_size"), [(110, 2500), (1, 500_000)])
 def test_oversized_log_report_retains_identity_and_fits_the_wire_budget(count: int, message_size: int) -> None:
     summary = log_summary(count, "x" * message_size)
@@ -534,7 +733,6 @@ def test_oversized_log_report_retains_identity_and_fits_the_wire_budget(count: i
         summary,
         LogIdentity(Path("flight.bin"), "ArduCopter", (4, 5, 0), "test-analysis"),
         detail="full",
-        check_request=Mock(),
     )
     assert result.data["truncated"]
     assert result.data["analysis_keys"] == ["test"]
@@ -546,6 +744,7 @@ def test_oversized_log_report_retains_identity_and_fits_the_wire_budget(count: i
     assert "related_parameter_values" not in result.data
     if count > 1:
         assert len(result.data["analysis"][0]["outcomes"]) == 5
+        assert result.data["analysis"][0]["outcomes"][-1]["severity"] == "critical"
         assert len(result.data["suggested_parameter_changes"]) == 100
     else:
         assert not result.data["analysis"]
@@ -824,6 +1023,68 @@ def test_loopback_authorization_checks_headers_before_dispatch(headers: list[tup
     asyncio.run(send())
 
 
+def _publish_mavftp_download(local: str) -> None:
+    """Model MAVFTP publishing a new file at the requested path."""
+    path = Path(local)
+    staged = path.with_suffix(".part")
+    staged.write_bytes(b"flight data")
+    staged.replace(path)
+
+
+def test_staged_download_keeps_a_competing_file_without_a_controller(tmp_path: Path) -> None:
+    """
+    Preserve files created while a download is in progress.
+
+    GIVEN a staged file in a new download directory
+    WHEN a competing writer creates the destination before publication
+    THEN the filesystem backend discards only its own temporary file.
+    """
+    destination = tmp_path / "logs" / "flight.bin"
+
+    with backend_mcp_files.staged_download(destination.parent) as staged:
+        staged.write_bytes(b"download")
+        destination.write_bytes(b"competing writer")
+        with pytest.raises(FileExistsError):
+            backend_mcp_files.publish_download(staged, destination, existing=None, check_request=Mock())
+
+    assert list(destination.parent.iterdir()) == [destination]
+    assert destination.read_bytes() == b"competing writer"
+
+
+@pytest.mark.parametrize("scenario", ["success", "failed", "timeout"])
+def test_last_log_download_keeps_only_completed_files(tmp_path: Path, scenario: str) -> None:
+    """
+    Clean up incomplete last-log transfers.
+
+    GIVEN an empty project directory
+    WHEN MAVFTP publishes a log and the download succeeds, fails, or exceeds its deadline
+    THEN only a successful transfer leaves a new binary log in the project.
+    """
+    check = Mock()
+
+    def download(local: str, _progress: object) -> LastLogDownloadResult:
+        _publish_mavftp_download(local)
+        if scenario == "timeout":
+            check.side_effect = McpRequestError(McpErrorCode.TIMEOUT, "expired")
+        return LastLogDownloadResult.FAILED if scenario == "failed" else LastLogDownloadResult.SUCCESS
+
+    editor = Mock()
+    editor.download_last_flight_log.side_effect = download
+    window = WindowContext(lambda: str(tmp_path), Mock(), editor)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), check, Mock()))
+
+    if scenario == "success":
+        path = Path(operations.amc_ftp_download_last_log().data["local_path"])
+        assert path.match("flight-*.bin")
+        assert path.read_bytes() == b"flight data"
+        assert list((tmp_path / "logs").iterdir()) == [path]
+    else:
+        with pytest.raises(McpRequestError) as failed:
+            operations.amc_ftp_download_last_log()
+        assert failed.value.code == (McpErrorCode.TIMEOUT if scenario == "timeout" else McpErrorCode.REMOTE_ERROR)
+        assert not list((tmp_path / "logs").iterdir())
+
+
 @pytest.mark.parametrize("scenario", ["normal", "fallback", "race", "fallback_race", "interrupted", "bad_crc"])
 def test_download_publishes_only_verified_files_without_overwriting_other_writers(
     scenario: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -835,7 +1096,7 @@ def test_download_publishes_only_verified_files_without_overwriting_other_writer
     editor.verify_remote_file.return_value = scenario != "bad_crc"
 
     def download(_remote: str, local: str, _progress: object) -> bool:
-        Path(local).write_bytes(b"flight data")
+        _publish_mavftp_download(local)
         if scenario in {"race", "fallback_race"}:
             destination.write_bytes(b"competing writer")
         return True
@@ -851,7 +1112,7 @@ def test_download_publishes_only_verified_files_without_overwriting_other_writer
     if scenario in {"fallback", "fallback_race", "interrupted"}:
         monkeypatch.setattr(os, "link", Mock(side_effect=OSError(errno.ENOTSUP, "no hard links")))
     if scenario == "interrupted":
-        monkeypatch.setattr(data_model_mcp_operations, "copyfileobj", interrupt)
+        monkeypatch.setattr(backend_mcp_files, "copyfileobj", interrupt)
 
     result = operations.amc_ftp_download(["/APM/flight.bin"])
     success = scenario in {"normal", "fallback"}
@@ -902,6 +1163,9 @@ def test_approved_download_overwrites_only_the_unchanged_file(tmp_path: Path, ch
     result = operations.amc_ftp_download(["/APM/flight.bin"], local_dir=".", overwrite=True)
 
     confirm.assert_called_once()
+    prompt = confirm.call_args.args[0]
+    assert "/APM/flight.bin" in prompt
+    assert str(destination) in prompt
     assert result.is_error is (change != "unchanged")
     expected = {"unchanged": b"flight data", "edited": b"another program edited this file", "replaced": b"new"}
     assert destination.read_bytes() == expected[change]
@@ -946,7 +1210,7 @@ def test_timeout_during_fallback_copy_discards_download(tmp_path: Path, monkeypa
         check.side_effect = McpRequestError(McpErrorCode.TIMEOUT, "expired")
 
     monkeypatch.setattr(os, "link", Mock(side_effect=OSError(errno.ENOTSUP, "no hard links")))
-    monkeypatch.setattr(data_model_mcp_operations, "copyfileobj", expire)
+    monkeypatch.setattr(backend_mcp_files, "copyfileobj", expire)
     window = WindowContext(lambda: str(tmp_path), Mock(), Mock())
     operations = AmcMcpOperations(OperationContext(window, lambda work: work(), check, Mock()))
     with pytest.raises(McpRequestError) as failed:
@@ -962,18 +1226,24 @@ def test_cancelled_fallback_copy_preserves_destination_with_different_file_ident
     Limit cleanup to the file created by the download.
 
     GIVEN: The destination filesystem requires an exclusive fallback copy
-    WHEN: The copy is cancelled and file identity checks report a different file
+    WHEN: Another writer replaces the destination after the copy and the request expires
     THEN: Cleanup leaves the destination alone
     """
     check = Mock()
+    destination = tmp_path / "logs" / "a.bin"
+
+    def replace_and_expire() -> None:
+        replacement = tmp_path / "replacement"
+        replacement.write_bytes(b"competing writer")
+        replacement.replace(destination)
+        raise McpRequestError(McpErrorCode.TIMEOUT, "expired")
 
     def expire(_source: BinaryIO, output: BinaryIO) -> None:
         output.write(b"contents")
-        check.side_effect = McpRequestError(McpErrorCode.TIMEOUT, "expired")
+        check.side_effect = replace_and_expire
 
     monkeypatch.setattr(os, "link", Mock(side_effect=OSError(errno.ENOTSUP, "no hard links")))
-    monkeypatch.setattr(os.path, "samestat", Mock(return_value=False))
-    monkeypatch.setattr(data_model_mcp_operations, "copyfileobj", expire)
+    monkeypatch.setattr(backend_mcp_files, "copyfileobj", expire)
     window = WindowContext(lambda: str(tmp_path), Mock(), Mock())
     operations = AmcMcpOperations(OperationContext(window, lambda work: work(), check, Mock()))
 
@@ -981,7 +1251,8 @@ def test_cancelled_fallback_copy_preserves_destination_with_different_file_ident
         operations.amc_ftp_download(["/a.bin"], verify_crc=False)
 
     assert failed.value.code == McpErrorCode.TIMEOUT
-    assert (tmp_path / "logs" / "a.bin").read_bytes() == b"contents"
+    assert list(destination.parent.iterdir()) == [destination]
+    assert destination.read_bytes() == b"competing writer"
 
 
 def test_user_can_upload_to_a_new_remote_directory(tmp_path: Path) -> None:
@@ -1048,7 +1319,7 @@ def test_cancelled_download_finishes_controller_io_but_discards_the_file(tmp_pat
     def download(_remote: str, local: str, report: "Callable[[int, int], None]") -> bool:
         check.side_effect = expired
         report(1, 2)
-        Path(local).write_bytes(b"flight data")
+        _publish_mavftp_download(local)
         report(2, 2)
         return True
 
