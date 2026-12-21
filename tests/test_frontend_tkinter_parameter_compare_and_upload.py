@@ -229,9 +229,9 @@ def test_external_table_returns_only_upload_checked_parameters() -> None:
         "ROLL_P": MagicMock(is_readonly=False),
         "PITCH_P": MagicMock(is_readonly=False),
     }
-    table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
     table.parameter_editor = MagicMock()
     table.upload_selection = UploadSelection()
+    table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
     table.upload_selection.set("ROLL_P", selected=True)
     table.upload_selection.set("PITCH_P", selected=False)
     expected = ParDict({"ROLL_P": Par(0.2)})
@@ -363,10 +363,10 @@ def test_warning_candidates_require_manual_edit_difference_and_unselected_upload
         "UNCHANGED": MagicMock(is_dirty=True, is_different_from_fc=False),
         "SELECTED": MagicMock(is_dirty=True, is_different_from_fc=True),
     }
-    table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
     table.parameter_editor = MagicMock(is_fc_connected=True)
     table.upload_selection = UploadSelection()
     table.upload_selection.set_all(table.parameters, selected=False)
+    table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
     table.upload_selection.set("SELECTED", selected=True)
     table.parameters["SELECTED"].is_readonly = False
 

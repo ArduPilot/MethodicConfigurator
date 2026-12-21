@@ -80,6 +80,8 @@ from ardupilot_methodic_configurator.data_model_rangefinder import (
 )
 from ardupilot_methodic_configurator.data_model_safe_evaluator import ConfigurationStepEvalError, safe_evaluate
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
+from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
+from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
 from ardupilot_methodic_configurator.tempcal_imu import IMUfit
@@ -263,6 +265,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         self._deleted_parameters: set[str] = set()
         # Explicit additions and deletions survive a rebuild of the same step.
         self._parameter_membership_edits: dict[str, ArduPilotParameter | None] = {}
+        self._autoimported_parameters: set[str] = set()
+        self._deferred_parameter_edits: dict[str, ArduPilotParameter] = {}
         # Connection for the rows currently on screen, before component edits take effect.
         self._step_connection = ""
         # The rangefinder's serial port in the step file when its component has no connection, otherwise empty.
@@ -399,6 +403,10 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """Return True when the FC now provides a value for a parameter previously reported absent."""
         return not self._parameters_absent_from_firmware.isdisjoint(self.fc_parameters)
 
+    def is_parameter_confirmed_absent_from_fc(self, name: str) -> bool:
+        """Check for an explicit absence reply from the current controller."""
+        return self.is_fc_link_connected and name in self._parameters_absent_from_firmware and name not in self.fc_parameters
+
     def rebuild_current_step_parameters(
         self, absent_names: Iterable[str] = ()
     ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
@@ -422,12 +430,18 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # Rows the user added are not in the file, so their names must not be mapped.
         file_name_of = {new: old for old, new in self._connection_renames.items()}
         self._snapshot_retired_serial_protocol_edits()
-        edited_parameters = {
+        for name in self._autoimported_parameters & self.current_step_parameters.keys():
+            parameter = self.current_step_parameters[name]
+            if parameter.is_editable and parameter.is_dirty:
+                # Once edited, keep the staged row even if its FC value returns to the default.
+                self._parameter_membership_edits.setdefault(name, parameter)
+        edited_parameters = self._deferred_parameter_edits | {
             file_name_of.get(name, name): param
             for name, param in self.current_step_parameters.items()
             if param.is_dirty
-            and not isinstance(self._parameter_membership_edits.get(name), ArduPilotParameter)
+            and (param.is_manual_override or not isinstance(self._parameter_membership_edits.get(name), ArduPilotParameter))
             and name not in self._retired_serial_protocols
+            and (param.is_editable or file_name_of.get(name, name) not in self._deferred_parameter_edits)
         }
         previous_errors, previous_infos = self._step_ui_messages
         errors, infos = self._rebuild_step_for_connection()
@@ -435,13 +449,18 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             if not self._apply_retired_serial_protocol(name, retirement.previous, retirement.kept):
                 logging_warning("Could not restore the serial protocol on %s.", name)
         # A retired row already has its edits, so an edit of the port selected meanwhile must not replace its value.
-        self._restore_unsaved_parameter_edits(
-            {
-                new_name: param
-                for name, param in edited_parameters.items()
-                if (new_name := self._connection_renames.get(name, name)) not in self._retired_serial_protocols
-            }
-        )
+        self._deferred_parameter_edits.clear()
+        restorable = {}
+        for name, previous in edited_parameters.items():
+            new_name = self._connection_renames.get(name, name)
+            if new_name in self._retired_serial_protocols:
+                continue
+            current = self.current_step_parameters.get(new_name)
+            if previous.is_editable and (current is None or (not current.is_editable and not previous.is_manual_override)):
+                self._deferred_parameter_edits[name] = previous
+            else:
+                restorable[new_name] = previous
+        self._restore_unsaved_parameter_edits(restorable)
         self._delete_parameters_absent_from_firmware()
         self._step_ui_messages = (previous_errors | set(errors), previous_infos | set(infos))
         return (
@@ -474,12 +493,27 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """Reapply explicit adds and deletes after recomputing the step's automatic changes."""
         file_parameters = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
         fc_parameters = self.fc_parameters
-        for name, parameter in self._parameter_membership_edits.items():
-            if parameter is None:
+        for name, staged in self._parameter_membership_edits.items():
+            if staged is None:
                 self._remove_parameter_from_current_step(name)
             else:
-                parameter.set_fc_value(fc_parameters.get(name))
-                self.current_step_parameters[name] = parameter
+                rebuilt = self.current_step_parameters.get(name)
+                staged_rule = staged.is_forced or staged.is_derived
+                if rebuilt is not None and (rebuilt.is_forced or rebuilt.is_derived or staged_rule):
+                    self._restore_unsaved_parameter_edits({name: staged})
+                    if not (rebuilt.is_forced or rebuilt.is_derived):
+                        self._parameter_membership_edits[name] = rebuilt
+                else:
+                    parameter = staged
+                    if staged_rule:
+                        parameter = self._config_step_processor.create_ardupilot_parameter(
+                            name, Par(staged.value_on_file, ""), self.current_file, fc_parameters
+                        )
+                        self._parameter_membership_edits[name] = parameter
+                    parameter.set_fc_value(fc_parameters.get(name))
+                    self.current_step_parameters[name] = parameter
+                    if staged_rule:
+                        self._restore_unsaved_parameter_edits({name: staged})
                 self._deleted_parameters.discard(name)
                 if name not in file_parameters:
                     self._added_parameters.add(name)
@@ -852,6 +886,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         ask_confirmation: AskConfirmationCallback,
         show_error: ShowErrorCallback,
         show_info: ShowInfoCallback,
+        before_switch: Callable[[], None] | None = None,
     ) -> tuple[str, bool]:
         """
         Handle the complete workflow when parameter file selection changes.
@@ -875,6 +910,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             ask_confirmation: Callback to ask user for confirmation.
             show_error: Callback to show error messages.
             show_info: Callback to show information messages.
+            before_switch: Optional guard to run immediately before changing the current step.
 
         Returns:
             tuple: (final_selected_file, should_continue) - The final file after any jumps,
@@ -885,11 +921,16 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if self.current_file == selected_file and not forced:
             return selected_file, True
 
+        # The previous save prompt belongs to the transition, even if a jump or switch is cancelled.
+        self._last_time_asked_to_save = 0
+
         # Handle IMU temperature calibration workflow
         handle_imu_temp_cal(selected_file)
 
         # Handle file jumping
         next_file = self._handle_file_jump_workflow(selected_file, gui_complexity, ask_confirmation)
+        if before_switch is not None:
+            before_switch()
         if self.current_file != next_file:
             self.upload_selection.reset()
         self.current_file = next_file
@@ -901,6 +942,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # Process configuration step and create domain model parameters
         self._parameters_absent_from_firmware.clear()
         self._parameter_membership_edits.clear()
+        self._deferred_parameter_edits.clear()
         self._retired_serial_protocols.clear()
         self._step_connection = ""
         self._active_serial_protocol_restored = False
@@ -1185,7 +1227,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 fc_value = self.fc_parameters.get(param_name)
                 needs_upload = fc_value is None or not is_within_tolerance(fc_value, param.value)
                 if needs_upload:
-                    if parameter_requires_reboot(param_name, self._local_filesystem.doc_dict):
+                    if self.parameter_requires_reboot(param_name):
                         success, error_msg = self._flight_controller.set_param(param_name, float(param.value))
                         if not success:
                             logging_error(_("Failed to set parameter %s: %s"), param_name, error_msg)
@@ -1717,19 +1759,25 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if len(fc_parameters) == 0:
             return fc_parameters
 
-        # Remove default parameters from FC parameters if default file exists
-        fc_parameters.remove_if_value_is_similar(self._local_filesystem.param_default_dict, is_within_tolerance)
+        nondefault = self._fc_parameters_missing_or_different(fc_parameters, self._local_filesystem.param_default_dict)
+        return ParDict(
+            {name: par for name, par in nondefault.items() if not self.get_parameter_metadata(name).get("ReadOnly")}
+        )
 
-        # Filter out read-only parameters efficiently - only check params that exist in fc_parameters
-        readonly_params_to_remove = [
-            param_name
-            for param_name in fc_parameters
-            if self._local_filesystem.doc_dict.get(param_name, {}).get("ReadOnly", False)
-        ]
-        for param_name in readonly_params_to_remove:
-            del fc_parameters[param_name]
-
-        return fc_parameters
+    def _fc_parameters_missing_or_different(self, fc_parameters: ParDict, project: ParDict) -> ParDict:
+        """Compare bitmasks exactly while allowing floating-point tolerance for continuous parameters."""
+        return ParDict(
+            {
+                name: par
+                for name, par in fc_parameters.items()
+                if name not in project
+                or not (
+                    par.value == project[name].value
+                    if "Bitmask" in self.get_parameter_metadata(name)
+                    else is_within_tolerance(par.value, project[name].value)
+                )
+            }
+        )
 
     def _export_fc_params_missing_or_different_in_amc_files(self, fc_parameters: ParDict, last_filename: str) -> str | None:
         """
@@ -1750,11 +1798,32 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if not self._flight_controller.fc_parameters:
             return None
 
+        params_missing_in_the_amc_param_files, first_config_step_filename = self.compute_missing_or_different(
+            fc_parameters, last_filename
+        )
+
+        # Export to file if there are any missing/different parameters
+        if params_missing_in_the_amc_param_files:
+            # Generate filename based on the range of processed files
+            first_name_without_ext = first_config_step_filename.rsplit(".", 1)[0] if first_config_step_filename else "unknown"
+            # the last filename already has the .param extension
+            filename = f"fc_params_missing_or_different_in_the_amc_param_files_{first_name_without_ext}_to_{last_filename}"
+            self._local_filesystem.export_to_param(params_missing_in_the_amc_param_files, filename, annotate_doc=False)
+            logging_info(
+                _("Exported %d FC parameters missing or different in AMC files to %s"),
+                len(params_missing_in_the_amc_param_files),
+                filename,
+            )
+            return filename
+        logging_info(_("No FC parameters are missing or different from AMC parameter files"))
+        return None
+
+    def compute_missing_or_different(self, fc_parameters: ParDict, last_filename: str) -> tuple[ParDict, str | None]:
         # Create the compounded state of all parameters stored in the AMC .param files
         compound, first_config_step_filename = self._local_filesystem.compound_params(last_filename=last_filename)
 
         # Calculate parameters that only exist in fc_parameters or have a different value from compound
-        params_missing_in_the_amc_param_files = fc_parameters.get_missing_or_different(compound, is_within_tolerance)
+        params_missing_in_the_amc_param_files = self._fc_parameters_missing_or_different(fc_parameters, compound)
 
         boot_calibration_params_to_remove = [
             "COMPASS_DEC",
@@ -1786,21 +1855,84 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             if param_name in params_missing_in_the_amc_param_files:
                 del params_missing_in_the_amc_param_files[param_name]
 
-        # Export to file if there are any missing/different parameters
-        if params_missing_in_the_amc_param_files:
-            # Generate filename based on the range of processed files
-            first_name_without_ext = first_config_step_filename.rsplit(".", 1)[0] if first_config_step_filename else "unknown"
-            # the last filename already has the .param extension
-            filename = f"fc_params_missing_or_different_in_the_amc_param_files_{first_name_without_ext}_to_{last_filename}"
-            self._local_filesystem.export_to_param(params_missing_in_the_amc_param_files, filename, annotate_doc=False)
-            logging_info(
-                _("Exported %d FC parameters missing or different in AMC files to %s"),
-                len(params_missing_in_the_amc_param_files),
-                filename,
-            )
-            return filename
-        logging_info(_("No FC parameters are missing or different from AMC parameter files"))
-        return None
+        return params_missing_in_the_amc_param_files, first_config_step_filename
+
+    def missing_project_parameter_names(self) -> list[str]:
+        files = self.parameter_files()
+        if not files or not self.fc_parameters:
+            return []
+        differences, _first = self.compute_missing_or_different(self._get_non_default_non_read_only_fc_params(), files[-1])
+        return list(differences)
+
+    def component_edit_snapshot(self) -> ComponentDataModel:
+        schema = VehicleComponentsJsonSchema(self._local_filesystem.load_schema())
+        snapshot = ComponentDataModel(
+            self._local_filesystem.vehicle_components_fs.data or {}, schema.get_all_value_datatypes(), schema
+        )
+        snapshot.init_battery_chemistry()
+        snapshot.init_possible_choices(self._local_filesystem.doc_dict)
+        return snapshot
+
+    def is_current_parameter_dirty(self, parameter: ArduPilotParameter) -> bool:
+        """Include unsaved additions even when the initial controller value is unchanged."""
+        return parameter.is_dirty or (
+            parameter.name in self._added_parameters and self.current_step_parameters.get(parameter.name) is parameter
+        )
+
+    def is_parameter_explicitly_added(self, name: str) -> bool:
+        """Return whether the user added or re-added this row in the current step."""
+        return self._parameter_membership_edits.get(name) is not None
+
+    def parameter_requires_reboot(self, name: str) -> bool:
+        """Check the firmware documentation and known boot-only parameters."""
+        return parameter_requires_reboot(name, self._local_filesystem.doc_dict)
+
+    def has_unsaved_component_changes(self) -> bool:
+        return self._has_component_unsaved_changes()
+
+    def get_parameter_provenance(self, name: str) -> dict[str, Any]:
+        rows = []
+        upto = None
+        rules = []
+        files = self.parameter_files()
+        for index, step in enumerate(files):
+            definition = self._local_filesystem.configuration_steps.get(step, {})
+            forced = name in definition.get("forced_parameters", {})
+            derived = name in definition.get("derived_parameters", {})
+            if (
+                forced
+                or derived
+                or any(name in definition.get(k, {}) for k in ("add_parameters", "delete_parameters", "rename_connection"))
+            ):
+                rules.append(step)
+            par = self._local_filesystem.file_parameters[step].get(name)
+            if par is not None:
+                reason = parameter_without_serial_metadata(name, par).comment or ""
+                override = (forced or derived) and reason.startswith(MANUAL_OVERRIDE_PREFIX)
+                rows.append(
+                    {
+                        "step": step,
+                        "value": par.value,
+                        "change_reason": reason.removeprefix(MANUAL_OVERRIDE_PREFIX).lstrip(" ") if override else reason,
+                        "manual_override": override,
+                        "is_current_step": step == self.current_file,
+                        "forced": forced,
+                        "derived": derived,
+                    }
+                )
+                if self.current_file in files and index <= files.index(self.current_file):
+                    upto = par.value
+        p = self.current_step_parameters.get(name)
+        return {
+            "name": name,
+            "set_in_steps": rows,
+            "effective_project_value": rows[-1]["value"] if rows else None,
+            "effective_value_up_to_current_step": upto,
+            "current_step_new_value": p.get_new_value() if p else None,
+            "fc_value": self.fc_parameters.get(name),
+            "default_value": self.get_parameter_default(name),
+            "steps_with_forced_or_derived_rule": rules,
+        }
 
     @property
     def has_fc_parameters(self) -> bool:
@@ -2395,6 +2527,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             reserved_destinations=self._explicitly_added_parameter_names(),
         )
         self._connection_renames.clear()
+        self._autoimported_parameters = autoimported_parameters
         self._added_parameters.update(autoimported_parameters)
         derived_params = self._filter_derived_parameters_for_manual_overrides(derived_params)
 
@@ -2629,6 +2762,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             file_port = self._serial_detour.file_port
             self._serial_detour = SerialDetour(file_port, file_port, None)
         self._parameter_membership_edits[param_name] = None
+        self._deferred_parameter_edits.pop(self._connection_rename_origin(param_name), None)
         self._remove_parameter_from_current_step(param_name)
 
     def _remove_parameter_from_current_step(self, param_name: str) -> None:
@@ -2661,11 +2795,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         possible_add_param_names.sort()
         return possible_add_param_names
 
-    def add_parameter_to_current_file(self, param_name: str) -> bool:
+    def add_parameter_to_current_file(
+        self, param_name: str, *, prepare: Callable[[ArduPilotParameter], None] | None = None
+    ) -> bool:
         """
         Add a parameter to the current file.
 
-        Returns True if the parameter was added, False if not.
+        Return True with the new row staged. An optional prepare callback can validate and edit it before staging.
 
         Raises InvalidParameterNameError or OperationNotPossibleError if not possible.
         """
@@ -2684,51 +2820,41 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         fc_parameters = self.fc_parameters
         if fc_parameters and param_name in fc_parameters:
-            # Create the parameter in domain model
             par = Par(fc_parameters[param_name], "")
-            self.current_step_parameters[param_name] = self._config_step_processor.create_ardupilot_parameter(
-                param_name, par, self.current_file, fc_parameters
-            )
-            self._parameter_membership_edits[param_name] = self.current_step_parameters[param_name]
-
-            # Track addition
-            if not is_in_original:
-                self._added_parameters.add(param_name)
-            # If was previously deleted, remove from deleted set
-            self._deleted_parameters.discard(param_name)
-
-            return True
-
-        if self._local_filesystem.doc_dict:
-            if param_name in self._local_filesystem.doc_dict:
-                # Create the parameter in domain model
-                par = Par(self._local_filesystem.param_default_dict.get(param_name, Par(0, "")).value, "")
-                self.current_step_parameters[param_name] = self._config_step_processor.create_ardupilot_parameter(
-                    param_name, par, self.current_file, fc_parameters
-                )
-                self._parameter_membership_edits[param_name] = self.current_step_parameters[param_name]
-
-                # Track addition
-                if not is_in_original:
-                    self._added_parameters.add(param_name)
-                # If was previously deleted, remove from deleted set
-                self._deleted_parameters.discard(param_name)
-
-                return True
+        elif param_name in self._local_filesystem.doc_dict:
+            par = Par(self._local_filesystem.param_default_dict.get(param_name, Par(0, "")).value, "")
+        elif self._local_filesystem.doc_dict:
             if fc_parameters:
                 raise InvalidParameterNameError(_("Parameter name not found in the flight controller or apm.pdef.xml."))
             raise InvalidParameterNameError(
                 _("'{param_name}' not found in the apm.pdef.xml file.").format(param_name=param_name)
             )
-
-        if fc_parameters:
+        elif fc_parameters:
             raise InvalidParameterNameError(_("Parameter name not found in the flight controller."))
-
-        if not fc_parameters and not self._local_filesystem.doc_dict:
+        else:
             raise OperationNotPossibleError(
                 _("Can not add parameter when no FC is connected and no apm.pdef.xml file exists.")
             )
-        return False
+
+        # A re-added row starts at the controller/default value but is still compared with the saved row.
+        parameter = self._config_step_processor.create_ardupilot_parameter(
+            param_name, original_file_params.get(param_name, par), self.current_file, fc_parameters
+        )
+        if parameter.is_manual_override:
+            parameter.set_manual_override(enabled=False)
+        elif is_in_original and parameter.is_editable:
+            initial_value = str(int(par.value)) if parameter.is_bitmask else str(par.value)
+            with contextlib.suppress(ParameterUnchangedError):
+                parameter.set_new_value(initial_value, ignore_out_of_range=True)
+                parameter.set_change_reason("")
+        if prepare is not None:
+            prepare(parameter)
+        self.current_step_parameters[param_name] = parameter
+        self._parameter_membership_edits[param_name] = parameter
+        if not is_in_original:
+            self._added_parameters.add(param_name)
+        self._deleted_parameters.discard(param_name)
+        return True
 
     def add_parameters_to_current_file(self, param_names: list[str]) -> tuple[list[str], list[str], list[str]]:
         """
@@ -2931,9 +3057,16 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     def get_parameter_metadata(self, name: str) -> dict[str, Any]:
         return deepcopy(self._local_filesystem.doc_dict.get(name, {}))
 
+    def documented_parameter_names(self) -> list[str]:
+        return list(self._local_filesystem.doc_dict)
+
     def get_parameter_default(self, name: str) -> float | None:
         default = self._local_filesystem.param_default_dict.get(name)
         return default.value if default is not None else None
+
+    def parameter_default_names(self) -> list[str]:
+        """List names in the project's loaded firmware defaults."""
+        return list(self._local_filesystem.param_default_dict)
 
     def get_phase_for_step(self, filename: str) -> str | None:
         if not filename[:2].isdigit():
@@ -2953,10 +3086,30 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     def has_unsaved_changes(self) -> bool:
         return self._has_unsaved_changes()
 
+    def get_step_file_parameters(self, filename: str) -> ParDict:
+        return deepcopy(self._local_filesystem.file_parameters.get(filename, ParDict()))
+
+    def get_last_uploaded_step(self) -> str | None:
+        return self._local_filesystem.read_last_uploaded_filename() or None
+
+    def get_vehicle_components(self) -> dict[str, Any]:
+        return deepcopy((self._local_filesystem.vehicle_components_fs.data or {}).get("Components", {}))
+
+    def project_identity(self) -> dict[str, str]:
+        return {
+            "vehicle_type": str(self._local_filesystem.vehicle_type),
+            "project_firmware_version": str(self._local_filesystem.fw_version),
+            "vehicle_dir": self.get_vehicle_directory(),
+        }
+
     def set_manual_override(self, name: str, enabled: bool) -> None:
         if name not in self.current_step_parameters:
             raise InvalidParameterNameError(name)
         self.current_step_parameters[name].set_manual_override(enabled)
+        self._deferred_parameter_edits.pop(self._connection_rename_origin(name), None)
+
+    def _connection_rename_origin(self, name: str) -> str:
+        return next((original for original, renamed in self._connection_renames.items() if renamed == name), name)
 
     def set_change_reason(self, name: str, reason: str) -> bool:
         if name not in self.current_step_parameters:
@@ -2992,6 +3145,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         for name in self._parameter_membership_edits:
             self._retired_serial_protocols.pop(name, None)
         self._parameter_membership_edits.clear()
+        self._deferred_parameter_edits.clear()
+        self._autoimported_parameters.clear()
         self._connection_renames.clear()
         self._active_serial_protocol_restored = False
         # copy parameters new values to their _values_on_file
@@ -3135,11 +3290,30 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
     def get_current_component(self) -> str | None:
         """Get the component name associated with the current configuration step, or None."""
-        return self._local_filesystem.get_component(self.current_file)
+        return self.get_step_component(self.current_file)
+
+    def get_step_component(self, step: str) -> str | None:
+        """Get the component associated with a configuration step."""
+        return self._local_filesystem.get_component(step)
 
     def _has_component_unsaved_changes(self) -> bool:
         """Return True if the in-memory component data differs from what was last saved to disk."""
         return self._local_filesystem.vehicle_components_fs.has_unsaved_changes("Components")
+
+    def expected_derived_values(self, step: str | None = None) -> ParDict:
+        """Evaluate component-derived values without changing staged edits."""
+        step = self.current_file if step is None else step
+        variables = self._config_step_processor.variables.copy()
+        if self.fc_parameters:
+            variables["fc_parameters"] = self.fc_parameters
+        values, _errors = self._local_filesystem.evaluate_step_parameters(
+            step,
+            self.get_configuration_step_definition(step),
+            "derived",
+            variables,
+            ignore_fc_derived_param_warnings=True,
+        )
+        return values
 
     def revert_vehicle_components(self) -> None:
         """

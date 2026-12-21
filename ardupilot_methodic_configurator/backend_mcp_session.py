@@ -19,6 +19,12 @@ from ardupilot_methodic_configurator.backend_filesystem_program_settings import 
 DEFAULT_MCP_PORT = 8735
 
 
+def configured_port() -> int:
+    """Use the same configured default in the server and its stdio proxy."""
+    value = ProgramSettings.get_setting("mcp_server_port")
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 65535 else DEFAULT_MCP_PORT
+
+
 def token_path(port: int) -> Path:
     """Locate the credential for the actual bound port, including ephemeral listeners."""
     return ProgramSettings.user_config_directory() / f"mcp_token_{port}"

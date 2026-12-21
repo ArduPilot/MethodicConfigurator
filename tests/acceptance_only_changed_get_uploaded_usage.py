@@ -63,6 +63,7 @@ def _build_parameter_editor_window(root: object) -> tuple[ParameterEditorWindow,
     cast("Any", window).on_skip_click = on_skip
     cast("Any", window)._log_availability_report_window = None  # pylint: disable=protected-access
     cast("Any", window)._log_report_return_pending = False  # pylint: disable=protected-access
+    cast("Any", window)._upload_workflow_active = False  # pylint: disable=protected-access
 
     mocks = {
         "write_changes": write_changes,
