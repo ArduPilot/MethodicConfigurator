@@ -10,9 +10,9 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from ardupilot_methodic_configurator.data_model_flight_controller_ports import SERIAL_PORTS
 from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (
     SERIAL_BUS_LABELS,
-    SERIAL_PORTS,
     get_connection_type_tuples_with_labels,
 )
 

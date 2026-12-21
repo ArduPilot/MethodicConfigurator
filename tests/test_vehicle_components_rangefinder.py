@@ -19,15 +19,10 @@ from jsonschema import validate
 
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import VehicleComponents
+from ardupilot_methodic_configurator.data_model_flight_controller_ports import CAN_PORTS, I2C_PORTS, SERIAL_PORTS
+from ardupilot_methodic_configurator.data_model_rangefinder import RANGEFINDER_CAN_PROTOCOLS, RANGEFINDER_CONNECTION
 from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
-from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (
-    CAN_PORTS,
-    I2C_PORTS,
-    RANGEFINDER_CAN_PROTOCOLS,
-    RANGEFINDER_CONNECTION,
-    SERIAL_PORTS,
-)
 
 TYPE_PATH = ("Rangefinder", "FC Connection", "Type")
 PROTOCOL_PATH = ("Rangefinder", "FC Connection", "Protocol")

@@ -12,25 +12,27 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import pytest
 
-from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (
+from ardupilot_methodic_configurator.data_model_flight_controller_ports import (
     ANALOG_PORTS,
+    CAN_PORTS,
+    I2C_PORTS,
+    OTHER_PORTS,
+    PWM_IN_PORTS,
+    SERIAL_PORTS,
+)
+from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (
     BATT_MONITOR_CONNECTION,
     BATTERY_CELL_VOLTAGE_PATHS,
     BATTERY_CELL_VOLTAGE_TYPES,
-    CAN_PORTS,
     ESC_CONNECTION_DICT,
     ESC_SERIAL_SAME_PORT_PROTOCOLS,
     FC_CONNECTION_TYPE_PATHS,
     FRAME_CLASS_DICT,
     GNSS_RECEIVER_CONNECTION,
-    I2C_PORTS,
-    OTHER_PORTS,
-    PWM_IN_PORTS,
     PWM_OUT_PORTS,
     RC_PORTS,
     RC_PROTOCOLS_DICT,
     SERIAL_BUS_LABELS,
-    SERIAL_PORTS,
     SERIAL_PROTOCOLS_DICT,
     SPI_PORTS,
     get_connection_type_tuples_with_labels,
