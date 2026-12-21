@@ -22,6 +22,7 @@ The current Log Analysis system provides **detailed analysis** for:
 * GPS/GNSS consistency and interference indicators
 * IMU
 * Plane landing attempts (ArduPlane 4.7.x)
+* Rangefinder
 * Rate loop
 * Vibration
 
@@ -239,6 +240,28 @@ Some autopilots do not measure these voltages; the analysis then reports them as
 A board voltage that drops in flight usually points to the power module or regulator, its wiring, or a load such as servos
 or a peripheral drawing too much current from the same supply.
 Check those before changing `BRD_VBUS_MIN`: lowering it only hides the problem.
+
+## Rangefinder Analysis
+
+Rangefinder Analysis examines the `RFND` messages, which record each rangefinder's distance, status and signal quality.
+ArduPilot logs them only for rangefinders it detected, and only when the vehicle's `LOG_BITMASK` bit is set:
+Control Tuning on Copter, Rangefinder on Plane and Rover.
+If no `RNGFNDn_TYPE` is set, the analysis does not apply.
+
+For each rangefinder, the analysis reports:
+
+* How long it spent in each status while armed, and the share of its readings: Good, OutOfRangeLow, OutOfRangeHigh, NoData and NotConnected
+* A warning when it reported NoData or NotConnected while armed, the two statuses that stop the vehicle from arming,
+  with when it happened, in how many intervals and for how many readings
+* The median and lowest signal quality of its good armed readings, if its driver reports a signal quality
+* For a rangefinder facing down, its median good reading before the first arming compared with the ground clearance parameter
+  (`RNGFNDn_GNDCLR` in metres from ArduPilot 4.7, `RNGFNDn_GNDCLEAR` in centimetres before),
+  with a warning and the measured value as a suggestion when they differ by more than 0.10 m
+
+Out-of-range readings are normal, for example above the maximum range or with a rangefinder facing forward,
+so they are reported but not warned about.
+A NoData or NotConnected rangefinder in flight usually points to its wiring, power supply or connection settings.
+The ground clearance comparison needs readings from before arming, so set `LOG_DISARMED` if your logs start at arming.
 
 ## ESC Analysis
 
