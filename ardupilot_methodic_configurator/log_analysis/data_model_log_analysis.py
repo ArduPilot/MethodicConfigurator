@@ -47,6 +47,10 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_power 
     PowerLogAnalysis,
     PowerLogAvailabilityModel,
 )
+from ardupilot_methodic_configurator.log_analysis.data_model_availability_rangefinder import (
+    RangefinderLogAnalysis,
+    RangefinderLogAvailabilityModel,
+)
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_vibe import VibeLogAnalysis, VibeLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_gnss_interference import GPSLogAnalysis
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
@@ -109,6 +113,7 @@ LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
     LogAnalysisModelSpec("arm", ArmLogAvailabilityModel, ArmLogAnalysis),
     LogAnalysisModelSpec("mode", ModeLogAvailabilityModel),
     LogAnalysisModelSpec("plane_landing", PlaneLandingAvailabilityModel, PlaneLandingAnalysis),
+    LogAnalysisModelSpec("rangefinder", RangefinderLogAvailabilityModel, RangefinderLogAnalysis, ("Rangefinder",)),
 )
 
 ResolvedModel = tuple[type[BaseLogAvailabilityModel], type[BaseLogAnalysisModel] | None, str]
