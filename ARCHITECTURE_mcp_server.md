@@ -5,7 +5,7 @@ Both transports reach the same HTTP listener and the same confirmation dialogs.
 
 ## Startup and discovery
 
-The main application passes both tool families to `mcp_session`. The standalone file browser passes
+The main application passes all three tool families to `mcp_session`. The standalone file browser passes
 `FILE_TRANSFER` and the standalone log report passes `LOG_ANALYSIS`.
 `AmcMcpServer` registers only matching entries from `TOOLS`.
 Each entry binds a public name, policy and method. The server passes that entry to the Tk bridge,
@@ -13,7 +13,9 @@ which invokes the registered method on the current request's operations object.
 At registration, `Tool.public_signature` checks that the first parameter is the operations receiver
 and that client arguments accept keywords. `Tool.prepare_handler` combines the operation's arguments
 and docstring with the SDK handler's reserved `context` parameter and return type.
-Method signatures and docstrings on `AmcMcpOperations` supply the SDK schemas and descriptions.
+Method signatures and docstrings on `EditorOperations` and `AmcMcpOperations` supply the SDK schemas
+and descriptions. For editor changes the handler adds a required `editor_session_id` argument.
+The bridge validates that argument before passing the remaining arguments to the registered method.
 
 The listener binds to IPv4 loopback. The server and proxy share the default port and credential
 convention in `backend_mcp_session`. After binding, `SessionToken.issue` publishes a random credential in
@@ -35,8 +37,11 @@ The proxy tests use in-memory streams to exercise these cases without a running 
 ## Request lifetime
 
 1. The HTTP thread submits a request to the bounded queue in `TkMcpBridge`.
-   An unbound window returns `NO_ACTIVE_EDITOR`. A full queue returns `BUSY`.
-2. The Tk event loop takes one request at a time. Each entry point maps tool families to window reservations.
+   A full queue returns `BUSY`. Before the editor opens and between editor sessions, `amc_get_status`
+   reports `editor_active: false` and other tools return `NO_ACTIVE_EDITOR`.
+2. The Tk event loop takes one request at a time. The next poll waits for the current handler
+   to return, including when a confirmation starts a nested Tk loop.
+   Each entry point maps controller and log operations to window reservations.
    Each reservation yields a boolean and releases its locks when the operation exits, even on failure.
    The editor locks navigation, the browser disables controls, and the standalone report defers closing.
    The bridge translates a failed reservation to `BUSY` and runs confirmations on the Tk thread.
@@ -54,6 +59,43 @@ The proxy tests use in-memory streams to exercise these cases without a running 
    An operation already sent to the controller can still complete after a timeout.
 4. The bridge returns JSON-compatible results. Unbinding rejects queued requests and discards
    the window's analysis cache.
+
+## Editor sessions
+
+`TkMcpBridge.bind_editor` creates an `EditorSession` with a fresh ID for each parameter window.
+The ID changes when the user returns from the standalone component editor, even on the same step.
+Edits and navigation require both `editor_session_id` and `expected_step`. The bridge checks these
+guards again after confirmation dialogs. `EDITOR_CHANGED` or `STEP_CHANGED` tells the client to
+inspect the new state before proposing an edit.
+
+`AmcMcpServices` inspects saved steps and works with the active editor for staged changes.
+`EditorOperations` adds navigation and live controller reads. The editor commits focused text
+before a mutation and before reconciling live replies. A partial batch can still update the cache.
+The editor rebuilds affected rows and preserves staged values and reasons even after cancellation.
+The response includes new step messages in `step_errors` and `step_infos`.
+`StepNavigation` keeps the save prompt and the deferred presence check tied to the same transition.
+The GUI retains control of parameter upload.
+
+The editor's MCP button shows connection settings for the bound port. Rotating the token replaces
+that port's credential and updates the listener. Stopping the server rejects queued requests
+and signals cancellation to the active operation. An in-flight controller call can still complete.
+
+## Tool catalog
+
+| Operations (all names use the `amc_` prefix) | Effects |
+| --- | --- |
+| `get_status`, `get_current_step`, `get_step_parameters`, `get_parameter_documentation`, `search_parameters` | Read editor state and documentation |
+| `get_project_overview`, `get_parameter_provenance`, `validate_current_step`, `validate_step`, `get_vehicle_components` | Read project state |
+| `get_steps`, `get_step_diffs`, `get_param_info`, `get_firmware_defaults`, `get_upload_preview` | Read step values, validation, cached differences and local metadata |
+| `get_fc_parameters` | Read cached data or refresh values from the connected controller |
+| `set_parameter_values`, `set_change_reasons`, `add_parameters`, `set_upload_flags`, `set_manual_override` | Stage editor changes |
+| `delete_parameters` | Remove staged parameters after confirmation |
+| `set_vehicle_component_values` | Validate a copy, confirm, update the project and optionally save |
+| `navigate` | Run the editor's normal step-change workflow, including its save prompts |
+| `ftp_list`, `ftp_verify` | Inspect controller files |
+| `ftp_download`, `ftp_download_last_log` | Write local files under an allowed root |
+| `ftp_upload`, `ftp_delete`, `ftp_rename`, `ftp_mkdir` | Change the controller filesystem after confirmation |
+| `analyze_bin_log`, `get_log_analysis_details` | Read a local log and inspect structured findings |
 
 ## Files and reports
 
@@ -80,6 +122,7 @@ before returning subsystem outcomes.
 
 All three PyInstaller specs collect the MCP SDK and Uvicorn modules.
 `scripts/verify_packaged_mcp.py` runs the frozen executable with `--validate-mcp`.
-The validator starts an ephemeral listener, checks tool discovery and calls one tool per family
-over HTTP and through a child stdio proxy. Both calls must report the missing window.
+The validator starts an ephemeral listener and checks tool discovery over HTTP and through a child
+stdio proxy. It verifies inactive editor status and expects `NO_ACTIVE_EDITOR` from a step query,
+a file listing and log analysis.
 The script also checks that the offline proxy returns a JSON-RPC error on stdout.
