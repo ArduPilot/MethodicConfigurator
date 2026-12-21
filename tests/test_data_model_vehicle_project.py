@@ -1738,6 +1738,7 @@ class TestCreateNewVehicleFromBinLog:  # pylint: disable=too-many-public-methods
         GIVEN: A project manager with an active flight controller
         WHEN: create_new_vehicle_from_bin_log completes successfully
         THEN: The flight controller's fc_parameters are set to the current log params
+        AND: They are marked as coming from the log, not from the flight controller
         """
         # Arrange
         manager = self._make_manager(with_fc=True)
@@ -1767,6 +1768,7 @@ class TestCreateNewVehicleFromBinLog:  # pylint: disable=too-many-public-methods
 
         # Assert: FC parameters updated to the values extracted from the log
         assert manager._flight_controller.fc_parameters == {"PARAM_A": 1.0}
+        assert manager._flight_controller.fc_parameters_from_log is True
 
     def test_creation_error_propagates_to_caller(self) -> None:
         """

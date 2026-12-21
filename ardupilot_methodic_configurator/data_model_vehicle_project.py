@@ -574,6 +574,7 @@ class VehicleProjectManager:  # pylint: disable=too-many-public-methods
 
         if self._flight_controller is not None:
             self._flight_controller.fc_parameters = fc_parameters
+            self._flight_controller.fc_parameters_from_log = True
         return new_path
 
     # Vehicle project opening operations

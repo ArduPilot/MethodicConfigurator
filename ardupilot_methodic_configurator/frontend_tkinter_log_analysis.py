@@ -10,13 +10,14 @@ SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import ctypes
 import tkinter as tk
 from argparse import ArgumentParser, Namespace
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
 from functools import partial
 from logging import basicConfig as logging_basicConfig
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
 from ardupilot_methodic_configurator import _
@@ -120,22 +121,58 @@ def _format_component(component: dict[str, Any]) -> list[str]:  # pylint: disabl
     return lines
 
 
+def current_parameter_value(
+    param_name: str,
+    logged_values: Mapping[str, float],
+    controller_values: Callable[[], Mapping[str, float]] | None,
+) -> float | None:
+    """
+    Return the value that a proposed parameter fix starts from.
+
+    The controller value is preferred because it includes every change made since the flight,
+    such as a fix applied from another report window. The logged value is the fallback when
+    the controller does not report the parameter, for example when none is connected.
+    """
+    if controller_values is not None and (value := controller_values().get(param_name)) is not None:
+        return float(value)
+    return logged_values.get(param_name)
+
+
+def is_same_parameter_value(first: float, second: float) -> bool:
+    """
+    Return whether two values are equal as the flight controller's parameter values are read back.
+
+    The controller stores the nearest 32-bit float, for example 0.15000000596 for 0.15,
+    and a MAVFTP download writes that rounded to six decimals.
+    """
+    first_stored, second_stored = ctypes.c_float(first).value, ctypes.c_float(second).value
+    return first_stored == second_stored or format(first_stored, ".6f") == format(second_stored, ".6f")
+
+
 class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-attributes
     """Log analysis window."""
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments, too-many-positional-arguments
         self,
         root_tk: tk.Tk | tk.Toplevel | None,
         summary: LogSummary,
         report: dict[str, Any] | None = None,
         is_fc_connected: bool = False,
         upload_callback: Callable[[dict[str, Par]], bool | None] | None = None,
+        current_parameter_values: Callable[[], Mapping[str, float]] | None = None,
+        logged_parameter_values: Mapping[str, float] | None = None,
     ) -> None:
         super().__init__(root_tk)
         self.summary = summary
         self.report = report
         self.is_fc_connected = is_fc_connected
         self.upload_callback = upload_callback
+        self.current_parameter_values = current_parameter_values
+        # Fixes applied from the report windows update the summary, so keep the values the log recorded apart.
+        # The availability report passes its own copy, taken before any of its fixes were applied.
+        self.logged_parameter_values = dict(
+            summary.related_parameter_values if logged_parameter_values is None else logged_parameter_values
+        )
         self._ai_panel_visible = False
 
         self.pairs = summary.paired_availability_and_analysis_results()
@@ -347,17 +384,35 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
                 ),
             )
 
-        if offer_fix and (fixes := self._fix_for_outcome(outcome)):
-            fix_button = ttk.Button(row, text=_("Fix"), command=partial(self._open_review_dialog, fixes))
+        if offer_fix and self._fix_for_outcome(outcome, from_log=True):
+            fix_button = ttk.Button(row, text=_("Fix"), command=partial(self._review_fix_for_outcome, outcome))
             fix_button.pack(side=tk.RIGHT, padx=(8, 0))
 
+    def _review_fix_for_outcome(self, outcome: LogAnalysis) -> None:
+        """Review an outcome's fix against the parameter values at the click, which later uploads may have changed."""
+        if fixes := self._fix_for_outcome(outcome):
+            self._open_review_dialog(fixes)
+        else:
+            messagebox.showinfo(
+                _("Review Parameter Changes"),
+                _("There are no remaining parameter changes for this finding."),
+                parent=self.root,
+            )
+
     def _fix_for_outcome(
-        self, outcome: LogAnalysis, *, include_all: bool = False
+        self, outcome: LogAnalysis, *, include_all: bool = False, from_log: bool = False
     ) -> list[tuple[str, float | None, float, list[str]]]:
+        """Propose the outcome's change from the current parameter value, or from the logged one when from_log is set."""
         if not isinstance(outcome.param_name, str) or not isinstance(outcome.suggested_value, (int, float)):
             return []
-        current = self.summary.related_parameter_values.get(outcome.param_name)
-        if not include_all and (current is None or float(outcome.suggested_value) == current):
+        current = (
+            self.logged_parameter_values.get(outcome.param_name)
+            if from_log
+            else current_parameter_value(
+                outcome.param_name, self.summary.related_parameter_values, self.current_parameter_values
+            )
+        )
+        if not include_all and (current is None or is_same_parameter_value(float(outcome.suggested_value), current)):
             return []
         return [(outcome.param_name, current, float(outcome.suggested_value), [outcome.message])]
 
@@ -385,7 +440,7 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
         rows_frame = ttk.Frame(dialog)
         rows_frame.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 6))
         if proposal_warnings is not None:
-            ttk.Label(rows_frame, text=_("Report value → Fitted value")).pack(anchor=tk.W)
+            ttk.Label(rows_frame, text=_("Current value → Fitted value")).pack(anchor=tk.W)
         for param_name, current, proposed, reasons in fixes:
             row = ttk.Frame(rows_frame)
             row.pack(fill=tk.X, pady=4)

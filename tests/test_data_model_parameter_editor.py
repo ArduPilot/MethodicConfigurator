@@ -253,6 +253,22 @@ def test_presence_checks_are_skipped_without_a_connected_parameter_snapshot(
     assert parameter_editor.supports_fc_parameter_presence_check is False
 
 
+@pytest.mark.parametrize("from_log", [True, False])
+def test_editor_tells_whether_the_cached_controller_values_came_from_a_log(
+    parameter_editor: ParameterEditor, mock_flight_controller: MagicMock, from_log: bool
+) -> None:
+    """
+    Tell callers whether the cached controller values came from a .bin log import.
+
+    GIVEN: a flight controller whose cached values were or were not imported from a .bin log
+    WHEN: the editor is asked where its cached controller values came from
+    THEN: it answers as the flight controller does
+    """
+    mock_flight_controller.fc_parameters_from_log = from_log
+
+    assert parameter_editor.fc_parameters_from_log is from_log
+
+
 def test_rebuild_current_step_after_fc_parameter_update_reuses_step_processing(parameter_editor: ParameterEditor) -> None:
     """Direct FC reads must refresh conditional and derived step data before rendering."""
     expected = ([("Configuration error", "bad expression")], [("Configuration info", "value refreshed")])

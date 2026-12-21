@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 MODULE = "ardupilot_methodic_configurator.frontend_tkinter_log_analysis"
 
-# pylint: disable=protected-access, redefined-outer-name, use-implicit-booleaness-not-comparison
+# pylint: disable=too-many-lines, protected-access, redefined-outer-name, use-implicit-booleaness-not-comparison
 
 
 def _make_availability_issue(message: str = "issue", config_step: str | None = None) -> MagicMock:
@@ -422,6 +422,8 @@ def bare_window() -> LogAnalysisReportWindow:
     window.root = MagicMock()
     window.main_frame = MagicMock()
     window.summary = MagicMock(related_parameter_values={})
+    window.logged_parameter_values = {}
+    window.current_parameter_values = None
     return window
 
 
@@ -434,8 +436,7 @@ class TestWindowConstruction:
         patched_widgets: dict[str, MagicMock],
         availability_results: list[MagicMock],
         analysis_results: list[MagicMock],
-        *,
-        report: dict | None = None,
+        **window_kwargs: object,
     ) -> LogAnalysisReportWindow:
         _ = patched_widgets  # Keep the widget patches active while constructing the window.
         mocker.patch.object(LogAnalysisReportWindow, "calculate_scaled_geometry", return_value="1050x800")
@@ -449,7 +450,50 @@ class TestWindowConstruction:
             self.main_frame = MagicMock()
 
         mocker.patch(f"{MODULE}.BaseWindow.__init__", _fake_base_init)
-        return LogAnalysisReportWindow(root, summary, report=report)
+        return LogAnalysisReportWindow(root, summary, **window_kwargs)
+
+    def test_window_keeps_the_controller_value_source(
+        self, mocker: MockerFixture, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        """The window keeps its caller's source of current controller values for reviewing fixes."""
+        current_parameter_values = MagicMock(return_value={})
+
+        window = self._build_window(mocker, patched_widgets, [], [], current_parameter_values=current_parameter_values)
+
+        assert window.current_parameter_values is current_parameter_values
+
+    def test_window_keeps_the_logged_values_apart_from_later_uploads(
+        self, mocker: MockerFixture, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        """
+        Keep the values the log recorded when an upload from the report updates the summary.
+
+        GIVEN: an analysis window opened on a summary
+        WHEN: an applied fix later updates the summary's parameter values
+        THEN: the window's logged values are unchanged
+        """
+        window = self._build_window(mocker, patched_widgets, [], [])
+
+        window.summary.related_parameter_values["MOT_SPIN_MIN"] = 0.15
+
+        assert window.logged_parameter_values == {}
+
+    def test_window_keeps_the_logged_values_it_is_given(
+        self, mocker: MockerFixture, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        """
+        Start from the availability report's logged values, which fixes applied there have not changed.
+
+        GIVEN: logged values passed in by the availability report, which differ from the summary's current ones
+        WHEN: the analysis window opens
+        THEN: it keeps its own copy of the values it was given
+        """
+        logged_parameter_values = {"MOT_SPIN_MIN": 0.1}
+
+        window = self._build_window(mocker, patched_widgets, [], [], logged_parameter_values=logged_parameter_values)
+
+        assert window.logged_parameter_values == {"MOT_SPIN_MIN": 0.1}
+        assert window.logged_parameter_values is not logged_parameter_values
 
     def test_selector_defaults_to_first_subsystem(self, mocker: MockerFixture, patched_widgets: dict[str, MagicMock]) -> None:
         """
@@ -664,7 +708,7 @@ class TestOutcomeGrouping:
         assert [item.kwargs["text"] for item in patched_widgets["button"].call_args_list] == ["Review Proposal"]
         patched_widgets["button"].call_args.kwargs["command"]()
         labels = {item.kwargs["text"] for item in patched_widgets["label"].call_args_list}
-        assert {*proposed, warning, "Unknown"} <= labels
+        assert {*proposed, warning, "Unknown", "Current value → Fitted value"} <= labels
         upload_proposal = patched_widgets["button"].call_args.kwargs["command"]
         upload_proposal()
         assert window.summary.related_parameter_values == current
@@ -794,6 +838,134 @@ class TestRenderSubsystem:
         fixes = bare_window._fix_for_outcome(outcome)
 
         assert fixes == [("MOT_SPIN_MIN", 0.1, 0.15, ["finding"])]
+
+    @pytest.mark.parametrize(
+        ("controller_value", "expected_fixes"),
+        [
+            pytest.param(0.12, [("MOT_SPIN_MIN", 0.12, 0.15, ["finding"])], id="controller-changed-since-flight"),
+            pytest.param(0.15, [], id="controller-already-fixed"),
+            pytest.param(0.0, [("MOT_SPIN_MIN", 0.0, 0.15, ["finding"])], id="controller-value-zero"),
+        ],
+    )
+    def test_outcome_fix_starts_from_the_controller_value(
+        self,
+        bare_window: LogAnalysisReportWindow,
+        controller_value: float,
+        expected_fixes: list[tuple[str, float, float, list[str]]],
+    ) -> None:
+        """
+        Propose an analysis fix from the controller's current value rather than the logged one.
+
+        GIVEN: a parameter logged as 0.1 that has been changed on the controller since the flight
+        WHEN: the fix for an outcome suggesting 0.15 is calculated
+        THEN: the proposal starts from the controller value, even zero, and none is offered if it already matches
+        """
+        outcome = _make_outcome(param_name="MOT_SPIN_MIN", suggested_value=0.15)
+        bare_window.summary.related_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.current_parameter_values = lambda: {"MOT_SPIN_MIN": controller_value}
+
+        assert bare_window._fix_for_outcome(outcome) == expected_fixes
+
+    def test_outcome_fix_is_worked_out_when_the_user_clicks_it(
+        self, bare_window: LogAnalysisReportWindow, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        """
+        Review a finding's fix against the controller value at the time of the click, not when the row was drawn.
+
+        GIVEN: a finding for a parameter logged as 0.1, drawn with a Fix button while the controller also held 0.1
+        WHEN: other uploads set the controller to 0.12 and then to 0.15, and the user clicks Fix after each
+        THEN: the first click proposes 0.12 -> 0.15 and the second reports that no change remains
+        """
+        controller_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.summary.related_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.logged_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.current_parameter_values = lambda: controller_values
+        bare_window.body_frame = MagicMock()
+        bare_window._outcome_line(_make_outcome(param_name="MOT_SPIN_MIN", suggested_value=0.15))
+        fix = patched_widgets["button"].call_args.kwargs["command"]
+
+        with (
+            patch.object(bare_window, "_open_review_dialog") as open_review,
+            patch(f"{MODULE}.messagebox.showinfo") as show_info,
+        ):
+            controller_values["MOT_SPIN_MIN"] = 0.12
+            fix()
+            controller_values["MOT_SPIN_MIN"] = 0.15
+            fix()
+
+        open_review.assert_called_once_with([("MOT_SPIN_MIN", 0.12, 0.15, ["finding"])])
+        show_info.assert_called_once()
+
+    def test_outcome_fix_stays_offered_when_the_controller_already_had_the_value(
+        self, bare_window: LogAnalysisReportWindow, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        """
+        Offer the fix the log called for even if the controller already had that value when the row was drawn.
+
+        GIVEN: a finding suggesting 0.15 for a parameter logged as 0.1 that the controller already holds at 0.15
+        WHEN: the row is drawn and the controller is then set back to 0.1 before the user clicks Fix
+        THEN: the row has a Fix button and the review proposes 0.1 -> 0.15
+        """
+        controller_values = {"MOT_SPIN_MIN": 0.15}
+        bare_window.summary.related_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.logged_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.current_parameter_values = lambda: controller_values
+        bare_window.body_frame = MagicMock()
+        bare_window._outcome_line(_make_outcome(param_name="MOT_SPIN_MIN", suggested_value=0.15))
+        fix = patched_widgets["button"].call_args.kwargs["command"]
+
+        controller_values["MOT_SPIN_MIN"] = 0.1
+        with patch.object(bare_window, "_open_review_dialog") as open_review:
+            fix()
+
+        open_review.assert_called_once_with([("MOT_SPIN_MIN", 0.1, 0.15, ["finding"])])
+
+    def test_outcome_fix_stays_offered_after_an_upload_from_this_window(
+        self, bare_window: LogAnalysisReportWindow, patched_widgets: dict[str, MagicMock]
+    ) -> None:
+        """
+        Keep offering the fix the log called for after this window uploaded it.
+
+        GIVEN: a finding for a parameter logged as 0.1 whose fix to 0.15 was applied from this window
+        WHEN: the controller is set back to 0.1 and the row is drawn again, as when the user switches subsystem
+        THEN: the row still has a Fix button
+        """
+        bare_window.summary.related_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.logged_parameter_values = {"MOT_SPIN_MIN": 0.1}
+        bare_window.current_parameter_values = lambda: {"MOT_SPIN_MIN": 0.1}
+        bare_window.upload_callback = MagicMock(return_value=True)
+        bare_window._apply_param_fixes([("MOT_SPIN_MIN", 0.1, 0.15, ["finding"])], MagicMock())
+        bare_window.body_frame = MagicMock()
+
+        bare_window._outcome_line(_make_outcome(param_name="MOT_SPIN_MIN", suggested_value=0.15))
+
+        assert [item.kwargs["text"] for item in patched_widgets["button"].call_args_list] == ["Fix"]
+
+    @pytest.mark.parametrize(
+        ("controller_value", "suggested_value", "offered"),
+        [
+            pytest.param(0.15000000596046448, 0.15, False, id="float32-readback-of-the-suggestion"),
+            pytest.param(1048574.0, 1048575.0, True, id="one-bit-short-of-a-large-mask"),
+            pytest.param(0.15, 0.149999997317791, False, id="six-decimal-mavftp-readback-of-the-suggestion"),
+            pytest.param(0.15, 0.150001, True, id="change-in-the-sixth-decimal"),
+        ],
+    )
+    def test_outcome_fix_compares_values_as_the_controller_stores_them(
+        self, bare_window: LogAnalysisReportWindow, controller_value: float, suggested_value: float, offered: bool
+    ) -> None:
+        """
+        Compare values at the precision the flight controller's values are read back with.
+
+        GIVEN: a controller value and a finding's suggested value
+        WHEN: the fix for the finding is worked out
+        THEN: a suggestion read back as its nearest 32-bit float, or rounded to six decimals as a MAVFTP
+              download writes it, counts as applied, while a one-bit difference in a large mask or a
+              change in the sixth decimal is still offered
+        """
+        outcome = _make_outcome(param_name="ARMING_CHECK", suggested_value=suggested_value)
+        bare_window.current_parameter_values = lambda: {"ARMING_CHECK": controller_value}
+
+        assert bool(bare_window._fix_for_outcome(outcome)) is offered
 
     @pytest.mark.parametrize("upload_result", [None, True])
     def test_analysis_fix_accepts_non_false_upload_result(
