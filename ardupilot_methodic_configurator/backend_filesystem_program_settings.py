@@ -182,7 +182,13 @@ class ProgramSettings:  # pylint: disable=too-many-public-methods
             "plotjuggler": {
                 "shade_flight_modes": True,  # shade PlotJuggler plots by flight mode when the log has MODE messages
             },
+            "mcp_server_enabled": False,
+            "mcp_server_port": 8735,
+            "mcp_navigation_timeout_s": 600,
+            "mcp_max_log_size_bytes": 2 * 1024**3,
             "mcp_allowed_log_dirs": [],
+            "mcp_confirmations": dict.fromkeys(("delete_parameter", "out_of_range", "component_edit"), True)
+            | dict.fromkeys(("live_read", "log_analysis", "value_edit", "reason_edit", "flag_edit", "add_parameter"), False),
             "gui_complexity": "simple",  # simple or normal
             # Motor test settings
             "motor_test": {

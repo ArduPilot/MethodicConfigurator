@@ -1,5 +1,5 @@
 """
-Describe the MCP file-transfer and log-analysis tools.
+Describe the MCP editor, file-transfer and log-analysis tools.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
@@ -10,12 +10,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import inspect
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from typing import Any, Literal
 
-from ardupilot_methodic_configurator.data_model_mcp_dto import WireResult
-from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations
+from ardupilot_methodic_configurator.data_model_mcp_dto import WireResult, to_jsonable
+from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOperations, EditorOperations
+from ardupilot_methodic_configurator.data_model_mcp_services import Result
 
 
 class ToolKind(Enum):
@@ -23,6 +24,7 @@ class ToolKind(Enum):
 
     FILE_TRANSFER = auto()
     LOG_ANALYSIS = auto()
+    EDITOR = auto()
 
 
 FileTarget = Literal["local", "remote"]
@@ -37,10 +39,12 @@ class ToolPolicy:
     destructive: bool = False
     timeout_seconds: int = 600
     open_world: bool = False
+    requires_editor_session: bool = False
+    optional_confirmation: str | None = None
 
     @property
     def read_only(self) -> bool:
-        return self.writes is None
+        return self.writes is None and not self.requires_editor_session
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +52,7 @@ class Tool:
     """Bind the public MCP identifier to the exact method used for schema and dispatch."""
 
     name: str
-    method: Callable[..., WireResult]
+    method: Callable[..., WireResult | Result]
     policy: ToolPolicy
 
     def public_signature(self) -> inspect.Signature:
@@ -82,12 +86,21 @@ class Tool:
             "context": context.annotation,
             "return": adapter.return_annotation,
         }
+        parameters = list(signature.parameters.values())
+        if self.policy.requires_editor_session:
+            parameters.append(inspect.Parameter("editor_session_id", inspect.Parameter.KEYWORD_ONLY, annotation=str))
+            handler.__annotations__["editor_session_id"] = str
         vars(handler)["__signature__"] = signature.replace(
-            parameters=[*signature.parameters.values(), context], return_annotation=adapter.return_annotation
+            parameters=[*parameters, context], return_annotation=adapter.return_annotation
         )
 
-    def invoke(self, operations: AmcMcpOperations, arguments: dict[str, Any]) -> WireResult:
-        return self.method(operations, **arguments)
+    def invoke(
+        self, operations: AmcMcpOperations | EditorOperations, arguments: dict[str, Any], **metadata: object
+    ) -> WireResult:
+        result = self.method(operations, **arguments)
+        if isinstance(result, WireResult):
+            return result
+        return WireResult.from_jsonable(to_jsonable({**result, **metadata}))
 
 
 _FILE_QUERY = ToolPolicy(ToolKind.FILE_TRANSFER)
@@ -97,7 +110,42 @@ _LOCAL_CREATE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="local")
 _LOCAL_CHANGE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="local", destructive=True)
 _LOG_QUERY = ToolPolicy(ToolKind.LOG_ANALYSIS, open_world=True)
 
+_QUERY = ToolPolicy(ToolKind.EDITOR, timeout_seconds=30)
+_EDIT = ToolPolicy(ToolKind.EDITOR, requires_editor_session=True)
+
 TOOLS = (
+    Tool("amc_add_parameters", EditorOperations.amc_add_parameters, replace(_EDIT, optional_confirmation="add_parameter")),
+    Tool("amc_delete_parameters", EditorOperations.amc_delete_parameters, replace(_EDIT, destructive=True)),
+    Tool("amc_get_current_step", EditorOperations.amc_get_current_step, _QUERY),
+    Tool("amc_get_fc_parameters", EditorOperations.amc_get_fc_parameters, ToolPolicy(ToolKind.EDITOR)),
+    Tool("amc_get_firmware_defaults", EditorOperations.amc_get_firmware_defaults, _QUERY),
+    Tool("amc_get_param_info", EditorOperations.amc_get_param_info, _QUERY),
+    Tool("amc_get_parameter_documentation", EditorOperations.amc_get_parameter_documentation, _QUERY),
+    Tool("amc_get_parameter_provenance", EditorOperations.amc_get_parameter_provenance, _QUERY),
+    Tool("amc_get_project_overview", EditorOperations.amc_get_project_overview, _QUERY),
+    Tool("amc_get_status", EditorOperations.amc_get_status, _QUERY),
+    Tool("amc_get_step_diffs", EditorOperations.amc_get_step_diffs, _QUERY),
+    Tool("amc_get_step_parameters", EditorOperations.amc_get_step_parameters, _QUERY),
+    Tool("amc_get_steps", EditorOperations.amc_get_steps, _QUERY),
+    Tool("amc_get_upload_preview", EditorOperations.amc_get_upload_preview, _QUERY),
+    Tool("amc_get_vehicle_components", EditorOperations.amc_get_vehicle_components, _QUERY),
+    Tool("amc_navigate", EditorOperations.amc_navigate, _EDIT),
+    Tool("amc_search_parameters", EditorOperations.amc_search_parameters, _QUERY),
+    Tool(
+        "amc_set_change_reasons", EditorOperations.amc_set_change_reasons, replace(_EDIT, optional_confirmation="reason_edit")
+    ),
+    Tool(
+        "amc_set_manual_override", EditorOperations.amc_set_manual_override, replace(_EDIT, optional_confirmation="flag_edit")
+    ),
+    Tool(
+        "amc_set_parameter_values",
+        EditorOperations.amc_set_parameter_values,
+        replace(_EDIT, optional_confirmation="value_edit"),
+    ),
+    Tool("amc_set_upload_flags", EditorOperations.amc_set_upload_flags, replace(_EDIT, optional_confirmation="flag_edit")),
+    Tool("amc_set_vehicle_component_values", EditorOperations.amc_set_vehicle_component_values, _EDIT),
+    Tool("amc_validate_current_step", EditorOperations.amc_validate_current_step, _QUERY),
+    Tool("amc_validate_step", EditorOperations.amc_validate_step, _QUERY),
     Tool("amc_ftp_delete", AmcMcpOperations.amc_ftp_delete, _REMOTE_CHANGE),
     Tool("amc_ftp_download", AmcMcpOperations.amc_ftp_download, _LOCAL_CHANGE),
     Tool("amc_ftp_download_last_log", AmcMcpOperations.amc_ftp_download_last_log, _LOCAL_CREATE),
