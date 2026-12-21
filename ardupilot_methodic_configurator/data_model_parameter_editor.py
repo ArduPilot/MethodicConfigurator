@@ -134,6 +134,14 @@ class ComponentEditorDeps:
     fc_parameters: dict[str, float]
 
 
+@dataclass(frozen=True)
+class LiveParameterRefresh:
+    """Controller replies and new step messages from a live parameter batch."""
+
+    values: dict[str, float | None]
+    step_messages: tuple[list[tuple[str, str]], list[tuple[str, str]]] | None
+
+
 # Type aliases for callback functions used in workflow methods
 AskConfirmationCallback = Callable[[str, str], bool]  # (title, message) -> bool
 SelectFileCallback = Callable[[str, list[str]], str | None]  # (title, filetypes) -> Optional[filename]

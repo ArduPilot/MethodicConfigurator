@@ -69,10 +69,11 @@ guards again after confirmation dialogs. `EDITOR_CHANGED` or `STEP_CHANGED` tell
 inspect the new state before proposing an edit.
 
 `AmcMcpServices` inspects saved steps and works with the active editor for staged changes.
-`EditorOperations` adds navigation and live controller reads. The editor commits focused text
-before a mutation and before reconciling live replies. A partial batch can still update the cache.
-The editor rebuilds affected rows and preserves staged values and reasons even after cancellation.
-The response includes new step messages in `step_errors` and `step_infos`.
+`EditorOperations` adds navigation and formats live controller reads. The parameter editor owns
+the live refresh. It holds the controller reservation while a worker reads the requested names,
+then commits focused text, reconciles the replies, and repaints without changing steps or scroll
+position. Replies received before cancellation still update the cache and step rows, preserving
+staged values and reasons. The response includes new step messages in `step_errors` and `step_infos`.
 `StepNavigation` keeps the save prompt and the deferred presence check tied to the same transition.
 The GUI retains control of parameter upload.
 

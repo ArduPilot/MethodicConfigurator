@@ -42,6 +42,7 @@ from ardupilot_methodic_configurator.data_model_mcp_operations import (
 )
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import FileTarget, Tool, ToolKind
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import ask_yesno_popup
+from ardupilot_methodic_configurator.frontend_tkinter_file_browser_tasks import run_tk_worker
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisInputs
 
@@ -174,42 +175,15 @@ class EditorSession:
 
         arguments = {key: value for key, value in request.arguments.items() if key != "editor_session_id"}
         if live_read:
-            return self._live_read(services, request)
+            services.refresh_live_parameters = partial(
+                window.refresh_live_parameters, check_cancelled=request.check_deadline, progress=request.progress
+            )
         result = tool.invoke(services, arguments, editor_session_id=self.session_id)
         if tool.method is EditorOperations.amc_set_vehicle_component_values:
             window.reload_inline_component_editor()
         if editing and (not result.is_error or window.parameter_editor.current_file == expected):
-            self._refresh_table()
+            window.refresh_current_step_table()
         return result
-
-    def _live_read(self, services: EditorOperations, request: Request) -> WireResult:
-        window = self.window
-        reconciling = False
-
-        def commit_live_edit() -> None:
-            nonlocal reconciling
-            window.commit_focused_parameter_edit()
-            reconciling = True
-
-        services.before_live_reconcile = commit_live_edit
-        services.check_worker_request = request.check_deadline
-        services.progress = request.progress
-        services.run_worker = partial(TkMcpBridge.run_worker, window.root)
-        with window.reserve_operation(uses_controller=True) as available:
-            if not available:
-                raise McpRequestError(McpErrorCode.BUSY, "The controller is busy.")
-            try:
-                return request.tool.invoke(services, request.arguments, editor_session_id=self.session_id)
-            finally:
-                # A cancelled batch can still have updated the controller cache.
-                if reconciling:
-                    self._refresh_table()
-
-    def _refresh_table(self) -> None:
-        canvas = self.window.parameter_editor_table.canvas
-        position = canvas.yview()
-        self.window.repopulate_parameter_table_without_skipping()
-        canvas.yview_moveto(position[0])
 
 
 class TkMcpBridge:
@@ -334,7 +308,7 @@ class TkMcpBridge:
                     # A transfer may change files before failing. Relist after unlocking, even on errors.
                     if refresh_files is not None and policy.writes is not None:
                         after_release.callback(self._refresh_file_panel, refresh_files, policy.writes)
-                    return self.run_worker(root, work)
+                    return run_tk_worker(root, work)
 
                 context = OperationContext(
                     window=window,
@@ -443,39 +417,6 @@ class TkMcpBridge:
         except TimeoutError as exc:
             request.cancelled.set()
             raise McpRequestError(McpErrorCode.TIMEOUT, "AMC did not respond in time.") from exc
-
-    @staticmethod
-    def run_worker(root: tk.Tk | tk.Toplevel, work: Callable[[], T]) -> T:
-        """Wait for worker completion while Tk continues to process events."""
-        future: Future[T] = Future()
-        done = tk.BooleanVar(master=root, value=False)
-
-        def run(worker_future: Future[T]) -> None:
-            try:
-                worker_future.set_result(work())
-            except BaseException as exc:  # pylint: disable=broad-exception-caught
-                # The worker must settle the future even when a library raises SystemExit.
-                worker_future.set_exception(exc)
-            finally:
-                del worker_future
-
-        threading.Thread(target=run, args=(future,), name="AMC MCP operation", daemon=True).start()
-        root.after(10, TkMcpBridge._poll_worker, root, future, done)
-        root.wait_variable(done)
-        # A worker exception can retain this frame until GC runs on a non-Tk thread.
-        del done
-        try:
-            return future.result()
-        finally:
-            del future
-
-    @staticmethod
-    def _poll_worker(root: tk.Tk | tk.Toplevel, future: Future[T], done: tk.BooleanVar) -> None:
-        # A self-referencing closure would leave Tk variables for cyclic GC on an arbitrary thread.
-        if future.done():
-            done.set(True)
-        else:
-            root.after(40, TkMcpBridge._poll_worker, root, future, done)
 
 
 @contextmanager

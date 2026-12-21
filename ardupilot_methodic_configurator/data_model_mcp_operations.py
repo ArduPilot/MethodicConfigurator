@@ -40,7 +40,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import
 
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
-    from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
+    from ardupilot_methodic_configurator.data_model_parameter_editor import LiveParameterRefresh, ParameterEditor
     from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisInputs
     from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 
@@ -469,13 +469,10 @@ class AmcMcpOperations:
 
 
 class EditorOperations(AmcMcpServices):
-    """Run editor tools with the navigation and worker callbacks supplied by the active window."""
+    """Run editor tools with navigation and live readback supplied by the active window."""
 
     navigate: Callable[[str], str]
-    run_worker: Callable[[Callable[[], None]], None]
-    progress: Callable[[int, int], None] | None = None
-    check_worker_request: Callable[[], None] | None = None
-    before_live_reconcile: Callable[[], None] | None = None
+    refresh_live_parameters: "Callable[[list[str]], LiveParameterRefresh | None]"
 
     def navigation_target(self, target: str, step: str | None, include_optional: bool) -> str:
         ed = self.editor
@@ -532,37 +529,14 @@ class EditorOperations(AmcMcpServices):
         ed = self.editor
         if not ed.is_fc_link_connected:
             raise McpRequestError(McpErrorCode.FC_NOT_CONNECTED, "The controller link is disconnected.")
-        requested = bounded(result["parameters"], 50)
-
-        values: dict[str, float | None] = {}
-
-        def fetch_values() -> None:
-            fetch = ed.flight_controller.fetch_param
-            for index, name in enumerate(requested, start=1):
-                if self.check_worker_request is not None:
-                    self.check_worker_request()
-                try:
-                    values[name] = fetch(name, timeout=5)
-                except TimeoutError:
-                    values[name] = None
-                if self.progress:
-                    self.progress(index, len(requested))
-
-        value: float | None
-        try:
-            self.run_worker(fetch_values)
-        finally:
-            if self.before_live_reconcile is not None:
-                self.before_live_reconcile()
-            # The controller caches replies as they arrive. Reconcile rows on the GUI thread even if the batch failed.
-            received = {name: value for name, value in values.items() if value is not None}
-            ed.fc_parameters.update(received)
-            # Downloads and reconnects can refresh the cache without recalculating the step.
-            if received:
-                result["step_errors"], result["step_infos"] = ed.rebuild_current_step_parameters()
-        for name, value in values.items():
+        refresh = self.refresh_live_parameters(bounded(result["parameters"], 50))
+        if refresh is None:
+            raise McpRequestError(McpErrorCode.BUSY, "The controller is busy.")
+        if refresh.step_messages is not None:
+            result["step_errors"], result["step_infos"] = refresh.step_messages
+        for name, value in refresh.values.items():
             result["parameters"][name].update(
                 value=value, text=self._value_text(name, value), in_current_step=name in ed.current_step_parameters
             )
-        result["missing"] = [n for n, v in values.items() if v is None]
+        result["missing"] = [name for name, value in refresh.values.items() if value is None]
         return result
