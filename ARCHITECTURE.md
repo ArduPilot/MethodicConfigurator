@@ -87,8 +87,8 @@ Run an entry point from the repository root with its Python environment activate
 
 The parameter editor also opens the following tools alongside the configuration-step workflow.
 
-The [local MCP server](ARCHITECTURE_mcp_server.md) shares file transfer and flight-log analysis
-with assistants through the editor and the corresponding standalone windows.
+The [local MCP server](ARCHITECTURE_mcp_server.md) lets assistants inspect the project, stage edits and navigate the running editor.
+The editor shares file transfer and flight-log analysis tools with the corresponding standalone windows.
 
 `ParameterEditorWindow` coordinates their windows and passes the current project or flight-controller
 state through the `ParameterEditor` model. FC operations share the existing `FlightController` facade;
