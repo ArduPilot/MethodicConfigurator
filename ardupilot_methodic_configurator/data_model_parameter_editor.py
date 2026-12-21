@@ -82,6 +82,7 @@ from ardupilot_methodic_configurator.data_model_safe_evaluator import Configurat
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisInputs
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
 from ardupilot_methodic_configurator.tempcal_imu import IMUfit
@@ -131,30 +132,6 @@ class ComponentEditorDeps:
 
     local_filesystem: LocalFilesystem
     fc_parameters: dict[str, float]
-
-
-@dataclass(frozen=True)
-class LogAnalysisInputs:
-    """Immutable snapshot of project data needed to analyse a selected log."""
-
-    project_vehicle_type: str
-    project_firmware_version: str
-    vehicle_components: dict[str, Any]
-    configuration_steps: dict[str, Any]
-    apm_doc: APMDoc | None
-
-    @classmethod
-    def from_filesystem(cls, filesystem: LocalFilesystem, *, apm_doc: APMDoc | None = None) -> "LogAnalysisInputs":
-        """Snapshot analysis inputs for both the standalone report and the editor."""
-        resolved_apm_doc = apm_doc if apm_doc is not None else filesystem.doc_dict or None
-
-        return cls(
-            project_vehicle_type=str(filesystem.vehicle_type),
-            project_firmware_version=str(filesystem.fw_version),
-            vehicle_components=deepcopy((filesystem.vehicle_components_fs.data or {}).get("Components", {})),
-            configuration_steps=deepcopy(filesystem.configuration_steps or {}),
-            apm_doc=deepcopy(resolved_apm_doc) if resolved_apm_doc is not None else None,
-        )
 
 
 # Type aliases for callback functions used in workflow methods
