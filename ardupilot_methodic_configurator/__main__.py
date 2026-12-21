@@ -25,7 +25,6 @@ import os
 import sys
 import tempfile
 from collections.abc import Callable
-from contextlib import nullcontext
 from functools import partial
 from logging import basicConfig as logging_basicConfig
 from logging import debug as logging_debug
@@ -52,6 +51,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller import DEVICE_FC_P
 from ardupilot_methodic_configurator.backend_internet import verify_and_open_url, webbrowser_open_url
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer, validate_mcp_runtime
 from ardupilot_methodic_configurator.common_arguments import add_common_arguments
+from ardupilot_methodic_configurator.data_model_mcp_operations import WindowContext
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import ToolKind
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
@@ -78,7 +78,13 @@ from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_connectio
 )
 from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_info import FlightControllerInfoWindow
 from ardupilot_methodic_configurator.frontend_tkinter_log_analysis import LogAnalysisReportWindow
-from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, editor_context, mcp_session
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import (
+    BindWindow,
+    McpWindow,
+    TkMcpBridge,
+    editor_context,
+    unbound_window,
+)
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorAction, ParameterEditorWindow
 from ardupilot_methodic_configurator.frontend_tkinter_project_opener import VehicleProjectOpenerWindow
 from ardupilot_methodic_configurator.frontend_tkinter_show import (
@@ -787,13 +793,25 @@ def backup_fc_parameters(state: ApplicationState) -> None:
             logging_error(_("Unexpected error creating backup files: %s"), str(e))
 
 
-def parameter_editor_and_uploader(state: ApplicationState, mcp: TkMcpBridge | None = None) -> None:
+EDITOR_MCP: McpWindow[ParameterEditorWindow] = McpWindow(
+    {
+        ToolKind.FILE_TRANSFER: lambda window: partial(window.reserve_operation, uses_controller=True),
+        ToolKind.LOG_ANALYSIS: lambda window: partial(window.reserve_operation, uses_controller=False),
+    }
+)
+
+
+def _editor_context(window: ParameterEditorWindow) -> WindowContext:
+    return editor_context(window.parameter_editor, partial(LogAnalysisReportWindow, window.root))
+
+
+def parameter_editor_and_uploader(state: ApplicationState, bind: BindWindow[ParameterEditorWindow] = unbound_window) -> None:
     """
     Start the parameter editor with the appropriate starting file.
 
     Args:
         state: Application state containing all necessary objects
-        mcp: Optional MCP bridge for this application session
+        bind: Bind each editor to the current MCP session when enabled.
 
     """
     imu_tcal_available = (
@@ -813,18 +831,7 @@ def parameter_editor_and_uploader(state: ApplicationState, mcp: TkMcpBridge | No
             export_fc_params_missing_or_different=state.args.export_fc_params_missing_or_different,
         )
         window = ParameterEditorWindow(parameter_editor)
-        with (
-            mcp.bind(
-                window.root,
-                editor_context(parameter_editor, partial(LogAnalysisReportWindow, window.root)),
-                {
-                    ToolKind.FILE_TRANSFER: partial(window.reserve_operation, uses_controller=True),
-                    ToolKind.LOG_ANALYSIS: partial(window.reserve_operation, uses_controller=False),
-                },
-            )
-            if mcp is not None
-            else nullcontext()
-        ):
+        with bind(window, partial(_editor_context, window)):
             if window.run() is ParameterEditorAction.FINISHED:
                 return
 
@@ -903,12 +910,12 @@ def main() -> None:
 
     setup_logging(state)
 
-    with mcp_session(args, ToolKind.FILE_TRANSFER, ToolKind.LOG_ANALYSIS) as mcp:
-        _run_application(state, mcp)
+    with EDITOR_MCP.session(args) as bind:
+        _run_application(state, bind)
     sys_exit(0)
 
 
-def _run_application(state: ApplicationState, mcp: TkMcpBridge | None) -> None:
+def _run_application(state: ApplicationState, bind: BindWindow[ParameterEditorWindow]) -> None:
     args = state.args
 
     # Migrate settings to latest format version (backward compatibility)
@@ -961,10 +968,7 @@ def _run_application(state: ApplicationState, mcp: TkMcpBridge | None) -> None:
 
     # Start parameter editor
     try:
-        if mcp is None:
-            parameter_editor_and_uploader(state)
-        else:
-            parameter_editor_and_uploader(state, mcp)
+        parameter_editor_and_uploader(state, bind)
     finally:
         state.flight_controller.disconnect()
 

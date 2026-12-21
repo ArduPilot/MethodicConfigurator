@@ -46,6 +46,7 @@ from ardupilot_methodic_configurator.data_model_par_dict import (
     ParDict,
     read_param_file_lines,
 )
+from ardupilot_methodic_configurator.data_model_stages import current_stages
 
 # URL of the XML file
 BASE_URL = "https://autotest.ardupilot.org/Parameters/"
@@ -155,7 +156,7 @@ def get_xml_data(  # pylint: disable=too-many-arguments
     fallback_xml_url: str | None = None,
     *,
     use_current_directory_cache: bool = True,
-    check_cancelled: Callable[[], None] | None = None,
+    download: Callable[[str, str], bool] | None = None,
 ) -> ET.Element:
     """
     Fetch XML data from a local file or a URL.
@@ -167,12 +168,13 @@ def get_xml_data(  # pylint: disable=too-many-arguments
         vehicle_type (str): The type of the vehicle.
         fallback_xml_url (Optional[str]): Fallback URL if the main URL fails.
         use_current_directory_cache: Whether an XML file in the working directory may be reused.
-        check_cancelled: Optional callback that raises before each download attempt.
+        download: Fetch one candidate URL into the local file.
 
     Returns:
         ET.Element: The root element of the parsed XML data.
 
     """
+    stages = current_stages()
     file_path = os_path.join(directory, filename)
     # Check if the locally cached file exists
     if os_path.isfile(file_path):
@@ -195,9 +197,7 @@ def get_xml_data(  # pylint: disable=too-many-arguments
         urls_to_try.append(BASE_URL + vehicle_type + "/" + PARAM_DEFINITION_XML_FILE)
 
         for url in urls_to_try:
-            if check_cancelled is not None:
-                check_cancelled()
-            if download_parameter_metadata(url, file_path):
+            if stages.run(download or download_parameter_metadata, url, file_path):
                 break
         else:
             logging.critical("Unable to fetch online XML documentation from any source.")
@@ -214,10 +214,7 @@ def get_xml_data(  # pylint: disable=too-many-arguments
             msg = "permission denied to write online XML documentation to file"
             raise SystemExit(msg) from e
 
-    if check_cancelled is not None:
-        check_cancelled()
-    # Parse the XML data
-    return DET.fromstring(xml_data)  # type: ignore[no-any-return]
+    return stages.run(DET.fromstring, xml_data)  # type: ignore[no-any-return]
 
 
 def load_default_param_file(directory: str) -> ParDict:

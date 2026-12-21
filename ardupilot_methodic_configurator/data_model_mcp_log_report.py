@@ -9,12 +9,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import json
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
+from heapq import nlargest
 from pathlib import Path
 from typing import Any
 
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult, to_jsonable
+from ardupilot_methodic_configurator.data_model_stages import current_stages
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysisResult
 from ardupilot_methodic_configurator.log_analysis.data_model_log_report import (
@@ -23,6 +24,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_report import (
 )
 
 _MAX_REPORT_BYTES = 500_000
+_SEVERITY_PRIORITY = {"critical": 2, "warning": 1}
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,41 +121,87 @@ def build_detail_page(analysis: LogAnalysisResult, path: Path, analysis_id: str,
     return WireResult.from_jsonable(page.data)
 
 
+def _limit_findings(outcomes: list[dict[str, Any]], limit: int) -> None:
+    """Choose the most severe findings and display them in their original order."""
+    if len(outcomes) > limit:
+        selected = nlargest(limit, range(len(outcomes)), key=lambda i: _SEVERITY_PRIORITY.get(outcomes[i]["severity"], 0))
+        outcomes[:] = [outcomes[i] for i in sorted(selected)]
+
+
+def _trim_unreportable_analysis(analysis: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+    """Keep only subsystems and findings that could fit in a report on their own."""
+    retained = []
+    for entry in analysis:
+        remaining = budget - len(json.dumps({**entry, "outcomes": []}))
+        if remaining < 0:
+            continue
+        outcomes = [outcome for outcome in entry["outcomes"] if len(json.dumps(outcome)) <= remaining]
+        if outcomes or not entry["outcomes"]:
+            retained.append({**entry, "outcomes": outcomes})
+    return retained
+
+
+def _shrink_analysis(analysis: list[dict[str, Any]]) -> None:
+    """Drop the largest finding of the lowest severity, leaving other findings readable."""
+    empty = [i for i, entry in enumerate(analysis) if not entry["outcomes"]]
+    if empty:
+        del analysis[max(empty, key=lambda i: len(json.dumps(analysis[i])))]
+        return
+    candidates = [
+        (_SEVERITY_PRIORITY.get(outcome["severity"], 0), -len(json.dumps(outcome)), i, j)
+        for i, entry in enumerate(analysis)
+        for j, outcome in enumerate(entry["outcomes"])
+    ]
+    _, _, subsystem, index = min(candidates)
+    outcomes = analysis[subsystem]["outcomes"]
+    del outcomes[index]
+    if not outcomes:
+        del analysis[subsystem]
+
+
 def build_log_report(
     summary: LogSummary,
     identity: LogIdentity,
     *,
     detail: str,
-    check_request: Callable[[], None],
 ) -> WireResult:
     """Apply summary and byte limits to the projection without changing cached outcomes."""
-    data = summary_to_dict(summary, identity, detail=detail)
-    keys = [entry["key"] for entry in data["analysis"]]
+    data = to_jsonable({**summary_to_dict(summary, identity, detail=detail), "ok": True})
+    original_analysis = data["analysis"]
+    keys = [entry["key"] for entry in original_analysis]
     data["analysis_keys"] = keys
     data["truncated"] = False
     if detail == "summary":
+        data["analysis"] = [{**entry, "outcomes": entry["outcomes"].copy()} for entry in original_analysis]
         for entry in data["analysis"]:
             if len(entry["outcomes"]) > 20:
-                del entry["outcomes"][20:]
+                _limit_findings(entry["outcomes"], 20)
                 data["truncated"] = True
-    result = WireResult.success(**data)
+    result = WireResult.from_jsonable(data)
     if len(result.text) <= _MAX_REPORT_BYTES:
         return result
 
-    data = result.data
     data["truncated"] = True
     data.pop("hardware", None)
     data.pop("related_parameter_values", None)
+    empty_report = {key: [] if key != "analysis_keys" and isinstance(value, list) else value for key, value in data.items()}
+    budget = _MAX_REPORT_BYTES - len(WireResult.from_jsonable(empty_report).text)
+    stages = current_stages()
+    data["analysis"] = stages.run(_trim_unreportable_analysis, original_analysis, budget)
     for entry in data["analysis"]:
-        del entry["outcomes"][5:]
+        _limit_findings(entry["outcomes"], 5)
     del data["suggested_parameter_changes"][100:]
     while True:
-        check_request()
-        result = WireResult.from_jsonable(data)
+        result = stages.run(WireResult.from_jsonable, data)
         if len(result.text) <= _MAX_REPORT_BYTES:
             return result
         sections = [v for k, v in data.items() if k != "analysis_keys" and isinstance(v, list) and v]
         if not sections:
-            return WireResult.success(analysis_id=identity.analysis_id, log=data["log"], analysis_keys=keys, truncated=True)
+            return WireResult.success(
+                analysis_id=identity.analysis_id, log=data["log"], status=data["status"], analysis_keys=keys, truncated=True
+            )
         largest = max(sections, key=lambda section: len(json.dumps(section)))
-        del largest[len(largest) // 2 :]
+        if largest is data["analysis"]:
+            _shrink_analysis(largest)
+        else:
+            del largest[len(largest) // 2 :]

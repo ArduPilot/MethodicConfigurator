@@ -9,7 +9,6 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from collections.abc import Callable
 from json import JSONDecodeError
 from json import load as json_load
 from logging import error as logging_error
@@ -24,6 +23,7 @@ from ardupilot_methodic_configurator.annotate_params import (
     get_xml_data,
     get_xml_url,
 )
+from ardupilot_methodic_configurator.data_model_stages import current_stages
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 
 
@@ -55,7 +55,6 @@ def load_apm_pdef(
     firmware_version: str = "",
     *,
     use_current_directory_cache: bool = True,
-    check_cancelled: Callable[[], None] | None = None,
 ) -> APMDoc | None:
     """
     Fetch (or use cached) apm.pdef.xml and return a parameter documentation dictionary.
@@ -65,7 +64,6 @@ def load_apm_pdef(
         vehicle_type: Vehicle type, e.g. "ArduCopter".
         firmware_version: Optional firmware version, e.g. "4.6.3".
         use_current_directory_cache: Allow metadata from the working directory for this lookup.
-        check_cancelled: Optional callback that raises if the request has expired.
 
     Returns:
         Parameter dictionary, or None if the file cannot be obtained.
@@ -82,13 +80,10 @@ def load_apm_pdef(
             vehicle_type,
             fallback_xml_url,
             use_current_directory_cache=use_current_directory_cache,
-            check_cancelled=check_cancelled,
         )
     except (OSError, SystemExit, ValueError):
-        if check_cancelled is not None:
-            check_cancelled()
+        # A caller's cancellation exception may also be a ValueError or OSError.
+        current_stages().check()
         return None
 
-    if check_cancelled is not None:
-        check_cancelled()
-    return create_doc_dict(xml_root, vehicle_type)
+    return current_stages().run(create_doc_dict, xml_root, vehicle_type)

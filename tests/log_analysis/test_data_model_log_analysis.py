@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from ardupilot_methodic_configurator.data_model_stages import cancellable_stages
 from ardupilot_methodic_configurator.log_analysis import data_model_log_analysis
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_base import (
     BaseLogAnalysisModel,
@@ -162,12 +163,11 @@ def test_cancelling_analysis_skips_the_next_subsystem() -> None:
         if completed:
             raise TimeoutError
 
-    with pytest.raises(TimeoutError):
+    with cancellable_stages(check_cancelled), pytest.raises(TimeoutError):
         analyze_log(
             LogData(msg_count={}),
             LogAnalysisContext(parameters={}, configuration_steps={}),
             availability_and_analysis_models=[(FirstSubsystem, None), (FirstSubsystem, None)],
-            check_cancelled=check_cancelled,
         )
     assert completed == ["first"]
 

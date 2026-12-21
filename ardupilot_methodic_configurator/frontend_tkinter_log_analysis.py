@@ -31,7 +31,7 @@ from ardupilot_methodic_configurator.data_model_par_dict import Par
 from ardupilot_methodic_configurator.formatting import format_elapsed_time
 from ardupilot_methodic_configurator.frontend_tkinter_autoresize_combobox import AutoResizeCombobox
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
-from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session, report_context
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import BindWindow, McpWindow, report_context
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
@@ -460,6 +460,9 @@ class LogAnalysisReportWindow(BaseWindow):  # pylint: disable=too-many-instance-
         self.root.mainloop()
 
 
+REPORT_MCP: McpWindow[LogAnalysisReportWindow] = McpWindow({ToolKind.LOG_ANALYSIS: lambda window: window.reserve_operation})
+
+
 def create_argument_parser() -> ArgumentParser:
     """Build the command-line parser for the standalone log-analysis report."""
     parser = ArgumentParser(description=_("Display the detailed analysis of an ArduPilot flight log."))
@@ -482,11 +485,11 @@ def main() -> None:  # pragma: no cover
     args = argument_parser()
     logging_basicConfig(level=args.loglevel, format="%(asctime)s - %(levelname)s - %(message)s")
 
-    with mcp_session(args, ToolKind.LOG_ANALYSIS) as mcp:
-        _run_standalone_report(args, mcp)
+    with REPORT_MCP.session(args) as bind:
+        _run_standalone_report(args, bind)
 
 
-def _run_standalone_report(args: Namespace, mcp: TkMcpBridge | None) -> None:
+def _run_standalone_report(args: Namespace, bind: BindWindow[LogAnalysisReportWindow]) -> None:
     logfile = args.logfile
     if not logfile:
         selector_root = tk.Tk()
@@ -520,16 +523,9 @@ def _run_standalone_report(args: Namespace, mcp: TkMcpBridge | None) -> None:
         validate_project=False,
     )
     window = LogAnalysisReportWindow(None, summary)
-    if mcp is None:
-        window.run()
-        return
-
     window.root.protocol("WM_DELETE_WINDOW", window.close)
-    with mcp.bind(
-        window.root,
-        report_context(filesystem, logfile, partial(LogAnalysisReportWindow, window.root)),
-        {ToolKind.LOG_ANALYSIS: window.reserve_operation},
-    ):
+    context = partial(report_context, filesystem, logfile, partial(LogAnalysisReportWindow, window.root))
+    with bind(window, context):
         window.run()
 
 

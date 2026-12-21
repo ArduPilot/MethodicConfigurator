@@ -35,7 +35,6 @@ def analyze_log_data(  # pylint: disable=too-many-arguments
     configuration_steps: dict[str, Any] | None,
     apm_doc: APMDoc | None,
     validate_project: bool = True,
-    check_cancelled: Callable[[], None] | None = None,
 ) -> LogSummary:
     """Validate and analyze already extracted log data."""
     if validate_project:
@@ -61,7 +60,7 @@ def analyze_log_data(  # pylint: disable=too-many-arguments
         apm_doc=apm_doc,
         parameter_history=parameter_history,
     )
-    return analyze_log(log_data, context, check_cancelled=check_cancelled)
+    return analyze_log(log_data, context)
 
 
 def analyze_log_file(  # noqa: PLR0913 # pylint: disable=too-many-arguments
