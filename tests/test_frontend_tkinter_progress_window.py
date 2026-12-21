@@ -21,6 +21,7 @@ from weakref import finalize
 import pytest
 
 from ardupilot_methodic_configurator.data_model_transfer_progress import TransferProgress
+from ardupilot_methodic_configurator.frontend_tkinter_file_browser_tasks import run_tk_worker
 from ardupilot_methodic_configurator.frontend_tkinter_progress_window import (
     ProgressWindow,
     TkThreadCallbacks,
@@ -585,14 +586,16 @@ def test_sequoia_progress_defers_all_rendering(
         bar_idle.assert_not_called()
 
 
+@pytest.mark.parametrize("show_progress", [True, False], ids=["progress-window", "mcp-worker"])
 def test_closed_window_resources_are_collected_on_the_ui_thread_before_work_starts(
     progress_window: ProgressWindow,  # pylint: disable=redefined-outer-name
+    show_progress: bool,
 ) -> None:
     """
     Starting background work safely releases resources left by a closed window.
 
     GIVEN: A closed window, variable and image remain in an unreachable reference cycle
-    WHEN: The user starts a progress task
+    WHEN: The user starts a task from a progress window or through MCP
     THEN: All three are finalized on the UI thread before the worker starts
     """
     ui_thread = get_ident()
@@ -613,7 +616,13 @@ def test_closed_window_resources_are_collected_on_the_ui_thread_before_work_star
         del cycle, closed_window, variable, image
         assert not cleanup_threads
 
-        finalized_before_work, worker_thread = progress_window.run_task(lambda _report: (cleanup_threads.copy(), get_ident()))
+        def work() -> tuple[list[tuple[str, int]], int]:
+            return cleanup_threads.copy(), get_ident()
+
+        if show_progress:
+            finalized_before_work, worker_thread = progress_window.run_task(lambda _report: work())
+        else:
+            finalized_before_work, worker_thread = run_tk_worker(progress_window.parent, work)
 
         assert worker_thread != ui_thread
         assert sorted(finalized_before_work) == [("image", ui_thread), ("variable", ui_thread), ("window", ui_thread)]

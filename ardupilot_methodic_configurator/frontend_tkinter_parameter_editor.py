@@ -13,6 +13,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
 import contextlib
+import gc
 import re
 import threading
 import tkinter as tk
@@ -46,6 +47,7 @@ from ardupilot_methodic_configurator.data_model_parameter_editor import (
     ComponentEditorDeps,
     ExperimentChoice,
     FcCopyOutcome,
+    LiveParameterRefresh,
     ParameterEditor,
 )
 from ardupilot_methodic_configurator.data_model_transfer_progress import TransferDirection, TransferProgress
@@ -64,7 +66,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_connection_recovery import
 from ardupilot_methodic_configurator.frontend_tkinter_directory_selection import VehicleDirectorySelectionWidgets
 from ardupilot_methodic_configurator.frontend_tkinter_fc_banner_window import FlightControllerBannerWindow
 from ardupilot_methodic_configurator.frontend_tkinter_file_browser import FileBrowserWindow
-from ardupilot_methodic_configurator.frontend_tkinter_file_browser_tasks import BackgroundTaskRunner
+from ardupilot_methodic_configurator.frontend_tkinter_file_browser_tasks import BackgroundTaskRunner, run_tk_worker
 from ardupilot_methodic_configurator.frontend_tkinter_font import get_safe_font_config
 from ardupilot_methodic_configurator.frontend_tkinter_log_availability import LogAvailabilityReportWindow
 from ardupilot_methodic_configurator.frontend_tkinter_mavlink_inspector import open_mavlink_inspector_window
@@ -101,7 +103,7 @@ from ardupilot_methodic_configurator.plugins.plugin_factory import plugin_factor
 from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginPauseReason, resolve_plugin_lifecycle
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable
+    from collections.abc import Callable, Generator, Iterable, Sequence
 
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import FileUploadResult
     from ardupilot_methodic_configurator.data_model_file_upload import ProgressCallback, UploadTask
@@ -590,6 +592,54 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         # Native Tk message boxes need not have a Python Toplevel wrapper.
         return bool(self.root.tk.call("grab", "current", str(self.root)))
 
+    def refresh_live_parameters(
+        self,
+        names: Sequence[str],
+        *,
+        check_cancelled: Callable[[], None] | None = None,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> LiveParameterRefresh | None:
+        """Read a batch and reconcile received values before releasing the editor reservation."""
+        editor = self.parameter_editor
+        values: dict[str, float | None] = {}
+        step_messages = None
+
+        def fetch_values() -> None:
+            fetch = editor.flight_controller.fetch_param
+            for index, name in enumerate(names, start=1):
+                if check_cancelled is not None:
+                    check_cancelled()
+                try:
+                    values[name] = fetch(name, timeout=5)
+                except TimeoutError:
+                    values[name] = None
+                if progress is not None:
+                    progress(index, len(names))
+
+        with self.reserve_operation(uses_controller=True) as available:
+            if not available:
+                return None
+            completed = False
+            try:
+                run_tk_worker(self.root, fetch_values)
+                if check_cancelled is not None:
+                    check_cancelled()
+                completed = True
+            finally:
+                self.commit_focused_parameter_edit()
+                try:
+                    # Preserve replies received before interruption, even if they already updated the controller cache.
+                    received = {name: value for name, value in values.items() if value is not None}
+                    if received:
+                        editor.fc_parameters.update(received)
+                        errors, infos = editor.rebuild_current_step_parameters()
+                        step_messages = errors, [*infos, *editor.new_final_row_infos()]
+                        if not completed:
+                            self._show_step_messages(*step_messages)
+                finally:
+                    self.refresh_current_step_table()
+            return LiveParameterRefresh(values, step_messages)
+
     def _retain_fc_operation_until_closed(self, root: tk.Misc) -> None:
         """Retain receive ownership for a tool whose window outlives its opening callback."""
         recovery = self._connection_recovery
@@ -663,6 +713,13 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             self.repopulate_parameter_table()
         finally:
             options.skip_when_no_differences = skip_when_no_differences
+
+    def refresh_current_step_table(self) -> None:
+        """Repaint the current step while keeping the scroll position."""
+        canvas = self.parameter_editor_table.canvas
+        position = canvas.yview()
+        self.repopulate_parameter_table_without_skipping()
+        self.parameter_editor_table.scroll_to_position(position[0])
 
     def _create_progress_and_documentation_widgets(self) -> None:
         """Create independently collapsible information sections above the table."""
@@ -1376,6 +1433,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                     display_log_availability_report_usage_popup(report_window.root)
 
         thread = threading.Thread(target=run_extraction, daemon=True)
+        # Finalize closed Tk windows on the UI thread before worker allocations trigger garbage collection.
+        gc.collect()
         thread.start()
         self._log_analysis_running = True
         self.root.after(100, check_done)
@@ -2247,10 +2306,12 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def _rebuild_step_and_report_new_messages(self, absent_names: Iterable[str] = ()) -> None:
         """Apply the presence results and rebuild computed rows without losing edits."""
-        ui_errors, ui_infos = self.parameter_editor.rebuild_current_step_parameters(absent_names)
-        for title, message in ui_errors:
+        self._show_step_messages(*self.parameter_editor.rebuild_current_step_parameters(absent_names))
+
+    def _show_step_messages(self, errors: Iterable[tuple[str, str]], infos: Iterable[tuple[str, str]]) -> None:
+        for title, message in errors:
             self.ui.show_error(title, message)
-        for title, message in ui_infos:
+        for title, message in infos:
             self.ui.show_info(title, message)
 
     def _report_final_row_messages(self) -> None:
