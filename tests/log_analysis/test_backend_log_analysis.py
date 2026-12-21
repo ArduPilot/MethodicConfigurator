@@ -8,10 +8,13 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+from pytest_mock import MockerFixture
 
+from ardupilot_methodic_configurator import backend_bin_log
 from ardupilot_methodic_configurator.log_analysis import backend_log_analysis
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_file
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData, MessageSchema
@@ -106,3 +109,34 @@ def test_analyze_log_file_loads_inputs_and_builds_context(monkeypatch: Any) -> N
     assert seen["context"].vehicle_components == {"Frame": {}}
     assert seen["context"].apm_doc == {"LOG_BITMASK": {}}
     assert seen["progress_callback"] is progress_callback
+
+
+def test_log_analysis_reads_a_stable_binary_log_in_two_parsing_passes(mocker: MockerFixture) -> None:
+    """
+    Analyze a binary log with one sizing pass and one array-fill pass.
+
+    GIVEN: A stable DataFlash log and live extraction progress
+    WHEN: The analysis workflow loads the log and builds its summary
+    THEN: Extraction sizes and fills the arrays once each, and the summary contains decoded messages
+    """
+    # Arrange (Given)
+    log = Path(__file__).parents[1] / "fixtures" / "backend_log_80k.bin"
+    first_pass = mocker.spy(backend_bin_log, "_extract_log_first_pass_uncached")
+    second_pass = mocker.spy(backend_bin_log, "_fill_message_arrays")
+
+    # Act (When)
+    summary = analyze_log_file(
+        str(log),
+        project_vehicle_type="",
+        project_firmware_version="",
+        vehicle_components=None,
+        configuration_steps=None,
+        apm_doc=None,
+        validate_project=False,
+        progress_callback=lambda _current, _total: None,
+    )
+
+    # Assert (Then)
+    first_pass.assert_called_once()
+    second_pass.assert_called_once()
+    assert summary.total_messages > 0

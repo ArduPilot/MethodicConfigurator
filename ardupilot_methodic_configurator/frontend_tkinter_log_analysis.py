@@ -21,7 +21,6 @@ from tkinter import filedialog, ttk
 from typing import Any
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_bin_log import extract_log
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.backend_internet import webbrowser_open_url
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
@@ -34,8 +33,9 @@ from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWin
 from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import TkMcpBridge, mcp_session, report_context
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
-from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
+from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import LogAnalysisWorkflow
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisInputs
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis
 
 
@@ -509,16 +509,8 @@ def _run_standalone_report(args: Namespace, mcp: TkMcpBridge | None) -> None:
         args.allow_editing_template_files,
         args.save_component_to_system_templates,
     )
-    log_data = extract_log(logfile)
-    summary = analyze_log_data(
-        log_data,
-        project_vehicle_type=filesystem.vehicle_type,
-        project_firmware_version=filesystem.fw_version,
-        vehicle_components=(filesystem.vehicle_components_fs.data or {}).get("Components", {}),
-        configuration_steps=filesystem.configuration_steps,
-        apm_doc=filesystem.doc_dict or None,
-        validate_project=False,
-    )
+    workflow = LogAnalysisWorkflow(LogAnalysisInputs.from_filesystem(filesystem, snapshot=False), validate_project=False)
+    summary = workflow.complete(workflow.read(logfile))
     window = LogAnalysisReportWindow(None, summary)
     if mcp is None:
         window.run()

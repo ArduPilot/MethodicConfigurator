@@ -16,12 +16,11 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from shutil import copyfileobj
 from stat import S_ISREG
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
 from uuid import uuid4
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_bin_log import extract_log
 from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     LastLogDownloadResult,
     is_safe_local_entry_name,
@@ -31,13 +30,19 @@ from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPa
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_detail_page, build_log_report
 from ardupilot_methodic_configurator.data_model_mcp_services import AmcMcpServices, Result, bounded
-from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
-from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
-from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
+from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import (
+    LogAnalysisWorkflow,
+    MissingLogIdentityError,
+    load_log_metadata,
+    require_log_identity,
+)
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
-    from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
+    from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
+    from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisInputs
+    from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 
 T = TypeVar("T")
 MAX_LOG_SIZE_BYTES = 2 * 1024**3
@@ -49,28 +54,6 @@ class RunWorker(Protocol):  # pylint: disable=too-few-public-methods
     def __call__(self, work: Callable[[], T]) -> T: ...
 
 
-@dataclass
-class LogAnalysisPipeline:
-    """Worker stages used to analyze a log against the current project."""
-
-    max_log_size_bytes: int = MAX_LOG_SIZE_BYTES
-
-    def validate_path(self, local: Path) -> os.stat_result:
-        """Check the input before extracting or loading metadata."""
-        if not local.is_file():
-            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Log does not exist.")
-        stat = local.stat()
-        if local.suffix.lower() != ".bin" or stat.st_size > self.max_log_size_bytes:
-            raise McpRequestError(
-                McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {self.max_log_size_bytes} bytes."
-            )
-        return stat
-
-    extract = staticmethod(extract_log)
-    load_metadata = staticmethod(load_apm_pdef)
-    analyze = staticmethod(analyze_log_data)
-
-
 @dataclass(frozen=True, slots=True)
 class WindowContext:
     """Capabilities and analysis cache shared only while this project window is bound."""
@@ -80,8 +63,19 @@ class WindowContext:
     editor: "ParameterEditor | None" = None
     paths: LocalPathPolicy = field(default_factory=LocalPathPolicy)
     show_report: Callable[[LogSummary], object] = lambda _summary: None
-    analysis: LogAnalysisPipeline = field(default_factory=LogAnalysisPipeline)
+    max_log_size_bytes: int = MAX_LOG_SIZE_BYTES
     log_cache: dict[str, Any] = field(default_factory=dict)
+
+    def validate_log_file(self, local: Path) -> os.stat_result:
+        """Check the resolved path against the MCP file type and size limits."""
+        if not local.is_file():
+            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Log does not exist.")
+        stat = local.stat()
+        if local.suffix.lower() != ".bin" or stat.st_size > self.max_log_size_bytes:
+            raise McpRequestError(
+                McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {self.max_log_size_bytes} bytes."
+            )
+        return stat
 
 
 @dataclass(frozen=True, slots=True)
@@ -408,57 +402,37 @@ class AmcMcpOperations:
     ) -> WireResult:
         """Analyze a local binary flight log and return subsystem availability and findings."""
         local = self._local(path)
-        pipeline = self.context.window.analysis
-        stat = pipeline.validate_path(local)
-        inputs = self.context.window.analysis_inputs()
+        stat = self.context.window.validate_log_file(local)
         vehicle_dir = self.context.window.vehicle_directory()
         analysis_id = uuid4().hex
 
+        def resolve_mismatch(error: ValueError, vehicle_type: str, version: str) -> "APMDoc | None":
+            if not allow_vehicle_mismatch:
+                raise McpRequestError(McpErrorCode.LOG_MISMATCH, str(error)) from error
+            return load_log_metadata(vehicle_dir or None, vehicle_type, version, check_cancelled=self.context.check_request)
+
+        workflow = LogAnalysisWorkflow(
+            self.context.window.analysis_inputs(),
+            resolve_mismatch=resolve_mismatch,
+            same_vehicle_context_only=True,
+            check_cancelled=self.context.check_request,
+        )
+
         def analyze() -> tuple[LogSummary, WireResult]:
-            self.context.check_request()
-            data = pipeline.extract(str(local), self.context.cancellable_progress)
-            self.context.check_request()
-            doc = inputs.apm_doc
-            if data.vehicle_type is None or data.firmware_version is None:
-                raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.")
-            try:
-                validate_log_matches_vehicle(
-                    data.vehicle_type, data.firmware_version, inputs.project_vehicle_type, inputs.project_firmware_version
-                )
-            except ValueError as exc:
-                if not allow_vehicle_mismatch:
-                    raise McpRequestError(McpErrorCode.LOG_MISMATCH, str(exc)) from exc
-                with TemporaryDirectory(dir=vehicle_dir or None) as temp_dir:
-                    self.context.check_request()
-                    doc = pipeline.load_metadata(
-                        temp_dir,
-                        data.vehicle_type,
-                        ".".join(map(str, data.firmware_version)),
-                        use_current_directory_cache=False,
-                        check_cancelled=self.context.check_request,
-                    )
-            self.context.check_request()
-            use_project_context = data.vehicle_type == inputs.project_vehicle_type
-            summary = pipeline.analyze(
-                data,
-                project_vehicle_type=inputs.project_vehicle_type,
-                project_firmware_version=inputs.project_firmware_version,
-                vehicle_components=inputs.vehicle_components if use_project_context else {},
-                configuration_steps=inputs.configuration_steps if use_project_context else {},
-                apm_doc=doc,
-                validate_project=False,
-                check_cancelled=self.context.check_request,
-            )
-            self.context.check_request()
+            data = workflow.read(str(local), self.context.cancellable_progress)
+            summary = workflow.complete(data)
+            vehicle_type, version = require_log_identity(data)
             return summary, build_log_report(
                 summary,
-                LogIdentity(local, data.vehicle_type, data.firmware_version, analysis_id),
+                LogIdentity(local, vehicle_type, version, analysis_id),
                 detail=detail,
                 check_request=self.context.check_request,
             )
 
         try:
             summary, result = self.context.run_worker(analyze)
+        except MissingLogIdentityError as exc:
+            raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.") from exc
         except (OSError, ValueError, SystemExit) as exc:
             if isinstance(exc, McpRequestError):
                 raise

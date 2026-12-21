@@ -957,9 +957,11 @@ class TestStandaloneLogAnalysis:
         filesystem.vehicle_components_fs.data = {"Components": {"Battery": {}}}
         filesystem.configuration_steps = {"01_step.param": {}}
         filesystem.doc_dict = {}
-        log_data = mocker.patch(f"{MODULE}.extract_log").return_value
+        backend_module = "ardupilot_methodic_configurator.log_analysis.backend_log_analysis"
+        extract_log = mocker.patch(f"{backend_module}.extract_log")
+        log_data = extract_log.return_value
         summary = MagicMock()
-        analyze_log_data = mocker.patch(f"{MODULE}.analyze_log_data", return_value=summary)
+        analyze_log_data = mocker.patch(f"{backend_module}.analyze_log_data", return_value=summary)
         report_window_class = mocker.patch(f"{MODULE}.LogAnalysisReportWindow")
         report_window = report_window_class.return_value
 
@@ -967,6 +969,7 @@ class TestStandaloneLogAnalysis:
         main()
 
         # Assert (Then): Analyse the selected log and show its detailed report.
+        extract_log.assert_called_once_with(str(tmp_path / "flight.bin"), None)
         analyze_log_data.assert_called_once_with(
             log_data,
             project_vehicle_type="ArduCopter",
@@ -975,6 +978,7 @@ class TestStandaloneLogAnalysis:
             configuration_steps={"01_step.param": {}},
             apm_doc=None,
             validate_project=False,
+            check_cancelled=None,
         )
         report_window_class.assert_called_once_with(None, summary)
         report_window.run.assert_called_once()

@@ -54,7 +54,6 @@ from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentit
 from ardupilot_methodic_configurator.data_model_mcp_operations import (
     AmcMcpOperations,
     EditorOperations,
-    LogAnalysisPipeline,
     OperationContext,
     WindowContext,
 )
@@ -66,7 +65,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import (
     mcp_session,
     report_context,
 )
-from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
+from ardupilot_methodic_configurator.log_analysis import backend_log_analysis
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_file
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis, LogAnalysisResult
@@ -381,24 +380,26 @@ def test_cancelled_log_analysis_stops_before_next_stage(
         check.side_effect = expired
         return False
 
-    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
-    pipeline.validate_path.side_effect = LogAnalysisPipeline().validate_path
-    pipeline.extract.side_effect = extract
-    pipeline.load_metadata.side_effect = load_apm_pdef
-    pipeline.analyze.side_effect = AssertionError("Analysis started after cancellation")
+    analyze = Mock(side_effect=AssertionError("Analysis started after cancellation"))
+    load_metadata = Mock(wraps=backend_log_analysis.load_apm_pdef)
+    monkeypatch.setattr(backend_log_analysis, "extract_log", extract)
+    monkeypatch.setattr(backend_log_analysis, "load_apm_pdef", load_metadata)
+    monkeypatch.setattr(backend_log_analysis, "analyze_log_data", analyze)
     monkeypatch.setattr(annotate_params, "download_parameter_metadata", download_metadata)
-    window = WindowContext(editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor, analysis=pipeline)
+    window = WindowContext(editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor)
     services = AmcMcpOperations(OperationContext(window, lambda work: work(), check, Mock(), notify_progress=Mock()))
     with pytest.raises(McpRequestError) as failed:
         services.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
     assert failed.value is expired
-    pipeline.analyze.assert_not_called()
-    assert pipeline.load_metadata.call_count == int(cancel_at == "metadata")
+    analyze.assert_not_called()
+    assert load_metadata.call_count == int(cancel_at == "metadata")
     assert not window.log_cache
 
 
 @pytest.mark.parametrize("log_vehicle_type", ["ArduCopter", "ArduPlane"])
-def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(tmp_path: Path, log_vehicle_type: str) -> None:
+def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(
+    tmp_path: Path, log_vehicle_type: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """
     Use project inputs only for matching vehicle types.
 
@@ -411,20 +412,31 @@ def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(tmp_p
     components = {"Flight Controller": {"Firmware": {"Type": "ArduPlane"}}}
     steps = {"01_setup.param": {"Description": "Plane setup"}}
     project = LogAnalysisInputs("ArduPlane", "4.5.0", components, steps, None)
-    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
-    pipeline.validate_path.side_effect = LogAnalysisPipeline().validate_path
-    pipeline.extract.return_value = Mock(vehicle_type=log_vehicle_type, firmware_version=(4, 6, 0))
-    pipeline.load_metadata.return_value = {}
-    pipeline.analyze.return_value = log_summary(0, "")
-    window = WindowContext(lambda: str(tmp_path), lambda: project, analysis=pipeline)
+    extract = Mock(return_value=Mock(vehicle_type=log_vehicle_type, firmware_version=(4, 6, 0)))
+    load_metadata = Mock(return_value={})
+    analyze = Mock(return_value=log_summary(0, ""))
+    monkeypatch.setattr(backend_log_analysis, "extract_log", extract)
+    monkeypatch.setattr(backend_log_analysis, "load_apm_pdef", load_metadata)
+    monkeypatch.setattr(backend_log_analysis, "analyze_log_data", analyze)
+    window = WindowContext(lambda: str(tmp_path), lambda: project)
     operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+
+    with pytest.raises(McpRequestError) as rejected:
+        operations.amc_analyze_bin_log(log.name)
+    assert rejected.value.code == McpErrorCode.LOG_MISMATCH
+    load_metadata.assert_not_called()
+    analyze.assert_not_called()
+    assert not window.log_cache
+    extract.assert_called_once()
+    extract.reset_mock()
 
     result = operations.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
 
     assert not result.is_error
     assert result.data["log"]["vehicle_type"] == log_vehicle_type
-    assert pipeline.load_metadata.call_args.args[1:] == (log_vehicle_type, "4.6.0")
-    analysis_inputs = pipeline.analyze.call_args.kwargs
+    assert load_metadata.call_args.args[1:] == (log_vehicle_type, "4.6.0")
+    extract.assert_called_once()
+    analysis_inputs = analyze.call_args.kwargs
     assert analysis_inputs["vehicle_components"] == (components if log_vehicle_type == "ArduPlane" else {})
     assert analysis_inputs["configuration_steps"] == (steps if log_vehicle_type == "ArduPlane" else {})
 
@@ -603,7 +615,7 @@ def test_replaced_log_invalidates_details_even_with_matching_metadata(tmp_path: 
     assert failed.value.code == McpErrorCode.LOG_ANALYSIS_FAILED
 
 
-def test_reanalysis_of_same_path_rejects_an_older_continuation(tmp_path: Path) -> None:
+def test_reanalysis_of_same_path_rejects_an_older_continuation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     Keep a paginated report tied to the analysis that produced it.
 
@@ -613,11 +625,11 @@ def test_reanalysis_of_same_path_rejects_an_older_continuation(tmp_path: Path) -
     """
     log = tmp_path / "flight.bin"
     log.touch()
-    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
-    pipeline.validate_path.side_effect = LogAnalysisPipeline().validate_path
-    pipeline.extract.return_value = Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0))
-    pipeline.analyze.side_effect = [log_summary(190, "x" * 3000), log_summary(190, "y" * 3000)]
-    window = WindowContext(lambda: str(tmp_path), lambda: LogAnalysisInputs("", "", {}, {}, None), analysis=pipeline)
+    extract = Mock(return_value=Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0)))
+    analyze = Mock(side_effect=[log_summary(190, "x" * 3000), log_summary(190, "y" * 3000)])
+    monkeypatch.setattr(backend_log_analysis, "extract_log", extract)
+    monkeypatch.setattr(backend_log_analysis, "analyze_log_data", analyze)
+    window = WindowContext(lambda: str(tmp_path), lambda: LogAnalysisInputs("", "", {}, {}, None))
     operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
 
     original = operations.amc_analyze_bin_log(log.name)

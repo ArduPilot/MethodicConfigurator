@@ -48,8 +48,8 @@ The proxy tests use in-memory streams to exercise these cases without a running 
    The standalone report takes a project snapshot directly from its filesystem and requires no
    parameter editor or flight controller.
 3. Workers perform controller I/O and log analysis while Tk processes events.
-   The window supplies the extraction, metadata and analysis functions through `LogAnalysisPipeline`.
-   The operation checks cancellation between stages and before publishing the report.
+   The shared `LogAnalysisWorkflow` uses the project's analysis inputs and the MCP mismatch policy.
+   The workflow checks cancellation between stages, and the MCP operation checks it again before publishing the report.
    Controller transfers use `notify_progress` to report progress without interrupting MAVFTP.
    Cancellation during a download lets the current controller transfer finish, then discards its
    temporary file before publication or the next transfer.

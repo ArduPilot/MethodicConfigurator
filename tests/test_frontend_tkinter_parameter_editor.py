@@ -2979,6 +2979,7 @@ class TestAnalyseLogClick:
             configuration_steps={"project_step.param": {}},
             apm_doc={"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery Monitor"}}},
             validate_project=False,
+            check_cancelled=None,
         )
 
     def test_analysis_progress_switches_to_determinate_mode(self, parameter_editor_window: ParameterEditorWindow) -> None:
@@ -3030,7 +3031,7 @@ class TestAnalyseLogClick:
         assert captured_progress_callbacks[0] is not None
 
     def test_analysis_rejects_log_from_different_vehicle_type(self, parameter_editor_window: ParameterEditorWindow) -> None:
-        """A log from a different vehicle type should stop before full log extraction."""
+        """Declining a vehicle mismatch should stop before metadata loading or analysis."""
         parameter_editor_window.ui.askopenfilename = MagicMock(return_value="/fake/log.bin")
         parameter_editor_window.ui.ask_yesno = MagicMock(return_value=False)
         parameter_editor_window.parameter_editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs(
@@ -3063,12 +3064,13 @@ class TestAnalyseLogClick:
         message = parameter_editor_window.ui.ask_yesno.call_args.args[1]
         assert "selected log is from ArduPlane" in message
         assert "currently open vehicle is ArduCopter" in message
+        parameter_editor_window.ui.load_apm_doc.assert_not_called()
         parameter_editor_window.ui.analyze_log_data.assert_not_called()
 
     def test_analysis_rejects_log_from_different_firmware_version(
         self, parameter_editor_window: ParameterEditorWindow
     ) -> None:
-        """A log from a different firmware version should stop before full log extraction."""
+        """Declining a firmware mismatch should stop before metadata loading or analysis."""
         parameter_editor_window.ui.askopenfilename = MagicMock(return_value="/fake/log.bin")
         parameter_editor_window.ui.ask_yesno = MagicMock(return_value=False)
         parameter_editor_window.parameter_editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs(
@@ -3103,19 +3105,27 @@ class TestAnalyseLogClick:
         assert "currently open vehicle firmware version is 4.6.0" in message
         parameter_editor_window.ui.analyze_log_data.assert_not_called()
 
-    def test_analysis_mismatch_loads_log_metadata_before_analysis(
-        self, parameter_editor_window: ParameterEditorWindow
+    @pytest.mark.parametrize("metadata_available", [True, False])
+    def test_analysis_mismatch_uses_metadata_from_log_firmware(
+        self, parameter_editor_window: ParameterEditorWindow, metadata_available: bool
     ) -> None:
-        """A user-approved mismatch should load log firmware metadata through UI services."""
+        """
+        Analyze an approved mismatch with log-specific metadata.
+
+        GIVEN: A Plane project with mode definitions and a Copter flight log
+        WHEN: The user accepts the mismatch and the metadata load succeeds or returns None
+        THEN: Analysis uses the result of that load, including when metadata is unavailable
+        """
         parameter_editor_window.ui.askopenfilename = MagicMock(return_value="/fake/log.bin")
         parameter_editor_window.ui.ask_yesno = MagicMock(return_value=True)
         parameter_editor_window.ui.extract_log_data = MagicMock(return_value=_log_data("ArduCopter", (4, 6, 3)))
-        parameter_editor_window.ui.load_apm_doc = MagicMock(return_value={"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery"}}})
+        log_doc = {"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery"}}} if metadata_available else None
+        parameter_editor_window.ui.load_apm_doc = MagicMock(return_value=log_doc)
         analyze_log_data = MagicMock(return_value=MagicMock())
         parameter_editor_window.ui.analyze_log_data = analyze_log_data
         parameter_editor_window.parameter_editor.get_vehicle_directory.return_value = "C:/vehicle"
         parameter_editor_window.parameter_editor.get_log_analysis_context_inputs = MagicMock(
-            return_value=LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, None)
+            return_value=LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, {"FLTMODE1": {"values": {0: "Manual"}}})
         )
 
         captured_targets = []
@@ -3143,31 +3153,10 @@ class TestAnalyseLogClick:
             check_done()
 
         parameter_editor_window.ui.load_apm_doc.assert_called_once_with("C:/vehicle", "ArduCopter", "4.6.3")
-        assert analyze_log_data.call_args.kwargs["apm_doc"] == {"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery"}}}
+        assert analyze_log_data.call_args.kwargs["apm_doc"] is log_doc
         assert parameter_editor_window._test_progress_windows[0].destroy.call_count == 1  # type: ignore[attr-defined]
         assert parameter_editor_window._test_progress_windows[1].destroy.call_count == 1  # type: ignore[attr-defined]
         mock_thread.assert_called_once()
-
-    def test_accepted_mismatch_with_unavailable_metadata_uses_numeric_modes(
-        self, parameter_editor_window: ParameterEditorWindow
-    ) -> None:
-        """
-        Keep the unrelated project's mode names out of the report.
-
-        GIVEN: A Plane project with mode definitions and a Copter flight log
-        WHEN: The user accepts the mismatch and the metadata download returns None
-        THEN: The Copter analysis receives no mode definitions
-        """
-        window = parameter_editor_window
-        inputs = LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, {"FLTMODE1": {"values": {0: "Manual"}}})
-        window.parameter_editor.get_log_analysis_context_inputs = MagicMock(return_value=inputs)
-        window.ui.ask_yesno = MagicMock(return_value=True)
-        window.ui.load_apm_doc = MagicMock(return_value=None)
-
-        resolved = window._resolve_log_analysis_inputs("ArduCopter", (4, 6, 3), inputs)
-
-        assert resolved is not None
-        assert resolved.apm_doc is None
 
     def test_analysis_mismatch_metadata_failure_destroys_each_progress_once(
         self, parameter_editor_window: ParameterEditorWindow

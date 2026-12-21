@@ -14,11 +14,9 @@ from __future__ import annotations
 
 import contextlib
 import re
-import tempfile
 import threading
 import tkinter as tk
 from argparse import ArgumentParser, Namespace
-from dataclasses import replace
 from enum import Enum, auto
 from functools import partial, wraps
 
@@ -46,7 +44,6 @@ from ardupilot_methodic_configurator.data_model_parameter_editor import (
     ComponentEditorDeps,
     ExperimentChoice,
     FcCopyOutcome,
-    LogAnalysisInputs,
     ParameterEditor,
 )
 from ardupilot_methodic_configurator.data_model_transfer_progress import TransferDirection, TransferProgress
@@ -91,9 +88,11 @@ from ardupilot_methodic_configurator.frontend_tkinter_usage_popup_windows import
     display_parameter_editor_usage_popup,
     only_upload_changed_parameters_usage_popup,
 )
-from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
-from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
-from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
+from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import (
+    LogAnalysisWorkflow,
+    analyze_log_data,
+    load_log_metadata,
+)
 from ardupilot_methodic_configurator.macos_utilities import is_macos_sequoia_or_older
 from ardupilot_methodic_configurator.plugins.plugin_constants import PLUGIN_CONTROL_SURFACE_SETUP, PLUGIN_MOTOR_TEST
 from ardupilot_methodic_configurator.plugins.plugin_factory import plugin_factory
@@ -106,6 +105,7 @@ if TYPE_CHECKING:
     from ardupilot_methodic_configurator.data_model_file_upload import ProgressCallback, UploadTask
     from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
     from ardupilot_methodic_configurator.data_model_parameter_editor import AskConfirmationCallback, ConnectionChange
+    from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
     from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
     from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
     from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginView
@@ -125,6 +125,10 @@ class _PaneConfigurable(Protocol):  # pylint: disable=too-few-public-methods
     """Subset of PanedWindow API needed for type-safe pane configuration."""
 
     def paneconfigure(self, pane: tk.Widget, **kwargs: object) -> None: ...
+
+
+class _LogAnalysisDeclinedError(Exception):
+    """The user declined to analyze a log that differs from the project."""
 
 
 class ParameterEditorUiServices:  # pylint: disable=too-many-instance-attributes
@@ -181,11 +185,6 @@ class ParameterEditorUiServices:  # pylint: disable=too-many-instance-attributes
                 auto_close_on_complete=auto_close_on_complete,
             )
 
-        def _load_apm_doc(vehicle_dir: str, vehicle_type: str, firmware_version: str) -> APMDoc | None:
-            temp_parent = vehicle_dir if isinstance(vehicle_dir, str) else None
-            with tempfile.TemporaryDirectory(dir=temp_parent) as temp_dir:
-                return load_apm_pdef(temp_dir, vehicle_type, firmware_version, use_current_directory_cache=False)
-
         return cls(
             create_progress_window=_create_progress_window,
             ask_yesno=ask_yesno_popup,
@@ -198,7 +197,7 @@ class ParameterEditorUiServices:  # pylint: disable=too-many-instance-attributes
             exit_callback=sys_exit,
             extract_log_data=extract_log,
             analyze_log_data_callback=analyze_log_data,
-            load_apm_doc=_load_apm_doc,
+            load_apm_doc=load_log_metadata,
             askdirectory=filedialog.askdirectory,
             askstring=simpledialog.askstring,
         )
@@ -1217,39 +1216,21 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         progress.progress_bar.start(10)
         return progress
 
-    def _resolve_log_analysis_inputs(
-        self,
-        log_vehicle_type: str,
-        log_firmware_version: tuple[int, int, int],
-        inputs: LogAnalysisInputs,
-    ) -> LogAnalysisInputs | None:
-        """Validate log identity and return project or log-specific analysis inputs."""
-        try:
-            validate_log_matches_vehicle(
-                log_vehicle_type,
-                log_firmware_version,
-                inputs.project_vehicle_type,
-                inputs.project_firmware_version,
-            )
-            return inputs
-        except ValueError as error:
-            mismatch_error = str(error)
-
-        version_text = ".".join(str(part) for part in log_firmware_version)
+    def _resolve_log_mismatch(self, error: ValueError, log_vehicle_type: str, version_text: str) -> APMDoc | None:
+        """Ask whether to continue and show progress while loading log-specific metadata."""
         if not self.ui.ask_yesno(
             _("Log Mismatch"),
             _("{error}\n\nAnalyse this log anyway using ArduPilot metadata for {vehicle_type} {version}?").format(
-                error=mismatch_error,
+                error=error,
                 vehicle_type=log_vehicle_type,
                 version=version_text,
             ),
         ):
-            return None
+            raise _LogAnalysisDeclinedError from error
 
         progress = self._create_log_analysis_progress(_("Downloading parameter metadata for this log, please wait..."))
         try:
-            apm_doc = self.ui.load_apm_doc(self.parameter_editor.get_vehicle_directory(), log_vehicle_type, version_text)
-            return replace(inputs, apm_doc=apm_doc)
+            return self.ui.load_apm_doc(self.parameter_editor.get_vehicle_directory(), log_vehicle_type, version_text)
         finally:
             progress.destroy()
 
@@ -1352,10 +1333,11 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
         progress_callback, flush_progress = self._set_log_analysis_progress_mode(progress)
         extract_log_data = self.ui.extract_log_data
+        workflow = LogAnalysisWorkflow(inputs, resolve_mismatch=self._resolve_log_mismatch)
 
         def run_extraction() -> None:
             try:
-                result_container.append(extract_log_data(filepath, progress_callback))
+                result_container.append(workflow.read(filepath, progress_callback, extract=extract_log_data))
             except Exception as e:  # pylint: disable=broad-exception-caught
                 error_container.append(e)
 
@@ -1369,28 +1351,10 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             if error_container:
                 self.ui.show_error(_("Log Analysis Error"), str(error_container[0]))
             elif result_container:
-                log_data = result_container[0]
-                if log_data.vehicle_type is None or log_data.firmware_version is None:
-                    self.ui.show_error(_("Log Analysis Error"), _("No firmware version information found in parsed log"))
-                    return
                 try:
-                    resolved_inputs = self._resolve_log_analysis_inputs(
-                        log_data.vehicle_type,
-                        log_data.firmware_version,
-                        inputs,
-                    )
-                    if resolved_inputs is None:
-                        return
-                    summary = self.ui.analyze_log_data(
-                        log_data,
-                        project_vehicle_type=resolved_inputs.project_vehicle_type,
-                        project_firmware_version=resolved_inputs.project_firmware_version,
-                        vehicle_components=resolved_inputs.vehicle_components,
-                        configuration_steps=resolved_inputs.configuration_steps,
-                        apm_doc=resolved_inputs.apm_doc,
-                        validate_project=False,
-                    )
-                    report = None
+                    summary = workflow.complete(result_container[0], analyze_data=self.ui.analyze_log_data)
+                except _LogAnalysisDeclinedError:
+                    return
                 except Exception as e:  # pylint: disable=broad-exception-caught
                     self.ui.show_error(_("Log Analysis Error"), str(e))
                     return
@@ -1402,7 +1366,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                     is_fc_connected=self.parameter_editor.is_fc_connected,
                     upload_callback=self.upload_selected_params,
                     navigate_callback=self._navigate_to_config_step,
-                    report=report,
+                    report=None,
                 )
                 self._log_availability_report_window = report_window
 

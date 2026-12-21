@@ -36,15 +36,14 @@ from ardupilot_methodic_configurator.data_model_mcp_operations import (
     MAX_LOG_SIZE_BYTES,
     AmcMcpOperations,
     EditorOperations,
-    LogAnalysisPipeline,
     OperationContext,
     T,
     WindowContext,
 )
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import FileTarget, Tool, ToolKind
-from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import ask_yesno_popup
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisInputs
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -73,7 +72,7 @@ def editor_context(
         editor=editor,
         paths=LocalPathPolicy.for_window(ProgramSettings.mcp_allowed_log_dirs()),
         show_report=show_report,
-        analysis=LogAnalysisPipeline(_positive_setting("mcp_max_log_size_bytes", MAX_LOG_SIZE_BYTES)),
+        max_log_size_bytes=_positive_setting("mcp_max_log_size_bytes", MAX_LOG_SIZE_BYTES),
     )
 
 
@@ -86,7 +85,7 @@ def report_context(
         analysis_inputs=partial(LogAnalysisInputs.from_filesystem, filesystem),
         paths=LocalPathPolicy.for_window(ProgramSettings.mcp_allowed_log_dirs(), selected_log),
         show_report=show_report,
-        analysis=LogAnalysisPipeline(_positive_setting("mcp_max_log_size_bytes", MAX_LOG_SIZE_BYTES)),
+        max_log_size_bytes=_positive_setting("mcp_max_log_size_bytes", MAX_LOG_SIZE_BYTES),
     )
 
 

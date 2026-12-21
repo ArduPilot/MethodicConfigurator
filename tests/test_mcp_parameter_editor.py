@@ -51,6 +51,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import EditorSe
 from ardupilot_methodic_configurator.frontend_tkinter_navigation_lock import NavigationLock
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorWindow
 from ardupilot_methodic_configurator.frontend_tkinter_step_navigation import StepChange, StepNavigation
+from ardupilot_methodic_configurator.log_analysis import backend_log_analysis
 from ardupilot_methodic_configurator.log_analysis.data_model_log_report_json import build_log_analysis_report
 
 STEP = "07_telemetry.param"
@@ -774,12 +775,14 @@ def test_component_batch_with_an_unknown_field_preserves_previous_values(service
     services.confirm.assert_not_called()
 
 
-def test_log_summary_and_full_report_match_fixture_schema(services: EditorOperations, tmp_path: Path) -> None:
+def test_log_summary_and_full_report_match_fixture_schema(
+    services: EditorOperations, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     fixture = Path(__file__).parent / "fixtures" / "backend_log_80k.bin"
     log = tmp_path / "flight.bin"
     log.write_bytes(fixture.read_bytes())
     operations = _operations(services)
-    operations.context.window.analysis.load_metadata = MagicMock(return_value={})
+    monkeypatch.setattr(backend_log_analysis, "load_apm_pdef", MagicMock(return_value={}))
     result = operations.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True).data
     assert result["ok"]
     assert result["log"]["total_messages"] > 0
