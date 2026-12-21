@@ -40,6 +40,7 @@ The main components are:
    * ARM
    * MODE
    * Plane landing
+   * Plane AUTOTUNE
 
 4. **Result Models** - Provides common result structures consumed by the frontend and report-generation layers.
 
@@ -228,6 +229,7 @@ The availability and analysis model registry is defined in [`data_model_log_anal
 | ARM                     | Arming and safety                 |
 | MODE                    | None                              |
 | Plane landing           | Plane landing                     |
+| Plane AUTOTUNE          | Plane AUTOTUNE                    |
 
 An entry with `None` as the analysis model means that the availability check exists but a corresponding analysis model is not currently registered.
 
@@ -304,6 +306,40 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
     Armed time comes from `ARM`, corrected for logs that start or end armed; without `ARM`, from bit 2 of `POWR.Safety`;
     with neither, the analysis is unavailable.
     Findings link the configuration step that sets `BATT_MONITOR`, because some vehicles document `POWR` in two steps.
+
+## Plane AUTOTUNE Analysis
+
+`data_model_plane_autotune.py` detects fixed-wing AUTOTUNE evidence from loaded `LogData`;
+`data_model_availability_plane_autotune.py` provides the availability and analysis models registered as `plane_autotune`.
+This AMC-native GPL-3.0-or-later adaptation follows the evidence distinctions explored in APT (ArduPlaneTools).
+It uses the existing parser, context, result types and report renderer without new dependencies.
+
+The firmware-family gate is ArduPlane 4.7.x, consistent with Plane landing analysis.
+The relevant source was compared at releases 4.7.0 through 4.7.3; later 4.7 patch compatibility is an assumption.
+Unknown builds and unverified prerelease/custom labels are qualified; the specifically audited beta7 `97775f82` is recognized separately.
+A logged version label cannot authenticate the binary that produced it.
+
+Exact `MSG` start/stop and selected-axis messages define log-wide sessions, independently of flight mode or GPS flight segmentation.
+A repeated start closes the previous session as restarted. An open session has no invented end timestamp.
+Exact per-axis `Finished` messages are retained individually, including repeated milestones; `ATRP` establishes axis activity only.
+Missing activity data is distinct from zero observed activity. Missing milestones or stops do not imply tuning failure.
+
+Models consume schema-scaled seconds and populate report timestamps in microseconds.
+Within-family MSG order is retained; no cross-family order is reconstructed.
+Activity at session boundaries remains unassigned. Invalid or decreasing timestamps invalidate stream ownership,
+but individually valid observations remain unassigned evidence, including records after a backward jump.
+No clock epochs, gain persistence, tuning quality or parameter recommendations are inferred.
+
+Other vehicles and known unsupported Plane versions are informational exclusions.
+Usable session messages without AUTOTUNE observations are a normal no-activity result, even without activity telemetry.
+Missing or ambiguous evidence needed to interpret actual tuning observations is reported as a limitation.
+The report uses single-level session groups, chronological timestamp-first event rows, concise per-axis summaries,
+and an Evidence limits footer. Observed events are informational; material uncertainty uses Needs attention, never a severe tuning-failure grade.
+Repeated diagnostics are aggregated. No result contains parameter suggestions or triggers writes.
+
+Tests use synthetic AMC structured arrays and schemas for independent evidence streams, equal timestamps, repeated starts/milestones,
+invalid observations, firmware qualification and partial availability. Registry, grouping, severity, input preservation,
+translation extraction and existing outcome-schema serialization are covered without private flight-log fixtures.
 
 ## Automatic Dynamic Notch Analysis
 

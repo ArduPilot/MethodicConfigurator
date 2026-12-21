@@ -21,6 +21,7 @@ The current Log Analysis system provides **detailed analysis** for:
 * Errors and failsafes
 * GPS/GNSS consistency and interference indicators
 * IMU
+* Plane AUTOTUNE evidence (ArduPlane 4.7.x)
 * Plane landing attempts (ArduPlane 4.7.x)
 * Rate loop
 * Vibration
@@ -493,6 +494,29 @@ Subsystems or codes unknown to this version of Methodic Configurator are still l
 A failsafe usually means that something outside the parameters went wrong first, such as a lost radio link, a depleted battery or poor GPS reception.
 Investigate that cause before changing the failsafe parameters.
 See the [ArduPilot failsafe documentation](https://ardupilot.org/copter/docs/failsafe-landing-page.html) for what each failsafe does.
+
+## Plane AUTOTUNE Analysis
+
+After an AUTOTUNE flight, open its DataFlash log through the existing log-analysis workflow and select **Plane AUTOTUNE Analysis**.
+It supports fixed-wing ArduPlane 4.7.x; other vehicles and known unsupported firmware versions are informational exclusions.
+This is not QuadPlane VTOL AUTOTUNE analysis.
+
+Each session shows timestamped starts, per-axis completion milestones and observed stops.
+Repeated completion milestones remain visible because tuning can continue after a milestone.
+The concise axis summaries distinguish activity observed without confirmed completion, selected axes with no observed activity,
+and unavailable activity data. An open session is labelled when no stop was observed; its recorded milestones are retained.
+Auxiliary activation can be detected outside AUTOTUNE flight mode, so a mode change is not required.
+
+For example, a session may show a pitch completion milestone while roll activity is observed without a roll milestone.
+That does not mean the whole tune failed. **Completion milestones do not establish tuning quality or persistent gain storage.**
+Use the [official Plane AUTOTUNE procedure](https://ardupilot.org/plane/docs/automatic-tuning-with-autotune.html) for flight and tuning instructions.
+Continue reviewing flight behavior, logs, filtering and controller settings as appropriate to the aircraft.
+
+Needs attention identifies missing or ambiguous evidence, such as activity at a session boundary or an unobserved stop.
+It is not a severe tuning-failure rating. A log with no observed AUTOTUNE evidence is a normal result, not a failed tune.
+Build qualifications identify unverified prereleases/custom builds or assumed compatibility of later 4.7 patches.
+The source contract was checked at releases 4.7.0–4.7.3 and separately at beta7 `97775f82`.
+Unavailable evidence stays unavailable; the analysis does not recommend or write gain values.
 
 ## When an analysis is unavailable
 
