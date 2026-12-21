@@ -363,7 +363,10 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
 
     def _apply_scroll_position(self, scroll_to_bottom: bool) -> None:
         """Apply the requested scroll position to the canvas."""
-        position = 1.0 if scroll_to_bottom else 0.0
+        self.scroll_to_position(1.0 if scroll_to_bottom else 0.0)
+
+    def scroll_to_position(self, position: float) -> None:
+        """Scroll after the canvas geometry has settled."""
 
         def scroll() -> None:
             self.canvas.yview_moveto(position)

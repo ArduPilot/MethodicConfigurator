@@ -1,5 +1,5 @@
 """
-Run file-browser work off the Tk thread and return results on that thread.
+Run background work off the Tk thread and return results on that thread.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
@@ -10,12 +10,48 @@ SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
 import logging
+import tkinter as tk
 from collections.abc import Callable
+from concurrent.futures import Future
 from threading import Lock, Thread
-from typing import NamedTuple, ParamSpec, Protocol
+from typing import NamedTuple, ParamSpec, Protocol, TypeVar
 
 ProgressCallback = Callable[[int, int], None]
 ProgressParameters = ParamSpec("ProgressParameters")
+_Result = TypeVar("_Result")
+
+
+def run_tk_worker(root: tk.Misc, work: Callable[[], _Result]) -> _Result:
+    """Wait for a worker's result while Tk continues to process events."""
+    future: Future[_Result] = Future()
+    done = tk.BooleanVar(master=root, value=False)
+
+    def run(worker_future: Future[_Result]) -> None:
+        try:
+            worker_future.set_result(work())
+        except BaseException as exc:  # pylint: disable=broad-exception-caught
+            # The worker must settle the future even when a library raises SystemExit.
+            worker_future.set_exception(exc)
+        finally:
+            del worker_future
+
+    Thread(target=run, args=(future,), name="AMC background operation", daemon=True).start()
+    root.after(10, _poll_worker, root, future, done)
+    root.wait_variable(done)
+    # A worker exception can retain this frame until GC runs on a non-Tk thread.
+    del done
+    try:
+        return future.result()
+    finally:
+        del future
+
+
+def _poll_worker(root: tk.Misc, future: Future[_Result], done: tk.BooleanVar) -> None:
+    # A self-referencing closure would leave Tk variables for cyclic GC on an arbitrary thread.
+    if future.done():
+        done.set(True)
+    else:
+        root.after(40, _poll_worker, root, future, done)
 
 
 Task = Callable[[Callable[ProgressParameters, None]], object]

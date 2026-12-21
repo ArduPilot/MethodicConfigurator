@@ -41,6 +41,7 @@ from ardupilot_methodic_configurator import (
     __main__,
     backend_mcp_files,
     frontend_tkinter_file_browser,
+    frontend_tkinter_file_browser_tasks,
     frontend_tkinter_log_analysis,
     frontend_tkinter_mcp_bridge,
 )
@@ -1052,9 +1053,9 @@ def test_failed_worker_releases_future_even_while_traceback_is_retained(
         message = "background operation failed"
         raise RuntimeError(message)
 
-    monkeypatch.setattr(frontend_tkinter_mcp_bridge, "Future", TrackedFuture)
+    monkeypatch.setattr(frontend_tkinter_file_browser_tasks, "Future", TrackedFuture)
     with pytest.raises(RuntimeError, match="background operation failed") as failed:
-        TkMcpBridge.run_worker(tk_root, fail)
+        frontend_tkinter_file_browser_tasks.run_tk_worker(tk_root, fail)
 
     assert failed.value.__traceback__ is not None
     assert futures[0]() is None
