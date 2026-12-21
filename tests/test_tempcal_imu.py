@@ -562,14 +562,19 @@ def test_log_without_usable_imu_data_is_reported_and_closed(tmp_path, message_ty
     assert not outfile.exists()
 
 
-def _fake_imu_log(temperature: Callable[[int], float], acc_x: Callable[[int], float] = lambda _t: 0.0) -> SimpleNamespace:
-    """Build a log of 200 IMU samples, 10 per second, with the given temperature and X acceleration."""
+def _fake_imu_log(
+    temperature: Callable[[int], float],
+    acc_x: Callable[[int], float] = lambda _t: 0.0,
+    time_us: Callable[[int], int] = lambda t: t * 100000,
+    imu: int = 0,
+) -> SimpleNamespace:
+    """Build a log of 200 samples of one IMU, 10 per second, with the given temperature and X acceleration."""
     messages = [
         SimpleNamespace(
             get_type=lambda: "IMU",
-            I=0,
+            I=imu,
             T=temperature(t),
-            TimeUS=t * 100000,
+            TimeUS=time_us(t),
             AccX=acc_x(t),
             AccY=0.0,
             AccZ=0.0,
@@ -666,6 +671,44 @@ def test_temperature_range_is_checked_against_the_minimum_on_both_sides(span, *,
     else:
         with pytest.raises(ValueError, match="needs at least"):
             _check_enough_temperatures(data)
+
+
+def test_log_whose_samples_have_no_time_between_them_is_rejected_before_writing_results(tmp_path) -> None:
+    """
+    A log with a stopped clock gets an explanation, not a traceback.
+
+    GIVEN: A log whose samples all have the same time
+    WHEN: The calibration runs
+    THEN: It raises an error that explains the problem
+    AND: No results file is written
+    """
+    outfile = tmp_path / "results.param"
+    log = _fake_imu_log(lambda t: 20.0 + 0.1 * t, time_us=lambda _t: 5)
+
+    with (
+        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
+        pytest.raises(ValueError, match="without any time between them"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+
+    assert not outfile.exists()
+
+
+def test_log_without_the_first_imu_is_calibrated(tmp_path) -> None:
+    """
+    A log does not need IMU 0 to be calibrated.
+
+    GIVEN: A log with samples of IMU 1 only, covering enough temperature
+    WHEN: The calibration runs
+    THEN: The results file is written
+    """
+    outfile = tmp_path / "results.param"
+    log = _fake_imu_log(lambda t: 20.0 + 0.1 * t, imu=1)
+
+    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+
+    assert "INS_TCAL2_ENABLE" in outfile.read_text(encoding="utf-8")
 
 
 def test_figures_are_drawn_for_imus_with_gaps_in_their_numbers() -> None:

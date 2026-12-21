@@ -279,6 +279,8 @@ class IMUData:
     def filter_array(self, data: dict[str, np.ndarray], width_s: int) -> dict[str, np.ndarray]:
         """Apply moving average filter of width width_s seconds."""
         nseconds = data["time"][-1] - data["time"][0]
+        if not nseconds > 0:
+            raise ValueError(_("The log file has IMU samples without any time between them"))
         nsamples = len(data["time"])
         window = int(nsamples / nseconds) * width_s
         if window > 1:
@@ -581,7 +583,11 @@ def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positio
     logging.info("Processing log %s", logfile)
     data, c = _read_log(logfile, tclr, progress_callback)
 
-    logging.info("Loaded %d accel and %d gyro samples", len(data.accel[0]["T"]), len(data.gyro[0]["T"]))
+    logging.info(
+        "Loaded %d accel and %d gyro samples",
+        sum(len(data.accel[imu]["T"]) for imu in data.IMUs()),
+        sum(len(data.gyro[imu]["T"]) for imu in data.IMUs()),
+    )
 
     _report_progress(progress_callback, 210)
     _check_finite_samples(data)

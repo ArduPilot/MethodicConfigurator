@@ -3964,6 +3964,62 @@ class TestIMUTemperatureCalibrationMethods:
         show_error.assert_called_once()
         filesystem.read_params_from_files.assert_called_once_with()
 
+    @pytest.mark.parametrize("error", [IndexError("list index out of range"), OverflowError("cannot convert float infinity")])
+    def test_calibration_errors_of_a_damaged_log_are_shown_to_the_user(self, parameter_editor, error) -> None:
+        """
+        A log that breaks the calibration is reported, not lost.
+
+        GIVEN: A calibration that fails with an error of a damaged log
+        WHEN: The user runs it
+        THEN: The failure is shown in an error message
+        AND: The workflow reports it
+        """
+        parameter_editor._local_filesystem.tempcal_imu_result_param_tuple.return_value = (
+            "03_imu.param",
+            "/vehicle/03_imu.param",
+        )
+        show_error = MagicMock()
+
+        with patch("ardupilot_methodic_configurator.data_model_parameter_editor.IMUfit", side_effect=error):
+            result = parameter_editor.handle_imu_temperature_calibration_workflow(
+                "03_imu.param",
+                ask_user_confirmation=MagicMock(return_value=True),
+                select_file=MagicMock(return_value="flight.bin"),
+                show_warning=MagicMock(),
+                show_error=show_error,
+            )
+
+        assert result is False
+        show_error.assert_called_once()
+
+    def test_parameters_are_reloaded_even_when_the_failure_is_not_expected(self, parameter_editor) -> None:
+        """
+        The editor never keeps values that differ from the files, whatever fails.
+
+        GIVEN: A calibration that fails with an error nobody expected, after it may have written the results file
+        WHEN: The user runs it
+        THEN: The parameter files are read again
+        AND: The error is not hidden
+        """
+        filesystem = parameter_editor._local_filesystem
+        filesystem.tempcal_imu_result_param_tuple.return_value = ("03_imu.param", "/vehicle/03_imu.param")
+
+        with (
+            patch(
+                "ardupilot_methodic_configurator.data_model_parameter_editor.IMUfit", side_effect=RuntimeError("window failed")
+            ),
+            pytest.raises(RuntimeError, match="window failed"),
+        ):
+            parameter_editor.handle_imu_temperature_calibration_workflow(
+                "03_imu.param",
+                ask_user_confirmation=MagicMock(return_value=True),
+                select_file=MagicMock(return_value="flight.bin"),
+                show_warning=MagicMock(),
+                show_error=MagicMock(),
+            )
+
+        filesystem.read_params_from_files.assert_called_once_with()
+
     def test_handle_imu_temperature_calibration_workflow_with_non_matching_file(self, parameter_editor) -> None:
         """
         User attempts workflow with non-matching file.
