@@ -48,6 +48,11 @@ PWM_OUT_PORTS: tuple[str, ...] = ("Main Out", "AIO")
 RC_PORTS: tuple[str, ...] = ("RCin/SBUS",)
 SPI_PORTS: tuple[str, ...] = ("SPI",)
 
+ESC_CONTROL_TYPE_PATH: ComponentPath = ("ESC", "FC->ESC Connection", "Type")
+ESC_CONTROL_PROTOCOL_PATH: ComponentPath = ("ESC", "FC->ESC Connection", "Protocol")
+ESC_TELEMETRY_TYPE_PATH: ComponentPath = ("ESC", "ESC->FC Telemetry", "Type")
+ESC_TELEMETRY_PROTOCOL_PATH: ComponentPath = ("ESC", "ESC->FC Telemetry", "Protocol")
+
 # Servo function constants for ESC detection
 SERVO_FUNCTION_ESC_CONTROL: set[int] = {33, 34, 35, 36, 73, 74}  # Functions that indicate ESC control on AIO
 
@@ -538,6 +543,37 @@ class ComponentDataModelValidation(ComponentDataModelBase):
         """
         return "same_as_FC_to_ESC" in self._get_current_esc_to_fc_dict().values()
 
+    def is_component_field_editable(self, path: ComponentPath) -> bool:
+        """Whether a project field can be set directly instead of coming from the controller or another field."""
+        if path == ESC_TELEMETRY_TYPE_PATH:
+            return not self.is_esc_telemetry_type_mirrored()
+        if path == ESC_TELEMETRY_PROTOCOL_PATH:
+            return not self.is_esc_telemetry_protocol_mirrored()
+        return path[:2] != ("Flight Controller", "Firmware") and path != ("Flight Controller", "Specifications", "MCU Series")
+
+    def _select_sole_component_choice(self, path: ComponentPath) -> None:
+        choices = self.get_combobox_values_for_path(path)
+        if len(choices) == 1 and self.get_component_value(path) != choices[0]:
+            self.set_component_value(path, choices[0])
+
+    def reconcile_esc_telemetry(self) -> None:
+        """Update stored telemetry values after the ESC control port or protocol changes."""
+        telemetry_types = self.get_combobox_values_for_path(ESC_TELEMETRY_TYPE_PATH)
+        telemetry_type = str(self.get_component_value(ESC_TELEMETRY_TYPE_PATH))
+        if not self.is_component_field_editable(ESC_TELEMETRY_TYPE_PATH):
+            telemetry_type = str(self.get_component_value(ESC_CONTROL_TYPE_PATH))
+        elif telemetry_type not in telemetry_types and "None" in telemetry_types:
+            telemetry_type = "None"
+        elif len(telemetry_types) == 1:
+            telemetry_type = telemetry_types[0]
+        # Even an unchanged port needs fresh protocol choices for the new control connection.
+        if telemetry_type in telemetry_types:
+            self.set_component_value(ESC_TELEMETRY_TYPE_PATH, telemetry_type)
+        if self.is_component_field_editable(ESC_TELEMETRY_PROTOCOL_PATH):
+            self._select_sole_component_choice(ESC_TELEMETRY_PROTOCOL_PATH)
+        else:
+            self.set_component_value(ESC_TELEMETRY_PROTOCOL_PATH, self.get_component_value(ESC_CONTROL_PROTOCOL_PATH))
+
     def is_valid_component_data(self) -> bool:
         """
         Validate the component data structure.
@@ -855,6 +891,9 @@ class ComponentDataModelValidation(ComponentDataModelBase):
         """Update ESC->FC Telemetry protocol choices based on the selected telemetry type."""
         if value == "None":
             self._possible_choices[protocol_path] = ("None",)
+            return
+        if value == self.get_component_value(ESC_CONTROL_TYPE_PATH) and self.is_esc_telemetry_protocol_mirrored():
+            self._possible_choices[protocol_path] = (str(self.get_component_value(ESC_CONTROL_PROTOCOL_PATH)),)
             return
         if value in CAN_PORTS:
             self._possible_choices[protocol_path] = self._get_esc_connection_protocols_for_type(value) or ("None",)

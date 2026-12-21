@@ -520,9 +520,26 @@ class TestSettingsFileOperations:
         expected_result = sample_program_settings.copy()
         # Add all missing defaults that would be added by _recursive_merge_defaults
         expected_result["annotate_docs_into_param_files"] = False  # Added by default
-        expected_result["mcp_allowed_log_dirs"] = []
         expected_result["gui_complexity"] = "simple"  # Added by default
         expected_result["motor_test"] = {"duration": 2, "throttle_pct": 10}  # Added by default
+        expected_result.update(
+            mcp_server_enabled=False,
+            mcp_server_port=8735,
+            mcp_navigation_timeout_s=600,
+            mcp_max_log_size_bytes=2 * 1024**3,
+            mcp_allowed_log_dirs=[],
+            mcp_confirmations={
+                "delete_parameter": True,
+                "out_of_range": True,
+                "component_edit": True,
+                "live_read": False,
+                "log_analysis": False,
+                "value_edit": False,
+                "reason_edit": False,
+                "flag_edit": False,
+                "add_parameter": False,
+            },
+        )
         expected_result["plotjuggler"] = {"shade_flight_modes": True}  # Added by default
         expected_result["connection_history"] = []  # Added by default
         expected_result["last_successful_connection"] = {}  # Added by default

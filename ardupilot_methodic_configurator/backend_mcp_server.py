@@ -1,5 +1,5 @@
 """
-backend mcp server.
+Serve authenticated MCP tools on a loopback listener.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
@@ -32,7 +32,7 @@ from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_mcp_session import DEFAULT_MCP_PORT, SessionToken
+from ardupilot_methodic_configurator.backend_mcp_session import SessionToken, configured_port
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, Tool, ToolKind
 from ardupilot_methodic_configurator.stdio_proxy_entrypoint import stdio_proxy_args
@@ -88,11 +88,13 @@ class AmcMcpServer:
         self.sdk = MCPServer(
             "ArduPilot Methodic Configurator",
             instructions=(
-                "Use the available tools for controller file transfers or flight-log analysis. "
+                "For editor changes supply expected_step and editor_session_id from the active editor. "
+                "Reinspect after EDITOR_CHANGED. Only the user can upload parameters. Cached values may be stale. "
                 "Local paths are relative to the vehicle directory unless absolute. "
                 "Ask the user to check AMC for file operation confirmations. Analysis suggestions are advisory."
             ),
         )
+        self._auth: LocalAuthorization | None = None
         self._credential: SessionToken | None = None
         self._http: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
@@ -153,11 +155,11 @@ class AmcMcpServer:
             listener.listen()
             self.port = listener.getsockname()[1]
             self._credential = SessionToken.issue(self.port)
-            authorization = LocalAuthorization(
+            self._auth = LocalAuthorization(
                 self.sdk.streamable_http_app(json_response=False), self.port, self._credential.value
             )
             self._http = uvicorn.Server(
-                uvicorn.Config(authorization, access_log=False, log_config=None, ws="none", timeout_graceful_shutdown=2)
+                uvicorn.Config(self._auth, access_log=False, log_config=None, ws="none", timeout_graceful_shutdown=2)
             )
             server = self._http
 
@@ -180,6 +182,12 @@ class AmcMcpServer:
             self._credential.remove()
             self._credential = None
 
+    def regenerate_token(self) -> None:
+        """Replace only this listener's credential and reject the previous bearer token."""
+        if self._auth is not None and self._credential is not None:
+            self._credential = SessionToken.issue(self.port)
+            self._auth.authorization = b"Bearer " + self._credential.value.encode("ascii")
+
     def stop(self) -> None:
         self._remove_credential()
         if self._http is not None:
@@ -191,7 +199,7 @@ class AmcMcpServer:
     def add_argparse_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
         parser.add_argument("--mcp-server", action="store_true", help=_("Start the local MCP server."))
         parser.add_argument(
-            "--mcp-port", type=int, default=DEFAULT_MCP_PORT, help=_("Local MCP HTTP port (default %(default)s).")
+            "--mcp-port", type=int, default=configured_port(), help=_("Local MCP HTTP port (default %(default)s).")
         )
         return parser
 

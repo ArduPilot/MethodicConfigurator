@@ -53,6 +53,7 @@ from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, Mcp
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_log_report
 from ardupilot_methodic_configurator.data_model_mcp_operations import (
     AmcMcpOperations,
+    EditorOperations,
     LogAnalysisPipeline,
     OperationContext,
     WindowContext,
@@ -95,14 +96,41 @@ def test_entry_points_accept_mcp_flag(parser_factory: "Callable[[], ArgumentPars
     assert defaults.mcp_port == proxy_parser().parse_args([]).mcp_port == 8735
 
 
+def test_server_and_proxy_share_configured_port_and_allow_cli_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A custom listener port is also the default for the local assistant."""
+    monkeypatch.setattr(ProgramSettings, "get_setting", lambda key: 8844 if key == "mcp_server_port" else None)
+    for parser in (__main__.create_argument_parser(), proxy_parser()):
+        assert parser.parse_args([]).mcp_port == 8844
+        assert parser.parse_args(["--mcp-port", "8736"]).mcp_port == 8736
+
+
+def test_window_enforces_configured_log_size_before_extraction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    log = tmp_path / "flight.bin"
+    log.write_bytes(b"0123456789")
+    monkeypatch.setattr(ProgramSettings, "get_setting", lambda key: 8 if key == "mcp_max_log_size_bytes" else None)
+    window = window_for_tools((ToolKind.LOG_ANALYSIS,), log)
+    worker = Mock()
+    operations = AmcMcpOperations(OperationContext(window, worker, Mock(), Mock()))
+    with pytest.raises(McpRequestError) as failed:
+        operations.amc_analyze_bin_log(log.name)
+    assert failed.value.code == McpErrorCode.PATH_NOT_ALLOWED
+    worker.assert_not_called()
+
+
 def test_public_tool_names_are_unique_and_cover_the_operations() -> None:
     assert len({tool.name for tool in TOOLS}) == len(TOOLS)
     operations = {
-        method for name, method in inspect.getmembers(AmcMcpOperations, inspect.isfunction) if name.startswith("amc_")
+        method
+        for cls in (AmcMcpOperations, EditorOperations)
+        for name, method in inspect.getmembers(cls, inspect.isfunction)
+        if name.startswith("amc_")
     }
     assert {tool.method for tool in TOOLS} == operations
     for tool in TOOLS:
-        bound = getattr(AmcMcpOperations(Mock()), tool.method.__name__)
+        receiver = (
+            EditorOperations(Mock(), Mock(), "normal") if tool.policy.kind is ToolKind.EDITOR else AmcMcpOperations(Mock())
+        )
+        bound = getattr(receiver, tool.method.__name__)
         assert tool.public_signature() == inspect.signature(bound)
 
 
@@ -189,6 +217,8 @@ async def use_tools(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path
         if ToolKind.LOG_ANALYSIS in kinds:
             expected.update({"amc_analyze_bin_log", "amc_get_log_analysis_details"})
             await check_log_report(session, log)
+        if ToolKind.EDITOR in kinds:
+            expected.update(tool.name for tool in TOOLS if tool.policy.kind is ToolKind.EDITOR)
         assert available == expected
 
 
@@ -352,6 +382,7 @@ def test_cancelled_log_analysis_stops_before_next_stage(
         return False
 
     pipeline = create_autospec(LogAnalysisPipeline, instance=True)
+    pipeline.validate_path.side_effect = LogAnalysisPipeline().validate_path
     pipeline.extract.side_effect = extract
     pipeline.load_metadata.side_effect = load_apm_pdef
     pipeline.analyze.side_effect = AssertionError("Analysis started after cancellation")
@@ -381,6 +412,7 @@ def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(tmp_p
     steps = {"01_setup.param": {"Description": "Plane setup"}}
     project = LogAnalysisInputs("ArduPlane", "4.5.0", components, steps, None)
     pipeline = create_autospec(LogAnalysisPipeline, instance=True)
+    pipeline.validate_path.side_effect = LogAnalysisPipeline().validate_path
     pipeline.extract.return_value = Mock(vehicle_type=log_vehicle_type, firmware_version=(4, 6, 0))
     pipeline.load_metadata.return_value = {}
     pipeline.analyze.return_value = log_summary(0, "")
@@ -582,6 +614,7 @@ def test_reanalysis_of_same_path_rejects_an_older_continuation(tmp_path: Path) -
     log = tmp_path / "flight.bin"
     log.touch()
     pipeline = create_autospec(LogAnalysisPipeline, instance=True)
+    pipeline.validate_path.side_effect = LogAnalysisPipeline().validate_path
     pipeline.extract.return_value = Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0))
     pipeline.analyze.side_effect = [log_summary(190, "x" * 3000), log_summary(190, "y" * 3000)]
     window = WindowContext(lambda: str(tmp_path), lambda: LogAnalysisInputs("", "", {}, {}, None), analysis=pipeline)
@@ -765,7 +798,7 @@ def test_failed_worker_releases_future_even_while_traceback_is_retained(
 
     monkeypatch.setattr(frontend_tkinter_mcp_bridge, "Future", TrackedFuture)
     with pytest.raises(RuntimeError, match="background operation failed") as failed:
-        TkMcpBridge._run_worker(tk_root, fail)  # pylint: disable=protected-access
+        TkMcpBridge.run_worker(tk_root, fail)
 
     assert failed.value.__traceback__ is not None
     assert futures[0]() is None

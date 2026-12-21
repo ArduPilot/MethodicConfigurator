@@ -1,5 +1,5 @@
 """
-Implement MCP file transfers and flight-log analysis.
+Coordinate editor navigation, live controller reads, file transfers and flight-log analysis.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
@@ -30,6 +30,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_files import (
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_detail_page, build_log_report
+from ardupilot_methodic_configurator.data_model_mcp_services import AmcMcpServices, Result, bounded
 from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
@@ -48,8 +49,22 @@ class RunWorker(Protocol):  # pylint: disable=too-few-public-methods
     def __call__(self, work: Callable[[], T]) -> T: ...
 
 
-class LogAnalysisPipeline:  # pylint: disable=too-few-public-methods
+@dataclass
+class LogAnalysisPipeline:
     """Worker stages used to analyze a log against the current project."""
+
+    max_log_size_bytes: int = MAX_LOG_SIZE_BYTES
+
+    def validate_path(self, local: Path) -> os.stat_result:
+        """Check the input before extracting or loading metadata."""
+        if not local.is_file():
+            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Log does not exist.")
+        stat = local.stat()
+        if local.suffix.lower() != ".bin" or stat.st_size > self.max_log_size_bytes:
+            raise McpRequestError(
+                McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {self.max_log_size_bytes} bytes."
+            )
+        return stat
 
     extract = staticmethod(extract_log)
     load_metadata = staticmethod(load_apm_pdef)
@@ -242,14 +257,15 @@ class AmcMcpOperations:
                 raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Unsafe local filename.")
             destination = self._local(str(root / name))
             try:
-                existing = destination.lstat()
+                stat = destination.lstat()
             except FileNotFoundError:
                 existing = None
                 destinations.add(destination)
             else:
-                if not overwrite or not S_ISREG(existing.st_mode):
+                if not overwrite or not S_ISREG(stat.st_mode):
                     raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Destination already exists.")
-                destinations.add((existing.st_dev, existing.st_ino))
+                existing = stat
+                destinations.add((stat.st_dev, stat.st_ino))
             plan.append((remote, destination, existing))
 
         if len(destinations) != len(plan):
@@ -392,12 +408,8 @@ class AmcMcpOperations:
     ) -> WireResult:
         """Analyze a local binary flight log and return subsystem availability and findings."""
         local = self._local(path)
-        if not local.is_file():
-            raise McpRequestError(McpErrorCode.FILE_NOT_FOUND, "Log does not exist.")
-        stat = local.stat()
-        if local.suffix.lower() != ".bin" or stat.st_size > MAX_LOG_SIZE_BYTES:
-            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {MAX_LOG_SIZE_BYTES} bytes.")
         pipeline = self.context.window.analysis
+        stat = pipeline.validate_path(local)
         inputs = self.context.window.analysis_inputs()
         vehicle_dir = self.context.window.vehicle_directory()
         analysis_id = uuid4().hex
@@ -480,3 +492,103 @@ class AmcMcpOperations:
             if result.subsystem_key == analysis_key:
                 return build_detail_page(result, cache["path"], analysis_id, offset)
         raise McpRequestError(McpErrorCode.INVALID_VALUE, "Unknown analysis key.")
+
+
+class EditorOperations(AmcMcpServices):
+    """Run editor tools with the navigation and worker callbacks supplied by the active window."""
+
+    navigate: Callable[[str], str]
+    run_worker: Callable[[Callable[[], None]], None]
+    progress: Callable[[int, int], None] | None = None
+    check_worker_request: Callable[[], None] | None = None
+    before_live_reconcile: Callable[[], None] | None = None
+
+    def navigation_target(self, target: str, step: str | None, include_optional: bool) -> str:
+        ed = self.editor
+        files = ed.parameter_files()
+        if target == "step":
+            if step not in files or step is None:
+                raise McpRequestError(McpErrorCode.STEP_NOT_FOUND, "Unknown configuration step.")
+            return step
+        if include_optional:
+            index = files.index(ed.current_file) + (1 if target == "next" else -1)
+            destination = files[index] if 0 <= index < len(files) else None
+        else:
+            adjacent = ed.get_next_non_optional_file if target == "next" else ed.get_previous_non_optional_file
+            destination = adjacent(ed.current_file, self.gui_complexity)
+        if destination is None:
+            raise McpRequestError(
+                McpErrorCode.AT_LAST_STEP if target == "next" else McpErrorCode.STEP_NOT_FOUND, "There is no adjacent step."
+            )
+        return destination
+
+    def amc_navigate(
+        self,
+        expected_step: str,
+        target: Literal["next", "previous", "step"],
+        step: str | None = None,
+        include_optional: bool = False,
+    ) -> Result:
+        """Navigate through the normal AMC workflow. Look at AMC for save or workflow dialogs."""
+        self.check_step(expected_step)
+        destination = self.navigation_target(target, step, include_optional)
+        actual = self.navigate(destination)
+        return {
+            "ok": True,
+            "previous_step": expected_step,
+            "current_step": actual,
+            "requested_step": destination,
+            "jumped": destination != actual,
+            "saved_changes": None,
+            "step": self.amc_get_current_step(include_parameter_docs=False),
+        }
+
+    def amc_get_fc_parameters(
+        self,
+        names: list[str] | None = None,
+        patterns: list[str] | None = None,
+        current_step: bool = False,
+        source: Literal["cache", "live"] = "cache",
+        include_docs: bool = False,
+    ) -> Result:
+        """Read cached or live controller values. Live reads report unanswered names in missing."""
+        result = self.cached_fc_parameters(names, patterns, current_step, include_docs)
+        if source == "cache":
+            return result
+        ed = self.editor
+        if not ed.is_fc_link_connected:
+            raise McpRequestError(McpErrorCode.FC_NOT_CONNECTED, "The controller link is disconnected.")
+        requested = bounded(result["parameters"], 50)
+
+        values: dict[str, float | None] = {}
+
+        def fetch_values() -> None:
+            fetch = ed.flight_controller.fetch_param
+            for index, name in enumerate(requested, start=1):
+                if self.check_worker_request is not None:
+                    self.check_worker_request()
+                try:
+                    values[name] = fetch(name, timeout=5)
+                except TimeoutError:
+                    values[name] = None
+                if self.progress:
+                    self.progress(index, len(requested))
+
+        value: float | None
+        try:
+            self.run_worker(fetch_values)
+        finally:
+            if self.before_live_reconcile is not None:
+                self.before_live_reconcile()
+            # The controller caches replies as they arrive. Reconcile rows on the GUI thread even if the batch failed.
+            received = {name: value for name, value in values.items() if value is not None}
+            ed.fc_parameters.update(received)
+            # Downloads and reconnects can refresh the cache without recalculating the step.
+            if received:
+                result["step_errors"], result["step_infos"] = ed.rebuild_current_step_parameters()
+        for name, value in values.items():
+            result["parameters"][name].update(
+                value=value, text=self._value_text(name, value), in_current_step=name in ed.current_step_parameters
+            )
+        result["missing"] = [n for n, v in values.items() if v is None]
+        return result
