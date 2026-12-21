@@ -3005,44 +3005,45 @@ class TestFileNavigationWorkflows:
         assert parameter_editor._handle_file_jump_workflow(stop, "simple", MagicMock()) == stop
         assert parameter_editor.get_next_non_optional_file(stop) == finish
 
-    def test_user_can_get_file_jump_options(self, parameter_editor) -> None:
-        """
-        User can get available file jump options.
-
-        GIVEN: A user has a current configuration file
-        WHEN: They get jump options
-        THEN: Available destinations should be returned
-        """
-        # Arrange: Set up jump options
+    def test_user_can_decline_one_shortcut_and_accept_another(
+        self, parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+    ) -> None:
+        """GIVEN two shortcut options, WHEN the user accepts the second, THEN it determines the next file."""
         selected_file = "01_setup.param"
-        expected_options = {"02_advanced.param": "Next step", "00_default.param": "Go back"}
-        parameter_editor._local_filesystem.jump_possible.return_value = expected_options
-        parameter_editor._local_filesystem.file_parameters = dict.fromkeys(expected_options)
+        mock_local_filesystem.jump_possible.return_value = {"02_advanced.param": "Next step", "00_default.param": "Go back"}
+        mock_local_filesystem.file_parameters = dict.fromkeys([selected_file, "02_advanced.param", "00_default.param"])
+        confirm = MagicMock(side_effect=[False, True])
 
-        # Act: Get jump options
-        options = parameter_editor._get_file_jump_options(selected_file)
-
-        # Assert: Jump options returned
-        assert options == expected_options
+        assert parameter_editor._handle_file_jump_workflow(selected_file, "normal", confirm) == "00_default.param"
+        assert [args.args[1] for args in confirm.call_args_list] == ["Next step", "Go back"]
 
     @pytest.mark.parametrize(
-        ("later_files", "expected_options"),
-        [(["70_everyday_use.param", "64_position_controller.param"], {"64_position_controller.param": ""}), ([], {})],
+        ("later_files", "expected"),
+        [
+            (["70_everyday_use.param", "64_position_controller.param"], "64_position_controller.param"),
+            ([], "52_barometer_compensation.param"),
+        ],
     )
     def test_jump_to_a_file_the_project_does_not_have_leads_to_the_next_file(
-        self, parameter_editor, later_files: list[str], expected_options: dict[str, str]
+        self, parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, later_files: list[str], expected: str
     ) -> None:
         """
         A project created before a step existed can still skip the optional steps.
 
         GIVEN: A jump to a step whose file is missing in the project
-        WHEN: The user gets the jump options
+        WHEN: The user accepts the shortcut if offered
         THEN: The jump leads to the next existing file, or is not offered if there is none
         """
-        parameter_editor._local_filesystem.jump_possible.return_value = {"62_range_finder.param": "Jump to 62?"}
-        parameter_editor._local_filesystem.file_parameters = dict.fromkeys(["52_barometer_compensation.param", *later_files])
+        selected_file = "52_barometer_compensation.param"
+        mock_local_filesystem.jump_possible.return_value = {"62_range_finder.param": "Jump to 62?"}
+        mock_local_filesystem.file_parameters = dict.fromkeys([selected_file, *later_files])
+        confirm = MagicMock(return_value=True)
 
-        assert parameter_editor._get_file_jump_options("52_barometer_compensation.param") == expected_options
+        assert parameter_editor._handle_file_jump_workflow(selected_file, "normal", confirm) == expected
+        if later_files:
+            confirm.assert_called_once_with("Skip some steps?", f"Skip to {expected}?")
+        else:
+            confirm.assert_not_called()
 
 
 class TestFileDownloadWorkflows:
