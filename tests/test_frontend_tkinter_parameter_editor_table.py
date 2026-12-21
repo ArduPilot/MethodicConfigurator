@@ -944,6 +944,27 @@ def test_repopulate_uses_scroll_helper(parameter_editor_table: ParameterEditorTa
     assert parameter_editor_table._pending_scroll_to_bottom is False
 
 
+def test_refresh_scroll_position_wins_after_macos_idle_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GIVEN a redraw and a scroll restore WHEN macOS settles the canvas THEN the previous position wins."""
+    table = MagicMock()
+    table.scroll_to_position.side_effect = lambda position: ParameterEditorTable.scroll_to_position(table, position)
+    callbacks: list[Callable[[], None]] = []
+    monkeypatch.setattr(
+        "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table.is_macos_sequoia_or_older", lambda: True
+    )
+    monkeypatch.setattr(
+        "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table.BaseWindow._run_when_idle",
+        lambda _widget, callback: callbacks.append(callback),
+    )
+
+    ParameterEditorTable._apply_scroll_position(table, scroll_to_bottom=False)
+    table.scroll_to_position(0.25)
+    while callbacks:
+        callbacks.pop(0)()
+
+    assert table.canvas.yview_moveto.call_args_list == [call(0), call(0.25)]
+
+
 @pytest.mark.parametrize(
     ("scroll_to_bottom", "expected_position"),
     [(True, 1.0), (False, 0.0)],

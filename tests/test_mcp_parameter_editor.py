@@ -46,7 +46,12 @@ from ardupilot_methodic_configurator.data_model_mcp_operations import AmcMcpOper
 from ardupilot_methodic_configurator.data_model_mcp_services import ComponentChange, ValueChange
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS, Tool, ToolKind
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
-from ardupilot_methodic_configurator.data_model_parameter_editor import ConnectionChange, ParameterEditor, PreviousSerialPort
+from ardupilot_methodic_configurator.data_model_parameter_editor import (
+    ConnectionChange,
+    LiveParameterRefresh,
+    ParameterEditor,
+    PreviousSerialPort,
+)
 from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import EditorSession, Request, TkMcpBridge, editor_context
 from ardupilot_methodic_configurator.frontend_tkinter_navigation_lock import NavigationLock
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorWindow
@@ -86,8 +91,19 @@ def project_files(tmp_path: Path) -> LocalFilesystem:
     return fs
 
 
+def _bind_live_refresh(
+    editor: ParameterEditor,
+    *,
+    check_cancelled: Callable[[], None] | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> Callable[[list[str]], LiveParameterRefresh | None]:
+    window = MagicMock(parameter_editor=editor)
+    window.reserve_operation.return_value = nullcontext(enter_result=True)
+    return partial(ParameterEditorWindow.refresh_live_parameters, window, check_cancelled=check_cancelled, progress=progress)
+
+
 @pytest.fixture
-def services(project_files: LocalFilesystem) -> EditorOperations:
+def services(project_files: LocalFilesystem, monkeypatch: pytest.MonkeyPatch) -> EditorOperations:
     fc = MagicMock()
     fc.fc_parameters = {"EXAMPLE": 1.0}
     ed = ParameterEditor(STEP, fc, project_files)
@@ -95,7 +111,10 @@ def services(project_files: LocalFilesystem) -> EditorOperations:
         "EXAMPLE": ArduPilotParameter("EXAMPLE", Par(1), project_files.doc_dict["EXAMPLE"], fc_value=1)
     }
     api = EditorOperations(ed, MagicMock(), "normal")
-    api.run_worker = lambda work, **_kwargs: work()
+    api.refresh_live_parameters = _bind_live_refresh(ed)
+    monkeypatch.setattr(
+        "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor.run_tk_worker", lambda _, work: work()
+    )
     return api
 
 
@@ -202,7 +221,6 @@ def test_saved_step_audit_compares_bitmasks_exactly_and_hides_serial_markers(
     assert any(issue["parameter"] == "RC_PROTOCOLS" and issue["code"] == "DERIVED_MISMATCH" for issue in issues)
     assert rows["SERIAL2_PROTOCOL"]["reason"] == "Previous port"
     assert provenance["parameters"][0]["set_in_steps"][0]["change_reason"] == "Previous port"
-
 
 
 def test_audit_distinguishes_presets_enum_errors_and_existing_controller_values(
@@ -548,7 +566,6 @@ def test_interrupted_live_read_stops_before_requesting_the_next_parameter(
     """GIVEN a live reply WHEN the batch is interrupted THEN the reply still updates the step diff and preview."""
     project_files.file_parameters[STEP] = ParDict({"EXAMPLE": Par(1)})
     request = _request("amc_get_fc_parameters", {})
-    services.check_worker_request = request.check_deadline
 
     def interrupt(_current: int, _total: int) -> None:
         if expired:
@@ -556,7 +573,9 @@ def test_interrupted_live_read_stops_before_requesting_the_next_parameter(
         else:
             request.cancelled.set()
 
-    services.progress = interrupt
+    services.refresh_live_parameters = _bind_live_refresh(
+        services.editor, check_cancelled=request.check_deadline, progress=interrupt
+    )
     controller = services.editor.flight_controller
     assert isinstance(controller, MagicMock)
     fetch = controller.fetch_param
@@ -609,7 +628,6 @@ def test_upload_can_clear_readonly_row_and_report_boot_only_parameter(services: 
 
     assert "READ_ONLY" not in preview
     assert preview["Q_TILT_TYPE"]["reboot_required"]
-
 
 
 def test_download_cannot_escape_through_a_symlink(tmp_path: Path) -> None:
@@ -757,6 +775,7 @@ def test_sdk_reports_no_active_editor_and_exposes_structured_errors() -> None:
 
 def test_loopback_authentication_and_stdio_tool_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("WIN_PD_OVERRIDE_APPDATA", str(tmp_path))
     server = AmcMcpServer(TkMcpBridge(), frozenset(ToolKind), 0)
     server.start()
     try:
@@ -811,7 +830,6 @@ def test_parameter_editor_can_set_a_port_already_assigned_to_another_component(s
     assert services.editor.get_vehicle_components()["GNSS Receiver"]["FC Connection"]["Type"] == "SERIAL1"
 
 
-
 def test_component_batch_with_an_unknown_field_preserves_previous_values(services: EditorOperations) -> None:
     original = services.editor.get_vehicle_components()
     changes = [
@@ -845,9 +863,16 @@ def test_log_summary_and_detail_are_available_for_a_binary_log(
 @pytest.mark.integration
 @pytest.mark.sitl
 def test_controller_parameter_and_file_round_trip_with_sitl(
-    services: EditorOperations, sitl_flight_controller: FlightController, tmp_path: Path, project_files: LocalFilesystem
+    sitl_flight_controller: FlightController,
+    tmp_path: Path,
+    project_files: LocalFilesystem,
+    tk_root: tk.Tk,
 ) -> None:
-    services.editor = ParameterEditor(STEP, sitl_flight_controller, project_files)
+    editor = ParameterEditor(STEP, sitl_flight_controller, project_files)
+    services = EditorOperations(editor, MagicMock(), "normal")
+    window = MagicMock(root=tk_root, parameter_editor=editor)
+    window.reserve_operation.return_value = nullcontext(enter_result=True)
+    services.refresh_live_parameters = partial(ParameterEditorWindow.refresh_live_parameters, window)
     read = services.amc_get_fc_parameters(names=["FRAME_TYPE"], source="live")
     assert read["parameters"]["FRAME_TYPE"]["value"] is not None
     local = tmp_path / "source.txt"
@@ -1120,7 +1145,7 @@ def test_cancelled_value_batch_keeps_only_edits_applied_before_confirmation(
     assert result["code"] == "TIMEOUT"
     assert [item["status"] for item in result["results"]] == ["updated"]
     assert services.editor.current_step_parameters["EXAMPLE"].get_new_value() == 2
-    window.repopulate_parameter_table_without_skipping.assert_called_once()
+    window.refresh_current_step_table.assert_called_once()
 
 
 @pytest.fixture(params=[False, True], ids=["known-parameter", "new-parameter"])
@@ -1163,6 +1188,30 @@ def _stop_during_live_read(
     bridge.server.stop.assert_called_once()
 
 
+@pytest.mark.parametrize(("count", "code"), [(1, "BUSY"), (51, "LIMIT_EXCEEDED")])
+def test_refused_live_read_leaves_the_editor_untouched(services: EditorOperations, count: int, code: str) -> None:
+    """
+    Keep the editor unchanged when a live batch cannot start.
+
+    GIVEN: The controller reservation is unavailable
+    WHEN: A client requests a live batch within or beyond the supported size
+    THEN: The tool reports the appropriate error without reading or repainting
+    """
+    window = MagicMock(parameter_editor=services.editor)
+    window.reserve_operation.return_value = nullcontext(enter_result=False)
+    services.refresh_live_parameters = partial(ParameterEditorWindow.refresh_live_parameters, window)
+
+    with pytest.raises(McpRequestError) as error:
+        services.amc_get_fc_parameters(names=[f"P{i}" for i in range(count)], source="live")
+
+    assert error.value.code == code
+    controller = services.editor.flight_controller
+    assert isinstance(controller, MagicMock)
+    controller.fetch_param.assert_not_called()
+    window.commit_focused_parameter_edit.assert_not_called()
+    window.refresh_current_step_table.assert_not_called()
+
+
 @pytest.mark.parametrize("outcome", ["success", "interrupted", "stopped"])
 def test_live_read_commits_text_entered_during_the_read_before_rebuilding_the_table(
     live_read_editor: ParameterEditor,
@@ -1178,6 +1227,10 @@ def test_live_read_commits_text_entered_during_the_read_before_rebuilding_the_ta
         navigation_lock=NavigationLock(),
         editor_workflow_active=False,
         controller_reader_busy=False,
+        current_plugin=None,
+        _connection_recovery=None,
+        _close_pending=False,
+        _log_analysis_running=False,
     )
     parameter = editor.current_step_parameters["EXAMPLE"]
     entry = ttk.Entry(window.main_frame)
@@ -1192,27 +1245,31 @@ def test_live_read_commits_text_entered_during_the_read_before_rebuilding_the_ta
         ParameterEditorWindow._commit_focused_parameter_edit,  # pylint: disable=protected-access
         window,
     )
-    window.repopulate_parameter_table_without_skipping.side_effect = entry.destroy
-    window.parameter_editor_table.canvas.yview.return_value = (0, 1)
+    window.parameter_editor_table.canvas.yview.return_value = (0.25, 0.75)
+    window.refresh_current_step_table.side_effect = MethodType(ParameterEditorWindow.refresh_current_step_table, window)
+    window.refresh_live_parameters.side_effect = MethodType(ParameterEditorWindow.refresh_live_parameters, window)
 
-    window.reserve_operation.return_value = nullcontext(enter_result=True)
+    window._connection_reader_busy.return_value = False  # pylint: disable=protected-access
+    window.reserve_operation.side_effect = MethodType(ParameterEditorWindow.reserve_operation, window)
 
     def run_worker(_window: object, work: Callable[[], object]) -> object:
+        assert window.navigation_lock.locked
         entry.insert(0, "Bench measurement")
         return work()
 
+    def repaint() -> None:
+        assert window.navigation_lock.locked
+        entry.destroy()
+
+    window.repopulate_parameter_table_without_skipping.side_effect = repaint
     controller = editor.flight_controller
     assert isinstance(controller, MagicMock)
     controller.fetch_param.return_value = 2.0
-    monkeypatch.setattr(TkMcpBridge, "run_worker", staticmethod(run_worker))
+    monkeypatch.setattr("ardupilot_methodic_configurator.frontend_tkinter_parameter_editor.run_tk_worker", run_worker)
     monkeypatch.setattr(ProgramSettings, "get_setting", lambda _key: False)
     session = EditorSession(window)
     try:
         request = _request("amc_get_fc_parameters", {"names": ["EXAMPLE"], "source": "live"})
-        rejected = _request("amc_get_fc_parameters", {"names": [f"P{i}" for i in range(51)], "source": "live"})
-        with pytest.raises(McpRequestError):
-            session.dispatch(rejected)
-        window.repopulate_parameter_table_without_skipping.assert_not_called()
         if outcome == "stopped":
             _stop_during_live_read(session, window, request, monkeypatch)
         elif outcome == "interrupted":
@@ -1226,6 +1283,8 @@ def test_live_read_commits_text_entered_during_the_read_before_rebuilding_the_ta
         assert editor.current_step_parameters["EXAMPLE"].is_different_from_fc
         assert editor.current_step_parameters["EXAMPLE"].change_reason == "Bench measurement"
         window.repopulate_parameter_table_without_skipping.assert_called_once()
+        window.parameter_editor_table.scroll_to_position.assert_called_once_with(0.25)
+        assert not window.navigation_lock.locked
     finally:
         window.main_frame.destroy()
 
@@ -1487,13 +1546,15 @@ def test_sdk_rejects_stale_session_edits_even_when_step_names_match(services: Ed
 def test_stdio_sdk_client_receives_live_read_progress(
     services: EditorOperations, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    config_env = dict.fromkeys(("XDG_CONFIG_HOME", "WIN_PD_OVERRIDE_APPDATA"), str(tmp_path))
+    for key, value in config_env.items():
+        monkeypatch.setenv(key, value)
     assert isinstance(services.editor.flight_controller, MagicMock)
     services.editor.flight_controller.fetch_param.return_value = 2.0
     bridge = MagicMock()
 
     async def dispatch(tool: Tool, arguments: dict, progress: Callable[[int, int], None]) -> WireResult:
-        services.progress = progress
+        services.refresh_live_parameters = _bind_live_refresh(services.editor, progress=progress)
         return await asyncio.to_thread(tool.invoke, services, arguments)
 
     bridge.call = dispatch
@@ -1509,7 +1570,7 @@ def test_stdio_sdk_client_receives_live_read_progress(
         command = StdioServerParameters(
             command=sys.executable,
             args=["-m", "ardupilot_methodic_configurator", "--mcp-stdio-proxy", "--mcp-port", str(server.port)],
-            env={"XDG_CONFIG_HOME": str(tmp_path)},
+            env=config_env,
         )
         async with Client(command, read_timeout_seconds=8) as client:
             response = await client.call_tool(
@@ -1758,7 +1819,6 @@ def test_readded_forced_row_becomes_editable_when_the_rule_stops(
     assert editor.current_step_parameters[name].get_new_value() == 1
 
 
-
 def test_edited_auto_import_survives_when_controller_returns_to_default(
     services: EditorOperations, project_files: LocalFilesystem
 ) -> None:
@@ -1780,7 +1840,6 @@ def test_edited_auto_import_survives_when_controller_returns_to_default(
     assert row.change_reason == "Bench measurement"
     assert row.get_new_value() == 2
     assert services.amc_get_step_parameters(only_dirty=True)["parameters"][0]["name"] == "EXAMPLE"
-
 
 
 def test_added_at_controller_value_is_dirty(services: EditorOperations) -> None:
@@ -1829,6 +1888,47 @@ def test_live_step_messages_reach_client(services: EditorOperations, monkeypatch
     monkeypatch.setattr(services.editor, "rebuild_current_step_parameters", lambda: ([("Warning", "Check channel")], []))
     result = services.amc_get_fc_parameters(names=["EXAMPLE"], source="live")
     assert result["step_errors"] == [("Warning", "Check channel")]
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_live_rangefinder_warning_uses_final_rows(
+    services: EditorOperations, project_files: LocalFilesystem, *, interrupted: bool
+) -> None:
+    """GIVEN a PWM step WHEN live read discovers a non-PWM type THEN AMC surfaces the warning even after interruption."""
+    step = "62_range_finder.param"
+    name = "RNGFND1_TYPE"
+    components = project_files.vehicle_components_fs.data
+    assert components is not None
+    components["Components"]["Rangefinder"]["FC Connection"] = {"Type": "PWM", "Protocol": "PWM"}
+    project_files.file_parameters[step] = ParDict()
+    project_files.param_default_dict[name] = Par(0)
+    controller = services.editor.flight_controller
+    assert isinstance(controller, MagicMock)
+    controller.fetch_param.return_value = 20
+    services.editor = ParameterEditor(step, controller, project_files)
+    window = MagicMock(parameter_editor=services.editor)
+    window.reserve_operation.return_value = nullcontext(enter_result=True)
+    window._show_step_messages.side_effect = MethodType(ParameterEditorWindow._show_step_messages, window)  # pylint: disable=protected-access
+    request = _request("amc_get_fc_parameters", {"names": [name], "source": "live"})
+    services.refresh_live_parameters = partial(
+        ParameterEditorWindow.refresh_live_parameters,
+        window,
+        check_cancelled=request.check_deadline,
+        progress=(lambda *_: request.cancelled.set()) if interrupted else None,
+    )
+
+    if interrupted:
+        with pytest.raises(McpRequestError) as error:
+            services.amc_get_fc_parameters(names=[name], source="live")
+        assert error.value.result.data["code"] == "TIMEOUT"
+        title, message = window.ui.show_info.call_args.args
+    else:
+        result = services.amc_get_fc_parameters(names=[name], source="live")
+        [(title, message)] = result["step_infos"]
+        window.ui.show_info.assert_not_called()
+    assert title == _("Rangefinder Configuration Warning")
+    assert "RNGFND1_TYPE" in message
+    assert services.editor.current_step_parameters[name].get_new_value() == 20
 
 
 def test_late_upload_progress_is_harmless_after_the_server_loop_closes() -> None:
