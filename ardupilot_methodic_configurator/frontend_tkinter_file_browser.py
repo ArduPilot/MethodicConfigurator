@@ -94,7 +94,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_skybrush_log_analysis impo
 
 if TYPE_CHECKING:
     from argparse import ArgumentParser, Namespace
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Generator, Iterable, Sequence
 
 
 TransferPlan = TypeVar("TransferPlan", RemoteDownloadPlan, LocalUploadPlan)
@@ -545,8 +545,12 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
         local_button = getattr(self, "local_parent_button", None)
         local_directory_var = getattr(self, "local_directory_var", None)
         if not self._all_controls_locked and local_button is not None and local_directory_var is not None:
-            local_directory = Path(local_directory_var.get()).expanduser()
-            local_button.configure(state="normal" if local_directory.parent != local_directory else "disabled")
+            try:
+                local_directory = Path(local_directory_var.get()).expanduser()
+            except RuntimeError:
+                local_button.configure(state="disabled")
+            else:
+                local_button.configure(state="normal" if local_directory.parent != local_directory else "disabled")
 
     def navigate_remote_parent(self) -> None:
         """Navigate the remote panel to its parent directory."""
@@ -1693,6 +1697,16 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
             direction=request.ui.direction,
         )
 
+    def _download_targets_open_step(self, targets: Iterable[Path]) -> bool:
+        """Protect the open configuration step and the edits the user is making to it."""
+        current_step = self.parameter_editor.current_step_path()
+        if current_step is None or all(target.resolve() != current_step for target in targets):
+            return False
+        self.ui.show_error(
+            _("Download error"), _("Cannot replace the open configuration step. Choose a different destination.")
+        )
+        return True
+
     def download_selected_remote_entries(self) -> None:
         """Recursively download selected remote entries into the local panel directory."""
         if self._controls_locked():
@@ -1728,9 +1742,12 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
                     _("Several selected entries map to the same local target:\n\n%s") % names,
                 )
                 return
-            if existing_conflicts and not self.ui.ask_yesno(
-                _("Overwrite existing local entries?"),
-                _("Some local entries already exist. Overwrite them?"),
+            if self._download_targets_open_step(target for _entry, target in plan.files) or (
+                existing_conflicts
+                and not self.ui.ask_yesno(
+                    _("Overwrite existing local entries?"),
+                    _("Some local entries already exist. Overwrite them?"),
+                )
             ):
                 return
             if not plan.directories and not plan.files:
@@ -2037,7 +2054,7 @@ class FileBrowserWindow(  # pylint: disable=attribute-defined-outside-init, too-
             defaultextension=".bin",
             filetypes=[(_("Binary log files"), "*.bin"), (_("All files"), "*.*")],
         )
-        if not filename:
+        if not filename or self._download_targets_open_step((Path(filename),)):
             return
         download_last_flight_log = self.parameter_editor.download_last_flight_log
         outcome = LastLogDownloadResult.FAILED

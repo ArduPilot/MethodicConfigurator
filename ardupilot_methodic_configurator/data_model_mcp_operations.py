@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from ardupilot_methodic_configurator import _, backend_mcp_files
 from ardupilot_methodic_configurator.backend_bin_log import extract_log
+from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
 from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     LastLogDownloadResult,
     is_safe_local_entry_name,
@@ -229,6 +230,7 @@ class AmcMcpOperations:
         root = self._local(local_dir)
         if not 1 <= len(remote_paths) <= 50:
             raise McpRequestError(McpErrorCode.INVALID_VALUE, "Provide between 1 and 50 remote paths.")
+        current_step = self.editor.current_step_path()
         plan = []
         destinations: set[Path | tuple[int, int]] = set()
         for remote in map(self._remote, remote_paths):
@@ -236,6 +238,11 @@ class AmcMcpOperations:
             if not is_safe_local_entry_name(name):
                 raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, "Unsafe local filename.")
             destination = self._local(str(root / name))
+            if destination == current_step:
+                raise McpRequestError(
+                    McpErrorCode.PATH_NOT_ALLOWED,
+                    "Cannot replace the open configuration step. Choose a different destination.",
+                )
             existing = backend_mcp_files.download_destination(destination, overwrite=overwrite)
             destinations.add(destination if existing is None else (existing.st_dev, existing.st_ino))
             plan.append((remote, destination, existing))
@@ -356,7 +363,9 @@ class AmcMcpOperations:
                     data.vehicle_type,
                     ".".join(map(str, data.firmware_version)),
                 )
-            use_project_context = data.vehicle_type == inputs.project_vehicle_type
+            use_project_context = canonical_vehicle_type(data.vehicle_type) == canonical_vehicle_type(
+                inputs.project_vehicle_type
+            )
             summary = stages.run(
                 pipeline.analyze,
                 data,

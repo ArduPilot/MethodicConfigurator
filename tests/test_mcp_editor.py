@@ -69,6 +69,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import (
     editor_context,
     report_context,
 )
+from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_file
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis, LogAnalysisResult
@@ -483,6 +484,50 @@ def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(tmp_p
     analysis_inputs = pipeline.analyze.call_args.kwargs
     assert analysis_inputs["vehicle_components"] == (components if log_vehicle_type == "ArduPlane" else {})
     assert analysis_inputs["configuration_steps"] == (steps if log_vehicle_type == "ArduPlane" else {})
+
+
+@pytest.mark.parametrize("allow_mismatch", [False, True])
+def test_rover_log_uses_rover_project_inputs(tmp_path: Path, *, allow_mismatch: bool) -> None:
+    """
+    Use a Rover project's inputs for its ArduRover log.
+
+    GIVEN an ArduRover log and a Rover project
+    WHEN analysis runs with the same firmware or an approved firmware mismatch
+    THEN the report uses the Rover configuration steps.
+    """
+    log = tmp_path / "flight.bin"
+    log.touch()
+    steps = {"01_setup.param": {"Description": "Rover setup"}}
+    project = LogAnalysisInputs("Rover", "4.6.0" if allow_mismatch else "4.5.0", {}, steps, None)
+    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
+    pipeline.extract.return_value = Mock(vehicle_type="ArduRover", firmware_version=(4, 5, 0))
+    pipeline.analyze.return_value = log_summary(0, "")
+    window = WindowContext(lambda: str(tmp_path), lambda: project, analysis=pipeline)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+
+    result = operations.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=allow_mismatch)
+
+    assert not result.is_error
+    assert pipeline.analyze.call_args.kwargs["configuration_steps"] == steps
+    assert pipeline.load_metadata.call_count == int(allow_mismatch)
+
+
+def test_rover_log_metadata_uses_rover_parameter_names(tmp_path: Path) -> None:
+    """
+    Read Rover parameter metadata under the firmware name reported by a log.
+
+    GIVEN Rover metadata with a Rover prefix on its parameter names
+    WHEN the log analysis requests documentation for ArduRover
+    THEN the parameter is available by its unprefixed name.
+    """
+    (tmp_path / "apm.pdef.xml").write_text(
+        '<root><param name="Rover:LOG_BITMASK" humanName="Logging bitmask"/></root>', encoding="utf-8"
+    )
+
+    metadata = load_apm_pdef(str(tmp_path), "ArduRover", "4.5.0")
+
+    assert metadata is not None
+    assert "LOG_BITMASK" in metadata
 
 
 def test_partial_download_failure_preserves_file_results_in_both_representations() -> None:
@@ -1158,6 +1203,38 @@ def test_approved_download_overwrites_only_the_unchanged_file(tmp_path: Path, ch
     expected = {"unchanged": b"flight data", "edited": b"another program edited this file", "replaced": b"new"}
     assert destination.read_bytes() == expected[change]
     assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_approved_mcp_download_cannot_replace_the_open_configuration_step(tmp_path: Path) -> None:
+    """
+    Protect the step being edited from MCP downloads.
+
+    GIVEN an open configuration step and a request that allows overwrites
+    WHEN a download targets the step
+    THEN AMC refuses the transfer and preserves the step.
+    """
+    target = tmp_path / "01_setup.param"
+    target.write_text("TEST,1\n", encoding="utf-8")
+    controller = Mock()
+    controller.verify_remote_file.return_value = True
+
+    def download(_remote: str, local: str, _progress: object) -> bool:
+        Path(local).write_text("TEST,2\n", encoding="utf-8")
+        return True
+
+    controller.download_remote_file.side_effect = download
+    editor = ParameterEditor(target.name, controller, Mock(vehicle_dir=str(tmp_path)))
+    confirm = Mock(return_value=True)
+    window = WindowContext(editor.get_vehicle_directory, Mock(), editor)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), confirm))
+
+    with pytest.raises(McpRequestError) as failed:
+        operations.amc_ftp_download([f"/APM/{target.name}"], local_dir=".", overwrite=True)
+
+    assert failed.value.code == McpErrorCode.PATH_NOT_ALLOWED
+    confirm.assert_not_called()
+    controller.download_remote_file.assert_not_called()
+    assert target.read_text(encoding="utf-8") == "TEST,1\n"
 
 
 @pytest.mark.parametrize("second", ["flight.bin", "alias.bin"])

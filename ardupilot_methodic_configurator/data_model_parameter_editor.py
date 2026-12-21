@@ -2899,6 +2899,12 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     def get_vehicle_directory(self) -> str:
         return self._local_filesystem.vehicle_dir
 
+    def current_step_path(self) -> Path | None:
+        """Return the local file backing the open configuration step, if there is one."""
+        if not self.current_file:
+            return None
+        return (Path(self.get_vehicle_directory()) / self.current_file).resolve()
+
     def parameter_files(self) -> list[str]:
         return list(self._local_filesystem.file_parameters.keys())
 
