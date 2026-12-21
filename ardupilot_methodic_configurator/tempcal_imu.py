@@ -35,6 +35,10 @@ from ardupilot_methodic_configurator.backend_safe_file_io import safe_write
 # fit an order 3 polynomial
 POLY_ORDER = 3
 
+# The least temperature range, in degrees Celsius, that a log needs to be calibrated from. Below this the
+# temperature does not move enough and the fit cannot be trusted.
+MIN_TEMPERATURE_SPAN = 10.0
+
 # we use a fixed reference temperature of 35C. This has the advantage that
 # we don't need to know the final temperature when doing an online calibration
 # which allows us to have a calibration timeout
@@ -536,10 +540,11 @@ def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None]
 
 
 def _check_enough_temperatures(data: IMUData) -> None:
-    """Raise ValueError if a sensor has too few different temperatures for the polynomial fit."""
+    """Raise ValueError if a sensor has too few different temperatures, or too narrow a range, for the polynomial fit."""
     for sensor in (data.accel, data.gyro):
         for imu in data.IMUs():
-            if len(np.unique(sensor[imu]["T"])) <= POLY_ORDER:
+            temperatures = sensor[imu]["T"]
+            if len(np.unique(temperatures)) <= POLY_ORDER or np.ptp(temperatures) < MIN_TEMPERATURE_SPAN:
                 error = _("The log file does not have enough different temperatures to calibrate the IMU")
                 logging.critical(error)
                 raise ValueError(error)

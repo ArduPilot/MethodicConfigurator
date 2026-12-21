@@ -560,18 +560,35 @@ def test_log_without_usable_imu_data_is_reported_and_closed(tmp_path, message_ty
     assert not outfile.exists()
 
 
-def test_log_with_too_few_temperatures_is_rejected_before_writing_results(tmp_path) -> None:
+@pytest.mark.parametrize(
+    "temperature",
+    [
+        pytest.param(lambda _t: 25.0, id="constant"),
+        pytest.param(lambda t: 25.0 + 0.001 * (t % 7), id="only-sensor-noise"),
+        pytest.param(lambda t: 25.0 + 0.045 * t, id="drift-of-nine-degrees"),
+    ],
+)
+def test_log_with_too_little_temperature_variation_is_rejected_before_writing_results(tmp_path, temperature) -> None:
     """
     A fit that cannot be determined never replaces the results.
 
-    GIVEN: A log whose temperature never changes
+    GIVEN: A log whose temperature never changes, or only by sensor noise or a few degrees
     WHEN: The calibration runs
     THEN: It raises an error that explains the problem
     AND: No results file is written
     """
     messages = [
         SimpleNamespace(
-            get_type=lambda: "IMU", I=0, T=25.0, TimeUS=t * 100000, AccX=0.0, AccY=0.0, AccZ=0.0, GyrX=0.0, GyrY=0.0, GyrZ=0.0
+            get_type=lambda: "IMU",
+            I=0,
+            T=temperature(t),
+            TimeUS=t * 100000,
+            AccX=0.0,
+            AccY=0.0,
+            AccZ=0.0,
+            GyrX=0.0,
+            GyrY=0.0,
+            GyrZ=0.0,
         )
         for t in range(200)
     ]
