@@ -34,7 +34,7 @@ from packaging.version import InvalidVersion, Version
 
 from ardupilot_methodic_configurator import _, data_model_parameter_export
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
-from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import JumpWithContinuation, PhaseData
+from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import PhaseData
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
 from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import parameter_requires_reboot
 from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile, LastLogDownloadResult
@@ -45,6 +45,7 @@ from ardupilot_methodic_configurator.data_model_ardupilot_parameter import (
     ParameterOutOfRangeError,
     ParameterUnchangedError,
 )
+from ardupilot_methodic_configurator.data_model_configuration_shortcuts import ConfigurationStepShortcuts
 from ardupilot_methodic_configurator.data_model_configuration_step import (
     ConfigurationStepProcessor,
     ConnectionRenamePlan,
@@ -224,7 +225,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     ) -> None:
         self.upload_selection = UploadSelection()
         self.current_file = current_file
-        self._jump_continuation: tuple[str, str] | None = None
+        self._step_shortcuts = ConfigurationStepShortcuts(filesystem)
         self._flight_controller = flight_controller
         self._local_filesystem = filesystem
         self._parameter_download_dir = parameter_download_dir
@@ -756,51 +757,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             str: The destination file to jump to, or the original file if no jump.
 
         """
-        # Keep the continuation on a reload, but discard it when the user leaves the stop.
-        if self._jump_continuation:
-            if selected_file == self._jump_continuation[0]:
-                return selected_file
-            self._jump_continuation = None
-        for dest_file, option in self._get_file_jump_options(selected_file).items():
-            msg = option if isinstance(option, str) else option["message"]
-            if gui_complexity == "simple" or ask_user_confirmation(
-                _("Skip some steps?"), _(msg) if msg else _("Skip to {dest_file}?").format(dest_file=dest_file)
-            ):
-                self._jump_continuation = None if isinstance(option, str) else (dest_file, option["continue_to"])
-                return dest_file
-        return selected_file
-
-    def _get_file_jump_options(self, selected_file: str) -> dict[str, str | JumpWithContinuation]:
-        """
-        Get available file jump options for the selected file.
-
-        Args:
-            selected_file: The current configuration file.
-
-        Returns:
-            dict: Dictionary mapping destination files to their messages.
-
-        """
-        files = self._local_filesystem.file_parameters
-        options: dict[str, str | JumpWithContinuation] = {}
-        variables = self._local_filesystem.get_eval_variables()
-        for dest_file, option in self._local_filesystem.jump_possible(selected_file, variables, files).items():
-            if isinstance(option, dict):
-                # Both stops must exist and advance through the sequence. A substitute step
-                # would lose the continuation and the route described in the prompt.
-                destination = option["continue_to"]
-                if dest_file in files and destination in files and selected_file < dest_file < destination:
-                    options[dest_file] = option
-                continue
-            if dest_file in files:
-                options[dest_file] = option
-                continue
-            # A project created before the destination step existed does not have its file. Use the
-            # next file instead, without the message, because the message names the missing file.
-            next_file = min((name for name in files if name > dest_file), default=None)
-            if next_file is not None:
-                options[next_file] = ""
-        return options
+        return self._step_shortcuts.select(selected_file, ask_user_confirmation, automatic=gui_complexity == "simple")
 
     def handle_write_changes_workflow(
         self,
@@ -1959,10 +1916,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             str | None: Next non-optional file name, or None if at the end.
 
         """
-        if self._jump_continuation:
-            stop, destination = self._jump_continuation
-            if (current_file or self.current_file) == stop and destination in self._local_filesystem.file_parameters:
-                return destination
+        continuation = self._step_shortcuts.continuation_after(current_file or self.current_file)
+        if continuation is not None:
+            return continuation
         return self._get_adjacent_non_optional_file(current_file, gui_complexity, direction=1)
 
     def get_previous_non_optional_file(self, current_file: str | None = None, gui_complexity: str = "simple") -> str | None:
