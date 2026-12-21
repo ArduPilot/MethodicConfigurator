@@ -1,7 +1,7 @@
 RNGFND1_MAX_CM,800  # from MicoAir guide
 RNGFND1_MIN_CM,1  # from MicoAir guide
 RNGFND1_ORIENT,25  # 25, Down, for altitude and optical flow.
-RNGFND1_TYPE,10  # 10, MAVLink
+RNGFND1_TYPE,10  # Defined in component editor
 RNGFND2_ADDR,41  # Decimal version of default I2C address
 RNGFND2_GNDCLEAR,10
 RNGFND2_MAX_CM,360  # 3.6m max according to docs

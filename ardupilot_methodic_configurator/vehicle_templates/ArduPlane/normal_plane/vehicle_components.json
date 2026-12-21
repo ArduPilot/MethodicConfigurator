@@ -129,6 +129,16 @@
             },
             "Notes": ""
         },
+        "Rangefinder": {
+            "Product": {
+                "Manufacturer": "",
+                "Model": ""
+            },
+            "FC Connection": {
+                "Type": "SERIAL1",
+                "Protocol": "TeraRangerSerial"
+            }
+        },
         "RC Controller": {
             "Product": {
                 "Manufacturer": "",

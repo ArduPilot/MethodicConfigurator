@@ -129,6 +129,16 @@
             },
             "Notes": "uBlox M8P GNSS with a patch antenna."
         },
+        "Rangefinder": {
+            "Product": {
+                "Manufacturer": "",
+                "Model": ""
+            },
+            "FC Connection": {
+                "Type": "None",
+                "Protocol": "None"
+            }
+        },
         "RC Controller": {
             "Product": {
                 "Manufacturer": "Radiolink",
