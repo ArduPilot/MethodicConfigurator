@@ -806,7 +806,8 @@ def test_controller_parameter_and_file_round_trip_with_sitl(
     assert read["parameters"]["FRAME_TYPE"]["value"] is not None
     local = tmp_path / "source.txt"
     local.write_bytes(b"AMC MCP round trip\n")
-    directory = f"/APM/amc{uuid4().hex[:8]}"
+    # A fresh simulator may have no /APM directory yet.
+    directory = f"/amc{uuid4().hex[:8]}"
     remote = directory + "/source.txt"
     operations = _operations(services)
     operations.amc_ftp_mkdir(directory)
