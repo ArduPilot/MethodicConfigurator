@@ -9,7 +9,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import tkinter as tk
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from logging import critical as logging_critical
 from logging import debug as logging_debug
@@ -674,7 +674,14 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
             return False
         if result.status is ParameterValueUpdateStatus.CONFIRM_OUT_OF_RANGE:
             prompt = (result.message or "") + _(" Use out-of-range value?")
-            if self._dialogs.ask_yes_no(result.title or _("Out-of-range value"), prompt):
+            step = self.parameter_editor.current_file
+            if self._dialogs.ask_yes_no(result.title or _("Out-of-range value"), prompt) and (
+                self.parameters is not None
+                or (
+                    self.parameter_editor.current_file == step
+                    and self.parameter_editor.current_step_parameters.get(param.name) is param
+                )
+            ):
                 forced_result = (
                     self.parameter_editor.update_parameter_object(param, new_value, include_range_check=False)
                     if self.parameters is not None
@@ -1216,13 +1223,18 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
 
     def _on_parameter_delete(self, param_name: str) -> None:
         """Handle parameter deletion."""
-        msg = _("Are you sure you want to delete the {param_name} parameter?")
-        if self._dialogs.ask_yes_no(f"{self.parameter_editor.current_file}", msg.format(**locals())):
+        editor = self.parameter_editor
+        step = editor.current_file
+        parameter = editor.current_step_parameters.get(param_name)
+        msg = _("Are you sure you want to delete the {param_name} parameter?").format(param_name=param_name)
+        if self._dialogs.ask_yes_no(step, msg):
+            if editor.current_file != step or editor.current_step_parameters.get(param_name) is not parameter:
+                return
             # Capture current vertical scroll position
             current_scroll_position = self.canvas.yview()[0]
 
             # Delete the parameter
-            self.parameter_editor.delete_parameter_from_current_file(param_name)
+            editor.delete_parameter_from_current_file(param_name)
             self.parameter_editor_window.repopulate_parameter_table()
 
             # Restore the scroll position
@@ -1276,13 +1288,16 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
 
         return search_var, search_entry, listbox, add_button
 
-    def _bulk_add_parameters_and_show_feedback(self, param_names: list[str], dialog_window: BaseWindow) -> None:
+    def _bulk_add_parameters_and_show_feedback(
+        self, param_names: list[str], dialog_window: BaseWindow, original_step: str
+    ) -> None:
         """
         Execute bulk parameter addition and display feedback to user.
 
         Args:
             param_names: List of parameter names to add (should be uppercase)
             dialog_window: The add parameter dialog window to close after operation
+            original_step: Step that supplied the parameter choices
 
         Side Effects:
             - Adds parameters to the current configuration file
@@ -1297,7 +1312,11 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
             ParameterEditor.generate_bulk_add_feedback_message() for better testability.
 
         """
-        # Call business logic method
+        # On macOS the dialog has no grab, so navigation can occur even during confirmation.
+        if self.parameter_editor.current_file != original_step:
+            dialog_window.root.destroy()
+            show_warning_popup(_("Step changed"), _("Open the Add parameter(s) dialog again for the current step."))
+            return
         added, skipped, failed = self.parameter_editor.add_parameters_to_current_file(param_names)
         self._show_bulk_add_parameters_feedback(added, skipped, failed)
 
@@ -1340,6 +1359,7 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         add_parameter_window.root.geometry(add_parameter_window.calculate_scaled_geometry(250, 400))
         add_parameter_window.root.transient(self._get_parent_toplevel())
 
+        original_step = self.parameter_editor.current_file
         all_params = self.parameter_editor.get_possible_add_param_names()
         search_var, search_entry, listbox, add_button = self._create_parameter_add_dialog_widgets(add_parameter_window)
 
@@ -1360,8 +1380,9 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
                 listbox.insert(tk.END, p)
             update_selection_info()
 
-        def add_selected() -> None:
-            selected = [listbox.get(i).upper() for i in listbox.curselection()]  # type: ignore[no-untyped-call]
+        def add_selected(*, first_only: bool = False) -> None:
+            indices = listbox.curselection()  # type: ignore[no-untyped-call]
+            selected = [listbox.get(i).upper() for i in (indices[:1] if first_only else indices)]
             if not selected:
                 return
             if len(selected) > ParameterEditor.MAX_BULK_ADD_SUGGESTIONS:
@@ -1371,7 +1392,7 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
                 ) % len(selected)
                 if not self._dialogs.ask_yes_no(_("Confirm bulk addition"), message):
                     return
-            self._bulk_add_parameters_and_show_feedback(selected, add_parameter_window)
+            self._bulk_add_parameters_and_show_feedback(selected, add_parameter_window, original_step)
 
         # Bind events
         search_var.trace_add("write", refresh_list)
@@ -1383,17 +1404,7 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
             )[1],
         )
         listbox.bind("<<ListboxSelect>>", lambda _: update_selection_info())
-        listbox.bind(
-            "<Double-Button-1>",
-            lambda _: (
-                self._bulk_add_parameters_and_show_feedback(
-                    [listbox.get(listbox.curselection()[0]).upper()],  # type: ignore[no-untyped-call]
-                    add_parameter_window,
-                )
-                if listbox.curselection()  # type: ignore[no-untyped-call]
-                else None
-            ),
-        )
+        listbox.bind("<Double-Button-1>", lambda _: add_selected(first_only=True))
         listbox.bind("<Return>", lambda _: add_selected())
         listbox.bind("<Control-a>", lambda _: (listbox.selection_set(0, tk.END), update_selection_info(), "break")[2])  # type: ignore[func-returns-value]
         listbox.bind("<Control-A>", lambda _: (listbox.selection_set(0, tk.END), update_selection_info(), "break")[2])  # type: ignore[func-returns-value]
@@ -1450,11 +1461,12 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
             # All parameters are selected for upload in simple mode
             return self.parameter_editor.get_parameters_as_par_dict()
 
-        # Get only selected parameters among the rows currently rendered (hidden rows are never uploaded)
+        # The user reviews visible rows before uploading. Keep hidden choices for when the filter changes.
         parameters = self.parameters if self.parameters is not None else self.parameter_editor.current_step_parameters
         selected_names = self.upload_selection.selected_names(
-            self._rendered_parameters(parameters), self.parameter_editor.is_fc_connected, external=self.parameters is not None
+            parameters, self.parameter_editor.is_fc_connected, external=self.parameters is not None
         )
+        selected_names = [name for name in selected_names if name in self.upload_checkbutton_var]
         if self.parameters is not None:
             return self.parameter_editor.parameters_as_par_dict(selected_external_parameters(self.parameters, selected_names))
         return self.parameter_editor.get_parameters_as_par_dict(selected_names)
@@ -1464,12 +1476,10 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         if self.parameters is None:
             return []
         selected_names = set(
-            self.upload_selection.selected_names(
-                self._rendered_parameters(self.parameters), self.parameter_editor.is_fc_connected, external=True
-            )
+            self.upload_selection.selected_names(self.parameters, self.parameter_editor.is_fc_connected, external=True)
         )
-        return unselected_manual_edits(self.parameters, self.options.manually_editable_parameters, selected_names)
-
-    def _rendered_parameters(self, parameters: Mapping[str, ArduPilotParameter]) -> dict[str, ArduPilotParameter]:
-        """Return only the parameters that have an upload checkbox, i.e. rows that were actually rendered."""
-        return {name: param for name, param in parameters.items() if name in self.upload_checkbutton_var}
+        return unselected_manual_edits(
+            self.parameters,
+            self.options.manually_editable_parameters,
+            selected_names.intersection(self.upload_checkbutton_var),
+        )

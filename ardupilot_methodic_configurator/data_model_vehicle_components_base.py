@@ -186,19 +186,12 @@ class ComponentDataModelBase:
             The Python type if found, None otherwise
 
         """
-        if not self._component_datatypes or len(path) < 3:
-            return None
-
-        try:
-            component_type = path[0]
-            section = path[1]
-            field = path[2]
-
-            result = self._component_datatypes.get(component_type, {}).get(section, {}).get(field)
-            # Ensure we return a type or None
-            return result if isinstance(result, type) else None
-        except (KeyError, AttributeError, TypeError):
-            return None
+        datatype: Any = self._component_datatypes
+        for key in path:
+            if not isinstance(datatype, dict):
+                return None
+            datatype = datatype.get(key)
+        return datatype if isinstance(datatype, type) else None
 
     def _safe_cast_value(  # noqa: PLR0911 pylint: disable=too-many-return-statements
         self, value: ComponentData | ComponentValue | None, datatype: type, path: ComponentPath

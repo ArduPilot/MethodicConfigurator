@@ -26,7 +26,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import Pa
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 
-# pylint: disable=protected-access
+# pylint: disable=protected-access, too-many-lines
 
 STEP = "10_telemetry.param"
 
@@ -346,8 +346,11 @@ def test_serial_rows_follow_their_owner_across_a_nonserial_selection(
 def test_serial_rows_follow_the_owner_after_two_moves(session: Session, save_intermediate: bool) -> None:
     """GIVEN an unsaved move to SERIAL2, WHEN None and SERIAL3 follow, THEN SERIAL3 owns the rows and SERIAL2 is disabled."""
     session.editor.update_parameter_value("SERIAL1_BAUD", "115")
+    selection = session.editor.upload_selection
+    selection.set("SERIAL1_BAUD", selected=False)
 
     session.select("SERIAL2")
+    assert not selection.get("SERIAL2_BAUD", session.rows["SERIAL2_BAUD"], True)
     session.select("None")
     if save_intermediate:
         session.save()
@@ -357,6 +360,7 @@ def test_serial_rows_follow_the_owner_after_two_moves(session: Session, save_int
     assert saved["SERIAL2_PROTOCOL"].value == -1.0
     assert saved["SERIAL3_PROTOCOL"].value == 2.0
     assert saved["SERIAL3_BAUD"].value == 115.0
+    assert not selection.get("SERIAL3_BAUD", session.rows["SERIAL3_BAUD"], True)
     assert saved["BRD_SER3_RTSCTS"].value == 1.0
     assert "SERIAL1_BAUD" not in saved
 
@@ -993,3 +997,16 @@ def test_a_deleted_derived_row_is_not_resurrected_by_rebuilds_or_selection_chang
     assert session.editor.add_parameter_to_current_file("SERIAL2_PROTOCOL")
     session.editor.rebuild_current_step_parameters()
     assert "SERIAL2_PROTOCOL" in session.rows
+
+
+def test_retained_upload_choice_survives_deselection(session: Session) -> None:
+    """GIVEN different choices on two ports, WHEN disconnecting, THEN the old port stays excluded."""
+    session.select("SERIAL2")
+    selection = session.editor.upload_selection
+    selection.set("SERIAL1_PROTOCOL", selected=False)
+    selection.set("SERIAL2_PROTOCOL", selected=True)
+
+    session.select("None")
+
+    assert session.value("SERIAL1_PROTOCOL") == -1
+    assert "SERIAL1_PROTOCOL" not in selection.selected_names(session.rows, fc_connected=True)

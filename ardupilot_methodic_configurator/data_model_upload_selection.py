@@ -24,6 +24,11 @@ class UploadSelection:
         self._choices.clear()
         self.bulk_selected = None
 
+    def follow_rename(self, old: str, new: str) -> None:
+        """Move the explicit choice with its row."""
+        if old in self._choices:
+            self._choices[new] = self._choices.pop(old)
+
     def forget(self, name: str) -> None:
         self._choices.pop(name, None)
 

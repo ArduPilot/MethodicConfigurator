@@ -80,6 +80,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_flightcontroller_info impo
 from ardupilot_methodic_configurator.frontend_tkinter_log_analysis import LogAnalysisReportWindow
 from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import (
     BindWindow,
+    EditorSession,
     McpWindow,
     TkMcpBridge,
     editor_context,
@@ -797,7 +798,8 @@ EDITOR_MCP: McpWindow[ParameterEditorWindow] = McpWindow(
     {
         ToolKind.FILE_TRANSFER: lambda window: partial(window.reserve_operation, uses_controller=True),
         ToolKind.LOG_ANALYSIS: lambda window: partial(window.reserve_operation, uses_controller=False),
-    }
+    },
+    editor_session=EditorSession,
 )
 
 

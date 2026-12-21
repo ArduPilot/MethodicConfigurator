@@ -266,6 +266,8 @@ class FlightControllerParams:
         target = autopilot_request_target(self.info, master)
         master.mav.param_request_list_send(*target)
 
+        expected_count = None
+        indices: dict[int, str] = {}
         progress_deadline = time_monotonic() + response_timeout
         try:
             # Loop to receive all parameters
@@ -283,31 +285,34 @@ class FlightControllerParams:
                     blocking=True,
                     timeout=min(0.1, remaining) if cancellation_requested is not None else remaining,
                 )
-                if cancellation_requested is not None and cancellation_requested():
-                    return parameters, False
-                if m is None:
-                    if cancellation_requested is not None:
-                        continue
-                    return parameters, False
-                if not self._is_from_flight_controller(m, target):
-                    # Another GCS or companion on the link must not supply or complete the download.
+                if (cancellation_requested is not None and cancellation_requested()) or not self._is_current(master, target):
+                    break
+                if m is None and cancellation_requested is None:
+                    break
+                if m is None or not self._is_from_flight_controller(m, target) or not 0 <= m.param_index < m.param_count:
                     continue
-                message = m.to_dict()
-                param_id = message["param_id"]
-                param_value = message["param_value"]
-                if param_id not in parameters:
-                    progress_deadline = time_monotonic() + response_timeout
-                parameters[param_id] = param_value
-                logging_debug(_("Received parameter: %s = %s"), param_id, param_value)
-                progress_reporter(len(parameters), m.param_count)
-                if m.param_count == len(parameters):
+                if expected_count is None:
+                    expected_count = m.param_count
+                param_id = m.param_id.rstrip("\x00")
+                if m.param_count != expected_count or indices.get(m.param_index, param_id) != param_id:
+                    break
+                if m.param_index in indices:
+                    continue
+                if param_id in parameters:
+                    break
+                indices[m.param_index] = param_id
+                parameters[param_id] = m.param_value
+                progress_deadline = time_monotonic() + response_timeout
+                logging_debug(_("Received parameter: %s = %s"), param_id, m.param_value)
+                progress_reporter(len(parameters), expected_count)
+                if expected_count == len(parameters):
                     logging_debug(
-                        _("Fetched %d parameter values from the %s flight controller"), m.param_count, self.comport_device
+                        _("Fetched %d parameter values from the %s flight controller"), expected_count, self.comport_device
                     )
                     return parameters, True
         except Exception as error:  # pylint: disable=broad-except
             logging_error(_("Error: %s"), error)
-            return parameters, False
+        return parameters, False
 
     def _download_params_via_mavftp(
         self,

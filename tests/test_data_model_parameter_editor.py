@@ -2930,6 +2930,31 @@ class TestUploadSelectionResetOnFileChange:
             "show_info": MagicMock(),
         }
 
+    def test_expired_shortcut_keeps_previous_route(
+        self, parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+    ) -> None:
+        """GIVEN an accepted route, WHEN another shortcut expires, THEN Next still follows the first route."""
+        start, stop, other, finish = "01_start.param", "02_stop.param", "03_other.param", "04_finish.param"
+        mock_local_filesystem.file_parameters = dict.fromkeys([start, stop, other, finish])
+        mock_local_filesystem.jump_possible.return_value = {stop: {"message": "Skip?", "continue_to": finish}}
+        parameter_editor.current_file = parameter_editor._handle_file_jump_workflow(start, "simple", MagicMock())
+        mock_local_filesystem.jump_possible.return_value = {finish: "Skip?"}
+        callbacks = self._callbacks()
+
+        with pytest.raises(TimeoutError):
+            parameter_editor.handle_param_file_change_workflow(
+                other,
+                forced=False,
+                gui_complexity="advanced",
+                auto_open_documentation=False,
+                before_switch=MagicMock(side_effect=TimeoutError),
+                **callbacks,
+            )
+
+        callbacks["ask_confirmation"].assert_called_once()
+        assert parameter_editor.current_file == stop
+        assert parameter_editor.get_next_non_optional_file(stop) == finish
+
     def test_switching_to_another_file_resets_upload_choices(self, parameter_editor) -> None:
         """
         Switching files restores the default upload selection.
@@ -6700,6 +6725,23 @@ class TestConfigurationStepNumbering:
 class TestStepMetadataAccessors:
     """Test the step and parameter metadata accessors used by callers outside the data model."""
 
+    def test_user_sees_the_phase_whose_step_range_contains_the_step(self, parameter_editor) -> None:
+        """
+        A step is reported under the phase whose step range contains its number.
+
+        GIVEN: A project with a Setup phase (steps 0-9) and a Tune phase (steps 10-29)
+        WHEN: The phase of step 12 is requested
+        THEN: The Tune phase is returned
+        """
+        parameter_editor._local_filesystem.configuration_phases = {"Tune": MagicMock()}
+        parameter_editor._local_filesystem.file_parameters = {"24_last.param": {}}
+        parameter_editor._local_filesystem.get_sorted_phases_with_end_and_weight.return_value = {
+            "Setup": {"start": 0, "end": 10, "weight": 1},
+            "Tune": {"start": 10, "end": 30, "weight": 1},
+        }
+
+        assert parameter_editor.get_phase_for_step("12_tune.param") == "Tune"
+
     @staticmethod
     def _use_real_phase_arithmetic(parameter_editor, tmp_path, phases: dict, file_parameters: dict) -> None:
         """Feed the real phase-range computation of ConfigurationSteps into the editor's filesystem mock."""
@@ -6709,7 +6751,7 @@ class TestStepMetadataAccessors:
         parameter_editor._local_filesystem.file_parameters = file_parameters
         parameter_editor._local_filesystem.get_sorted_phases_with_end_and_weight = steps.get_sorted_phases_with_end_and_weight
 
-    def test_user_sees_the_phase_whose_step_range_contains_the_step(self, parameter_editor, tmp_path) -> None:
+    def test_phase_boundary_uses_real_project_ranges(self, parameter_editor, tmp_path) -> None:
         """
         A step is reported under the phase whose step range contains its number.
 
@@ -7695,16 +7737,34 @@ class TestBulkAddFeedback:
 class TestUnsavedComponentChangesPrompt:
     """Test how unsaved component-data edits are handled when writing changes."""
 
+    @pytest.mark.parametrize("accepted", [True, False])
+    def test_new_edit_immediately_after_prompt_is_offered_for_save(
+        self, step_with_absent_candidate: ParameterEditor, *, accepted: bool
+    ) -> None:
+        """GIVEN a recent save prompt, WHEN another edit arrives, THEN navigation offers to save it."""
+        editor = step_with_absent_candidate
+        editor._local_filesystem.vehicle_components_fs.data = {}
+        ask = MagicMock(return_value=accepted)
+        with patch("ardupilot_methodic_configurator.data_model_parameter_editor.time", return_value=100.0):
+            editor.update_parameter_value("PARAM1", "3")
+            editor.handle_write_changes_workflow(annotate_params_into_files=False, ask_user_confirmation=ask)
+            editor.update_parameter_value("PARAM1", "4")
+            editor.handle_write_changes_workflow(annotate_params_into_files=False, ask_user_confirmation=ask)
+        assert ask.call_count == 2
+
     def test_recent_save_prompt_suppresses_a_second_prompt_during_handoff(self, parameter_editor: ParameterEditor) -> None:
         """A save prompt shown moments earlier is not repeated during the window handoff."""
-        parameter_editor._last_time_asked_to_save = 100.0
-        ask = MagicMock()
+        parameter_editor._local_filesystem.vehicle_components_fs.data = {}
+        ask = MagicMock(return_value=False)
 
         with (
             patch.object(parameter_editor, "_has_unsaved_changes", return_value=True),
             patch.object(parameter_editor, "_export_current_file") as mock_export,
             patch("ardupilot_methodic_configurator.data_model_parameter_editor.time", return_value=100.5),
         ):
+            parameter_editor.handle_write_changes_workflow(annotate_params_into_files=False, ask_user_confirmation=ask)
+            ask.assert_called_once()
+            ask.reset_mock()
             result = parameter_editor.handle_write_changes_workflow(
                 annotate_params_into_files=False,
                 ask_user_confirmation=ask,

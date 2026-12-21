@@ -82,6 +82,13 @@ class _LiveSpinbox(ttk.Spinbox):
         cancel_plugin_timer(self, self._pending)
         self._pending = self.after(LIVE_WRITE_DELAY_MS, self.commit)
 
+    def has_uncommitted_text(self) -> bool:
+        """Check whether losing focus would write a value or reject invalid text."""
+        try:
+            return float(self._var.get()) != self._committed
+        except ValueError:
+            return True
+
     def commit(self) -> None:
         """Write the displayed value, but only when it differs from the last value written or shown."""
         cancel_plugin_timer(self, self._pending)
@@ -587,6 +594,10 @@ class ControlSurfaceSetupView(ttk.Frame):
             self._sync_controls()
             return False
         return True
+
+    def has_uncommitted_text(self) -> bool:
+        """Check for pending input in any of the live numeric fields."""
+        return any(spinbox.has_uncommitted_text() for spinbox in self._endpoint_spinboxes.values())
 
     def _commit_pending_edits(self) -> None:
         """
