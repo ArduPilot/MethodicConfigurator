@@ -1267,7 +1267,7 @@ def test_refresh_retries_after_another_writer_replaces_tagged_xml(
 RANGEFINDER_47_METADATA = (
     '<paramfile><param name="ArduCopter:NEW_PARAM" humanName="New parameter" documentation="New firmware metadata"/>'
     '<param name="RNGFND1_TYPE" humanName="Rangefinder type" documentation="Type of connected rangefinder"><values>'
-    '<value code="0">None</value><value code="20">Benewake-Serial</value></values></param></paramfile>'
+    '<value code="0">None</value><value code="20">BenewakeTFmini-Serial</value></values></param></paramfile>'
 )
 
 
@@ -1290,7 +1290,7 @@ def _save_project_rangefinder(project: Path, protocol: str | None) -> dict:
     ("saved_protocol", "protocol_in_47"),
     [
         pytest.param(None, "None", id="saved before the component existed"),
-        pytest.param("BenewakeTFmini-Serial", "Benewake-Serial", id="sensor renamed in 4.7"),
+        pytest.param("Benewake-Serial", "BenewakeTFmini-Serial", id="sensor renamed in 4.7"),
     ],
 )
 def test_rangefinder_changes_made_on_load_do_not_stop_a_firmware_upgrade(
@@ -1330,7 +1330,7 @@ def test_rangefinder_changes_made_on_load_do_not_stop_a_firmware_upgrade(
     assert saved["Rangefinder"]["FC Connection"]["Protocol"] == expected
 
 
-@pytest.mark.parametrize("saved_protocol", [None, "BenewakeTFmini-Serial"])
+@pytest.mark.parametrize("saved_protocol", [None, "Benewake-Serial"])
 def test_concurrent_save_still_stops_the_upgrade_of_a_project_changed_on_load(
     firmware_project: Path, saved_protocol: str | None
 ) -> None:
