@@ -16,8 +16,6 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
 from uuid import uuid4
 
 from ardupilot_methodic_configurator import _, backend_mcp_files
-from ardupilot_methodic_configurator.backend_bin_log import extract_log
-from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
 from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     LastLogDownloadResult,
     LoadedStepFiles,
@@ -29,14 +27,21 @@ from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, Mcp
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_detail_page, build_log_report
 from ardupilot_methodic_configurator.data_model_mcp_services import AmcMcpServices, Result, bounded
 from ardupilot_methodic_configurator.data_model_stages import cancellable_stages, current_stages
-from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
-from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
+from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import (
+    LogAnalysisWorkflow,
+    MissingLogIdentityError,
+    load_log_metadata,
+    require_log_identity,
+)
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 
 if TYPE_CHECKING:
     import os
 
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
-    from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
+    from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
+    from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisInputs
+    from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 
 T = TypeVar("T")
 MAX_LOG_SIZE_BYTES = 2 * 1024**3
@@ -48,26 +53,6 @@ class RunWorker(Protocol):  # pylint: disable=too-few-public-methods
     def __call__(self, work: Callable[[], T]) -> T: ...
 
 
-@dataclass
-class LogAnalysisPipeline:
-    """Worker stages used to analyze a log against the current project."""
-
-    max_log_size_bytes: int = MAX_LOG_SIZE_BYTES
-
-    def validate_path(self, local: Path) -> "os.stat_result":
-        """Check the input before extracting or loading metadata."""
-        stat = backend_mcp_files.require_file(local, "Log does not exist.")
-        if local.suffix.lower() != ".bin" or stat.st_size > self.max_log_size_bytes:
-            raise McpRequestError(
-                McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {self.max_log_size_bytes} bytes."
-            )
-        return stat
-
-    extract = staticmethod(extract_log)
-    load_metadata = staticmethod(backend_mcp_files.load_log_metadata)
-    analyze = staticmethod(analyze_log_data)
-
-
 @dataclass(frozen=True, slots=True)
 class WindowContext:
     """Capabilities and analysis cache shared only while this project window is bound."""
@@ -77,8 +62,17 @@ class WindowContext:
     editor: "ParameterEditor | None" = None
     paths: LocalPathPolicy = field(default_factory=LocalPathPolicy)
     show_report: Callable[[LogSummary], object] = lambda _summary: None
-    analysis: LogAnalysisPipeline = field(default_factory=LogAnalysisPipeline)
+    max_log_size_bytes: int = MAX_LOG_SIZE_BYTES
     log_cache: dict[str, Any] = field(default_factory=dict)
+
+    def validate_log_file(self, local: Path) -> "os.stat_result":
+        """Check the resolved path against the MCP file type and size limits."""
+        stat = backend_mcp_files.require_file(local, "Log does not exist.")
+        if local.suffix.lower() != ".bin" or stat.st_size > self.max_log_size_bytes:
+            raise McpRequestError(
+                McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {self.max_log_size_bytes} bytes."
+            )
+        return stat
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,54 +345,37 @@ class AmcMcpOperations:
     ) -> WireResult:
         """Analyze a local binary flight log and return subsystem availability and findings."""
         local = self._local(path)
-        pipeline = self.context.window.analysis
-        stat = pipeline.validate_path(local)
-        inputs = self.context.window.analysis_inputs()
+        stat = self.context.window.validate_log_file(local)
         vehicle_dir = self.context.window.vehicle_directory()
         analysis_id = uuid4().hex
 
+        def resolve_mismatch(error: ValueError, vehicle_type: str, version: str) -> "APMDoc | None":
+            if not allow_vehicle_mismatch:
+                raise McpRequestError(McpErrorCode.LOG_MISMATCH, str(error)) from error
+            return load_log_metadata(vehicle_dir or None, vehicle_type, version)
+
+        workflow = LogAnalysisWorkflow(
+            self.context.window.analysis_inputs(),
+            resolve_mismatch=resolve_mismatch,
+            same_vehicle_context_only=True,
+        )
+
         @cancellable_stages(self.context.check_request)
         def analyze() -> tuple[LogSummary, WireResult]:
-            stages = current_stages()
-            data = stages.run(pipeline.extract, str(local), self.context.cancellable_progress)
-            doc = inputs.apm_doc
-            if data.vehicle_type is None or data.firmware_version is None:
-                raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.")
-            try:
-                validate_log_matches_vehicle(
-                    data.vehicle_type, data.firmware_version, inputs.project_vehicle_type, inputs.project_firmware_version
-                )
-            except ValueError as exc:
-                if not allow_vehicle_mismatch:
-                    raise McpRequestError(McpErrorCode.LOG_MISMATCH, str(exc)) from exc
-                doc = stages.run(
-                    pipeline.load_metadata,
-                    vehicle_dir,
-                    data.vehicle_type,
-                    ".".join(map(str, data.firmware_version)),
-                )
-            use_project_context = canonical_vehicle_type(data.vehicle_type) == canonical_vehicle_type(
-                inputs.project_vehicle_type
-            )
-            summary = stages.run(
-                pipeline.analyze,
-                data,
-                project_vehicle_type=inputs.project_vehicle_type,
-                project_firmware_version=inputs.project_firmware_version,
-                vehicle_components=inputs.vehicle_components if use_project_context else {},
-                configuration_steps=inputs.configuration_steps if use_project_context else {},
-                apm_doc=doc,
-                validate_project=False,
-            )
-            return summary, stages.run(
+            data = workflow.read(str(local), self.context.cancellable_progress)
+            summary = workflow.complete(data)
+            vehicle_type, version = require_log_identity(data)
+            return summary, current_stages().run(
                 build_log_report,
                 summary,
-                LogIdentity(local, data.vehicle_type, data.firmware_version, analysis_id),
+                LogIdentity(local, vehicle_type, version, analysis_id),
                 detail=detail,
             )
 
         try:
             summary, result = self.context.run_worker(analyze)
+        except MissingLogIdentityError as exc:
+            raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.") from exc
         except (OSError, ValueError, SystemExit) as exc:
             if isinstance(exc, McpRequestError):
                 raise

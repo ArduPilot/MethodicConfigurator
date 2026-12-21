@@ -53,7 +53,7 @@ The proxy tests use in-memory streams to exercise these cases without a running 
    The standalone report takes a project snapshot directly from its filesystem and requires no
    parameter editor or flight controller.
 3. Workers perform controller I/O and log analysis while Tk processes events.
-   The window supplies the extraction, metadata and analysis functions through `LogAnalysisPipeline`.
+   The shared `LogAnalysisWorkflow` uses the project's analysis inputs and the MCP mismatch policy.
    The worker installs a `StageRunner` with `cancellable_stages` for the duration of one analysis.
    A Python context variable lets synchronous nested calls check the same request before and after each stage,
    including each candidate metadata URL and subsystem check. The scope restores the previous runner on exit.
