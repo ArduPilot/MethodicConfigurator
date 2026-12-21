@@ -539,15 +539,27 @@ def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None]
     return data, c
 
 
+def _check_finite_samples(data: IMUData) -> None:
+    """Raise ValueError if any sample is not a finite number, because the fit would write a calibration nobody can read."""
+    for sensor in (data.accel, data.gyro):
+        for imu in data.IMUs():
+            if not all(np.isfinite(values).all() for values in sensor[imu].values()):
+                raise ValueError(_("The log file has IMU samples that are not valid numbers"))
+
+
 def _check_enough_temperatures(data: IMUData) -> None:
     """Raise ValueError if a sensor has too few different temperatures, or too narrow a range, for the polynomial fit."""
     for sensor in (data.accel, data.gyro):
         for imu in data.IMUs():
             temperatures = sensor[imu]["T"]
-            if len(np.unique(temperatures)) <= POLY_ORDER or np.ptp(temperatures) < MIN_TEMPERATURE_SPAN:
-                error = _("The log file does not have enough different temperatures to calibrate the IMU")
-                logging.critical(error)
-                raise ValueError(error)
+            if len(np.unique(temperatures)) <= POLY_ORDER:
+                raise ValueError(_("The log file does not have enough different temperatures to calibrate the IMU"))
+            span = float(np.ptp(temperatures))
+            if span < MIN_TEMPERATURE_SPAN:
+                error = _(
+                    "The log file covers only {span:.1f} C of temperature, the IMU calibration needs at least {minimum:.0f} C"
+                )
+                raise ValueError(error.format(span=span, minimum=MIN_TEMPERATURE_SPAN))
 
 
 def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positional-arguments, too-many-locals
@@ -572,6 +584,7 @@ def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positio
     logging.info("Loaded %d accel and %d gyro samples", len(data.accel[0]["T"]), len(data.gyro[0]["T"]))
 
     _report_progress(progress_callback, 210)
+    _check_finite_samples(data)
     if not tclr:
         data.filter(2)  # apply moving average filter with 2s width
     _check_enough_temperatures(data)

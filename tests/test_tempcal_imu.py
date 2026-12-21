@@ -14,7 +14,7 @@ import os
 import struct
 import tempfile
 import unittest
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -28,10 +28,12 @@ from pymavlink.rotmat import Vector3
 from ardupilot_methodic_configurator.backend_bin_log import close_log
 from ardupilot_methodic_configurator.tempcal_imu import (
     AXES,
+    MIN_TEMPERATURE_SPAN,
     POLY_ORDER,
     Coefficients,
     IMUData,
     IMUfit,
+    _check_enough_temperatures,
     _draw_figure,
     _open_log,
     constrain,
@@ -560,30 +562,15 @@ def test_log_without_usable_imu_data_is_reported_and_closed(tmp_path, message_ty
     assert not outfile.exists()
 
 
-@pytest.mark.parametrize(
-    "temperature",
-    [
-        pytest.param(lambda _t: 25.0, id="constant"),
-        pytest.param(lambda t: 25.0 + 0.001 * (t % 7), id="only-sensor-noise"),
-        pytest.param(lambda t: 25.0 + 0.045 * t, id="drift-of-nine-degrees"),
-    ],
-)
-def test_log_with_too_little_temperature_variation_is_rejected_before_writing_results(tmp_path, temperature) -> None:
-    """
-    A fit that cannot be determined never replaces the results.
-
-    GIVEN: A log whose temperature never changes, or only by sensor noise or a few degrees
-    WHEN: The calibration runs
-    THEN: It raises an error that explains the problem
-    AND: No results file is written
-    """
+def _fake_imu_log(temperature: Callable[[int], float], acc_x: Callable[[int], float] = lambda _t: 0.0) -> SimpleNamespace:
+    """Build a log of 200 IMU samples, 10 per second, with the given temperature and X acceleration."""
     messages = [
         SimpleNamespace(
             get_type=lambda: "IMU",
             I=0,
             T=temperature(t),
             TimeUS=t * 100000,
-            AccX=0.0,
+            AccX=acc_x(t),
             AccY=0.0,
             AccZ=0.0,
             GyrX=0.0,
@@ -593,21 +580,92 @@ def test_log_with_too_little_temperature_variation_is_rejected_before_writing_re
         for t in range(200)
     ]
     queue = iter(messages)
-    log = SimpleNamespace(
+    return SimpleNamespace(
         recv_match=lambda **_kwargs: next(queue, None),
         counts={0: 0, 1: len(messages)},
         name_to_id={"PARM": 0, "IMU": 1},
         close=lambda: None,
     )
+
+
+@pytest.mark.parametrize(
+    ("temperature", "message"),
+    [
+        pytest.param(lambda _t: 25.0, "different temperatures", id="constant"),
+        pytest.param(lambda t: 25.0 + 0.001 * (t % 7), "needs at least 10 C", id="only-sensor-noise"),
+        pytest.param(lambda t: 25.0 + 0.045 * t, "needs at least 10 C", id="drift-of-nine-degrees"),
+        # 10.0 degrees in the log, but the 2 s filter that the fit uses trims the range to about 9.5
+        pytest.param(lambda t: 25.0 + 10.0 * t / 199, "needs at least 10 C", id="ten-degrees-before-the-filter"),
+    ],
+)
+def test_log_with_too_little_temperature_variation_is_rejected_before_writing_results(tmp_path, temperature, message) -> None:
+    """
+    A fit that cannot be determined never replaces the results.
+
+    GIVEN: A log whose temperature never changes, or only by sensor noise or a few degrees
+    WHEN: The calibration runs
+    THEN: It raises an error that explains the problem and, for a short range, the range that is needed
+    AND: No results file is written
+    """
     outfile = tmp_path / "results.param"
 
     with (
-        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
-        pytest.raises(ValueError, match="different temperatures"),
+        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=_fake_imu_log(temperature)),
+        pytest.raises(ValueError, match=message),
     ):
         IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
 
     assert not outfile.exists()
+
+
+def test_log_with_a_sample_that_is_not_a_number_is_rejected_before_writing_results(tmp_path) -> None:
+    """
+    One invalid sample never replaces a good results file with one that cannot be read.
+
+    GIVEN: A log whose temperature is fine but with one acceleration sample that is not a number
+    AND: A results file from an earlier calibration
+    WHEN: The calibration runs
+    THEN: It raises an error that explains the problem
+    AND: The earlier results file is untouched
+    """
+    outfile = tmp_path / "results.param"
+    outfile.write_text("INS_TCAL1_ENABLE 1\n", encoding="utf-8")
+    log = _fake_imu_log(lambda t: 20.0 + 0.1 * t, acc_x=lambda t: float("nan") if t == 50 else 0.0)
+
+    with (
+        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
+        pytest.raises(ValueError, match="not valid numbers"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+
+    assert outfile.read_text(encoding="utf-8") == "INS_TCAL1_ENABLE 1\n"
+
+
+@pytest.mark.parametrize(
+    ("span", "is_enough"),
+    [
+        pytest.param(MIN_TEMPERATURE_SPAN - 0.5, False, id="just-below"),
+        pytest.param(MIN_TEMPERATURE_SPAN + 0.5, True, id="just-above"),
+    ],
+)
+def test_temperature_range_is_checked_against_the_minimum_on_both_sides(span, *, is_enough) -> None:
+    """
+    The limit lets a log that covers enough temperature through and stops one that does not.
+
+    GIVEN: Samples of one IMU whose temperature covers a little less, or a little more, than the minimum
+    WHEN: The temperatures are checked
+    THEN: The log is accepted only when it covers the minimum
+    """
+    data = IMUData()
+    for i in range(50):
+        data.add_accel(0, 20.0 + span * i / 49, float(i), Vector3(0.0, 0.0, 0.0))
+        data.add_gyro(0, 20.0 + span * i / 49, float(i), Vector3(0.0, 0.0, 0.0))
+
+    if is_enough:
+        _check_enough_temperatures(data)
+    else:
+        with pytest.raises(ValueError, match="needs at least"):
+            _check_enough_temperatures(data)
 
 
 def test_figures_are_drawn_for_imus_with_gaps_in_their_numbers() -> None:
@@ -643,6 +701,26 @@ def test_command_line_reports_an_unusable_log_without_a_traceback() -> None:
         main()
 
     assert exit_info.value.code == 1
+
+
+def test_command_line_reports_the_error_of_an_unusable_log_once(caplog) -> None:
+    """
+    The user reads the reason once.
+
+    GIVEN: A log that cannot be calibrated from
+    WHEN: The command line tool runs
+    THEN: The reason is logged one time
+    """
+    with (
+        patch("sys.argv", ["tempcal_imu.py", "log.bin"]),
+        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=_fake_imu_log(lambda _t: 25.0)),
+        pytest.raises(SystemExit),
+    ):
+        main()
+
+    assert [record.getMessage() for record in caplog.records].count(
+        "The log file does not have enough different temperatures to calibrate the IMU"
+    ) == 1
 
 
 def _dataflash_log_without_gps(samples: int) -> bytes:
