@@ -289,7 +289,7 @@ def sample_parameters_46_with_scaling() -> dict[str, ParDict]:
         "00_default.param": ParDict(
             {
                 "GPS1_TYPE": Par(1.0, "GPS type"),
-                # PSC_ACCZ parameters that scale by 0.1 for P/I, 0.001 for IMAX
+                # PSC_ACCZ parameters that scale by 0.1 for P/I/D, 0.001 for IMAX
                 "PSC_ACCZ_P": Par(2.0, "Altitude P gain in cm/s²"),
                 "PSC_ACCZ_I": Par(1.5, "Altitude I gain"),
                 "PSC_ACCZ_IMAX": Par(500.0, "Altitude I max"),
@@ -501,13 +501,13 @@ class TestParameterUpgrade47:
         assert params["00_default.param"]["PSC_D_ACC_IMAX"].value == pytest.approx(0.5)
         assert "PSC_ACCZ_IMAX" not in params["00_default.param"]
 
-    def test_psc_accz_d_not_scaled_during_4_7_upgrade(self, sample_parameters_46_with_scaling) -> None:
+    def test_psc_accz_d_scaling_by_0_1(self, sample_parameters_46_with_scaling) -> None:
         """
-        PSC_ACCZ_D parameter is renamed but NOT scaled (scale=1.0) during 4.7 upgrade.
+        PSC_ACCZ_D parameter is scaled by 0.1, like P and I, during 4.7 upgrade.
 
         GIVEN: PSC_ACCZ_D=0.5 from firmware 4.6
         WHEN: upgrade_file_parameters_47 is called
-        THEN: PSC_D_ACC_D retains value 0.5 (scale factor 1.0), old name removed
+        THEN: PSC_D_ACC_D becomes 0.05, old name removed
         """
         # Arrange
         params = sample_parameters_46_with_scaling.copy()
@@ -516,7 +516,7 @@ class TestParameterUpgrade47:
         upgrade_file_parameters_47(params)
 
         # Assert
-        assert params["00_default.param"]["PSC_D_ACC_D"].value == pytest.approx(0.5)
+        assert params["00_default.param"]["PSC_D_ACC_D"].value == pytest.approx(0.05)
         assert "PSC_ACCZ_D" not in params["00_default.param"]
 
     def test_cm_to_m_scaling_by_0_01(self, sample_parameters_46_with_scaling) -> None:
@@ -651,6 +651,31 @@ class TestParameterUpgrade47:
 
         # Assert
         assert params["00_default.param"] == already_47
+
+    @pytest.mark.parametrize(
+        ("old_name", "new_name"),
+        [
+            ("PSC_JERK_XY", "PSC_NE_JERK"),
+            ("PSC_JERK_Z", "PSC_D_JERK"),
+        ],
+    )
+    def test_user_keeps_position_controller_jerk_limits_when_upgrading_to_4_7(self, old_name: str, new_name: str) -> None:
+        """
+        Position controller jerk limits get the names used by the 4.7.3 firmware.
+
+        GIVEN: A 4.6 project with the horizontal or vertical position controller jerk limit
+        WHEN: It is upgraded for a flight controller running 4.7.3
+        THEN: The parameter is renamed to PSC_NE_JERK or PSC_D_JERK (4.7.1 renamed 4.7.0's PSC_JERK_NE and PSC_JERK_D)
+        AND: The value in m/s/s/s and the comment are unchanged
+        """
+        # Arrange
+        params = {"64_position_controller.param": ParDict({old_name: Par(25.0, "tuned for this vehicle")})}
+
+        # Act
+        upgrade_parameters_for_firmware_version("4.6.3", "4.7.3", params)
+
+        # Assert: Only the 4.7.3 name remains, with the same value and comment
+        assert params["64_position_controller.param"] == ParDict({new_name: Par(25.0, "tuned for this vehicle")})
 
     def test_sr0_sr1_mapped_to_mav1_mav2_when_serial0_serial1_use_mavlink(self, sample_parameters_46_with_scaling) -> None:
         """

@@ -47,7 +47,6 @@ PARAM_UPGRADE_DICT_47: dict[str, tuple[str, float]] = {
     # name-only renames (same units, scale=1.0)
     "EK3_MAX_FLOW": ("EK3_FLOW_MAX", 1.0),
     "PHLD_BRAKE_RATE": ("PHLD_BRK_RATE", 1.0),
-    "PSC_ACCZ_D": ("PSC_D_ACC_D", 1.0),
     "PSC_ACCZ_D_FF": ("PSC_D_ACC_D_FF", 1.0),
     "PSC_ACCZ_FF": ("PSC_D_ACC_FF", 1.0),
     "PSC_ACCZ_FLTD": ("PSC_D_ACC_FLTD", 1.0),
@@ -57,8 +56,8 @@ PARAM_UPGRADE_DICT_47: dict[str, tuple[str, float]] = {
     "PSC_ACCZ_NTF": ("PSC_D_ACC_NTF", 1.0),
     "PSC_ACCZ_PDMX": ("PSC_D_ACC_PDMX", 1.0),
     "PSC_ACCZ_SMAX": ("PSC_D_ACC_SMAX", 1.0),
-    "PSC_JERK_XY": ("PSC_JERK_NE", 1.0),
-    "PSC_JERK_Z": ("PSC_JERK_D", 1.0),
+    "PSC_JERK_XY": ("PSC_NE_JERK", 1.0),
+    "PSC_JERK_Z": ("PSC_D_JERK", 1.0),
     "PSC_POSXY_P": ("PSC_NE_POS_P", 1.0),
     "PSC_POSZ_P": ("PSC_D_POS_P", 1.0),
     "PSC_VELXY_D": ("PSC_NE_VEL_D", 1.0),
@@ -142,9 +141,10 @@ PARAM_UPGRADE_DICT_47: dict[str, tuple[str, float]] = {
     "WPNAV_SPEED": ("WP_SPD", 0.01),
     "WPNAV_SPEED_DN": ("WP_SPD_DN", 0.01),
     "WPNAV_SPEED_UP": ("WP_SPD_UP", 0.01),
-    # PSC_ACCZ → PSC_D_ACC: P and I scale by /10, IMAX by /1000
+    # PSC_ACCZ → PSC_D_ACC: P, I and D scale by /10, IMAX by /1000
     "PSC_ACCZ_P": ("PSC_D_ACC_P", 0.1),
     "PSC_ACCZ_I": ("PSC_D_ACC_I", 0.1),
+    "PSC_ACCZ_D": ("PSC_D_ACC_D", 0.1),
     "PSC_ACCZ_IMAX": ("PSC_D_ACC_IMAX", 0.001),
 }
 
