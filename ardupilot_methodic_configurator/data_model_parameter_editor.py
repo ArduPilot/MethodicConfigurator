@@ -507,7 +507,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             else False
         )
 
-    def handle_imu_temperature_calibration_workflow(  # pylint: disable=too-many-arguments, too-many-positional-arguments
+    def handle_imu_temperature_calibration_workflow(  # pylint: disable=too-many-arguments, too-many-positional-arguments, too-many-locals
         self,
         selected_file: str,
         ask_user_confirmation: AskConfirmationCallback,

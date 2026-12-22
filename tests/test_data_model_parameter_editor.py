@@ -3853,6 +3853,35 @@ class TestIMUTemperatureCalibrationMethods:
             mock_imufit.assert_called_once()
             show_error.assert_called_once()
 
+    def test_warnings_of_a_calibration_in_the_background_are_shown_by_the_workflow(self, parameter_editor) -> None:
+        """
+        The user interface gets the warnings back from the place where the calibration ran.
+
+        GIVEN: A calibration that runs in a background runner and ends with a warning
+        WHEN: The user runs the IMU temperature calibration
+        THEN: The runner returns the result to the workflow
+        AND: The workflow shows the warning, from the thread that called it
+        """
+        with patch("ardupilot_methodic_configurator.data_model_parameter_editor.IMUfit") as mock_imufit:
+            parameter_editor._local_filesystem.tempcal_imu_result_param_tuple.return_value = (
+                "03_imu.param",
+                "/vehicle/03_imu.param",
+            )
+            mock_imufit.return_value = CalibrationResult(warnings=("IMU 4 was left out",))
+            show_warning = MagicMock()
+
+            result = parameter_editor.handle_imu_temperature_calibration_workflow(
+                "03_imu.param",
+                ask_user_confirmation=MagicMock(return_value=True),
+                select_file=MagicMock(return_value="flight.bin"),
+                show_warning=show_warning,
+                show_error=MagicMock(),
+                run_in_background=lambda task: task(),
+            )
+
+            assert result is True
+            show_warning.assert_called_with("IMU temperature calibration", "IMU 4 was left out")
+
     def test_handle_imu_temperature_calibration_workflow_user_declines_confirmation(self, parameter_editor) -> None:
         """
         User declines IMU calibration confirmation.
