@@ -98,6 +98,12 @@ class PlaneAutotuneEvidence:
     unassigned: list[PlaneAutotuneEvent] = field(default_factory=list)
 
 
+def _add_diagnostic(codes: list[str], code: str) -> None:
+    """Bound diagnostic accumulation while preserving first-observed order."""
+    if code not in codes:
+        codes.append(code)
+
+
 def _number(value: object) -> float | None:
     try:
         number = float(value)  # type: ignore[arg-type]
@@ -116,12 +122,12 @@ def _firmware(log_data: LogData, result: PlaneAutotuneEvidence) -> None:
     version = log_data.firmware_version
     result.firmware_supported = log_data.vehicle_type == "ArduPlane" and version is not None and version[:2] == (4, 7)
     if not result.firmware_supported:
-        result.issues.append("UNSUPPORTED_OR_UNIDENTIFIED_FIRMWARE")
+        _add_diagnostic(result.issues, "UNSUPPORTED_OR_UNIDENTIFIED_FIRMWARE")
         return
     if version is not None and version[2] not in (0, 1, 2, 3):
-        result.qualifications.append("FUTURE_47_PATCH_COMPATIBILITY_ASSUMED")
+        _add_diagnostic(result.qualifications, "FUTURE_47_PATCH_COMPATIBILITY_ASSUMED")
     if not _fields(log_data, "VER", ("FWS",)):
-        result.qualifications.append("BUILD_IDENTITY_UNAVAILABLE")
+        _add_diagnostic(result.qualifications, "BUILD_IDENTITY_UNAVAILABLE")
         return
     texts = log_data.get_field("VER", "FWS")
     for text in texts:
@@ -129,16 +135,16 @@ def _firmware(log_data: LogData, result: PlaneAutotuneEvidence) -> None:
         identity = re.match(r"^(Ardu\w+) V(\d+)\.(\d+)\.(\d+)", label)
         if identity and (identity[1] != "ArduPlane" or tuple(map(int, identity.group(2, 3, 4))) != version):
             result.firmware_supported = False
-            result.issues.append("CONFLICTING_FIRMWARE_IDENTITY")
+            _add_diagnostic(result.issues, "CONFLICTING_FIRMWARE_IDENTITY")
         # Numeric identity deliberately does not certify prerelease/custom semantics.
         if version is not None:
             expected = "ArduPlane V" + ".".join(map(str, version))
             if label == "ArduPlane V4.7.0-beta7 (97775f82)":
-                result.qualifications.append("AUDITED_PRERELEASE_97775F82")
+                _add_diagnostic(result.qualifications, "AUDITED_PRERELEASE_97775F82")
             elif re.fullmatch(re.escape(expected) + r"(?: \([0-9a-fA-F]+\))?", label) is None:
-                result.qualifications.append("UNVERIFIED_PRERELEASE_OR_CUSTOM_BUILD")
+                _add_diagnostic(result.qualifications, "UNVERIFIED_PRERELEASE_OR_CUSTOM_BUILD")
     if len(texts) == 0:
-        result.qualifications.append("BUILD_IDENTITY_UNAVAILABLE")
+        _add_diagnostic(result.qualifications, "BUILD_IDENTITY_UNAVAILABLE")
 
 
 def _message(text: str, time_s: float, ordinal: int) -> PlaneAutotuneEvent | None:
@@ -194,11 +200,11 @@ class PlaneAutotuneDetector:  # pylint: disable=too-few-public-methods
                 time_s = _number(timestamp)
                 if time_s is None or time_s < 0:
                     state = EvidenceState.INVALID
-                    result.issues.append(f"{source}_INVALID_OR_DECREASING_TIME")
+                    _add_diagnostic(result.issues, f"{source}_INVALID_OR_DECREASING_TIME")
                     continue
                 if time_s < previous:
                     state = EvidenceState.INVALID
-                    result.issues.append(f"{source}_INVALID_OR_DECREASING_TIME")
+                    _add_diagnostic(result.issues, f"{source}_INVALID_OR_DECREASING_TIME")
                 previous = time_s
                 if source == "MSG":
                     event = _message(str(value).strip(), time_s, ordinal)
@@ -208,11 +214,11 @@ class PlaneAutotuneDetector:  # pylint: disable=too-few-public-methods
                     axis = _number(value)
                     if axis is None or axis not in (0, 1, 2):
                         state = EvidenceState.INVALID
-                        result.issues.append("ATRP_INVALID_AXIS")
+                        _add_diagnostic(result.issues, "ATRP_INVALID_AXIS")
                     else:
                         events.append(PlaneAutotuneEvent(time_s, ordinal, source, "activity", PlaneAutotuneAxis(int(axis))))
         else:
-            result.issues.append(f"{source}_REQUIRED_FIELDS_UNAVAILABLE")
+            _add_diagnostic(result.issues, f"{source}_REQUIRED_FIELDS_UNAVAILABLE")
         if source == "MSG":
             result.message_state = state
         else:
@@ -245,7 +251,7 @@ class PlaneAutotuneDetector:  # pylint: disable=too-few-public-methods
                     if selected is None or (opened.selected_axes is not None and set(opened.selected_axes) != set(selected)):
                         opened.selection_ambiguous = True
                         opened.selected_axes = None
-                        result.issues.append("SELECTION_AMBIGUOUS")
+                        _add_diagnostic(result.issues, "SELECTION_AMBIGUOUS")
                     elif not opened.selection_ambiguous:
                         opened.selected_axes = selected
 
@@ -259,7 +265,7 @@ class PlaneAutotuneDetector:  # pylint: disable=too-few-public-methods
         for event in events:
             if event.time_s in boundaries:
                 result.unassigned.append(event)
-                result.issues.append("ATRP_BOUNDARY_ORDER_AMBIGUOUS")
+                _add_diagnostic(result.issues, "ATRP_BOUNDARY_ORDER_AMBIGUOUS")
                 continue
             owner = next(
                 (
