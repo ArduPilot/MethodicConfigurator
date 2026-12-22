@@ -33,6 +33,7 @@ from ardupilot_methodic_configurator.tempcal_imu import (
     AXES,
     MIN_TEMPERATURE_SPAN,
     POLY_ORDER,
+    PROGRESS_DONE,
     CalibrationError,
     CalibrationResult,
     Coefficients,
@@ -410,6 +411,32 @@ def test_imufit_writes_parameters_from_a_log(tmp_path) -> None:
     assert "INS_TCAL1_GYR3_Z" in content
     assert 200 in progress
     assert 210 in progress
+
+
+def test_progress_only_goes_forward_and_ends_when_the_figures_are_shown(tmp_path) -> None:
+    """
+    A progress bar can trust what the calibration reports.
+
+    GIVEN: A log that can be calibrated and a GUI that shows the figures
+    WHEN: The calibration runs and reports its progress
+    THEN: The reported values never go back
+    AND: The last one is PROGRESS_DONE, which tells the GUI that the calibration is finished
+    AND: Nothing is reported above it
+    """
+    progress: list[int] = []
+
+    with _reading(_imu_messages(lambda t: 20.0 + 0.1 * t)):
+        IMUfit(
+            str(tmp_path / "log.bin"),
+            str(tmp_path / "results.param"),
+            progress_callback=progress.append,
+            show_figures=lambda _figures: None,
+        )
+
+    assert progress == sorted(progress)
+    assert progress[-1] == PROGRESS_DONE
+    assert PROGRESS_DONE not in progress[:-1]
+    assert max(progress) == PROGRESS_DONE
 
 
 def test_failed_calibration_keeps_previous_results_file(tmp_path) -> None:

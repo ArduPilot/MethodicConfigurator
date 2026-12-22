@@ -84,6 +84,15 @@ TEMP_REF = 35.0
 # use exponential notation
 SCALE_FACTOR = 1.0e6
 
+# The progress reported to the callback goes from 0 to PROGRESS_DONE. The three thirds are: opening the log (the reader
+# reports 0 to 100), reading it (100 to 200) and the fit (210 to 280); the figures are the last steps.
+PROGRESS_READING = 100
+PROGRESS_DATA_READ = 210
+PROGRESS_FIT = 220
+PROGRESS_FIT_SPAN = 60
+PROGRESS_GYRO_FIGURES = 290
+PROGRESS_DONE = 300
+
 AXES = ["X", "Y", "Z"]
 AXEST = ["X", "Y", "Z", "T", "time"]
 
@@ -381,7 +390,7 @@ def _make_progress_reporter(total_msgs: int, callback: Callable[[int], None] | N
         state["msgcnt"] += 1
         new_pct = (100 * state["msgcnt"]) // total_msgs
         if new_pct != state["pct"]:
-            callback(100 + new_pct)
+            callback(PROGRESS_READING + new_pct)
             state["pct"] = new_pct
 
     return report
@@ -652,11 +661,11 @@ def _draw_and_show_figures(  # pylint: disable=too-many-arguments, too-many-posi
         new_figure = _select_figure_factory(show_figures)
         gyro_figure = generate_tempcal_gyro_figures(figpath, data, c, clog, num_imus, log_parm, new_figure)
 
-        _report_progress(progress_callback, 290)
+        _report_progress(progress_callback, PROGRESS_GYRO_FIGURES)
 
         accel_figure = generate_tempcal_accel_figures(figpath, data, c, clog, num_imus, log_parm, new_figure)
 
-        _report_progress(progress_callback, 300)
+        _report_progress(progress_callback, PROGRESS_DONE)
 
         if show_figures:
             show_figures([gyro_figure, accel_figure])
@@ -689,7 +698,7 @@ def _calibrate(  # pylint: disable=too-many-arguments, too-many-positional-argum
         sum(len(data.gyro[imu]["T"]) for imu in data.IMUs()),
     )
 
-    _report_progress(progress_callback, 210)
+    _report_progress(progress_callback, PROGRESS_DATA_READ)
     _check_finite_samples(data)
     if not options.tclr:
         data.filter(2)  # apply moving average filter with 2s width
@@ -738,12 +747,12 @@ def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments
 
 
 def _make_fit_reporter(callback: Callable[[int], None] | None, num_fits: int) -> Callable[[], None]:
-    """Report the start of the fit as 220 and return a callable to be called after each of the num_fits fits."""
+    """Report the start of the fit and return a callable to be called after each of the num_fits fits."""
     if callback is None:
         return lambda: None
 
-    progress = 220
-    step = int(60 / num_fits)
+    progress = PROGRESS_FIT
+    step = int(PROGRESS_FIT_SPAN / num_fits)
     callback(progress)
 
     def report() -> None:

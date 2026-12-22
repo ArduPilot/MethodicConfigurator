@@ -99,6 +99,7 @@ from ardupilot_methodic_configurator.macos_utilities import is_macos_sequoia_or_
 from ardupilot_methodic_configurator.plugins.plugin_constants import PLUGIN_CONTROL_SURFACE_SETUP, PLUGIN_MOTOR_TEST
 from ardupilot_methodic_configurator.plugins.plugin_factory import plugin_factory
 from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginPauseReason, resolve_plugin_lifecycle
+from ardupilot_methodic_configurator.tempcal_imu import PROGRESS_DONE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable
@@ -1776,13 +1777,13 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
             def hide_progress_window_when_complete(percent: int) -> None:
                 tempcal_imu_progress_window.update_progress_bar_300_pct(percent)
-                if percent >= 300:
+                if percent >= PROGRESS_DONE:
                     # Only hide it: it must not stay on screen while the result graphs are open
                     with contextlib.suppress(tk.TclError):  # the user may have closed it
                         tempcal_imu_progress_window.progress_window.withdraw()
 
             report = callbacks.progress(lambda percent, _total: hide_progress_window_when_complete(percent))
-            return lambda percent: report(percent, 300)
+            return lambda percent: report(percent, PROGRESS_DONE)
 
         def show_figures(figures: list) -> None:
             # The graphs must not open before the progress window is out of the way
