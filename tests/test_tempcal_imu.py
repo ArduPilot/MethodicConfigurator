@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from collections.abc import Callable, Generator
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -30,7 +30,10 @@ from ardupilot_methodic_configurator.tempcal_imu import (
     AXES,
     MIN_TEMPERATURE_SPAN,
     POLY_ORDER,
+    CalibrationError,
+    CalibrationResult,
     Coefficients,
+    FitOptions,
     IMUData,
     IMUfit,
     _check_enough_temperatures,
@@ -210,7 +213,7 @@ class TestIMUData(unittest.TestCase):
 
         # Test mismatched data
         del self.data.gyro[1]
-        with pytest.raises(ValueError, match="doesn't match"):
+        with pytest.raises(CalibrationError, match="different IMUs"):
             self.data.IMUs()
 
     def test_moving_average(self) -> None:
@@ -396,7 +399,7 @@ def test_imufit_writes_parameters_from_a_log(tmp_path) -> None:
     progress: list[int] = []
 
     with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
-        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, progress.append)  # noqa: FBT003
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True, progress_callback=progress.append)
 
     content = outfile.read_text(encoding="utf-8")
     assert "INS_TCAL1_ENABLE 1" in content
@@ -554,9 +557,9 @@ def test_log_without_usable_imu_data_is_reported_and_closed(tmp_path, message_ty
 
     with (
         patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
-        pytest.raises(ValueError, match="no usable IMU data"),
+        pytest.raises(CalibrationError, match="no usable IMU data"),
     ):
-        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
 
     assert closed == [True]
     assert not outfile.exists()
@@ -616,9 +619,9 @@ def test_log_with_too_little_temperature_variation_is_rejected_before_writing_re
 
     with (
         patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=_fake_imu_log(temperature)),
-        pytest.raises(ValueError, match=message),
+        pytest.raises(CalibrationError, match=message),
     ):
-        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
 
     assert not outfile.exists()
 
@@ -639,9 +642,9 @@ def test_log_with_a_sample_that_is_not_a_number_is_rejected_before_writing_resul
 
     with (
         patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
-        pytest.raises(ValueError, match="not valid numbers"),
+        pytest.raises(CalibrationError, match="not valid numbers"),
     ):
-        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
 
     assert outfile.read_text(encoding="utf-8") == "INS_TCAL1_ENABLE 1\n"
 
@@ -669,7 +672,7 @@ def test_temperature_range_is_checked_against_the_minimum_on_both_sides(span, *,
     if is_enough:
         _check_enough_temperatures(data)
     else:
-        with pytest.raises(ValueError, match="needs at least"):
+        with pytest.raises(CalibrationError, match="needs at least"):
             _check_enough_temperatures(data)
 
 
@@ -687,9 +690,9 @@ def test_log_whose_samples_have_no_time_between_them_is_rejected_before_writing_
 
     with (
         patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
-        pytest.raises(ValueError, match="without any time between them"),
+        pytest.raises(CalibrationError, match="without any time between them"),
     ):
-        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
 
     assert not outfile.exists()
 
@@ -706,9 +709,183 @@ def test_log_without_the_first_imu_is_calibrated(tmp_path) -> None:
     log = _fake_imu_log(lambda t: 20.0 + 0.1 * t, imu=1)
 
     with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
-        IMUfit(str(tmp_path / "log.bin"), str(outfile), True, False, False, False, None, None)  # noqa: FBT003
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
 
     assert "INS_TCAL2_ENABLE" in outfile.read_text(encoding="utf-8")
+
+
+def _dataflash_log_without_gps(samples: int, imu_format: bytes = b"QB") -> bytes:
+    """Build a minimal binary log holding IMU messages and no GPS message."""
+    header = b"\xa3\x95"
+    fmt_layout = "<BB4s16s64s"
+    fmt_fmt = header + bytes([128]) + struct.pack(fmt_layout, 128, 89, b"FMT", b"BBnNZ", b"Type,Length,Name,Format,Columns")
+    imu_fmt = header + bytes([128]) + struct.pack(fmt_layout, 129, 12, b"IMU", imu_format, b"TimeUS,I")
+    imu = b"".join(header + bytes([129]) + struct.pack("<QB", 1000 * i, 0) for i in range(samples))
+    return fmt_fmt + imu_fmt + imu
+
+
+_PREVIOUS_RESULTS = "INS_TCAL1_ENABLE 1\n"
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        pytest.param(b"", "damaged or is not an ArduPilot log|could not be processed", id="empty-file"),
+        pytest.param(bytes(range(256)) * 16, "no usable IMU data", id="not-a-log"),
+        pytest.param(
+            _dataflash_log_without_gps(5, imu_format=b"QJ"), "damaged or is not an ArduPilot log", id="bad-format-character"
+        ),
+        pytest.param(None, "could not be used", id="missing-file"),
+    ],
+)
+def test_damaged_log_is_reported_as_a_calibration_error_and_leaves_the_results_untouched(tmp_path, content, message) -> None:
+    """
+    Whatever is wrong with the log, the caller gets one kind of error and its old results are safe.
+
+    GIVEN: A log that is empty, is not a log, has a damaged format description, or does not exist
+    AND: A results file from an earlier calibration
+    WHEN: The calibration runs
+    THEN: It raises a CalibrationError with an explanation, and nothing else
+    AND: The earlier results file is untouched
+    """
+    logfile = tmp_path / "log.bin"
+    if content is not None:
+        logfile.write_bytes(content)
+    outfile = tmp_path / "results.param"
+    outfile.write_text(_PREVIOUS_RESULTS, encoding="utf-8")
+
+    with pytest.raises(CalibrationError, match=message) as error:
+        IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    assert error.type is CalibrationError
+    assert outfile.read_text(encoding="utf-8") == _PREVIOUS_RESULTS
+
+
+def test_log_is_closed_when_pymavlink_fails_to_open_it(tmp_path) -> None:
+    """
+    A failed opening leaves nothing open, so the log file can be moved or deleted afterwards.
+
+    GIVEN: pymavlink opens the log file and then fails while reading its format descriptions
+    WHEN: The log is opened
+    THEN: The file and its memory map are closed
+    AND: The failure is reported as a CalibrationError
+    """
+    file_handle, memory_map = MagicMock(), MagicMock()
+
+    def open_then_fail(self, *_args, **_kwargs) -> None:
+        self.filehandle, self.data_map = file_handle, memory_map
+        msg = "Unsupported format char"
+        raise Exception(msg)  # pylint: disable=broad-exception-raised  # the bare Exception that pymavlink raises
+
+    with (
+        patch.object(DFReader.DFReader_binary, "__init__", open_then_fail),
+        pytest.raises(CalibrationError, match="damaged or is not an ArduPilot log"),
+    ):
+        _open_log(str(tmp_path / "log.bin"), None)
+
+    file_handle.close.assert_called_once_with()
+    memory_map.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("show_figures", "figpath"),
+    [
+        pytest.param(MagicMock(side_effect=RuntimeError("window failed")), None, id="window-cannot-be-opened"),
+        pytest.param(lambda _figures: None, "missing-folder", id="graph-cannot-be-saved"),
+    ],
+)
+def test_figure_problems_are_warnings_because_the_results_are_already_written(tmp_path, show_figures, figpath) -> None:
+    """
+    A problem with the graphs never invalidates a calibration that is already written.
+
+    GIVEN: A log that can be calibrated and figures that cannot be shown, or saved
+    WHEN: The calibration runs
+    THEN: The results file is written
+    AND: The result carries a warning that explains the problem, and nothing is raised
+    """
+    outfile = tmp_path / "results.param"
+    log = _fake_imu_log(lambda t: 20.0 + 0.1 * t)
+
+    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
+        result = IMUfit(
+            str(tmp_path / "log.bin"),
+            str(outfile),
+            figpath=str(tmp_path / figpath) if figpath else None,
+            show_figures=show_figures,
+        )
+
+    assert "INS_TCAL1_ENABLE" in outfile.read_text(encoding="utf-8")
+    assert len(result.warnings) == 1
+    assert "could not be drawn, saved or shown" in result.warnings[0]
+
+
+def test_successful_calibration_shows_the_figures_and_has_no_warnings(tmp_path) -> None:
+    """
+    A calibration without problems tells the caller there is nothing to report.
+
+    GIVEN: A log that can be calibrated
+    WHEN: The calibration runs with a GUI that shows the figures
+    THEN: The results file is written and the GUI receives the gyro and accel figures
+    AND: The result has no warnings
+    """
+    shown: list[list[Figure]] = []
+
+    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=_fake_imu_log(lambda t: 20.0 + 0.1 * t)):
+        result = IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"), show_figures=shown.append)
+
+    assert result == CalibrationResult()
+    assert [len(figures) for figures in shown] == [2]
+    assert (tmp_path / "results.param").exists()
+
+
+def test_error_in_the_code_itself_is_not_disguised_as_a_damaged_log(tmp_path) -> None:
+    """
+    Only what a damaged log can cause becomes a CalibrationError.
+
+    GIVEN: A bug that raises a TypeError while the log is read
+    WHEN: The calibration runs
+    THEN: The TypeError reaches the caller, so it gets noticed and fixed
+    """
+    with (
+        patch("ardupilot_methodic_configurator.tempcal_imu._read_log", side_effect=TypeError("bug")),
+        pytest.raises(TypeError, match="bug"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"))
+
+
+def test_options_of_the_command_line_cannot_be_passed_by_position(tmp_path) -> None:
+    """
+    Swapping two adjacent flags cannot go unnoticed.
+
+    GIVEN: The old call style, with the flags after the file names
+    WHEN: The calibration is called with them by position
+    THEN: Python refuses the call
+    """
+    with pytest.raises(TypeError):
+        IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"), True, False)  # type: ignore[misc]  # noqa: FBT003  # pylint: disable=too-many-function-args
+
+
+def test_command_line_passes_its_options_and_reports_the_warnings(caplog) -> None:
+    """
+    The command line maps its flags to the options of the calibration and shows what it warns about.
+
+    GIVEN: A command line with --online and --tclr, and a calibration that finishes with a warning
+    WHEN: The command line tool runs
+    THEN: The calibration receives those options
+    AND: The warning is logged and the tool does not exit with an error
+    """
+    calibration = MagicMock(return_value=CalibrationResult(warnings=("graphs failed",)))
+
+    with (
+        patch("sys.argv", ["tempcal_imu.py", "--online", "--tclr", "--no-graph", "log.bin"]),
+        patch("ardupilot_methodic_configurator.tempcal_imu.IMUfit", calibration),
+        caplog.at_level("WARNING"),
+    ):
+        main()
+
+    assert calibration.call_args.kwargs["options"] == FitOptions(log_parm=False, online=True, tclr=True)
+    assert calibration.call_args.kwargs["no_graph"] is True
+    assert "graphs failed" in caplog.text
 
 
 def test_figures_are_drawn_for_imus_with_gaps_in_their_numbers() -> None:
@@ -738,42 +915,12 @@ def test_command_line_reports_an_unusable_log_without_a_traceback() -> None:
     """
     with (
         patch("sys.argv", ["tempcal_imu.py", "log.bin"]),
-        patch("ardupilot_methodic_configurator.tempcal_imu.IMUfit", side_effect=ValueError("no data")),
+        patch("ardupilot_methodic_configurator.tempcal_imu.IMUfit", side_effect=CalibrationError("no data")),
         pytest.raises(SystemExit) as exit_info,
     ):
         main()
 
     assert exit_info.value.code == 1
-
-
-def test_command_line_reports_the_error_of_an_unusable_log_once(caplog) -> None:
-    """
-    The user reads the reason once.
-
-    GIVEN: A log that cannot be calibrated from
-    WHEN: The command line tool runs
-    THEN: The reason is logged one time
-    """
-    with (
-        patch("sys.argv", ["tempcal_imu.py", "log.bin"]),
-        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=_fake_imu_log(lambda _t: 25.0)),
-        pytest.raises(SystemExit),
-    ):
-        main()
-
-    assert [record.getMessage() for record in caplog.records].count(
-        "The log file does not have enough different temperatures to calibrate the IMU"
-    ) == 1
-
-
-def _dataflash_log_without_gps(samples: int) -> bytes:
-    """Build a minimal binary log holding IMU messages and no GPS message."""
-    header = b"\xa3\x95"
-    fmt_layout = "<BB4s16s64s"
-    fmt_fmt = header + bytes([128]) + struct.pack(fmt_layout, 128, 89, b"FMT", b"BBnNZ", b"Type,Length,Name,Format,Columns")
-    imu_fmt = header + bytes([128]) + struct.pack(fmt_layout, 129, 12, b"IMU", b"QB", b"TimeUS,I")
-    imu = b"".join(header + bytes([129]) + struct.pack("<QB", 1000 * i, 0) for i in range(samples))
-    return fmt_fmt + imu_fmt + imu
 
 
 def test_binary_log_without_gps_is_opened_without_reading_every_message(tmp_path) -> None:

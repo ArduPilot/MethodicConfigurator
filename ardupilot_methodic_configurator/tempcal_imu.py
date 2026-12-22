@@ -12,6 +12,7 @@ SPDX-FileCopyrightText: 2021 Andrew Tridgell <andrew@tridgell.net>, 2024-2026 Am
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import contextlib
 import logging
 import math
 import os
@@ -19,6 +20,7 @@ import re
 import sys
 from argparse import ArgumentParser
 from collections.abc import Callable, Generator, Iterable
+from dataclasses import dataclass
 from functools import partial
 from typing import IO, Any
 
@@ -34,6 +36,31 @@ from ardupilot_methodic_configurator.backend_safe_file_io import safe_write
 
 # fit an order 3 polynomial
 POLY_ORDER = 3
+
+
+class CalibrationError(ValueError):
+    """
+    The calibration cannot be done from this log.
+
+    The message is translated and meant for the user. When it is raised the results file is untouched.
+    """
+
+
+@dataclass(frozen=True)
+class FitOptions:
+    """Options that only the command line uses."""
+
+    log_parm: bool = False  # show the corrections that the log already holds
+    online: bool = False  # fit like the online learning of ArduPilot
+    tclr: bool = False  # read the TCLR messages of the log instead of the IMU messages
+
+
+@dataclass(frozen=True)
+class CalibrationResult:
+    """What a finished calibration tells the caller. The results file has been written."""
+
+    warnings: tuple[str, ...] = ()  # translated texts about problems that do not invalidate the results
+
 
 # The least temperature range, in degrees Celsius, that a log needs to be calibrated from. Below this the
 # temperature does not move enough and the fit cannot be trusted.
@@ -253,9 +280,7 @@ class IMUData:
     def IMUs(self) -> list[int]:  # noqa: N802
         """Return list of IMUs."""
         if len(self.accel.keys()) != len(self.gyro.keys()):
-            msg = "accel and gyro data doesn't match"
-            logging.critical(msg)
-            raise ValueError(msg)
+            raise CalibrationError(_("The accelerometer and the gyroscope of the log file have different IMUs"))
         return list(self.accel)
 
     def add_accel(self, imu: int, temperature: float, time: float, value: Vector3) -> None:
@@ -280,7 +305,7 @@ class IMUData:
         """Apply moving average filter of width width_s seconds."""
         nseconds = data["time"][-1] - data["time"][0]
         if not nseconds > 0:
-            raise ValueError(_("The log file has IMU samples without any time between them"))
+            raise CalibrationError(_("The log file has IMU samples without any time between them"))
         nsamples = len(data["time"])
         window = int(nsamples / nseconds) * width_s
         if window > 1:
@@ -447,9 +472,7 @@ def _handle_imu_message(
         acc = acc.rotate_by_inverse_id(orientation)
         gyr = gyr.rotate_by_inverse_id(orientation)
     if acc is None or gyr is None:
-        error = _("Invalid AHRS_ORIENTATION: {}").format(orientation)
-        logging.critical(error)
-        raise ValueError(error)
+        raise CalibrationError(_("Invalid AHRS_ORIENTATION: {}").format(orientation))
 
     if c.enable[imu] == 1:
         acc -= c.correction_accel(imu, temp)
@@ -496,18 +519,36 @@ class _BinLogWithoutClock(DFReader.DFReader_binary):  # type: ignore[misc]  # py
     message of the log looking for one before the reading starts, and reports no progress meanwhile.
     """
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+        try:
+            super().__init__(*args, **kwargs)
+        except BaseException:
+            # pymavlink opens the file before it reads it and never closes it when it fails half way,
+            # which on Windows keeps the file locked until the garbage collector runs
+            for name in ("data_map", "filehandle"):
+                with contextlib.suppress(AttributeError, OSError, ValueError):
+                    getattr(self, name).close()
+            raise
+
     def init_clock(self) -> None:
         self.clock = DFReader.DFReaderClock_usec()
 
 
 def _open_log(logfile: str, progress_callback: Callable[[int], None] | None) -> Any:  # noqa: ANN401
-    if logfile.lower().endswith(".bin"):
-        return _BinLogWithoutClock(logfile, progress_callback=progress_callback)
-    return mavutil.mavlink_connection(logfile, progress_callback=progress_callback)
+    try:
+        if logfile.lower().endswith(".bin"):
+            return _BinLogWithoutClock(logfile, progress_callback=progress_callback)
+        return mavutil.mavlink_connection(logfile, progress_callback=progress_callback)
+    except OSError:
+        raise
+    except Exception as error:
+        # pymavlink raises a bare Exception for a log whose format description it cannot use
+        msg = _("The log file is damaged or is not an ArduPilot log: {error}").format(error=error)
+        raise CalibrationError(msg) from error
 
 
 def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None] | None) -> tuple[IMUData, Coefficients]:
-    """Read the IMU samples and the parameters of a log, raising ValueError if it has no usable data."""
+    """Read the IMU samples and the parameters of a log, raising CalibrationError if it has no usable data."""
     mlog = _open_log(logfile, progress_callback)
 
     data = IMUData()
@@ -519,7 +560,7 @@ def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None]
 
     try:
         if any(mtype not in mlog.name_to_id for mtype in messages):
-            raise ValueError(error)
+            raise CalibrationError(error)
         total_msgs = sum(mlog.counts[mlog.name_to_id[mtype]] for mtype in messages)
         logging.info("Found %d messages", total_msgs)
 
@@ -536,52 +577,78 @@ def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None]
 
     # the filter and the fit need at least two samples of each sensor
     if not data.IMUs() or any(len(sensor[imu]["T"]) < 2 for sensor in (data.accel, data.gyro) for imu in data.IMUs()):
-        raise ValueError(error)
+        raise CalibrationError(error)
 
     return data, c
 
 
 def _check_finite_samples(data: IMUData) -> None:
-    """Raise ValueError if any sample is not a finite number, because the fit would write a calibration nobody can read."""
+    """Raise CalibrationError if a sample is not a finite number: the fit would write a calibration nobody can read."""
     for sensor in (data.accel, data.gyro):
         for imu in data.IMUs():
             if not all(np.isfinite(values).all() for values in sensor[imu].values()):
-                raise ValueError(_("The log file has IMU samples that are not valid numbers"))
+                raise CalibrationError(_("The log file has IMU samples that are not valid numbers"))
 
 
 def _check_enough_temperatures(data: IMUData) -> None:
-    """Raise ValueError if a sensor has too few different temperatures, or too narrow a range, for the polynomial fit."""
+    """Raise CalibrationError if a sensor has too few different temperatures, or too narrow a range, for the polynomial fit."""
     for sensor in (data.accel, data.gyro):
         for imu in data.IMUs():
             temperatures = sensor[imu]["T"]
             if len(np.unique(temperatures)) <= POLY_ORDER:
-                raise ValueError(_("The log file does not have enough different temperatures to calibrate the IMU"))
+                raise CalibrationError(_("The log file does not have enough different temperatures to calibrate the IMU"))
             span = float(np.ptp(temperatures))
             if span < MIN_TEMPERATURE_SPAN:
                 error = _(
                     "The log file covers only {span:.1f} C of temperature, the IMU calibration needs at least {minimum:.0f} C"
                 )
-                raise ValueError(error.format(span=span, minimum=MIN_TEMPERATURE_SPAN))
+                raise CalibrationError(error.format(span=span, minimum=MIN_TEMPERATURE_SPAN))
 
 
-def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positional-arguments, too-many-locals
+def _draw_and_show_figures(  # pylint: disable=too-many-arguments, too-many-positional-arguments
+    data: IMUData,
+    c: Coefficients,
+    clog: Coefficients,
+    figpath: str | None,
+    log_parm: bool,
+    progress_callback: Callable[[int], None] | None,
+    show_figures: Callable[[list[Figure]], None] | None,
+) -> tuple[str, ...]:
+    """Draw, save and show the figures. A failure here is a warning: the results file is already written."""
+    try:
+        num_imus = len(data.IMUs())
+        new_figure = _select_figure_factory(show_figures)
+        gyro_figure = generate_tempcal_gyro_figures(figpath, data, c, clog, num_imus, log_parm, new_figure)
+
+        _report_progress(progress_callback, 290)
+
+        accel_figure = generate_tempcal_accel_figures(figpath, data, c, clog, num_imus, log_parm, new_figure)
+
+        _report_progress(progress_callback, 300)
+
+        if show_figures:
+            show_figures([gyro_figure, accel_figure])
+        else:
+            plt.show()
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        # whatever fails here, for example a window the GUI cannot open, never invalidates the results
+        logging.exception("The graphs of the calibration failed")
+        msg = _("The results were written but the graphs could not be drawn, saved or shown: {error}")
+        return (msg.format(error=error),)
+    return ()
+
+
+def _calibrate(  # pylint: disable=too-many-arguments, too-many-positional-arguments
     logfile: str,
     outfile: str,
     no_graph: bool,
-    log_parm: bool,
-    online: bool,
-    tclr: bool,
     figpath: str | None,
     progress_callback: Callable[[int], None] | None,
-    show_figures: Callable[[list[Figure]], None] | None = None,
-) -> None:
-    """
-    Find IMU calibration parameters from a log file.
-
-    A GUI passes show_figures to display the figures in its own windows.
-    """
+    show_figures: Callable[[list[Figure]], None] | None,
+    options: FitOptions,
+) -> CalibrationResult:
     logging.info("Processing log %s", logfile)
-    data, c = _read_log(logfile, tclr, progress_callback)
+    data, c = _read_log(logfile, options.tclr, progress_callback)
 
     logging.info(
         "Loaded %d accel and %d gyro samples",
@@ -591,29 +658,50 @@ def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments, too-many-positio
 
     _report_progress(progress_callback, 210)
     _check_finite_samples(data)
-    if not tclr:
+    if not options.tclr:
         data.filter(2)  # apply moving average filter with 2s width
     _check_enough_temperatures(data)
 
-    c, clog = generate_calibration_file(outfile, progress_callback, data, c, online)
+    c, clog = generate_calibration_file(outfile, progress_callback, data, c, options.online)
 
     if no_graph:
-        return
+        return CalibrationResult()
+    warnings = _draw_and_show_figures(data, c, clog, figpath, options.log_parm, progress_callback, show_figures)
+    return CalibrationResult(warnings=warnings)
 
-    num_imus = len(data.IMUs())
-    new_figure = _select_figure_factory(show_figures)
-    gyro_figure = generate_tempcal_gyro_figures(figpath, data, c, clog, num_imus, log_parm, new_figure)
 
-    _report_progress(progress_callback, 290)
+def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments
+    logfile: str,
+    outfile: str,
+    *,
+    no_graph: bool = False,
+    figpath: str | None = None,
+    progress_callback: Callable[[int], None] | None = None,
+    show_figures: Callable[[list[Figure]], None] | None = None,
+    options: FitOptions | None = None,
+) -> CalibrationResult:
+    """
+    Find IMU calibration parameters from a log file and write them to outfile.
 
-    accel_figure = generate_tempcal_accel_figures(figpath, data, c, clog, num_imus, log_parm, new_figure)
+    A GUI passes show_figures to display the figures in its own windows.
 
-    _report_progress(progress_callback, 300)
+    Raises CalibrationError, and only that, when the calibration cannot be done: the log or a file cannot be used,
+    the log is damaged, or its data cannot be fitted. The message is translated. The results file is then untouched
+    and no file is left open. Errors in the code itself are not converted.
 
-    if show_figures:
-        show_figures([gyro_figure, accel_figure])
-    else:
-        plt.show()
+    Returns a CalibrationResult once the results file is written. Problems with the figures, which come after the
+    file, are in its warnings and do not raise.
+    """
+    try:
+        return _calibrate(logfile, outfile, no_graph, figpath, progress_callback, show_figures, options or FitOptions())
+    except CalibrationError:
+        raise
+    except (KeyError, IndexError, AttributeError, OverflowError, ZeroDivisionError, ValueError) as error:
+        # what a damaged log makes the reading and the fit raise
+        msg = _("The log file could not be processed: {error}").format(error=f"{type(error).__name__}: {error}")
+        raise CalibrationError(msg) from error
+    except OSError as error:
+        raise CalibrationError(_("A file of the calibration could not be used: {error}").format(error=error)) from error
 
 
 def _make_fit_reporter(callback: Callable[[int], None] | None, num_fits: int) -> Callable[[], None]:
@@ -795,10 +883,17 @@ def main() -> None:
 
     logging.basicConfig(level="INFO", format="%(asctime)s - %(levelname)s - %(message)s")
     try:
-        IMUfit(args.log, args.outfile, args.no_graph, args.log_parm, args.online, args.tclr, None, None)
-    except ValueError as e:
+        result = IMUfit(
+            args.log,
+            args.outfile,
+            no_graph=args.no_graph,
+            options=FitOptions(log_parm=args.log_parm, online=args.online, tclr=args.tclr),
+        )
+    except CalibrationError as e:
         logging.critical("%s", e)
         sys.exit(1)
+    for warning in result.warnings:
+        logging.warning("%s", warning)
 
 
 if __name__ == "__main__":

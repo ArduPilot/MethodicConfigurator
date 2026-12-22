@@ -47,6 +47,7 @@ from ardupilot_methodic_configurator.plugins.plugin_constants import (
     PLUGIN_PLANE_SERVO_SETUP,
     PLUGIN_SERVO_OUT,
 )
+from ardupilot_methodic_configurator.tempcal_imu import CalibrationError, CalibrationResult
 
 # pylint: disable=redefined-outer-name, too-many-lines, protected-access
 
@@ -3793,6 +3794,7 @@ class TestIMUTemperatureCalibrationMethods:
         show_error_mock = MagicMock()
         progress_callback_mock = MagicMock()
         get_progress_callback_mock = MagicMock(return_value=progress_callback_mock)
+        mock_imufit.return_value = CalibrationResult()
 
         # Act: Run the workflow
         result = parameter_editor.handle_imu_temperature_calibration_workflow(
@@ -3813,10 +3815,6 @@ class TestIMUTemperatureCalibrationMethods:
         mock_imufit.assert_called_once_with(
             logfile="/path/to/logfile.bin",
             outfile="/path/to/25_imu_temperature_calibration.param",
-            no_graph=False,
-            log_parm=False,
-            online=False,
-            tclr=False,
             figpath="/vehicle/dir",
             progress_callback=progress_callback_mock,
             show_figures=None,
@@ -3910,7 +3908,7 @@ class TestIMUTemperatureCalibrationMethods:
             "/path/to/25_imu_temperature_calibration.param",
         )
         parameter_editor._local_filesystem.vehicle_dir = "/vehicle/dir"
-        mock_imufit.return_value = None  # Simulate calibration failure (no result)
+        mock_imufit.side_effect = CalibrationError("The log file has no usable IMU data")
 
         # Set up mock callbacks
         ask_confirmation_mock = MagicMock(return_value=True)
@@ -3927,11 +3925,11 @@ class TestIMUTemperatureCalibrationMethods:
             show_error=show_error_mock,
         )
 
-        # NOTE: The code does not handle IMUfit returning None as a failure, so result will be True.
-        assert result is True
+        assert result is False
         ask_confirmation_mock.assert_called_once()
         select_file_mock.assert_called_once()
-        # show_error_mock.assert_called_once()  # Not called in current code
+        show_error_mock.assert_called_once()
+        assert "no usable IMU data" in show_error_mock.call_args.args[1]
         show_warning_mock.assert_called_once()
         mock_imufit.assert_called_once()
 
@@ -3950,7 +3948,7 @@ class TestIMUTemperatureCalibrationMethods:
 
         with patch(
             "ardupilot_methodic_configurator.data_model_parameter_editor.IMUfit",
-            side_effect=OSError("cannot save the graph"),
+            side_effect=CalibrationError("A file of the calibration could not be used"),
         ):
             result = parameter_editor.handle_imu_temperature_calibration_workflow(
                 "03_imu.param",
@@ -3964,33 +3962,38 @@ class TestIMUTemperatureCalibrationMethods:
         show_error.assert_called_once()
         filesystem.read_params_from_files.assert_called_once_with()
 
-    @pytest.mark.parametrize("error", [IndexError("list index out of range"), OverflowError("cannot convert float infinity")])
-    def test_calibration_errors_of_a_damaged_log_are_shown_to_the_user(self, parameter_editor, error) -> None:
+    def test_warnings_of_a_finished_calibration_are_shown_to_the_user(self, parameter_editor) -> None:
         """
-        A log that breaks the calibration is reported, not lost.
+        A calibration that finished with a problem in the graphs is a success that tells the user.
 
-        GIVEN: A calibration that fails with an error of a damaged log
+        GIVEN: A calibration that wrote the results and reports a warning about the graphs
         WHEN: The user runs it
-        THEN: The failure is shown in an error message
-        AND: The workflow reports it
+        THEN: The workflow reports success
+        AND: The warning is shown after the one that asks the user to wait
+        AND: No error is shown
         """
         parameter_editor._local_filesystem.tempcal_imu_result_param_tuple.return_value = (
             "03_imu.param",
             "/vehicle/03_imu.param",
         )
-        show_error = MagicMock()
+        show_warning, show_error = MagicMock(), MagicMock()
 
-        with patch("ardupilot_methodic_configurator.data_model_parameter_editor.IMUfit", side_effect=error):
+        with patch(
+            "ardupilot_methodic_configurator.data_model_parameter_editor.IMUfit",
+            return_value=CalibrationResult(warnings=("The graphs could not be shown",)),
+        ):
             result = parameter_editor.handle_imu_temperature_calibration_workflow(
                 "03_imu.param",
                 ask_user_confirmation=MagicMock(return_value=True),
                 select_file=MagicMock(return_value="flight.bin"),
-                show_warning=MagicMock(),
+                show_warning=show_warning,
                 show_error=show_error,
             )
 
-        assert result is False
-        show_error.assert_called_once()
+        assert result is True
+        assert [call.args[1] for call in show_warning.call_args_list][-1] == "The graphs could not be shown"
+        assert show_warning.call_count == 2
+        show_error.assert_not_called()
 
     def test_parameters_are_reloaded_even_when_the_failure_is_not_expected(self, parameter_editor) -> None:
         """

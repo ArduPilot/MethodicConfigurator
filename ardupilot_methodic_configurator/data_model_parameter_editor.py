@@ -83,7 +83,7 @@ from ardupilot_methodic_configurator.data_model_safe_evaluator import Configurat
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
-from ardupilot_methodic_configurator.tempcal_imu import IMUfit
+from ardupilot_methodic_configurator.tempcal_imu import CalibrationError, IMUfit
 
 _ENABLE_PARAMETER_SUFFIXES = ("_EN", "_ENABLE")
 _NO_SERIAL_PORT = "None"  # tells the rename plan that no port in the step file belongs to the component
@@ -566,31 +566,28 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             _("Please wait, this can take a really long time and\nthe GUI will be unresponsive until it finishes."),
         )
 
-        # Get progress callback from factory if provided
-        progress_callback = get_progress_callback() if get_progress_callback else None
-
         # Perform the actual IMU temperature calibration
-        calibrated = False
+        result = None
         try:
-            IMUfit(
+            result = IMUfit(
                 logfile=log_file,
                 outfile=tempcal_imu_result_param_fullpath,
-                no_graph=False,
-                log_parm=False,
-                online=False,
-                tclr=False,
                 figpath=self._local_filesystem.vehicle_dir,
-                progress_callback=progress_callback,
+                progress_callback=get_progress_callback() if get_progress_callback else None,
                 show_figures=show_figures,
             )
-            calibrated = True
-        except (ValueError, KeyError, IndexError, OverflowError, OSError, ZeroDivisionError) as e:
+        except CalibrationError as e:
             show_error(_("Error while performing the calibration itself"), f"{e}")
         finally:
-            # Reload whatever happened: the results file may have been written before the failure,
-            # for example when saving a graph or opening its window fails
+            # Reload whatever happened, even an error nobody expected: it costs little and the editor
+            # must never keep values that differ from the files
             self._reload_parameter_files(show_error)
-        return calibrated
+
+        if result is None:
+            return False
+        for warning in result.warnings:
+            show_warning(_("IMU temperature calibration"), warning)
+        return True
 
     def _reload_parameter_files(self, show_error: ShowErrorCallback) -> None:
         """Read the parameter files again, reporting a failure to the user before raising it."""
