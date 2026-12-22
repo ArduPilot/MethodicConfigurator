@@ -503,17 +503,18 @@ This is not QuadPlane VTOL AUTOTUNE analysis.
 
 Each session shows timestamped starts, per-axis completion milestones and observed stops.
 Repeated completion milestones remain visible because tuning can continue after a milestone.
-The concise axis summaries distinguish activity observed without confirmed completion, selected axes with no observed activity,
-and unavailable activity data. An open session is labelled when no stop was observed; its recorded milestones are retained.
+The concise axis summaries distinguish observed AUTOTUNE records without confirmed completion, selected axes with no records assigned to the session,
+and unavailable axis records. ATRP records show tuner execution, not necessarily pilot demand, accepted learning or gain changes. An open session is labelled when no stop was observed; its recorded milestones are retained.
 Auxiliary activation can be detected outside AUTOTUNE flight mode, so a mode change is not required.
 
-For example, a session may show a pitch completion milestone while roll activity is observed without a roll milestone.
+For example, a session may show a pitch completion milestone while roll AUTOTUNE records are observed without a roll milestone.
 That does not mean the whole tune failed. **Completion milestones do not establish tuning quality or persistent gain storage.**
 Use the [official Plane AUTOTUNE procedure](https://ardupilot.org/plane/docs/automatic-tuning-with-autotune.html) for flight and tuning instructions.
 Continue reviewing flight behavior, logs, filtering and controller settings as appropriate to the aircraft.
 
-Needs attention identifies missing or ambiguous evidence, such as activity at a session boundary or an unobserved stop.
+Needs attention identifies missing or ambiguous evidence, such as AUTOTUNE records at a session boundary or an unobserved stop.
 It is not a severe tuning-failure rating. A log with no observed AUTOTUNE evidence is a normal result, not a failed tune.
+Unassigned ATRP summaries retain the known axis without assigning records to a session.
 Build qualifications identify unverified prereleases/custom builds or assumed compatibility of later 4.7 patches.
 The source contract was checked at releases 4.7.0–4.7.3 and separately at beta7 `97775f82`.
 Unavailable evidence stays unavailable; the analysis does not recommend or write gain values.
