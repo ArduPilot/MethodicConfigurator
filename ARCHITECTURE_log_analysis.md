@@ -329,7 +329,8 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
     `RFND.Dist` is centimetres with a fixed-point multiplier [up to 4.6](https://github.com/ArduPilot/ardupilot/blob/92b0cd788ec29406f26c6f9c31d5ceedbd1cc538/libraries/AP_Logger/LogStructure.h#L1208-L1209)
     and a float in metres [from 4.7](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_Logger/LogStructure.h#L1231-L1232);
     `LogData` returns metres for both.
-    Armed time comes from `ARM`, corrected for logs that start armed; without `ARM`, the analysis is unavailable.
+    Armed time comes from `ARM`, corrected for logs that start armed; without `ARM`, from bit 2 of `POWR.Safety`;
+    with neither, the analysis is unavailable.
     No configuration step lists `RFND`, so findings link the step that sets `RNGFND1_TYPE`.
 
 ## Automatic Dynamic Notch Analysis

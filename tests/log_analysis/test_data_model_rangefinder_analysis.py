@@ -28,6 +28,8 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_data import Log
 # RangeFinder::Status
 NOT_CONNECTED, NO_DATA, OUT_OF_RANGE_LOW, OUT_OF_RANGE_HIGH, GOOD = 0, 1, 2, 3, 4
 DOWN, FORWARD = 25, 0
+# POWR.Safety: bit 1 is the safety switch being armed, bit 2 the vehicle being armed
+SAFETY_DISARMED, SAFETY_ARMED = 2.0, 6.0
 
 RANGEFINDER_STEP = "62_range_finder.param"
 STEPS: dict = {RANGEFINDER_STEP: {"forced_parameters": {"RNGFND1_TYPE": {}}}}
@@ -81,6 +83,12 @@ def _log(
         log.add_message_columns(
             "ARM", _array(TimeUS=[time_s for time_s, _state in arm], ArmState=[state for _time_s, state in arm])
         )
+    return log
+
+
+def _with_safety(log: LogData, *rows: tuple[float, float]) -> LogData:
+    """Add POWR rows (time, Safety) to a log."""
+    log.add_message_columns("POWR", _array(TimeUS=[time_s for time_s, _bits in rows], Safety=[bits for _time_s, bits in rows]))
     return log
 
 
@@ -299,18 +307,87 @@ def test_a_log_that_starts_armed_counts_as_armed_until_the_first_disarm() -> Non
     assert "5 of its 5 armed readings" in warning.message
 
 
-def test_the_analysis_is_unavailable_without_arm_data() -> None:
+def test_without_arm_data_the_armed_time_comes_from_the_powr_safety_field() -> None:
+    """
+    Take the armed time from the POWR Safety field when the log has no ARM records.
+
+    GIVEN a log without ARM records whose POWR Safety field shows the vehicle armed from 0.45 s to 0.75 s,
+    and a rangefinder with NoData before, during and after that time,
+    WHEN the rangefinder analysis runs,
+    THEN only the NoData readings while armed are warned about and the reason says where the armed time came from.
+    """
+    statuses = [NO_DATA] * 6 + [GOOD] * 2 + [NO_DATA] * 2
+    log = _with_safety(_log(statuses, arm=None), (0.25, SAFETY_DISARMED), (0.45, SAFETY_ARMED), (0.75, SAFETY_DISARMED))
+
+    result = RangefinderLogAnalysis(log, _context()).analyse()
+
+    assert result.available
+    assert result.reason == "Rangefinder analysis complete; No ARM message; armed time taken from the POWR Safety field"
+    (warning,) = _warnings(result.outcomes)
+    assert "1 of its 3 armed readings" in warning.message
+
+
+def test_readings_before_the_first_powr_record_take_its_armed_state() -> None:
+    """
+    Count the readings before the first POWR record as armed when that record is armed.
+
+    GIVEN a log without ARM records that starts armed, whose first POWR record comes after the first RFND readings,
+    WHEN the rangefinder analysis runs,
+    THEN every reading counts as armed.
+    """
+    log = _with_safety(_log([NO_DATA] * 5, arm=None), (0.35, SAFETY_ARMED))
+
+    (warning,) = _warnings(_analyse(log))
+
+    assert "5 of its 5 armed readings" in warning.message
+
+
+def test_arm_records_take_precedence_over_the_powr_safety_field() -> None:
+    """
+    Use the ARM records when the log has them.
+
+    GIVEN a rangefinder with NoData, ARM records that never armed and a POWR Safety field that says armed,
+    WHEN the rangefinder analysis runs,
+    THEN nothing is warned about and the reason does not mention POWR.
+    """
+    log = _with_safety(_log([NO_DATA] * 5, arm=((0.0, 0.0),)), (0.0, SAFETY_ARMED))
+
+    result = RangefinderLogAnalysis(log, _context()).analyse()
+
+    assert not _warnings(result.outcomes)
+    assert result.reason == "Rangefinder analysis complete"
+
+
+def test_the_ground_clearance_is_compared_in_a_log_that_was_never_armed() -> None:
+    """
+    Compare the reading on the ground when only the POWR Safety field tells that the vehicle was disarmed.
+
+    GIVEN a log without ARM records whose POWR Safety field is disarmed throughout, as after a failed arming attempt,
+    and a rangefinder reading 0.50 m with a ground clearance of 0.10 m,
+    WHEN the rangefinder analysis runs,
+    THEN the ground clearance is warned about.
+    """
+    log = _with_safety(_log([GOOD] * 5, distances=[0.5] * 5, arm=None), (0.0, SAFETY_DISARMED))
+
+    outcomes = _analyse(log, {"RNGFND1_GNDCLR": 0.1})
+
+    (warning,) = _warnings(outcomes)
+    assert warning.param_name == "RNGFND1_GNDCLR"
+    assert "Rangefinder 1 has no readings while armed" in [o.message for o in outcomes]
+
+
+def test_the_analysis_is_unavailable_without_arm_or_safety_data() -> None:
     """
     Refuse to guess the armed time.
 
-    GIVEN RFND readings without ARM records,
+    GIVEN RFND readings without ARM records or a POWR Safety field,
     WHEN the rangefinder analysis runs,
     THEN the analysis is unavailable and says the armed time is unknown.
     """
     result = RangefinderLogAnalysis(_log([GOOD] * 5, arm=None), _context()).analyse()
 
     assert not result.available
-    assert result.reason == "No ARM message, so the armed time is unknown"
+    assert result.reason == "No ARM message and no POWR Safety field, so the armed time is unknown"
 
 
 def test_the_analysis_is_unavailable_without_rfnd_data() -> None:

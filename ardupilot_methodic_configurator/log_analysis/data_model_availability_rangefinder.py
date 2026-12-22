@@ -40,6 +40,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_availability im
 )
 
 _RFND = "RFND"
+_POWR = "POWR"
 
 # RangeFinder::Status in libraries/AP_RangeFinder/AP_RangeFinder.h
 _STATUS_NAMES: dict[int, str] = {
@@ -55,6 +56,9 @@ _FAULT_STATUSES = (0, 1)
 
 _ROTATION_PITCH_270 = 25  # facing down; the only orientation the ground clearance applies to
 _QUALITY_UNKNOWN = -1
+
+# AP_Logger::Write_Power() sets bit 2 of the POWR Safety field while the vehicle is soft-armed
+_SAFETY_ARMED = 4
 
 # The parameter groups are RNGFND1_ to RNGFND9_ and RNGFNDA_ for the tenth rangefinder
 _INSTANCE_LABELS = "123456789A"
@@ -177,10 +181,13 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
 
         time_seconds = np.asarray(self.log_data.get_field(_RFND, "TimeUS"), dtype=float)
         armed = self._armed_mask(time_seconds)
+        reason = _("Rangefinder analysis complete")
         if armed is None:
-            return LogAnalysisResult(
-                available=False, outcomes=[], name=name, reason=_("No ARM message, so the armed time is unknown")
-            )
+            armed = self._safety_armed_mask(time_seconds)
+            if armed is None:
+                reason = _("No ARM message and no POWR Safety field, so the armed time is unknown")
+                return LogAnalysisResult(available=False, outcomes=[], name=name, reason=reason)
+            reason = f"{reason}; {_('No ARM message; armed time taken from the POWR Safety field')}"
 
         # only until the first arming: after a flight the vehicle may have landed on uneven ground
         before_arming = ~np.logical_or.accumulate(armed)
@@ -190,9 +197,7 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
             selected = instances == instance
             outcomes += self._instance_outcomes(instance, selected, time_seconds, armed, step)
             outcomes += self._ground_clearance_outcomes(instance, selected, before_arming[selected], step)
-        return LogAnalysisResult(
-            available=True, outcomes=outcomes, name=name, reason=_("Rangefinder analysis complete"), related_step=step
-        )
+        return LogAnalysisResult(available=True, outcomes=outcomes, name=name, reason=reason, related_step=step)
 
     def _armed_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
         """
@@ -210,6 +215,23 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
         states = np.asarray(self.log_data.get_field("ARM", "ArmState"))[order] != 0
         last_row = np.searchsorted(arm_times[order], time_seconds, side="right") - 1
         armed: np.ndarray = np.where(last_row < 0, not states[0], states[np.maximum(last_row, 0)])
+        return armed
+
+    def _safety_armed_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
+        """
+        Return whether the vehicle was armed at each sample, from the armed bit of the last POWR row at or before it.
+
+        For logs without ARM rows. Samples before the first POWR row take its state. None when there is no POWR Safety.
+        """
+        if not (self.field_available(_POWR, "Safety") and self.field_available(_POWR, "TimeUS")):
+            return None
+        powr_times = np.asarray(self.log_data.get_field(_POWR, "TimeUS"), dtype=float)
+        if len(powr_times) == 0:
+            return None
+        order = np.argsort(powr_times, kind="stable")
+        states = (np.asarray(self.log_data.get_field(_POWR, "Safety"))[order].astype(int) & _SAFETY_ARMED) != 0
+        last_row = np.searchsorted(powr_times[order], time_seconds, side="right") - 1
+        armed: np.ndarray = states[np.maximum(last_row, 0)]
         return armed
 
     def _instance_outcomes(
