@@ -115,7 +115,7 @@ def test_boundary_activity_is_unassigned_but_interior_samples_remain() -> None:
     assert result.sessions[0].axes[Axis.ROLL].activity_count == 1
     assert result.sessions[1].axes[Axis.PITCH].activity_count == 1
     assert [e.time_s for e in result.unassigned] == [0, 1, 3, 5, 6]
-    assert result.issues.count("ATRP_BOUNDARY_ORDER_AMBIGUOUS") == 3
+    assert result.issues.count("ATRP_BOUNDARY_ORDER_AMBIGUOUS") == 1
 
 
 def test_orphans_do_not_invent_sessions() -> None:
@@ -400,3 +400,53 @@ def test_no_tuning_messages_without_activity_telemetry_is_normal() -> None:
     assert "No AUTOTUNE activity" in availability.reason
     assert "No AUTOTUNE activity" in analysis.reason
     assert all(row.severity == "informational" for row in analysis.outcomes)
+
+
+@pytest.mark.parametrize(
+    ("vehicle", "version", "reason"),
+    [
+        ("ArduCopter", (4, 7, 0), "Plane AUTOTUNE Analysis does not apply to this vehicle."),
+        ("ArduPlane", (4, 6, 3), "Plane AUTOTUNE Analysis currently supports ArduPlane 4.7.x only."),
+    ],
+)
+def test_exclusion_reasons_remain_distinct_from_direct_analysis(vehicle, version, reason) -> None:
+    data = log([], [])
+    data.vehicle_type, data.firmware_version = vehicle, version
+    context = LogAnalysisContext(parameters={}, configuration_steps={})
+    availability = PlaneAutotuneAvailabilityModel(data, context).check()
+    assert availability.reason == reason
+    assert availability.state == "info"
+    assert not availability.issues
+    direct = PlaneAutotuneAnalysis(data, context).analyse()
+    assert not direct.available
+    assert direct.reason == "Plane AUTOTUNE interpretation is unavailable for this firmware identity."
+    assert not direct.outcomes
+
+
+def test_diagnostics_retain_first_observed_order_without_dropping_observations() -> None:
+    data = log(
+        [
+            (1, "Started autotune"),
+            (2, "Autotuning roll"),
+            (3, "Autotuning pitch"),
+            (4, "Autotuning pitch"),
+            (5, "Roll: Finished"),
+            (5, "Roll: Finished"),
+        ],
+        [(2, 9), (3, 9), (1, 0), (2, 1), (0, 0)],
+    )
+    result = Detector.detect(data)
+    assert result.issues == ["ATRP_INVALID_AXIS", "ATRP_INVALID_OR_DECREASING_TIME", "SELECTION_AMBIGUOUS"]
+    assert len(result.sessions[0].axes[Axis.ROLL].milestones) == 2
+    assert [event.ordinal for event in result.sessions[0].axes[Axis.ROLL].milestones] == [4, 5]
+    assert [event.time_s for event in result.unassigned] == [1, 2, 0]
+
+
+def test_repeated_build_qualifications_keep_first_observed_order() -> None:
+    data = log([], [])
+    data.firmware_version = (4, 7, 9)
+    data.add_message_columns("VER", np.array([("ArduPlane V4.7.9-custom",)] * 3, dtype=[("FWS", "U100")]))
+    assert Detector.detect(data).qualifications == [
+        "FUTURE_47_PATCH_COMPATIBILITY_ASSUMED",
+        "UNVERIFIED_PRERELEASE_OR_CUSTOM_BUILD",
+    ]

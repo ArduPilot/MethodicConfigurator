@@ -8,6 +8,8 @@ SPDX-FileCopyrightText: 2026 Donald Smith
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from typing import TYPE_CHECKING
+
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_base import (
     BaseLogAnalysisModel,
@@ -28,6 +30,9 @@ from ardupilot_methodic_configurator.log_analysis.data_model_plane_autotune impo
     PlaneAutotuneSession,
     SessionTermination,
 )
+
+if TYPE_CHECKING:
+    from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
 
 
 def _axis_name(axis: PlaneAutotuneAxis) -> str:
@@ -66,7 +71,22 @@ def _diagnostics(evidence: PlaneAutotuneEvidence) -> list[str]:
     return findings
 
 
-def _availability(evidence: PlaneAutotuneEvidence) -> LogAvailabilityResult:
+def _availability(
+    log_data: "LogData", *, check_applicability: bool = True
+) -> tuple[LogAvailabilityResult, PlaneAutotuneEvidence | None]:
+    """Own report policy; direct analysis retains detector-based rejection reasons."""
+    reason = None
+    version = log_data.firmware_version
+    if check_applicability:
+        if log_data.vehicle_type is not None and log_data.vehicle_type != "ArduPlane":
+            reason = _("Plane AUTOTUNE Analysis does not apply to this vehicle.")
+        elif log_data.vehicle_type == "ArduPlane" and version is not None and version[:2] != (4, 7):
+            reason = _("Plane AUTOTUNE Analysis currently supports ArduPlane 4.7.x only.")
+    if reason is not None:
+        return LogAvailabilityResult(
+            available=False, state=LogAvailabilityState.INFO, reason=reason, issues=[], name=_("Plane AUTOTUNE Analysis")
+        ), None
+    evidence = PlaneAutotuneDetector.detect(log_data)
     no_tuning_observed = (
         evidence.firmware_supported
         and evidence.message_state is EvidenceState.VALID
@@ -96,7 +116,7 @@ def _availability(evidence: PlaneAutotuneEvidence) -> LogAvailabilityResult:
         reason=reason,
         issues=[AvailabilityIssue(message) for message in messages],
         name=_("Plane AUTOTUNE Analysis"),
-    )
+    ), evidence
 
 
 def _event_message(event: PlaneAutotuneEvent) -> str:
@@ -159,24 +179,8 @@ class PlaneAutotuneAvailabilityModel(BaseLogAvailabilityModel):
 
     def check(self) -> LogAvailabilityResult:
         """Distinguish usable, partial and unsupported evidence."""
-        if self.log_data.vehicle_type is not None and self.log_data.vehicle_type != "ArduPlane":
-            return LogAvailabilityResult(
-                available=False,
-                state=LogAvailabilityState.INFO,
-                reason=_("Plane AUTOTUNE Analysis does not apply to this vehicle."),
-                issues=[],
-                name=_("Plane AUTOTUNE Analysis"),
-            )
-        version = self.log_data.firmware_version
-        if self.log_data.vehicle_type == "ArduPlane" and version is not None and version[:2] != (4, 7):
-            return LogAvailabilityResult(
-                available=False,
-                state=LogAvailabilityState.INFO,
-                reason=_("Plane AUTOTUNE Analysis currently supports ArduPlane 4.7.x only."),
-                issues=[],
-                name=_("Plane AUTOTUNE Analysis"),
-            )
-        return _availability(PlaneAutotuneDetector.detect(self.log_data))
+        availability, _evidence = _availability(self.log_data)
+        return availability
 
 
 class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
@@ -184,9 +188,8 @@ class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
 
     def analyse(self) -> LogAnalysisResult:
         """Report observations without recommendations, writes or tune-quality verdicts."""
-        evidence = PlaneAutotuneDetector.detect(self.log_data)
-        availability = _availability(evidence)
-        if not availability.available:
+        availability, evidence = _availability(self.log_data, check_applicability=False)
+        if not availability.available or evidence is None:
             return LogAnalysisResult(available=False, outcomes=[], name=availability.name, reason=availability.reason)
         if evidence.sessions:
             reason = (
