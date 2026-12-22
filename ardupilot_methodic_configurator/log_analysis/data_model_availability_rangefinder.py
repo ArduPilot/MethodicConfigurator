@@ -38,18 +38,12 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_availability im
     LogAvailabilityResult,
     LogAvailabilityState,
 )
+from ardupilot_methodic_configurator.log_analysis.utils import RFND_STATUS_NAMES
 
 _RFND = "RFND"
 _POWR = "POWR"
 
-# RangeFinder::Status in libraries/AP_RangeFinder/AP_RangeFinder.h
-_STATUS_NAMES: dict[int, str] = {
-    0: "NotConnected",
-    1: "NoData",
-    2: "OutOfRangeLow",
-    3: "OutOfRangeHigh",
-    4: "Good",
-}
+# RFND.Stat values, see RFND_STATUS_NAMES
 _STATUS_GOOD = 4
 # RangeFinder::prearm_healthy() refuses to arm with these, so they are a fault when they happen while armed
 _FAULT_STATUSES = (0, 1)
@@ -82,7 +76,7 @@ def _instance_label(instance: int) -> str:
 
 
 def _status_name(status: int) -> str:
-    return _STATUS_NAMES.get(status, str(status))
+    return RFND_STATUS_NAMES.get(status, str(status))
 
 
 @dataclass(frozen=True)
