@@ -63,9 +63,9 @@ class PlaneAutotuneEvent:
 
 @dataclass
 class PlaneAutotuneAxisEvidence:
-    """None count means unavailable, zero means no activity observed."""
+    """None count means unavailable records; zero means no records assigned to the session."""
 
-    activity_count: int | None = None
+    activity_count: int | None = None  # Observed ATRP records, not accepted learning updates.
     milestones: list[PlaneAutotuneEvent] = field(default_factory=list)
 
 
@@ -117,6 +117,42 @@ def _fields(log_data: LogData, source: str, fields: tuple[str, ...]) -> bool:
     return columns is not None and set(fields).issubset(columns.dtype.names or ())
 
 
+_VERSION_PREFIX = r"(Ardu\w+|AntennaTracker|Blimp) V(\d+)\.(\d+)\.(\d+)"
+_MSG_IDENTITY = re.compile(_VERSION_PREFIX + r"(?:-(?:dev|alpha|beta|rc)\d*)?(?: \([0-9a-fA-F]+\))?")
+
+
+def _firmware_conflicts(log_data: LogData, version: tuple[int, int, int]) -> bool:
+    """Compare recognized log identities without guessing missing/custom provenance."""
+    if _fields(log_data, "VER", ("FWS",)):
+        for label in log_data.get_field("VER", "FWS"):
+            identity = re.match(_VERSION_PREFIX, str(label).strip())
+            if identity and (identity[1] != "ArduPlane" or tuple(map(int, identity.group(2, 3, 4))) != version):
+                return True
+    if _fields(log_data, "VER", ("Maj", "Min", "Pat")):
+        for row in zip(*(log_data.get_field("VER", field_name) for field_name in ("Maj", "Min", "Pat")), strict=True):
+            values = [_number(value) for value in row]
+            if (
+                all(value is not None and value.is_integer() and 0 <= value <= 255 for value in values)
+                and tuple(values) != version
+            ):
+                return True
+    if _fields(log_data, "MSG", ("Message",)):
+        for text in log_data.get_field("MSG", "Message"):
+            active, separator, original = str(text).strip().partition(" [")
+            identity = _MSG_IDENTITY.fullmatch(active)
+            if identity is None:
+                continue
+            identities = [identity]
+            if separator:
+                original_identity = _MSG_IDENTITY.fullmatch(original[:-1]) if original.endswith("]") else None
+                if original_identity is None:
+                    continue
+                identities.append(original_identity)
+            if any(item[1] != "ArduPlane" or tuple(map(int, item.group(2, 3, 4))) != version for item in identities):
+                return True
+    return False
+
+
 def _firmware(log_data: LogData, result: PlaneAutotuneEvidence) -> None:
     """Family support is distinct from source-verified patch/build identity."""
     version = log_data.firmware_version
@@ -126,16 +162,15 @@ def _firmware(log_data: LogData, result: PlaneAutotuneEvidence) -> None:
         return
     if version is not None and version[2] not in (0, 1, 2, 3):
         _add_diagnostic(result.qualifications, "FUTURE_47_PATCH_COMPATIBILITY_ASSUMED")
+    if version is not None and _firmware_conflicts(log_data, version):
+        result.firmware_supported = False
+        _add_diagnostic(result.issues, "CONFLICTING_FIRMWARE_IDENTITY")
     if not _fields(log_data, "VER", ("FWS",)):
         _add_diagnostic(result.qualifications, "BUILD_IDENTITY_UNAVAILABLE")
         return
     texts = log_data.get_field("VER", "FWS")
     for text in texts:
         label = str(text).strip()
-        identity = re.match(r"^(Ardu\w+) V(\d+)\.(\d+)\.(\d+)", label)
-        if identity and (identity[1] != "ArduPlane" or tuple(map(int, identity.group(2, 3, 4))) != version):
-            result.firmware_supported = False
-            _add_diagnostic(result.issues, "CONFLICTING_FIRMWARE_IDENTITY")
         # Numeric identity deliberately does not certify prerelease/custom semantics.
         if version is not None:
             expected = "ArduPlane V" + ".".join(map(str, version))
@@ -148,6 +183,8 @@ def _firmware(log_data: LogData, result: PlaneAutotuneEvidence) -> None:
 
 
 def _message(text: str, time_s: float, ordinal: int) -> PlaneAutotuneEvent | None:
+    if text == "Autotuning not allowed in this mode!":
+        return None
     for literal, kind in (("Started autotune", "start"), ("Stopped autotune", "stop")):
         if text == literal:
             return PlaneAutotuneEvent(time_s, ordinal, "MSG", kind)

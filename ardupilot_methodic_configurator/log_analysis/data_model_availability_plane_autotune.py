@@ -52,17 +52,19 @@ def _diagnostics(evidence: PlaneAutotuneEvidence) -> list[str]:
         "MSG_REQUIRED_FIELDS_UNAVAILABLE": _(
             "Session messages are unavailable; session boundaries and completion may be missing."
         ),
-        "ATRP_REQUIRED_FIELDS_UNAVAILABLE": _("Axis activity data is unavailable; completion messages can still be reported."),
+        "ATRP_REQUIRED_FIELDS_UNAVAILABLE": _(
+            "Axis AUTOTUNE records are unavailable; completion messages can still be reported."
+        ),
         "MSG_INVALID_OR_DECREASING_TIME": _(
             "Session messages contain invalid or backward times; observations cannot be assigned to sessions."
         ),
         "ATRP_INVALID_OR_DECREASING_TIME": _(
-            "Axis activity contains invalid or backward times; observations cannot be assigned to sessions."
+            "Axis AUTOTUNE records contain invalid or backward times; observations cannot be assigned to sessions."
         ),
-        "ATRP_INVALID_AXIS": _("Axis activity includes an invalid axis; session activity totals are unavailable."),
+        "ATRP_INVALID_AXIS": _("AUTOTUNE records include an invalid axis; session record counts are unavailable."),
         "SELECTION_AMBIGUOUS": _("Axis selection messages are invalid or conflicting; selected axes are uncertain."),
         "ATRP_BOUNDARY_ORDER_AMBIGUOUS": _(
-            "Activity at session boundaries cannot be assigned because message order is unavailable."
+            "AUTOTUNE records at session boundaries cannot be assigned because message order is unavailable."
         ),
     }
     findings = list(dict.fromkeys(messages[code] for code in [*evidence.qualifications, *evidence.issues] if code in messages))
@@ -107,9 +109,9 @@ def _availability(
     elif messages:
         reason = _("Partial AUTOTUNE evidence is available; review its limitations.")
     elif not evidence.sessions and not evidence.unassigned:
-        reason = _("No AUTOTUNE activity or session evidence observed in this log.")
+        reason = _("No AUTOTUNE records or session evidence observed in this log.")
     else:
-        reason = _("AUTOTUNE session and axis activity data available.")
+        reason = _("AUTOTUNE session and axis records available.")
     return LogAvailabilityResult(
         available=usable,
         state=LogAvailabilityState.WARNING if messages or not usable else LogAvailabilityState.INFO,
@@ -164,18 +166,18 @@ def _session_outcomes(session: PlaneAutotuneSession) -> list[LogAnalysis]:
         selected = session.selected_axes is not None and axis in session.selected_axes
         message = None
         if data.activity_count is None and (selected or data.milestones or session.selected_axes is None):
-            message = _("{axis} activity data is unavailable.").format(axis=_axis_name(axis))
+            message = _("{axis} AUTOTUNE records are unavailable.").format(axis=_axis_name(axis))
         elif data.activity_count == 0 and selected:
-            message = _("{axis} selected; no tuning activity observed.").format(axis=_axis_name(axis))
+            message = _("{axis} selected; no AUTOTUNE records assigned to this session.").format(axis=_axis_name(axis))
         elif data.activity_count and not data.milestones:
-            message = _("{axis} tuning activity observed; completion not confirmed.").format(axis=_axis_name(axis))
+            message = _("{axis} AUTOTUNE records observed; completion not confirmed.").format(axis=_axis_name(axis))
         if message:
             outcomes.append(LogAnalysis(message=message, severity="informational", group=group))
     return outcomes
 
 
 class PlaneAutotuneAvailabilityModel(BaseLogAvailabilityModel):
-    """Check independent evidence without requiring mode, GPS, or activity messages."""
+    """Check independent evidence without requiring mode, GPS, or ATRP records."""
 
     def check(self) -> LogAvailabilityResult:
         """Distinguish usable, partial and unsupported evidence."""
@@ -200,7 +202,7 @@ class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
         elif evidence.unassigned:
             reason = _("AUTOTUNE observations found, but no session boundaries could be established.")
         else:
-            reason = _("No AUTOTUNE activity or session evidence observed in this log.")
+            reason = _("No AUTOTUNE records or session evidence observed in this log.")
         outcomes: list[LogAnalysis] = []
         for session in evidence.sessions:
             outcomes.extend(_session_outcomes(session))
@@ -213,17 +215,20 @@ class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
                 source="MSG",
                 group=_("Unassigned evidence"),
             )
-            for event in sorted(unassigned, key=lambda item: (item.time_s, item.ordinal))
+            for event in unassigned
         )
-        if any(event.source == "ATRP" for event in evidence.unassigned):
-            outcomes.append(
-                LogAnalysis(
-                    message=_("Axis activity was observed outside assignable session intervals."),
-                    severity="warning",
-                    source="ATRP",
-                    group=_("Unassigned evidence"),
-                )
+        outcomes.extend(
+            LogAnalysis(
+                message=_("{axis} AUTOTUNE records observed outside assignable session intervals.").format(
+                    axis=_axis_name(axis)
+                ),
+                severity="warning",
+                source="ATRP",
+                group=_("Unassigned evidence"),
             )
+            for axis in PlaneAutotuneAxis
+            if any(event.source == "ATRP" and event.axis is axis for event in evidence.unassigned)
+        )
         outcomes.extend(
             LogAnalysis(message=issue.message, severity="warning", group=_("Evidence limits")) for issue in availability.issues
         )
