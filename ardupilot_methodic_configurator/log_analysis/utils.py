@@ -12,6 +12,15 @@ from typing import Any, TypeAlias
 
 APMDoc: TypeAlias = dict[str, Any]
 
+# RFND.Stat values, RangeFinder::Status in libraries/AP_RangeFinder/AP_RangeFinder.h
+RFND_STATUS_NAMES: dict[int, str] = {
+    0: "NotConnected",
+    1: "NoData",
+    2: "OutOfRangeLow",
+    3: "OutOfRangeHigh",
+    4: "Good",
+}
+
 
 def get_configuration_steps_map(configuration_steps: dict[str, Any]) -> dict[str, Any]:
     """Return the configuration steps mapping or an empty dict when unavailable."""
