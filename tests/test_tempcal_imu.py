@@ -10,6 +10,8 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+# pylint: disable=too-many-lines
+
 import os
 import struct
 import tempfile
@@ -26,6 +28,7 @@ from pymavlink import DFReader
 from pymavlink.rotmat import Vector3
 
 from ardupilot_methodic_configurator.backend_bin_log import close_log
+from ardupilot_methodic_configurator.log_analysis.data_model_availability_imu import _TCAL_MIN_REQUIRED_SPREAD
 from ardupilot_methodic_configurator.tempcal_imu import (
     AXES,
     MIN_TEMPERATURE_SPAN,
@@ -674,6 +677,70 @@ def test_temperature_range_is_checked_against_the_minimum_on_both_sides(span, *,
     else:
         with pytest.raises(CalibrationError, match="needs at least"):
             _check_enough_temperatures(data)
+
+
+@pytest.mark.parametrize(
+    ("lowest", "highest", "is_enough"),
+    [
+        # 4.45 is written as 4.5 and 14.45 as 14.4: the file would say 9.9 although the log covers exactly 10.0
+        pytest.param(4.45, 14.45, False, id="rounds-to-9.9"),
+        pytest.param(4.5, 14.5, True, id="exactly-10.0"),
+        # 16.4 - 6.4 is 9.999999999999998 in floating point, and must not be refused for that
+        pytest.param(6.4, 16.4, True, id="floating-point-noise"),
+        # written as 20.0 and 30.0, so the file says 10.0, which the log analysis accepts
+        pytest.param(20.0, 29.968, True, id="rounds-up-to-10.0"),
+    ],
+)
+def test_temperature_range_is_checked_as_the_results_file_will_state_it(lowest, highest, *, is_enough) -> None:
+    """
+    A log is accepted when the range written to the results file reaches the minimum, and only then.
+
+    GIVEN: Samples whose lowest and highest temperature round, as TMIN and TMAX are written, to a given range
+    WHEN: The temperatures are checked
+    THEN: The log is accepted if that written range reaches the minimum, and refused otherwise
+    AND: A refusal states the written range
+    """
+    data = IMUData()
+    for i, temperature in enumerate(np.linspace(lowest, highest, 50)):
+        data.add_accel(0, float(temperature), float(i), Vector3(0.0, 0.0, 0.0))
+        data.add_gyro(0, float(temperature), float(i), Vector3(0.0, 0.0, 0.0))
+
+    if is_enough:
+        _check_enough_temperatures(data)
+    else:
+        with pytest.raises(CalibrationError, match=r"covers only 9\.9 C"):
+            _check_enough_temperatures(data)
+
+
+def test_range_that_is_accepted_is_the_range_that_the_results_file_states(tmp_path) -> None:
+    """
+    What the calibration accepts is what the log analysis will accept afterwards.
+
+    GIVEN: A log that can be calibrated
+    WHEN: The calibration runs
+    THEN: TMIN and TMAX in the results file are a range that reaches the minimum
+    """
+    outfile = tmp_path / "results.param"
+    log = _fake_imu_log(lambda t: 25.0 + 0.0603 * t)
+
+    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
+
+    written = dict(
+        line.split() for line in outfile.read_text(encoding="utf-8").splitlines() if "_TMIN" in line or "_TMAX" in line
+    )
+    assert round(float(written["INS_TCAL1_TMAX"]) - float(written["INS_TCAL1_TMIN"]), 1) >= MIN_TEMPERATURE_SPAN
+
+
+def test_minimum_range_agrees_with_the_one_the_log_analysis_asks_for() -> None:
+    """
+    The calibration and the log analysis cannot disagree about how much temperature is enough.
+
+    GIVEN: The minimum range of this module and the one of the log analysis of IMU temperature calibrations
+    WHEN: They are compared
+    THEN: They are equal
+    """
+    assert MIN_TEMPERATURE_SPAN == _TCAL_MIN_REQUIRED_SPREAD
 
 
 def test_log_whose_samples_have_no_time_between_them_is_rejected_before_writing_results(tmp_path) -> None:

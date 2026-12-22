@@ -63,8 +63,13 @@ class CalibrationResult:
 
 
 # The least temperature range, in degrees Celsius, that a log needs to be calibrated from. Below this the
-# temperature does not move enough and the fit cannot be trusted.
+# temperature does not move enough and the fit cannot be trusted. It is the range that the log analysis asks
+# of a finished calibration (_TCAL_MIN_REQUIRED_SPREAD in log_analysis/data_model_availability_imu.py); a test
+# keeps the two equal.
 MIN_TEMPERATURE_SPAN = 10.0
+
+# How the lowest and the highest temperature are written to the results file
+_TEMPERATURE_FORMAT = ".1f"
 
 # we use a fixed reference temperature of 35C. This has the advantage that
 # we don't need to know the final temperature when doing an online calibration
@@ -186,8 +191,8 @@ class Coefficients:  # pylint: disable=too-many-instance-attributes
     def param_string(self, imu: int) -> str:
         params = ""
         params += f"INS_TCAL{imu + 1}_ENABLE 1\n"
-        params += f"INS_TCAL{imu + 1}_TMIN {self.tmin[imu]:.1f}\n"
-        params += f"INS_TCAL{imu + 1}_TMAX {self.tmax[imu]:.1f}\n"
+        params += f"INS_TCAL{imu + 1}_TMIN {self.tmin[imu]:{_TEMPERATURE_FORMAT}}\n"
+        params += f"INS_TCAL{imu + 1}_TMAX {self.tmax[imu]:{_TEMPERATURE_FORMAT}}\n"
         for p in range(POLY_ORDER):
             for axis in AXES:
                 params += (
@@ -590,14 +595,25 @@ def _check_finite_samples(data: IMUData) -> None:
                 raise CalibrationError(_("The log file has IMU samples that are not valid numbers"))
 
 
+def _written_temperature(temperature: float) -> float:
+    """The temperature as the results file will say it."""
+    return float(format(temperature, _TEMPERATURE_FORMAT))
+
+
 def _check_enough_temperatures(data: IMUData) -> None:
-    """Raise CalibrationError if a sensor has too few different temperatures, or too narrow a range, for the polynomial fit."""
+    """
+    Raise CalibrationError if a sensor has too few different temperatures, or too narrow a range, for the fit.
+
+    The range is the one the results file will state, once TMIN and TMAX are rounded. The log analysis reads it from
+    there, so a log whose range rounds to less than the minimum would produce a calibration that it rejects.
+    """
     for sensor in (data.accel, data.gyro):
         for imu in data.IMUs():
             temperatures = sensor[imu]["T"]
             if len(np.unique(temperatures)) <= POLY_ORDER:
                 raise CalibrationError(_("The log file does not have enough different temperatures to calibrate the IMU"))
-            span = float(np.ptp(temperatures))
+            # rounded again, because the difference of two rounded temperatures can be 9.999999999999998
+            span = round(_written_temperature(np.amax(temperatures)) - _written_temperature(np.amin(temperatures)), 1)
             if span < MIN_TEMPERATURE_SPAN:
                 error = _(
                     "The log file covers only {span:.1f} C of temperature, the IMU calibration needs at least {minimum:.0f} C"
