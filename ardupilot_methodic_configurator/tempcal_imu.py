@@ -19,7 +19,7 @@ import os
 import re
 import sys
 from argparse import ArgumentParser
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from functools import partial
 from typing import IO, Any
@@ -36,6 +36,9 @@ from ardupilot_methodic_configurator.backend_safe_file_io import safe_write
 
 # fit an order 3 polynomial
 POLY_ORDER = 3
+
+# the firmware has the parameters INS_TCAL1 to INS_TCAL3 only, so only three IMUs can be calibrated
+SUPPORTED_IMUS = 3
 
 
 class CalibrationError(ValueError):
@@ -100,9 +103,9 @@ class Coefficients:  # pylint: disable=too-many-instance-attributes
     def __init__(self) -> None:
         self.acoef: dict = {}
         self.gcoef: dict = {}
-        self.enable: list[int] = [0] * 3
-        self.tmin: list[float] = [-100] * 3
-        self.tmax: list[float] = [-100] * 3
+        self.enable: list[int] = [0] * SUPPORTED_IMUS
+        self.tmin: list[float] = [-100] * SUPPORTED_IMUS
+        self.tmax: list[float] = [-100] * SUPPORTED_IMUS
         self.gtcal: dict = {}
         self.atcal: dict = {}
         self.gofs: dict = {}
@@ -384,18 +387,6 @@ def _make_progress_reporter(total_msgs: int, callback: Callable[[int], None] | N
     return report
 
 
-def _handle_enable(imu: int, value: float, c: Coefficients, stop_capture: list[bool]) -> None:
-    """Track INS_TCALx_ENABLE and stop capturing an IMU when its onboard calibration changes state."""
-    if value == 1 and c.enable[imu] == 2:
-        logging.info("TCAL[%d] enabled", imu)
-        stop_capture[imu] = True
-    elif value == 0 and c.enable[imu] == 1:
-        logging.info("TCAL[%d] disabled", imu)
-        stop_capture[imu] = True
-    else:
-        c.set_enable(imu, value)  # type: ignore[arg-type]
-
-
 def _store_coefficient(c: Coefficients, imu: int, match: re.Match[str], value: float) -> None:
     set_coefficient = c.set_acoeff if match.group(2) == "ACC" else c.set_gcoeff
     set_coefficient(imu, match.group(4), int(match.group(3)), value / SCALE_FACTOR)  # type: ignore[arg-type]
@@ -422,89 +413,120 @@ def _imu_index(match: re.Match[str]) -> int:
     return int(match["imu"] or 1) - 1
 
 
-def _store_parameter(name: str, value: float, c: Coefficients, stop_capture: list[bool]) -> None:
-    """Store a calibration parameter of the log, unless capturing its IMU has stopped."""
-    if match := _ENABLE_PATTERN.match(name):
-        imu = _imu_index(match)
-        if not stop_capture[imu]:
-            _handle_enable(imu, value, c, stop_capture)
-        return
+@dataclass(frozen=True)
+class _LogContents:
+    """What the calibration needs from a log: the samples, the parameters and what was left out."""
 
-    for pattern, store in _PARAMETER_STORES:
-        if match := pattern.match(name):
-            imu = _imu_index(match)
-            if not stop_capture[imu]:
-                store(c, imu, match, value)
+    data: IMUData
+    coefficients: Coefficients
+    warnings: tuple[str, ...] = ()
+
+
+class _LogInterpreter:  # pylint: disable=too-few-public-methods
+    """
+    Turn the messages of a log into IMU samples and onboard calibration parameters.
+
+    It does not know where the messages come from: a pymavlink log or a list of messages are the same to it.
+    This is the one place that knows which IMUs can be calibrated (see SUPPORTED_IMUS) and what each message means.
+    """
+
+    def __init__(self, tclr: bool) -> None:
+        self._tclr = tclr
+        self.data = IMUData()
+        self.coefficients = Coefficients()
+        self._orientation = 0
+        self._stop_capture = [False] * SUPPORTED_IMUS
+        self._ignored_imus: set[int] = set()
+
+    def read(self, messages: Iterable[Any]) -> _LogContents:
+        """Interpret all messages. Raises CalibrationError if a message makes the calibration impossible."""
+        for msg in messages:
+            msg_type = msg.get_type()
+            if msg_type == "PARM":
+                self._read_parameter(msg.Name, msg.Value)
+            elif msg_type == "TCLR" and self._tclr:
+                self._read_tclr_sample(msg)
+            elif msg_type == "IMU" and not self._tclr:
+                self._read_imu_sample(msg)
+        return _LogContents(self.data, self.coefficients, self._warnings())
+
+    def _warnings(self) -> tuple[str, ...]:
+        if not self._ignored_imus:
+            return ()
+        numbers = ", ".join(str(imu + 1) for imu in sorted(self._ignored_imus))
+        msg = _("The log has data of IMU {numbers}. Only the first {supported} IMUs can be calibrated, so it was left out.")
+        return (msg.format(numbers=numbers, supported=SUPPORTED_IMUS),)
+
+    def _is_supported(self, imu: int) -> bool:
+        """Say whether the IMU can be calibrated and remember the ones that cannot, to warn about them."""
+        if 0 <= imu < SUPPORTED_IMUS:
+            return True
+        self._ignored_imus.add(imu)
+        return False
+
+    def _read_parameter(self, name: str, value: float) -> None:
+        if name == "AHRS_ORIENTATION":
+            self._orientation = int(value)
+            logging.info("Using orientation %d", self._orientation)
             return
 
-
-def _handle_parm_message(msg: Any, c: Coefficients, stop_capture: list[bool], orientation: int) -> int:  # noqa: ANN401
-    """Handle one PARM message; return the (possibly updated) board orientation."""
-    if msg.Name == "AHRS_ORIENTATION":
-        orientation = int(msg.Value)
-        logging.info("Using orientation %d", orientation)
-    else:
         # build up the old coefficients so we can remove the impact of existing coefficients from the data
-        _store_parameter(msg.Name, msg.Value, c, stop_capture)
-    return orientation
+        if match := _ENABLE_PATTERN.match(name):
+            imu = _imu_index(match)
+            if self._is_supported(imu) and not self._stop_capture[imu]:
+                self._read_enable(imu, value)
+            return
 
+        for pattern, store in _PARAMETER_STORES:
+            if match := pattern.match(name):
+                imu = _imu_index(match)
+                if self._is_supported(imu) and not self._stop_capture[imu]:
+                    store(self.coefficients, imu, match, value)
+                return
 
-def _handle_tclr_message(msg: Any, data: IMUData) -> None:  # noqa: ANN401
-    time = msg.TimeUS * 1.0e-6
-    if msg.SType == 0:
-        data.add_accel(msg.I, msg.Temp, time, Vector3(msg.X, msg.Y, msg.Z))
-    elif msg.SType == 1:
-        data.add_gyro(msg.I, msg.Temp, time, Vector3(msg.X, msg.Y, msg.Z))
+    def _read_enable(self, imu: int, value: float) -> None:
+        """Track INS_TCALx_ENABLE and stop capturing an IMU when its onboard calibration changes state."""
+        if value == 1 and self.coefficients.enable[imu] == 2:
+            logging.info("TCAL[%d] enabled", imu)
+            self._stop_capture[imu] = True
+        elif value == 0 and self.coefficients.enable[imu] == 1:
+            logging.info("TCAL[%d] disabled", imu)
+            self._stop_capture[imu] = True
+        else:
+            self.coefficients.set_enable(imu, value)  # type: ignore[arg-type]
 
+    def _read_tclr_sample(self, msg: Any) -> None:  # noqa: ANN401
+        if not self._is_supported(msg.I):
+            return
+        time = msg.TimeUS * 1.0e-6
+        if msg.SType == 0:
+            self.data.add_accel(msg.I, msg.Temp, time, Vector3(msg.X, msg.Y, msg.Z))
+        elif msg.SType == 1:
+            self.data.add_gyro(msg.I, msg.Temp, time, Vector3(msg.X, msg.Y, msg.Z))
 
-def _handle_imu_message(
-    msg: Any,  # noqa: ANN401
-    data: IMUData,
-    c: Coefficients,
-    stop_capture: list[bool],
-    orientation: int,
-) -> None:
-    imu = msg.I
-    if stop_capture[imu]:
-        return
+    def _read_imu_sample(self, msg: Any) -> None:  # noqa: ANN401
+        imu = msg.I
+        if not self._is_supported(imu) or self._stop_capture[imu]:
+            return
 
-    temp = msg.T
-    acc = Vector3(msg.AccX, msg.AccY, msg.AccZ)
-    gyr = Vector3(msg.GyrX, msg.GyrY, msg.GyrZ)
+        temp = msg.T
+        acc = Vector3(msg.AccX, msg.AccY, msg.AccZ)
+        gyr = Vector3(msg.GyrX, msg.GyrY, msg.GyrZ)
 
-    # invert the board orientation rotation. Corrections are in sensor frame
-    if orientation != 0:
-        acc = acc.rotate_by_inverse_id(orientation)
-        gyr = gyr.rotate_by_inverse_id(orientation)
-    if acc is None or gyr is None:
-        raise CalibrationError(_("Invalid AHRS_ORIENTATION: {}").format(orientation))
+        # invert the board orientation rotation. Corrections are in sensor frame
+        if self._orientation != 0:
+            acc = acc.rotate_by_inverse_id(self._orientation)
+            gyr = gyr.rotate_by_inverse_id(self._orientation)
+        if acc is None or gyr is None:
+            raise CalibrationError(_("Invalid AHRS_ORIENTATION: {}").format(self._orientation))
 
-    if c.enable[imu] == 1:
-        acc -= c.correction_accel(imu, temp)
-        gyr -= c.correction_gyro(imu, temp)
+        if self.coefficients.enable[imu] == 1:
+            acc -= self.coefficients.correction_accel(imu, temp)
+            gyr -= self.coefficients.correction_gyro(imu, temp)
 
-    time = msg.TimeUS * 1.0e-6
-    data.add_accel(imu, temp, time, acc)
-    data.add_gyro(imu, temp, time, gyr)
-
-
-def _process_message(  # pylint: disable=too-many-arguments, too-many-positional-arguments
-    msg: Any,  # noqa: ANN401
-    tclr: bool,
-    c: Coefficients,
-    data: IMUData,
-    stop_capture: list[bool],
-    orientation: int,
-) -> int:
-    """Dispatch one message; return the (possibly updated) board orientation."""
-    msg_type = msg.get_type()
-    if msg_type == "PARM":
-        return _handle_parm_message(msg, c, stop_capture, orientation)
-    if msg_type == "TCLR" and tclr:
-        _handle_tclr_message(msg, data)
-    elif msg_type == "IMU" and not tclr:
-        _handle_imu_message(msg, data, c, stop_capture, orientation)
-    return orientation
+        time = msg.TimeUS * 1.0e-6
+        self.data.add_accel(imu, temp, time, acc)
+        self.data.add_gyro(imu, temp, time, gyr)
 
 
 def _select_messages(tclr: bool) -> list[str]:
@@ -552,39 +574,33 @@ def _open_log(logfile: str, progress_callback: Callable[[int], None] | None) -> 
         raise CalibrationError(msg) from error
 
 
-def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None] | None) -> tuple[IMUData, Coefficients]:
+def _log_messages(mlog: Any, messages: list[str], progress_callback: Callable[[int], None] | None) -> Iterator[Any]:  # noqa: ANN401
+    """Deliver the wanted messages of an open pymavlink log, reporting the progress of the reading."""
+    if any(mtype not in mlog.name_to_id for mtype in messages):
+        raise CalibrationError(_("The log file has no usable IMU data"))
+    total_msgs = sum(mlog.counts[mlog.name_to_id[mtype]] for mtype in messages)
+    logging.info("Found %d messages", total_msgs)
+
+    report_progress = _make_progress_reporter(total_msgs, progress_callback)
+    while (msg := mlog.recv_match(type=messages)) is not None:
+        report_progress()
+        yield msg
+
+
+def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None] | None) -> _LogContents:
     """Read the IMU samples and the parameters of a log, raising CalibrationError if it has no usable data."""
     mlog = _open_log(logfile, progress_callback)
-
-    data = IMUData()
-    c = Coefficients()
-    orientation = 0
-    stop_capture = [False] * 3
-    messages = _select_messages(tclr)
-    error = _("The log file has no usable IMU data")
-
     try:
-        if any(mtype not in mlog.name_to_id for mtype in messages):
-            raise CalibrationError(error)
-        total_msgs = sum(mlog.counts[mlog.name_to_id[mtype]] for mtype in messages)
-        logging.info("Found %d messages", total_msgs)
-
-        report_progress = _make_progress_reporter(total_msgs, progress_callback)
-
-        while True:
-            msg = mlog.recv_match(type=messages)
-            if msg is None:
-                break
-            report_progress()
-            orientation = _process_message(msg, tclr, c, data, stop_capture, orientation)
+        contents = _LogInterpreter(tclr).read(_log_messages(mlog, _select_messages(tclr), progress_callback))
     finally:
         close_log(mlog)
 
     # the filter and the fit need at least two samples of each sensor
+    data = contents.data
     if not data.IMUs() or any(len(sensor[imu]["T"]) < 2 for sensor in (data.accel, data.gyro) for imu in data.IMUs()):
-        raise CalibrationError(error)
+        raise CalibrationError(_("The log file has no usable IMU data"))
 
-    return data, c
+    return contents
 
 
 def _check_finite_samples(data: IMUData) -> None:
@@ -664,7 +680,8 @@ def _calibrate(  # pylint: disable=too-many-arguments, too-many-positional-argum
     options: FitOptions,
 ) -> CalibrationResult:
     logging.info("Processing log %s", logfile)
-    data, c = _read_log(logfile, options.tclr, progress_callback)
+    contents = _read_log(logfile, options.tclr, progress_callback)
+    data, c = contents.data, contents.coefficients
 
     logging.info(
         "Loaded %d accel and %d gyro samples",
@@ -681,9 +698,9 @@ def _calibrate(  # pylint: disable=too-many-arguments, too-many-positional-argum
     c, clog = generate_calibration_file(outfile, progress_callback, data, c, options.online)
 
     if no_graph:
-        return CalibrationResult()
-    warnings = _draw_and_show_figures(data, c, clog, figpath, options.log_parm, progress_callback, show_figures)
-    return CalibrationResult(warnings=warnings)
+        return CalibrationResult(warnings=contents.warnings)
+    figure_warnings = _draw_and_show_figures(data, c, clog, figpath, options.log_parm, progress_callback, show_figures)
+    return CalibrationResult(warnings=contents.warnings + figure_warnings)
 
 
 def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments

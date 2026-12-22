@@ -41,6 +41,7 @@ from ardupilot_methodic_configurator.tempcal_imu import (
     IMUfit,
     _check_enough_temperatures,
     _draw_figure,
+    _LogInterpreter,
     _open_log,
     constrain,
     generate_calibration_file,
@@ -568,14 +569,14 @@ def test_log_without_usable_imu_data_is_reported_and_closed(tmp_path, message_ty
     assert not outfile.exists()
 
 
-def _fake_imu_log(
+def _imu_messages(
     temperature: Callable[[int], float],
     acc_x: Callable[[int], float] = lambda _t: 0.0,
     time_us: Callable[[int], int] = lambda t: t * 100000,
     imu: int = 0,
-) -> SimpleNamespace:
-    """Build a log of 200 samples of one IMU, 10 per second, with the given temperature and X acceleration."""
-    messages = [
+) -> list[SimpleNamespace]:
+    """Build 200 IMU messages of one IMU, 10 per second, with the given temperature and X acceleration."""
+    return [
         SimpleNamespace(
             get_type=lambda: "IMU",
             I=imu,
@@ -590,12 +591,12 @@ def _fake_imu_log(
         )
         for t in range(200)
     ]
-    queue = iter(messages)
-    return SimpleNamespace(
-        recv_match=lambda **_kwargs: next(queue, None),
-        counts={0: 0, 1: len(messages)},
-        name_to_id={"PARM": 0, "IMU": 1},
-        close=lambda: None,
+
+
+def _reading(messages: list[SimpleNamespace]):  # noqa: ANN202
+    """Make the calibration read these messages instead of a log: the interpreter is the interface under test."""
+    return patch(
+        "ardupilot_methodic_configurator.tempcal_imu._read_log", return_value=_LogInterpreter(tclr=False).read(messages)
     )
 
 
@@ -621,7 +622,7 @@ def test_log_with_too_little_temperature_variation_is_rejected_before_writing_re
     outfile = tmp_path / "results.param"
 
     with (
-        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=_fake_imu_log(temperature)),
+        _reading(_imu_messages(temperature)),
         pytest.raises(CalibrationError, match=message),
     ):
         IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
@@ -641,10 +642,10 @@ def test_log_with_a_sample_that_is_not_a_number_is_rejected_before_writing_resul
     """
     outfile = tmp_path / "results.param"
     outfile.write_text("INS_TCAL1_ENABLE 1\n", encoding="utf-8")
-    log = _fake_imu_log(lambda t: 20.0 + 0.1 * t, acc_x=lambda t: float("nan") if t == 50 else 0.0)
+    log = _imu_messages(lambda t: 20.0 + 0.1 * t, acc_x=lambda t: float("nan") if t == 50 else 0.0)
 
     with (
-        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
+        _reading(log),
         pytest.raises(CalibrationError, match="not valid numbers"),
     ):
         IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
@@ -721,9 +722,9 @@ def test_range_that_is_accepted_is_the_range_that_the_results_file_states(tmp_pa
     THEN: TMIN and TMAX in the results file are a range that reaches the minimum
     """
     outfile = tmp_path / "results.param"
-    log = _fake_imu_log(lambda t: 25.0 + 0.0603 * t)
+    log = _imu_messages(lambda t: 25.0 + 0.0603 * t)
 
-    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
+    with _reading(log):
         IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
 
     written = dict(
@@ -753,10 +754,10 @@ def test_log_whose_samples_have_no_time_between_them_is_rejected_before_writing_
     AND: No results file is written
     """
     outfile = tmp_path / "results.param"
-    log = _fake_imu_log(lambda t: 20.0 + 0.1 * t, time_us=lambda _t: 5)
+    log = _imu_messages(lambda t: 20.0 + 0.1 * t, time_us=lambda _t: 5)
 
     with (
-        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
+        _reading(log),
         pytest.raises(CalibrationError, match="without any time between them"),
     ):
         IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
@@ -773,12 +774,209 @@ def test_log_without_the_first_imu_is_calibrated(tmp_path) -> None:
     THEN: The results file is written
     """
     outfile = tmp_path / "results.param"
-    log = _fake_imu_log(lambda t: 20.0 + 0.1 * t, imu=1)
+    log = _imu_messages(lambda t: 20.0 + 0.1 * t, imu=1)
 
-    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
+    with _reading(log):
         IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
 
     assert "INS_TCAL2_ENABLE" in outfile.read_text(encoding="utf-8")
+
+
+def _parm(name: str, value: float) -> SimpleNamespace:
+    return SimpleNamespace(get_type=lambda: "PARM", Name=name, Value=value)
+
+
+def _imu(imu: int, temperature: float, time_s: float, acc: tuple[float, float, float] = (0.0, 0.0, 9.8)) -> SimpleNamespace:
+    return SimpleNamespace(
+        get_type=lambda: "IMU",
+        I=imu,
+        T=temperature,
+        TimeUS=int(time_s * 1e6),
+        AccX=acc[0],
+        AccY=acc[1],
+        AccZ=acc[2],
+        GyrX=0.0,
+        GyrY=0.0,
+        GyrZ=0.0,
+    )
+
+
+def _tclr(imu: int, sensor_type: int, temperature: float, time_s: float) -> SimpleNamespace:
+    return SimpleNamespace(
+        get_type=lambda: "TCLR", I=imu, SType=sensor_type, Temp=temperature, TimeUS=int(time_s * 1e6), X=1.0, Y=2.0, Z=3.0
+    )
+
+
+def test_interpreter_keeps_the_samples_of_each_imu_and_ignores_other_messages() -> None:
+    """
+    The samples go to the IMU that sent them.
+
+    GIVEN: Messages of IMU 0 and 2, and a message of another kind
+    WHEN: They are interpreted
+    THEN: The samples are kept per IMU, and nothing is left out
+    """
+    other = SimpleNamespace(get_type=lambda: "GPS")
+    messages = [_imu(0, 20.0, 0.0), other, _imu(2, 21.0, 1.0), _imu(0, 22.0, 2.0)]
+
+    contents = _LogInterpreter(tclr=False).read(messages)
+
+    assert contents.data.IMUs() == [0, 2]
+    assert list(contents.data.accel[0]["T"]) == [20.0, 22.0]
+    assert not contents.warnings
+
+
+def test_interpreter_ignores_a_fourth_imu_and_says_so_once() -> None:
+    """
+    The firmware has the parameters of three IMUs only, so a fourth is not calibrated.
+
+    GIVEN: A log with samples and onboard calibration parameters of a fourth IMU, and of a fifth
+    WHEN: It is interpreted
+    THEN: Nothing of them is kept and no error is raised
+    AND: One warning names them
+    """
+    messages = [
+        _imu(0, 20.0, 0.0),
+        _imu(3, 20.0, 0.0),
+        _imu(3, 21.0, 1.0),
+        _imu(4, 21.0, 1.0),
+        _parm("INS_TCAL4_ENABLE", 1),
+        _parm("INS_TCAL4_TMIN", 5),
+    ]
+
+    contents = _LogInterpreter(tclr=False).read(messages)
+
+    assert contents.data.IMUs() == [0]
+    assert contents.coefficients.enable == [0, 0, 0]
+    assert len(contents.warnings) == 1
+    assert "IMU 4, 5" in contents.warnings[0]
+
+
+def test_interpreter_ignores_the_parameters_of_imu_zero_instead_of_wrapping_around() -> None:
+    """
+    A parameter name that does not exist in the firmware is not stored in the last IMU.
+
+    GIVEN: A parameter named INS_TCAL0_ENABLE
+    WHEN: It is interpreted
+    THEN: No IMU gets it
+    """
+    contents = _LogInterpreter(tclr=False).read([_parm("INS_TCAL0_ENABLE", 1)])
+
+    assert contents.coefficients.enable == [0, 0, 0]
+
+
+def test_interpreter_removes_the_onboard_correction_only_while_it_is_enabled() -> None:
+    """
+    Samples taken with the onboard calibration on are corrected back to raw ones.
+
+    GIVEN: An IMU with an onboard calibration that is enabled, and the same one disabled
+    WHEN: A sample is interpreted
+    THEN: The enabled one is corrected by the onboard polynomial and the disabled one is not
+    """
+    # the polynomial of the onboard correction, valid from 0 to 60 C
+    parameters = [
+        _parm("INS_TCAL1_ACC1_X", 1.0e6),
+        _parm("INS_TCAL1_GYR1_X", 0.0),
+        _parm("INS_TCAL1_TMIN", 0),
+        _parm("INS_TCAL1_TMAX", 60),
+    ]
+    enabled = [_parm("INS_TCAL1_ENABLE", 1), *parameters, _imu(0, 36.0, 0.0, (1.0, 0.0, 0.0))]
+    disabled = [_parm("INS_TCAL1_ENABLE", 0), *parameters, _imu(0, 36.0, 0.0, (1.0, 0.0, 0.0))]
+
+    with_correction = _LogInterpreter(tclr=False).read(enabled)
+    without_correction = _LogInterpreter(tclr=False).read(disabled)
+
+    assert without_correction.data.accel[0]["X"][0] == pytest.approx(1.0)
+    assert with_correction.data.accel[0]["X"][0] != pytest.approx(1.0)
+
+
+def test_interpreter_stops_capturing_an_imu_when_its_onboard_calibration_changes_state() -> None:
+    """
+    Samples from before and after the onboard calibration changed cannot be mixed.
+
+    GIVEN: A log where the onboard calibration of IMU 0 is switched on after samples were taken
+    WHEN: It is interpreted
+    THEN: The later samples of IMU 0 are left out, and the other IMUs keep theirs
+    """
+    messages = [
+        _parm("INS_TCAL1_ENABLE", 2),
+        _imu(0, 20.0, 0.0),
+        _imu(1, 20.0, 0.0),
+        _parm("INS_TCAL1_ENABLE", 1),
+        _imu(0, 21.0, 1.0),
+        _imu(1, 21.0, 1.0),
+    ]
+
+    contents = _LogInterpreter(tclr=False).read(messages)
+
+    assert len(contents.data.accel[0]["T"]) == 1
+    assert len(contents.data.accel[1]["T"]) == 2
+
+
+def test_interpreter_undoes_the_board_orientation() -> None:
+    """
+    The samples are in the frame of the sensor, as the onboard correction expects.
+
+    GIVEN: A board that is rotated, and a sample
+    WHEN: It is interpreted
+    THEN: The sample is the one rotated back
+    """
+    expected = Vector3(1.0, 2.0, 3.0).rotate_by_inverse_id(4)
+    contents = _LogInterpreter(tclr=False).read([_parm("AHRS_ORIENTATION", 4), _imu(0, 20.0, 0.0, (1.0, 2.0, 3.0))])
+
+    assert contents.data.accel[0]["X"][0] == pytest.approx(expected.x)
+    assert contents.data.accel[0]["Y"][0] == pytest.approx(expected.y)
+
+
+def test_interpreter_refuses_an_orientation_that_does_not_exist() -> None:
+    """
+    An orientation that cannot be undone is a problem of the log, not of the code.
+
+    GIVEN: A log with an AHRS_ORIENTATION that is not a rotation
+    WHEN: A sample is interpreted
+    THEN: It raises a CalibrationError that names the orientation
+    """
+    with pytest.raises(CalibrationError, match="Invalid AHRS_ORIENTATION: 250"):
+        _LogInterpreter(tclr=False).read([_parm("AHRS_ORIENTATION", 250), _imu(0, 20.0, 0.0)])
+
+
+def test_interpreter_reads_the_calibration_messages_only_in_tclr_mode() -> None:
+    """
+    The two kinds of log give samples in different messages.
+
+    GIVEN: Calibration messages (TCLR) of accel and gyro, and IMU messages
+    WHEN: They are interpreted in each mode
+    THEN: TCLR mode keeps the TCLR samples of each sensor and ignores the IMU messages, and the normal mode the opposite
+    """
+    messages = [_tclr(0, 0, 20.0, 0.0), _tclr(0, 1, 21.0, 0.0), _tclr(0, 7, 22.0, 0.0), _imu(1, 20.0, 0.0)]
+
+    tclr = _LogInterpreter(tclr=True).read(messages)
+    normal = _LogInterpreter(tclr=False).read(messages)
+
+    assert tclr.data.IMUs() == [0]
+    assert list(tclr.data.accel[0]["T"]) == [20.0]
+    assert list(tclr.data.gyro[0]["T"]) == [21.0]
+    assert normal.data.IMUs() == [1]
+
+
+@pytest.mark.parametrize("no_graph", [True, False])
+def test_calibration_reports_the_imus_that_it_left_out(tmp_path, no_graph) -> None:
+    """
+    The caller learns which IMUs of the log were not calibrated.
+
+    GIVEN: A log with a calibratable IMU and a fourth IMU
+    WHEN: The calibration runs, with or without figures
+    THEN: The results file has the first IMU only
+    AND: The result warns about the fourth
+    """
+    outfile = tmp_path / "results.param"
+
+    with _reading([*_imu_messages(lambda t: 20.0 + 0.1 * t), *_imu_messages(lambda t: 20.0 + 0.1 * t, imu=3)]):
+        result = IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=no_graph, show_figures=lambda _figures: None)
+
+    assert "INS_TCAL1_ENABLE" in outfile.read_text(encoding="utf-8")
+    assert "INS_TCAL4_ENABLE" not in outfile.read_text(encoding="utf-8")
+    assert len(result.warnings) == 1
+    assert "IMU 4" in result.warnings[0]
 
 
 def _dataflash_log_without_gps(samples: int, imu_format: bytes = b"QB") -> bytes:
@@ -871,9 +1069,9 @@ def test_figure_problems_are_warnings_because_the_results_are_already_written(tm
     AND: The result carries a warning that explains the problem, and nothing is raised
     """
     outfile = tmp_path / "results.param"
-    log = _fake_imu_log(lambda t: 20.0 + 0.1 * t)
+    log = _imu_messages(lambda t: 20.0 + 0.1 * t)
 
-    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
+    with _reading(log):
         result = IMUfit(
             str(tmp_path / "log.bin"),
             str(outfile),
@@ -897,7 +1095,7 @@ def test_successful_calibration_shows_the_figures_and_has_no_warnings(tmp_path) 
     """
     shown: list[list[Figure]] = []
 
-    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=_fake_imu_log(lambda t: 20.0 + 0.1 * t)):
+    with _reading(_imu_messages(lambda t: 20.0 + 0.1 * t)):
         result = IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"), show_figures=shown.append)
 
     assert result == CalibrationResult()
@@ -929,7 +1127,7 @@ def test_options_of_the_command_line_cannot_be_passed_by_position(tmp_path) -> N
     THEN: Python refuses the call
     """
     with pytest.raises(TypeError):
-        IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"), True, False)  # type: ignore[misc]  # noqa: FBT003  # pylint: disable=too-many-function-args
+        IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"), True, False)  # type: ignore[call-arg, arg-type]  # ty: ignore[too-many-positional-arguments]  # noqa: FBT003  # pylint: disable=too-many-function-args
 
 
 def test_command_line_passes_its_options_and_reports_the_warnings(caplog) -> None:
