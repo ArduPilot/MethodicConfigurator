@@ -888,6 +888,29 @@ jobs:
               return
             }
 
+            # Count merged pull requests, commits and human authors for the release info.
+            # This repo squash-merges PRs, so there are no 'Merge pull request' commits to
+            # parse; match the mergeCommit oid of recent merged PRs against the release commits instead.
+            $mergedPrCount = 0
+            try {
+              $commitShas = @{}
+              foreach ($commit in $commitList) {
+                $commitShas[$commit.sha] = $true
+              }
+              $mergedPrs = gh pr list --repo "${{ github.repository }}" --state merged --limit 500 --json number,mergeCommit 2>$null | ConvertFrom-Json
+              $mergedPrCount = @($mergedPrs | Where-Object { $_.mergeCommit -and $commitShas.ContainsKey($_.mergeCommit.oid) }).Count
+            }
+            catch {
+              Write-Host "Could not count merged pull requests: $($_.Exception.Message)"
+            }
+            $commitCount = $commitList.Count
+            # GitHub bot authors carry a '[bot]' suffix (e.g. dependabot[bot], github-actions[bot]);
+            # GitHub uses lowercase '[bot]', so match case-insensitively to count only human authors.
+            $humanAuthorCount = @($commitList |
+              Where-Object { $_.author -and $_.author -notmatch '(?i)\[bot\]' } |
+              ForEach-Object { $_.author } |
+              Sort-Object -Unique).Count
+
             # Initialize grouped commits using ArrayList for better performance
             $contributors = @{}
             $grouped = @{
@@ -1044,6 +1067,7 @@ jobs:
           **Release Info:**
           - Version: ${currentVersion}
           - Date: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC
+          - ${commitCount} commits in ${mergedPrCount} merged pull-requests from ${humanAuthorCount} human authors
 
           **Full Changelog**: https://github.com/${{ github.repository }}/compare/${compareFrom}...${currentVersion}
           "@
