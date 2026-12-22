@@ -504,7 +504,9 @@ This is not QuadPlane VTOL AUTOTUNE analysis.
 Each session shows timestamped starts, per-axis completion milestones and observed stops.
 Repeated completion milestones remain visible because tuning can continue after a milestone.
 The concise axis summaries distinguish observed AUTOTUNE records without confirmed completion, selected axes with no records assigned to the session,
-and unavailable axis records. ATRP records show tuner execution, not necessarily pilot demand, accepted learning or gain changes. An open session is labelled when no stop was observed; its recorded milestones are retained.
+and unavailable axis records.
+ATRP records show tuner execution, not necessarily pilot demand, accepted learning or gain changes.
+An open session is labelled when no stop was observed; its recorded milestones are retained.
 Auxiliary activation can be detected outside AUTOTUNE flight mode, so a mode change is not required.
 
 For example, a session may show a pitch completion milestone while roll AUTOTUNE records are observed without a roll milestone.

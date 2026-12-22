@@ -318,13 +318,16 @@ The firmware-family gate is ArduPlane 4.7.x, consistent with Plane landing analy
 The relevant source was compared at releases 4.7.0 through 4.7.3; later 4.7 patch compatibility is an assumption.
 Unknown builds and unverified prerelease/custom labels are qualified; the specifically audited beta7 `97775f82` is recognized separately.
 A logged version label cannot authenticate the binary that produced it.
-Detector-local checks reject contradictory recognized VER labels, complete valid numeric versions and anchored MSG firmware identities; missing or unrecognized fields do not establish a contradiction.
+Detector-local checks reject contradictory recognized VER labels, complete valid numeric versions and anchored MSG firmware identities;
+missing or unrecognized fields do not establish a contradiction.
 
 Exact `MSG` start/stop and selected-axis messages define log-wide sessions, independently of flight mode or GPS flight segmentation.
 The exact firmware refusal is excluded from selection recognition; malformed selection messages retain ambiguity.
 A repeated start closes the previous session as restarted. An open session has no invented end timestamp.
 Exact per-axis `Finished` messages are retained individually, including repeated milestones; `ATRP` establishes observed axis records, not accepted learning or pilot exercise.
-Missing axis records are distinct from zero assigned records. IDLE records are retained; State and Action do not independently establish accepted learning. Missing milestones or stops do not imply tuning failure.
+Missing axis records are distinct from zero assigned records.
+IDLE records are retained; State and Action do not independently establish accepted learning.
+Missing milestones or stops do not imply tuning failure.
 
 Models consume schema-scaled seconds and populate report timestamps in microseconds.
 Within-family MSG encounter order is retained, including unassigned rows after invalid chronology; no cross-family order is reconstructed.

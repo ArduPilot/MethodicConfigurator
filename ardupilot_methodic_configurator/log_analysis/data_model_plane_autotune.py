@@ -117,7 +117,7 @@ def _fields(log_data: LogData, source: str, fields: tuple[str, ...]) -> bool:
     return columns is not None and set(fields).issubset(columns.dtype.names or ())
 
 
-_VERSION_PREFIX = r"(Ardu\w+|AntennaTracker|Blimp) V(\d+)\.(\d+)\.(\d+)"
+_VERSION_PREFIX = r"(ArduPlane|ArduCopter|ArduRover|ArduSub|AntennaTracker|Blimp) V(\d+)\.(\d+)(?:\.(\d+))?(?=$|[- (])"
 _MSG_IDENTITY = re.compile(_VERSION_PREFIX + r"(?:-(?:dev|alpha|beta|rc)\d*)?(?: \([0-9a-fA-F]+\))?")
 
 
@@ -126,7 +126,12 @@ def _firmware_conflicts(log_data: LogData, version: tuple[int, int, int]) -> boo
     if _fields(log_data, "VER", ("FWS",)):
         for label in log_data.get_field("VER", "FWS"):
             identity = re.match(_VERSION_PREFIX, str(label).strip())
-            if identity and (identity[1] != "ArduPlane" or tuple(map(int, identity.group(2, 3, 4))) != version):
+            if identity and (
+                identity[1] != "ArduPlane"
+                or any(
+                    int(value) != version[index] for index, value in enumerate(identity.group(2, 3, 4)) if value is not None
+                )
+            ):
                 return True
     if _fields(log_data, "VER", ("Maj", "Min", "Pat")):
         for row in zip(*(log_data.get_field("VER", field_name) for field_name in ("Maj", "Min", "Pat")), strict=True):
@@ -148,7 +153,11 @@ def _firmware_conflicts(log_data: LogData, version: tuple[int, int, int]) -> boo
                 if original_identity is None:
                     continue
                 identities.append(original_identity)
-            if any(item[1] != "ArduPlane" or tuple(map(int, item.group(2, 3, 4))) != version for item in identities):
+            if any(
+                item[1] != "ArduPlane"
+                or any(int(value) != version[index] for index, value in enumerate(item.group(2, 3, 4)) if value is not None)
+                for item in identities
+            ):
                 return True
     return False
 

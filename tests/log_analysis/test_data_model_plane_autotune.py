@@ -65,7 +65,9 @@ def test_completion_and_activity_are_independent_without_mode_or_gps() -> None:
         [(1, "Started autotune"), (1, "Autotuning roll pitch yaw"), (3, "Pitch: Finished"), (4, "Stopped autotune")],
         [(2, 0), (2, 1)],
     )
-    original = data.get_message_columns("ATRP").copy()
+    columns = data.get_message_columns("ATRP")
+    assert columns is not None
+    original = columns.copy()
     result = Detector.detect(data)
     session = result.sessions[0]
     assert session.termination is Termination.STOP_OBSERVED
@@ -151,6 +153,7 @@ def test_invalid_activity_does_not_erase_valid_completion(activity: list[tuple[f
 def test_schema_scaled_time_and_duplicate_activity_are_not_rejected(raw: bool) -> None:
     result = Detector.detect(log([(1, "Started autotune"), (3, "Stopped autotune")], [(2, 0), (2, 0)], raw=raw))
     assert result.sessions[0].start.time_s == 1
+    assert result.sessions[0].end is not None
     assert result.sessions[0].end.time_s == 3
     assert result.sessions[0].axes[Axis.ROLL].activity_count == 2
     assert result.activity_state is EvidenceState.VALID
@@ -247,6 +250,7 @@ def test_atrp_only_evidence_remains_unassigned_without_fabricating_sessions() ->
 def test_zero_time_and_equal_message_times_are_usable() -> None:
     result = Detector.detect(log([(0, "Started autotune"), (0, "Roll: Finished"), (0, "Stopped autotune")], []))
     assert result.message_state is EvidenceState.VALID
+    assert result.sessions[0].end is not None
     assert result.sessions[0].end.time_s == 0
     assert len(result.sessions[0].axes[Axis.ROLL].milestones) == 1
 
@@ -298,8 +302,11 @@ def test_registry_returns_flat_chronological_events_without_recommendations() ->
         ],
         [(2, 0), (2, 1)],
     )
-    original = data.get_message_columns("MSG").copy()
+    columns = data.get_message_columns("MSG")
+    assert columns is not None
+    original = columns.copy()
     availability, analysis = integrated(data)
+    assert analysis is not None
     assert availability.available
     assert availability.issues == []
     assert availability.name == analysis.name == "Plane AUTOTUNE Analysis"
@@ -319,6 +326,7 @@ def test_open_session_preserves_milestones_and_distinguishes_missing_activity(
     activity: list[tuple[float, float]] | None,
 ) -> None:
     availability, analysis = integrated(log([(1, "Started autotune"), (2, "Roll: Finished")], activity))
+    assert analysis is not None
     assert availability.available
     assert any(row.timestamp_us == 2e6 and "completion milestone" in row.message for row in analysis.outcomes)
     stop = next(row for row in analysis.outcomes if "stop was not observed" in row.message)
@@ -352,6 +360,7 @@ def test_repeated_diagnostics_are_aggregated_and_never_severe() -> None:
     availability, analysis = integrated(
         log([(1, "Started autotune"), (3, "Stopped autotune")], [(1, 0), (1, 1), (3, 0), (3, 1)])
     )
+    assert analysis is not None
     assert sum("session boundaries cannot" in issue.message for issue in availability.issues) == 1
     assert sum("session boundaries cannot" in row.message for row in analysis.outcomes) == 1
     assert all(row.severity in ("warning", "informational") for row in analysis.outcomes)
@@ -372,6 +381,7 @@ def test_unsupported_model_returns_reason_without_interpreted_findings() -> None
 def test_existing_json_schema_accepts_new_analysis_outcomes() -> None:
 
     availability, result = integrated(log([(1, "Started autotune"), (2, "Roll: Finished"), (3, "Stopped autotune")], []))
+    assert result is not None
     assert availability.subsystem_key == result.subsystem_key == "plane_autotune"
     path = Path(__file__).parents[2] / "ardupilot_methodic_configurator/log_analysis/log_analysis_report_schema.json"
     schema = json.loads(path.read_text())
@@ -409,9 +419,10 @@ def test_out_of_scope_vehicle_or_firmware_is_not_a_problem_warning(
 
 def test_no_tuning_messages_without_activity_telemetry_is_normal() -> None:
     availability, analysis = integrated(log([(1, "Ordinary flight message")], None))
+    assert analysis is not None
     assert availability.available
     assert availability.state == "info"
-    assert not availability.issues
+    assert any("Axis AUTOTUNE records are unavailable" in issue.message for issue in availability.issues)
     assert "No AUTOTUNE records" in availability.reason
     assert "No AUTOTUNE records" in analysis.reason
     assert all(row.severity == "informational" for row in analysis.outcomes)
@@ -475,9 +486,9 @@ def test_exact_refusal_alone_is_not_selection_or_partial_session_evidence() -> N
     assert not result.sessions
     assert not result.unassigned
     availability, analysis = integrated(data)
+    assert analysis is not None
     assert availability.state == "info"
     assert not availability.issues
-    assert analysis is not None
     assert not any("selection" in row.message.lower() for row in analysis.outcomes)
 
 
@@ -661,3 +672,64 @@ def test_backward_session_messages_render_in_logged_order_without_invented_owner
         "Unassigned observation: AUTOTUNE stopped.",
     ]
     assert all(row.group == "Unassigned evidence" for row in rows)
+
+
+@pytest.mark.parametrize("kind", ["missing-axis", "invalid-axis", "invalid-time"])
+def test_present_but_uninterpretable_atrp_is_not_reported_as_absent(kind: str) -> None:
+    data = log([(1, "Ordinary flight message")], [(2, 7)])
+    if kind == "missing-axis":
+        data.add_message_columns("ATRP", np.array([(2,)], dtype=[("TimeUS", "f8")]))
+    elif kind == "invalid-time":
+        data = log([(1, "Ordinary flight message")], [(math.nan, 0)])
+    availability, analysis = integrated(data)
+    assert analysis is not None
+    assert availability.issues
+    assert analysis.reason == "AUTOTUNE records are present but could not be interpreted."
+    assert "No AUTOTUNE records" not in analysis.reason
+    assert not Detector.detect(data).sessions
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_missing_field_diagnostic_survives_info_result_without_atrp_records(empty: bool) -> None:
+    data = log([(1, "Ordinary message")], None)
+    if empty:
+        data.add_message_columns("ATRP", np.array([], dtype=[("TimeUS", "f8")]))
+    availability, analysis = integrated(data)
+    assert analysis is not None
+    assert availability.state == "info"
+    assert any("Axis AUTOTUNE records are unavailable" in item.message for item in availability.issues)
+    assert all(row.severity == "informational" for row in analysis.outcomes)
+    assert "No AUTOTUNE records" in analysis.reason
+
+
+@pytest.mark.parametrize(
+    ("label", "conflict"),
+    [
+        ("ArduPlane V4.7", False),
+        ("ArduPlane V4.7 (abcdef12)", False),
+        ("ArduPlane V4.6 (abcdef12)", True),
+        ("ArduCopter V4.7", True),
+        ("ArduPlane V4.7 [ArduPlane V4.6]", True),
+        ("ArduWidget V1.2.3", False),
+        ("ArduPlaneExtra V1.2.3", False),
+        ("Debug ArduPlane V4.6", False),
+    ],
+)
+def test_patchless_msg_compares_only_available_identity_components(label: str, conflict: bool) -> None:
+    data = log([(0, label), (1, "Started autotune")], [])
+    assert Detector.detect(data).firmware_supported is not conflict
+
+
+@pytest.mark.parametrize(
+    ("label", "conflict"),
+    [
+        ("ArduPlane V4.7", False),
+        ("ArduPlane V4.6", True),
+        ("ArduCopter V4.7", True),
+        ("ArduWidget V1.2.3", False),
+    ],
+)
+def test_patchless_ver_labels_do_not_invent_a_missing_patch_conflict(label: str, conflict: bool) -> None:
+    data = log([(1, "Started autotune")], [])
+    data.add_message_columns("VER", np.array([(label,)], dtype=[("FWS", "U100")]))
+    assert Detector.detect(data).firmware_supported is not conflict
