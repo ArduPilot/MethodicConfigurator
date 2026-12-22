@@ -26,6 +26,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_progress_window import (
     TkThreadCallbacks,
     update_flight_controller_restart_progress,
 )
+from ardupilot_methodic_configurator.tempcal_imu import PROGRESS_DONE
 
 
 @pytest.fixture
@@ -248,6 +249,20 @@ class TestProgressWindowUserExperience:  # pylint: disable=redefined-outer-name,
         assert progress_window.progress_bar["maximum"] == 100
         # Note: The exact message depends on translation, but should contain the percentage
         assert "50.0%" in progress_window.progress_label.cget("text")
+
+    def test_calibration_that_reports_it_is_done_fills_the_progress_bar(self) -> None:
+        """
+        The end of the calibration is the end of the bar.
+
+        GIVEN: The progress value that the IMU calibration reports when it is finished
+        WHEN: The progress window shows it
+        THEN: The bar is full, so the window and the calibration agree on the scale
+        """
+        window = MagicMock()
+
+        ProgressWindow.update_progress_bar_300_pct(window, PROGRESS_DONE)
+
+        window.update_progress_bar.assert_called_once_with(100, max_value=100)
 
     def test_user_only_sees_lazy_progress_window_when_progress_starts(self, lazy_progress_window) -> None:
         """
