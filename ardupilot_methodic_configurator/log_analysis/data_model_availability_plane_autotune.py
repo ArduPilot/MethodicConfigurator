@@ -39,7 +39,7 @@ def _axis_name(axis: PlaneAutotuneAxis) -> str:
     return {PlaneAutotuneAxis.ROLL: _("Roll"), PlaneAutotuneAxis.PITCH: _("Pitch"), PlaneAutotuneAxis.YAW: _("Yaw")}[axis]
 
 
-def _diagnostics(evidence: PlaneAutotuneEvidence) -> list[str]:
+def _diagnostics(evidence: PlaneAutotuneEvidence, *, no_observations: bool = False) -> list[str]:
     """Collapse repeated detector codes into distinct translated, actionable limits."""
     messages = {
         "UNSUPPORTED_OR_UNIDENTIFIED_FIRMWARE": _("This analysis supports identified ArduPlane 4.7.x firmware only."),
@@ -67,7 +67,12 @@ def _diagnostics(evidence: PlaneAutotuneEvidence) -> list[str]:
             "AUTOTUNE records at session boundaries cannot be assigned because message order is unavailable."
         ),
     }
-    findings = list(dict.fromkeys(messages[code] for code in [*evidence.qualifications, *evidence.issues] if code in messages))
+    codes = (
+        [code for code in evidence.issues if code == "ATRP_REQUIRED_FIELDS_UNAVAILABLE"]
+        if no_observations
+        else [*evidence.qualifications, *evidence.issues]
+    )
+    findings = list(dict.fromkeys(messages[code] for code in codes if code in messages))
     if evidence.unassigned:
         findings.append(_("Some AUTOTUNE observations lack reliable session boundaries."))
     return findings
@@ -89,14 +94,16 @@ def _availability(
             available=False, state=LogAvailabilityState.INFO, reason=reason, issues=[], name=_("Plane AUTOTUNE Analysis")
         ), None
     evidence = PlaneAutotuneDetector.detect(log_data)
+    records_present = log_data.msg_count.get("ATRP", 0) > 0
     no_tuning_observed = (
         evidence.firmware_supported
         and evidence.message_state is EvidenceState.VALID
         and evidence.activity_state is not EvidenceState.INVALID
+        and not records_present
         and not evidence.sessions
         and not evidence.unassigned
     )
-    messages = [] if no_tuning_observed else _diagnostics(evidence)
+    messages = _diagnostics(evidence, no_observations=no_tuning_observed)
     usable = evidence.firmware_supported and (
         evidence.message_state is EvidenceState.VALID
         or evidence.activity_state is EvidenceState.VALID
@@ -106,7 +113,7 @@ def _availability(
         reason = _("Plane AUTOTUNE interpretation is unavailable for this firmware identity.")
     elif not usable:
         reason = _("No usable AUTOTUNE evidence is available.")
-    elif messages:
+    elif messages and not no_tuning_observed:
         reason = _("Partial AUTOTUNE evidence is available; review its limitations.")
     elif not evidence.sessions and not evidence.unassigned:
         reason = _("No AUTOTUNE records or session evidence observed in this log.")
@@ -114,7 +121,9 @@ def _availability(
         reason = _("AUTOTUNE session and axis records available.")
     return LogAvailabilityResult(
         available=usable,
-        state=LogAvailabilityState.WARNING if messages or not usable else LogAvailabilityState.INFO,
+        state=LogAvailabilityState.WARNING
+        if not usable or (messages and not no_tuning_observed)
+        else LogAvailabilityState.INFO,
         reason=reason,
         issues=[AvailabilityIssue(message) for message in messages],
         name=_("Plane AUTOTUNE Analysis"),
@@ -201,6 +210,8 @@ class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
             )
         elif evidence.unassigned:
             reason = _("AUTOTUNE observations found, but no session boundaries could be established.")
+        elif self.log_data.msg_count.get("ATRP", 0) > 0:
+            reason = _("AUTOTUNE records are present but could not be interpreted.")
         else:
             reason = _("No AUTOTUNE records or session evidence observed in this log.")
         outcomes: list[LogAnalysis] = []
@@ -230,7 +241,12 @@ class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
             if any(event.source == "ATRP" and event.axis is axis for event in evidence.unassigned)
         )
         outcomes.extend(
-            LogAnalysis(message=issue.message, severity="warning", group=_("Evidence limits")) for issue in availability.issues
+            LogAnalysis(
+                message=issue.message,
+                severity="informational" if availability.state is LogAvailabilityState.INFO else "warning",
+                group=_("Evidence limits"),
+            )
+            for issue in availability.issues
         )
         outcomes.append(
             LogAnalysis(
