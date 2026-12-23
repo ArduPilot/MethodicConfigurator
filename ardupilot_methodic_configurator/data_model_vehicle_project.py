@@ -102,6 +102,7 @@ class VehicleProjectManager:  # pylint: disable=too-many-public-methods
             fc_parameters,
             self._local_filesystem.file_parameters,
         )
+        component_model.set_system_id_from_fc_parameters(fc_parameters, replace_existing=True)
         component_model.process_fc_parameters(fc_parameters, self._local_filesystem.doc_dict)
 
         save_error, error_message = component_model.save_to_filesystem(self._local_filesystem)

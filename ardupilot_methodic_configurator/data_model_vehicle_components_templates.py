@@ -8,9 +8,11 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from copy import deepcopy
 from typing import Any
 
 from ardupilot_methodic_configurator.data_model_vehicle_components_base import (
+    SYSTEM_ID_PATH,
     ComponentData,
     ComponentDataModelBase,
     ComponentPath,
@@ -25,9 +27,19 @@ class ComponentDataModelTemplates(ComponentDataModelBase):
     """
 
     def update_component(self, component_name: str, component_data: dict) -> None:
-        """Update a component with new data."""
+        """Update a component with new data, but keep the system ID of the project."""
         if "Components" not in self._data:
             self._data["Components"] = {}
+        name, section, field = SYSTEM_ID_PATH
+        if component_name == name and isinstance(component_data, dict):
+            component_data = deepcopy(component_data)  # do not modify the template
+            if not isinstance(component_data.get(section, {}), dict):  # hand-edited template
+                component_data[section] = {}
+            project_specifications = self._flight_controller_specifications(self._data)
+            if field in project_specifications:
+                component_data.setdefault(section, {})[field] = project_specifications[field]
+            else:
+                component_data.get(section, {}).pop(field, None)
         self._data["Components"][component_name] = component_data
 
     def derive_initial_template_name(self, component_data: dict[str, Any]) -> str:
@@ -49,12 +61,13 @@ class ComponentDataModelTemplates(ComponentDataModelBase):
 
         This extracts and processes component data from entry values,
         organizing them into a properly structured dictionary.
+        The system ID is left out, because a component template must not copy it to other vehicles.
         """
         component_data: ComponentData = {}
 
         # Find all entries belonging to this component and extract their values
         for path, value in entries.items():
-            if len(path) >= 1 and path[0] == component_name:
+            if len(path) >= 1 and path[0] == component_name and path != SYSTEM_ID_PATH:
                 # Process the value based on type
                 datatype = self._get_component_datatype(path)
                 if datatype:

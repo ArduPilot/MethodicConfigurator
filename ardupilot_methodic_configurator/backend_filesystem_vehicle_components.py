@@ -425,6 +425,9 @@ class VehicleComponents:
         data = self.vehicle_components_fs.data
         if data is not None:
             self._recursively_clear_dict(data)
+            # 0 is not a valid system ID, and a blanked project has not chosen one
+            specifications = data.get("Components", {}).get("Flight Controller", {}).get("Specifications", {})
+            specifications.pop("MAVLink System ID", None)
             default_data = {
                 "RC Receiver": {
                     "FC Connection": {"Type": "RCin/SBUS", "Protocol": "All"},

@@ -108,6 +108,13 @@ The ArduPilot wiki contains more [information on connecting and configuring flig
 
 Some information, if available, is automatically filed in by the software as seen in the example above.
 
+The **MAVLink System ID** (`MAV_SYSID`, called `SYSID_THISMAV` before ArduPilot 4.7, 1 to 255, default 1) identifies
+this vehicle on the MAVLink network.
+While the project has no ID of its own, it is taken from the connected flight controller.
+Once saved, the project ID wins, so you can change it, also back to 1.
+It is only written to the parameter files when an [ExpressLRS MAVLink receiver](#expresslrs-mavlink-receiver) is selected,
+because it must match the *Target SysID* of the ExpressLRS receiver.
+
 ### Frame
 
 The ArduPilot wiki contains more [information on connecting and configuring frames](https://ardupilot.org/copter/docs/choosing-a-frame.html) for copter vehicles.
@@ -392,10 +399,51 @@ Select the FC connection **type** and **protocol** that match how the receiver i
 | serial port | `CRSF` |
 | serial port | `FPORT` |
 | serial port | `MAVRadio` |
+| serial port — ExpressLRS MAVLink | `MAVLink2` |
 | serial port — vendor-specific | other |
 
 If your receiver is connected to a dedicated RC input pin, choose `RCin/SBUS` as the type.
 If it is connected to a UART (e.g. CRSF, FPORT, DSM), choose the corresponding serial port.
+
+#### ExpressLRS MAVLink receiver
+
+Choose a serial port and the `MAVLink2` protocol for an ExpressLRS receiver that carries RC and telemetry over MAVLink
+(the ExpressLRS *Link Mode* `MAVLink`).
+This is not the same as `MAVRadio`, which is for a telemetry radio that also forwards RC channels.
+The software then derives, for the chosen port `SERIALx`:
+
+| Parameter | Value | Why |
+| --------- | ----- | --- |
+| `SERIALx_PROTOCOL` | 2 (MAVLink2) | the receiver speaks MAVLink instead of `RCIN` (23) |
+| `SERIALx_BAUD` | 460 (460800 baud) | fixed baud rate of ExpressLRS MAVLink |
+| `RSSI_TYPE` | 5 (telemetry radio RSSI) | the link quality is reported over MAVLink |
+| `MAV_SYSID` (`SYSID_THISMAV` before 4.7) | the *MAVLink System ID* of the Flight Controller component | must match the receiver *Target SysID* |
+| `RC_PROTOCOLS` | 1 (All, the default) | the RC channels arrive as MAVLink messages |
+
+Set the receiver *Target SysID* (default 1) and *Source SysID* (default 255) in the ExpressLRS Lua script under
+*Other Devices*, and set the ExpressLRS `Link Mode` to `MAVLink`.
+See the [ExpressLRS MAVLink documentation](https://www.expresslrs.org/software/mavlink/) for the transmitter and receiver setup.
+Their guide also asks to set the `SRx_*` / `MAVx_*` stream rates of that serial port to 1
+(except `ADSB`, `PARAMS` and `RAW_CTRL`, which stay 0).
+This is not derived by this software yet.
+
+Limitations:
+
+- The flight controller import cannot recognise this setup, because `SERIALx_PROTOCOL` 2 is also an ordinary MAVLink telemetry port.
+  Select `MAVLink2` on the RC Receiver manually. Once selected, reopening the project keeps it.
+- The rows `RSSI_TYPE`, `MAV_SYSID` (or `SYSID_THISMAV`) and `SERIALx_BAUD` are only written while `MAVLink2`
+  is selected on a serial port.
+  They are not removed when you later select another protocol or serial port.
+  Check them in the receiver step, because they may overwrite earlier values.
+- Do not place a telemetry radio on the same serial port, it would run at 460800 baud.
+  The component editor rejects a telemetry entry on that port unless it uses `MAVLink2`.
+- When AMC reads the flight controller, the `MAVLink2` choice is dropped if the controller has one other RC
+  protocol enabled, or several together with `RCIN` on a serial port.
+- A system ID is only written once the project has one, taken from the flight controller or changed by you.
+  Flight Controller component templates neither save it nor change it.
+- Some existing settings break the RC link over MAVLink and are not changed by this software. Check that
+  `SERIALx_OPTIONS` of the receiver port is 0 (no inversion or half-duplex), that `RC_OPTIONS` does not have
+  bit 1 (ignore MAVLink overrides) set and that `RC_OVERRIDE_TIME` is not 0.
 
 ### Telemetry
 

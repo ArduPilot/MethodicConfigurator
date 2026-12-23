@@ -199,6 +199,12 @@
                 "MCU Series": {
                   "type": "string",
                   "description": "Microcontroller series used in the flight controller (e.g., STM32F4)"
+                },
+                "MAVLink System ID": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 255,
+                  "description": "MAVLink system ID of the vehicle (MAV_SYSID), must match the ExpressLRS MAVLink receiver Target SysID"
                 }
               },
               "description": "Technical specifications of the flight controller"

@@ -358,6 +358,11 @@ RC_PROTOCOLS_DICT: dict[str, dict[str, tuple[str, ...] | str]] = {
     "262144": {"type": RC_PORTS + SERIAL_PORTS, "protocol": "SITL UDP"},  # Bit 18, ArduPilot 4.7.x
 }
 
+# ExpressLRS MAVLink receivers are no RC_PROTOCOLS bit: the receiver speaks MAVLink2 on a serial port and the RC channels
+# arrive as MAVLink messages, so RC_PROTOCOLS keeps its default "All". It is only offered for serial connections.
+RC_MAVLINK2_PROTOCOL = "MAVLink2"
+MAVLINK2_SERIAL_PROTOCOL = 2  # SERIALx_PROTOCOL value of MAVLink2
+
 # When adding new entries here, make sure to also update the self._verify_dict_is_uptodate() calls
 # inside the process_fc_parameters() method in the data_model_vehicle_components_import.py file
 FRAME_CLASS_DICT: dict[str, dict[int, str]] = {
@@ -460,6 +465,7 @@ class ComponentDataModelValidation(ComponentDataModelBase):
             ("Battery", "Specifications", "Capacity mAh"): (int, (100, 1000000), "mAh capacity"),
             ("Motors", "Specifications", "Poles"): (int, (2, 100), "Motor Poles"),
             ("Propellers", "Specifications", "Diameter_inches"): (float, (0.3, 400), "Propeller Diameter"),
+            ("Flight Controller", "Specifications", "MAVLink System ID"): (int, (1, 255), "MAVLink System ID"),
         }
     )
 
@@ -817,7 +823,7 @@ class ComponentDataModelValidation(ComponentDataModelBase):
         else:
             self._possible_choices[protocol_path] = tuple(
                 str(v["protocol"]) for v in RC_PROTOCOLS_DICT.values() if value in v["type"]
-            )
+            ) + ((RC_MAVLINK2_PROTOCOL,) if value in SERIAL_PORTS else ())
 
     def _update_telemetry_protocol_choices(self, value: str, protocol_path: ComponentPath) -> None:
         """Update Telemetry protocol choices based on the selected connection type."""
@@ -1092,6 +1098,14 @@ class ComponentDataModelValidation(ComponentDataModelBase):
 
         self._validate_motor_poles(errors, path, value, paths_str)
 
+    @staticmethod
+    def _telemetry_conflicts_with_mavlink2_receiver(entry_values: dict[ComponentPath, str]) -> bool:
+        """Tell if the telemetry protocol differs from the one an ExpressLRS MAVLink receiver needs on its port."""
+        return (
+            entry_values.get(("RC Receiver", "FC Connection", "Protocol")) == RC_MAVLINK2_PROTOCOL
+            and entry_values.get(("Telemetry", "FC Connection", "Protocol")) != RC_MAVLINK2_PROTOCOL
+        )
+
     def validate_all_data(self, entry_values: dict[ComponentPath, str]) -> tuple[bool, list[str]]:
         """
         Centralize all data validation logic.
@@ -1133,14 +1147,21 @@ class ComponentDataModelValidation(ComponentDataModelBase):
                     continue  # Help type checker understand that path[2] is safe to access
                 if value in fc_serial_connection and value not in {"CAN1", "CAN2", "I2C1", "I2C2", "I2C3", "I2C4", "None"}:
                     # Allow certain combinations
-                    if path[0] in {"Telemetry", "RC Receiver"} and fc_serial_connection[value] in {"Telemetry", "RC Receiver"}:
+                    if (
+                        path[0] in {"Telemetry", "RC Receiver"}
+                        and fc_serial_connection[value] in {"Telemetry", "RC Receiver"}
+                        and not self._telemetry_conflicts_with_mavlink2_receiver(entry_values)
+                    ):
                         continue
 
                     # Allow ESC->FC Telemetry to share the same port as FC->ESC Connection (bidirectional serial)
                     if path[0] == "ESC" and path[1] in esc_conn_sections and fc_serial_connection[value] == "ESC":
                         continue
 
-                    error_msg = _("Duplicate FC connection type '{value}' for {paths_str}")
+                    if path[0] in {"Telemetry", "RC Receiver"} and fc_serial_connection[value] in {"Telemetry", "RC Receiver"}:
+                        error_msg = _("Telemetry on the {value} port of the ELRS receiver must use MAVLink2 for {paths_str}")
+                    else:
+                        error_msg = _("Duplicate FC connection type '{value}' for {paths_str}")
                     errors.append(error_msg.format(value=value, paths_str=paths_str))
                     continue
                 fc_serial_connection[value] = path[0]
