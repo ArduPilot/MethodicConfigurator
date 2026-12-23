@@ -247,6 +247,7 @@ Rangefinder Analysis examines the `RFND` messages, which record each rangefinder
 ArduPilot logs them only for rangefinders it detected, and only when the vehicle's `LOG_BITMASK` bit is set:
 Control Tuning on Copter, Rangefinder on Plane and Rover.
 If no `RNGFNDn_TYPE` is set, the analysis does not apply.
+If you configured several rangefinders and only some were logged, the others are listed as not detected.
 
 For each rangefinder, the analysis reports:
 
@@ -260,7 +261,8 @@ For each rangefinder, the analysis reports:
 
 Out-of-range readings are normal, for example above the maximum range or with a rangefinder facing forward,
 so they are reported but not warned about.
-A NoData or NotConnected rangefinder in flight usually points to its wiring, power supply or connection settings.
+NoData is also normal for the NRA24_CAN and HEXSOON_RADAR radars, which stop sending data when nothing moves relative to them.
+For other rangefinders, NoData or NotConnected in flight usually points to the wiring, power supply or connection settings.
 The ground clearance comparison needs readings from before arming, so set `LOG_DISARMED` if your logs start at arming.
 
 ## ESC Analysis

@@ -312,12 +312,16 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
     `set_log_rfnd_bit()`: Control Tuning on [Copter](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/ArduCopter/sensors.cpp#L14),
     Rangefinder on [Plane](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/ArduPlane/system.cpp#L42) and [Rover](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/Rover/system.cpp#L42).
     The availability check is not applicable when no `RNGFNDn_TYPE` is set and the log has no `RFND`,
-    and names the vehicle's `LOG_BITMASK` bit when a configured rangefinder was not logged.
+    and names the vehicle's `LOG_BITMASK` bit when no configured rangefinder was logged.
+    When only some were logged, it names each configured one without `RFND` rows as not detected.
     For each rangefinder, the analysis reports the armed time and share of readings in each
     [`RangeFinder::Status`](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder.h#L211-L217),
     and warns only about NotConnected and NoData, the two statuses
     [`RangeFinder::prearm_healthy()`](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder.cpp#L967-L978)
     refuses to arm with; out-of-range readings are normal and are only reported.
+    NoData is also only reported for the NRA24_CAN and HEXSOON_RADAR radars, for which [the pre-arm check accepts it](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder.cpp#L947-L958),
+    because they stop sending data without relative motion.
+    Failures in different armed periods count as separate intervals.
     It reports the signal quality of good armed readings when the driver logs one (`Quality` is not -1).
     For a downward-facing rangefinder (orientation 25), it compares the median good reading before the first arming with the ground
     clearance, `RNGFNDn_GNDCLEAR` in cm [up to 4.6](https://github.com/ArduPilot/ardupilot/blob/92b0cd788ec29406f26c6f9c31d5ceedbd1cc538/libraries/AP_RangeFinder/AP_RangeFinder_Params.cpp#L92-L99)
