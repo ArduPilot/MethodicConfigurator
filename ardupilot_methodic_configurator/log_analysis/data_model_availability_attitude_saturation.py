@@ -27,6 +27,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_base i
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis, LogAnalysisResult
 from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import LogAvailabilityState
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import MissingTimestampScalingError
 from ardupilot_methodic_configurator.log_analysis.utils import find_log_bit_in_apm_file, get_log_bitmask
 
 if TYPE_CHECKING:
@@ -277,8 +278,21 @@ class AttitudeSaturationLogAnalysis(BaseLogAnalysisModel):
                 reason=_("Attitude saturation analysis applies only to Copter and helicopter logs"),
             )
         outcomes: list[LogAnalysis] = []
-        for check in (self.check_rate_limits, self.check_slew_limits, self.check_pd_sum_limits, self.check_lean_angle_limits):
-            outcomes += check()
+        try:
+            for check in (
+                self.check_rate_limits,
+                self.check_slew_limits,
+                self.check_pd_sum_limits,
+                self.check_lean_angle_limits,
+            ):
+                outcomes += check()
+        except MissingTimestampScalingError as error:
+            return LogAnalysisResult(
+                available=False,
+                outcomes=[],
+                name=_("Attitude Saturation Analysis"),
+                reason=str(error),
+            )
 
         return LogAnalysisResult(
             available=True,

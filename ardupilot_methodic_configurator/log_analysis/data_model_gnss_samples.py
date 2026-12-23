@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData, has_verified_timestamp_scaling
 
 # Fields describe capabilities, not firmware-version assumptions. UBX1 is the
 # actual DataFlash message name (there is no generic UBX.jamInd message).
@@ -33,6 +33,8 @@ def numeric_fields(log_data: LogData, message: str, fields: tuple[str, ...]) -> 
     if columns is None or not columns.size or not set(fields).issubset(columns.dtype.names or ()):
         return None
     if any(columns.dtype[field].kind not in "biuf" for field in fields):
+        return None
+    if "TimeUS" in fields and not has_verified_timestamp_scaling(log_data, message, "TimeUS"):
         return None
     return {field: np.asarray(log_data.get_field(message, field), dtype=np.float64) for field in fields}
 

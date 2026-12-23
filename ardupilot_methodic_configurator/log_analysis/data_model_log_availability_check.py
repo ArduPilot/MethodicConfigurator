@@ -231,6 +231,8 @@ def validate_fmt_schema(schema: MessageSchema, columns: np.ndarray | None) -> Me
         issues.append(_("Multiplier count mismatch"))
     if len(schema.multipliers_applied_at_ingest) != len(schema.fields):
         issues.append(_("Multiplier ingestion state count mismatch"))
+    if "TimeUS" in schema.fields and not schema.has_verified_scaling("TimeUS"):
+        issues.append(_("Missing FMTU timestamp-scaling metadata for TimeUS"))
 
     if columns is None or columns.size == 0:
         issues.append(_("{message} has no logging data").format(message=schema.name))

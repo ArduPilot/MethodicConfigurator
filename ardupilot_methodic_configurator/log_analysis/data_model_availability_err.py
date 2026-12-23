@@ -178,7 +178,10 @@ class ErrLogAvailabilityModel(BaseLogAvailabilityModel):
 
     def check_err_fields(self) -> list[AvailabilityIssue]:
         """Check that Subsys/ECode fields are present and have readable data."""
-        return self.check_fields_present("ERR", ("Subsys", "ECode"))
+        issues = self.check_fields_present("ERR", ("Subsys", "ECode"))
+        if self.field_available("ERR", "TimeUS") and not self.timestamp_scaling_verified("ERR", "TimeUS"):
+            issues.append(AvailabilityIssue(_("Missing FMTU timestamp-scaling metadata for ERR.TimeUS")))
+        return issues
 
 
 @dataclass
@@ -211,6 +214,14 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
         if not all(self.field_available("ERR", field_name) for field_name in ("TimeUS", "Subsys", "ECode")):
             return LogAnalysisResult(
                 available=False, outcomes=[], name=name, reason=_("ERR records lack the TimeUS, Subsys or ECode fields")
+            )
+
+        if not self.timestamp_scaling_verified("ERR", "TimeUS"):
+            return LogAnalysisResult(
+                available=False,
+                outcomes=[],
+                name=name,
+                reason=_("Missing FMTU timestamp-scaling metadata for ERR.TimeUS"),
             )
 
         events, skipped = self._events()
@@ -333,7 +344,11 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
 
     def _flight_mode_at(self, time_s: float) -> str | None:
         """Return the name of the flight mode active at time_s, or None when it is not known."""
-        if not (self.field_available("MODE", "TimeUS") and self.field_available("MODE", "ModeNum")):
+        if (
+            not self.field_available("MODE", "TimeUS")
+            or not self.field_available("MODE", "ModeNum")
+            or not self.timestamp_scaling_verified("MODE", "TimeUS")
+        ):
             return None
         mode_time = np.asarray(self.log_data.get_field("MODE", "TimeUS"), dtype=float)
         mode_number = np.asarray(self.log_data.get_field("MODE", "ModeNum"), dtype=float)
