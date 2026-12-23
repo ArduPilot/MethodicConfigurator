@@ -306,6 +306,7 @@ class TestVehicleComponents:
                     "Firmware": {"Type": "ArduCopter", "Version": "4.3.0"},
                     "Hardware": {"Model": "Pixhawk", "Ports": 5, "Sensors": ["GPS", "Barometer", "IMU"]},
                     "Options": {"Enabled": True, "Value": 42.5},
+                    "Specifications": {"MAVLink System ID": 7},
                 }
             }
         }
@@ -326,6 +327,8 @@ class TestVehicleComponents:
         assert result["Components"]["Flight Controller"]["Hardware"]["Sensors"] == []
         assert result["Components"]["Flight Controller"]["Options"]["Enabled"] == 0
         assert result["Components"]["Flight Controller"]["Options"]["Value"] == 0.0
+        # 0 is not a valid system ID, a wiped project has none until the user or the flight controller provides it
+        assert "MAVLink System ID" not in result["Components"]["Flight Controller"]["Specifications"]
 
     @patch("ardupilot_methodic_configurator.backend_filesystem_vehicle_components.FilesystemJSONWithSchema")
     def test_save_vehicle_components_json_data_file_not_found(self, mock_fs_class) -> None:  # type: ignore[misc]

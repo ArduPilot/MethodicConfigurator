@@ -1007,21 +1007,34 @@ def test_live_system_id_verification_read_error_disconnects(error_type: type[OSE
     assert fc.master is None
 
 
+@pytest.mark.parametrize(
+    ("param_name", "version", "mav_type"),
+    [
+        ("MAV_SYSID", 0x040700FF, mavlink.MAV_TYPE_QUADROTOR),
+        ("SYSID_THISMAV", 0x040603FF, mavlink.MAV_TYPE_FIXED_WING),
+        ("SYSID_THISMAV", 0x040603FF, mavlink.MAV_TYPE_GROUND_ROVER),
+        ("SYSID_THISMAV", 0x040603FF, mavlink.MAV_TYPE_QUADROTOR),  # a QuadPlane with Q_MAV_TYPE set
+    ],
+)
 @pytest.mark.parametrize("matching_uid", [True, False])
-def test_live_system_id_change_requires_matching_hardware_before_follow_up_operations(matching_uid: bool) -> None:
+def test_live_system_id_change_requires_matching_hardware_before_follow_up_operations(  # pylint: disable=too-many-locals
+    matching_uid: bool, param_name: str, version: int, mav_type: int
+) -> None:
     """
     Keep the next write and reboot on the original hardware after its address changes.
 
-    GIVEN firmware that applies MAV_SYSID without rebooting
+    GIVEN firmware that applies the system ID without rebooting
     WHEN AMC changes the system ID and then writes a parameter and reboots
     THEN both operations reach the original controller only when its new identity is verified.
     """
     info = FlightControllerInfo()
     info.set_system_id_and_component_id("5", "1")
-    info.set_flight_sw_version(0x040700FF)
+    info.set_flight_sw_version(version)
+    info.set_type(mav_type)
     info.hw_unique_id = "0x0000000000000555"
     connection = FlightControllerConnection(info=info)
     fc = FlightController(connection_manager=connection, reboot_time=0, sleep=lambda _delay: None)
+    fc.fc_parameters = {"Q_MAV_TYPE": 2.0} if mav_type == mavlink.MAV_TYPE_QUADROTOR else {}
     master = MagicMock(message_hooks=[], portdead=False)
     connection.master = master
     connection.comport = mavutil.SerialPort(device="udpin:localhost:14550", description="Shared MAVLink link")
@@ -1036,7 +1049,7 @@ def test_live_system_id_change_requires_matching_hardware_before_follow_up_opera
         nonlocal live_system_id
         if (system, component) == (live_system_id, 1):
             values[name] = value
-            if name == b"MAV_SYSID":
+            if name == param_name.encode():
                 live_system_id = int(value)
 
     def send_command(system: int, component: int, command: int, *_params: float) -> None:
@@ -1052,7 +1065,7 @@ def test_live_system_id_change_requires_matching_hardware_before_follow_up_opera
         else None
     )
 
-    success, error = fc.set_param("MAV_SYSID", 7.0)
+    success, error = fc.set_param(param_name, 7.0)
 
     if not matching_uid:
         assert not success
@@ -1063,7 +1076,7 @@ def test_live_system_id_change_requires_matching_hardware_before_follow_up_opera
         assert not rebooted
         return
     assert (success, error) == (True, "")
-    assert (fc.info.system_id, fc.info.hw_unique_id, fc.info.flight_sw_version) == ("7", "0x0000000000000555", "4.7.0")
+    assert (fc.info.system_id, fc.info.hw_unique_id) == ("7", "0x0000000000000555")
     assert master.target_system == 7
     clock.return_value = 10.0
     for hook in master.message_hooks:

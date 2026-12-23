@@ -737,6 +737,51 @@ class TestFlightcontrollerInfoSetters:
     process and store flight controller information.
     """
 
+    @pytest.mark.parametrize(
+        ("mav_type", "expected"),
+        [
+            (mavutil.mavlink.MAV_TYPE_FIXED_WING, True),
+            (mavutil.mavlink.MAV_TYPE_VTOL_TILTROTOR, True),
+            (mavutil.mavlink.MAV_TYPE_GROUND_ROVER, True),
+            (mavutil.mavlink.MAV_TYPE_SUBMARINE, False),
+            (mavutil.mavlink.MAV_TYPE_ANTENNA_TRACKER, True),
+            (mavutil.mavlink.MAV_TYPE_QUADROTOR, False),
+            (mavutil.mavlink.MAV_TYPE_HELICOPTER, False),
+        ],
+    )
+    def test_legacy_system_id_is_live_only_on_vehicles_that_copy_it_every_second(self, mav_type: int, expected: bool) -> None:
+        """
+        ArduPilot before 4.7 applies SYSID_THISMAV without a reboot on some vehicles only.
+
+        GIVEN: A flight controller with ArduPilot 4.6.3
+        WHEN: AMC asks if a SYSID_THISMAV write changes the live address
+        THEN: Only the vehicles that copy it once per second say yes
+        """
+        info = FlightControllerInfo()
+        info.set_flight_sw_version(0x040603FF)
+        info.set_type(mav_type)
+
+        assert info.applies_system_id_immediately("SYSID_THISMAV", {}) is expected
+        assert not info.applies_system_id_immediately("MAV_SYSID", {})
+
+    @pytest.mark.parametrize(("banner", "parameters"), [("ArduPlane", {}), ("", {"Q_MAV_TYPE": 2.0})])
+    def test_legacy_system_id_is_live_on_quadplane_that_reports_a_copter_type(
+        self, banner: str, parameters: dict[str, float]
+    ) -> None:
+        """
+        A QuadPlane applies SYSID_THISMAV without a reboot, even if Q_MAV_TYPE makes it look like a copter.
+
+        GIVEN: A flight controller with ArduPlane 4.6.3 that reports a quadrotor MAV type
+        WHEN: AMC asks if a SYSID_THISMAV write changes the live address
+        THEN: The answer is yes, because the banner or the parameters show that it runs the Plane firmware
+        """
+        info = FlightControllerInfo()
+        info.set_flight_sw_version(0x040603FF)
+        info.set_type(mavutil.mavlink.MAV_TYPE_QUADROTOR)
+        info.banner_vehicle_type = banner
+
+        assert info.applies_system_id_immediately("SYSID_THISMAV", parameters)
+
     def test_set_system_id_and_component_id_stores_values(self) -> None:
         """
         Test that system ID and component ID are correctly stored.

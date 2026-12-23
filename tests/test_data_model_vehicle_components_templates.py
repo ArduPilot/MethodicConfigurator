@@ -402,7 +402,8 @@ class TestComponentDataModelTemplates:
         realistic_model.update_component("Flight Controller", new_fc_data)
 
         updated_data = realistic_model.get_component_data()["Components"]["Flight Controller"]
-        assert updated_data == new_fc_data
+        # the system ID belongs to the project, not to the template
+        assert updated_data == {**new_fc_data, "Specifications": {"MAVLink System ID": 1}}
         assert updated_data["Product"]["Manufacturer"] == "Pixhawk"
 
     # Validation and type checking tests

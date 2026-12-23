@@ -959,6 +959,175 @@ def test_upload_asks_to_reset_for_absent_script_parameters_when_scripting_is_alr
         assert "QUIK_ENABLE" in ask_confirmation.call_args.args[1]
 
 
+def test_serial_port_protocol_and_baud_rate_are_both_uploaded_before_the_reset(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    mock_flight_controller: MagicMock,
+) -> None:
+    """
+    One reset is enough to apply a new serial port protocol and baud rate.
+
+    GIVEN: A step that changes a port's protocol, flagged as RebootRequired, and its baud rate, which has no such flag
+    WHEN: The user uploads the step
+    THEN: Both are written before the flight controller is reset, so the port opens at the new baud rate
+    """
+    mock_local_filesystem.doc_dict = {
+        "SERIAL2_PROTOCOL": {"RebootRequired": True},
+        "SERIAL2_BAUD": {"RebootRequired": False},
+    }
+    mock_flight_controller.fc_parameters = {"SERIAL2_PROTOCOL": 23.0, "SERIAL2_BAUD": 57.0}
+    events: list[str] = []
+    mock_flight_controller.set_param.side_effect = lambda name, _value: (events.append(name), (True, ""))[1]
+    parameter_editor._reset_and_reconnect_flight_controller = MagicMock(
+        side_effect=lambda *_args, **_kwargs: events.append("reset")
+    )
+
+    reset_happened, uploaded_params, reset_succeeded = parameter_editor.upload_parameters_that_require_reset_workflow(
+        {"SERIAL2_BAUD": Par(460.0, ""), "SERIAL2_PROTOCOL": Par(2.0, "")}, MagicMock(), MagicMock()
+    )
+
+    assert reset_happened is True
+    assert reset_succeeded is True
+    assert uploaded_params == {"SERIAL2_PROTOCOL", "SERIAL2_BAUD"}
+    assert events == ["SERIAL2_BAUD", "SERIAL2_PROTOCOL", "reset"]
+
+
+@pytest.mark.parametrize(
+    ("rate_after_boot", "expected_baud_writes"),
+    [(115.0, [57.0, 57.0]), (57.0, [57.0])],
+    ids=["firmware-replaces-rate-at-boot", "firmware-keeps-rate"],
+)
+def test_baud_rate_replaced_by_the_firmware_at_boot_is_written_again(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    tmp_path: Path,
+    rate_after_boot: float,
+    expected_baud_writes: list[float],
+) -> None:
+    """
+    A port whose baud rate the firmware sets at boot does not make the upload fail.
+
+    GIVEN: A step that changes a serial port's protocol and baud rate
+    WHEN: The flight controller boots with its own baud rate for that protocol, as for ESC telemetry
+    THEN: The baud rate is written again after the reset, only if it was replaced, and the upload is verified
+    """
+    mock_flight_controller = parameter_editor._flight_controller
+    mock_local_filesystem.vehicle_dir = tmp_path
+    mock_local_filesystem.doc_dict = {"SERIAL5_PROTOCOL": {"RebootRequired": True}}
+    values = {"SERIAL5_PROTOCOL": -1.0, "SERIAL5_BAUD": 38.0}
+    mock_flight_controller.fc_parameters = values
+    mock_flight_controller.set_param.side_effect = lambda name, value: (values.update({name: value}), (True, ""))[1]
+    mock_flight_controller.reset_and_reconnect.side_effect = lambda *_args: values.update({"SERIAL5_BAUD": rate_after_boot})
+    mock_flight_controller.download_params.side_effect = lambda *_args, **_kwargs: (dict(values), ParDict())
+    ask_retry_cancel = MagicMock(return_value=False)
+
+    uploaded = parameter_editor.upload_external_params_workflow(
+        {"SERIAL5_BAUD": Par(57.0), "SERIAL5_PROTOCOL": Par(16.0)}, MagicMock(), ask_retry_cancel, MagicMock()
+    )
+
+    assert uploaded is True
+    ask_retry_cancel.assert_not_called()
+    baud_writes = [c.args[1] for c in mock_flight_controller.set_param.call_args_list if c.args[0] == "SERIAL5_BAUD"]
+    assert baud_writes == expected_baud_writes
+    mock_flight_controller.reset_and_reconnect.assert_called_once()
+
+
+@pytest.mark.parametrize("protocol", [2.0, 5.0], ids=["mavlink2", "gps"])
+def test_baud_rate_lost_before_the_reset_is_reported_and_retried(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    tmp_path: Path,
+    protocol: float,
+) -> None:
+    """
+    A baud rate that did not arrive before the reset is not hidden by writing it afterwards.
+
+    GIVEN: A port that opens at its stored baud rate, and a link that loses the first baud rate write
+    WHEN: The user uploads the step and accepts the retry
+    THEN: The loss is reported, and the retry resets again so the port opens at the new baud rate
+    """
+    flight_controller = parameter_editor._flight_controller
+    mock_local_filesystem.vehicle_dir = tmp_path
+    mock_local_filesystem.doc_dict = {"SERIAL2_PROTOCOL": {"RebootRequired": True}}
+    values = {"SERIAL2_PROTOCOL": 23.0, "SERIAL2_BAUD": 57.0}
+    flight_controller.fc_parameters = values
+    lost = ["SERIAL2_BAUD"]
+    open_rates: list[float] = []
+
+    def send(name: str, value: float) -> tuple[bool, str]:
+        if name in lost:
+            lost.remove(name)
+        else:
+            values[name] = value
+        return True, ""
+
+    flight_controller.set_param.side_effect = send
+    flight_controller.reset_and_reconnect.side_effect = lambda *_args: open_rates.append(values["SERIAL2_BAUD"])
+    flight_controller.download_params.side_effect = lambda *_args, **_kwargs: (dict(values), ParDict())
+    ask_retry_cancel = MagicMock(return_value=True)
+
+    uploaded = parameter_editor.upload_external_params_workflow(
+        {"SERIAL2_BAUD": Par(460.0), "SERIAL2_PROTOCOL": Par(protocol)}, MagicMock(), ask_retry_cancel, MagicMock()
+    )
+
+    assert uploaded is True
+    ask_retry_cancel.assert_called_once()
+    assert "SERIAL2_BAUD" in ask_retry_cancel.call_args.args[1]
+    assert open_rates == [57.0, 460.0]
+
+
+@pytest.mark.parametrize(
+    ("other_parameters", "expected_live_ids"),
+    [({"SERIAL2_PROTOCOL": Par(2.0)}, [1.0, 42.0]), ({}, [42.0])],
+    ids=["another-parameter-resets", "only-the-system-id"],
+)
+def test_system_id_not_stored_before_the_reset_is_reported_and_retried(
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    tmp_path: Path,
+    other_parameters: dict[str, Par],
+    expected_live_ids: list[float],
+) -> None:
+    """
+    A system ID that was not stored before the reset is not hidden by writing it afterwards.
+
+    GIVEN: Firmware that reads SYSID_THISMAV only at boot, and a first write that could not be verified
+    WHEN: The user uploads the step and accepts the retry
+    THEN: The failure is reported, and the retry resets again so the vehicle boots with the new ID
+    """
+    flight_controller = parameter_editor._flight_controller
+    mock_local_filesystem.vehicle_dir = tmp_path
+    mock_local_filesystem.doc_dict = {"SERIAL2_PROTOCOL": {"RebootRequired": True}}
+    values = {"SERIAL2_PROTOCOL": 23.0, "SYSID_THISMAV": 1.0}
+    flight_controller.fc_parameters = values
+    lost = ["SYSID_THISMAV"]
+    live_ids: list[float] = []
+
+    def send(name: str, value: float) -> tuple[bool, str]:
+        if name in lost:
+            lost.remove(name)
+            return False, "Could not verify the stored MAVLink system ID."
+        values[name] = value
+        return True, ""
+
+    flight_controller.set_param.side_effect = send
+    flight_controller.reset_and_reconnect.side_effect = lambda *_args: live_ids.append(values["SYSID_THISMAV"])
+    flight_controller.download_params.side_effect = lambda *_args, **_kwargs: (dict(values), ParDict())
+    ask_retry_cancel = MagicMock(return_value=True)
+    show_error = MagicMock()
+
+    uploaded = parameter_editor.upload_external_params_workflow(
+        {"SYSID_THISMAV": Par(42.0)} | other_parameters, MagicMock(), ask_retry_cancel, show_error
+    )
+
+    assert uploaded is True
+    ask_retry_cancel.assert_called_once()
+    assert "SYSID_THISMAV" in ask_retry_cancel.call_args.args[1]
+    show_error.assert_called_once()
+    assert "Could not verify the stored MAVLink system ID." in show_error.call_args.args[1]
+    assert live_ids == expected_live_ids
+
+
 def test_absent_parameters_stay_removed_across_later_rebuilds(step_with_absent_candidate: ParameterEditor) -> None:
     """GIVEN a parameter reported absent, WHEN later probes rebuild the step, THEN it is not brought back from the file."""
     editor = step_with_absent_candidate

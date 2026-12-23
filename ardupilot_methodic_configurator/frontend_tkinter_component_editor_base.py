@@ -228,6 +228,8 @@ class ComponentEditorWindowBase(BaseWindow):  # pylint: disable=too-many-instanc
     def _finalize_initialization(self, fc_parameters: dict[str, float]) -> None:
         """Finalize initialization after UI setup. Extracted for better testability."""
         self.data_model.post_init(self.local_filesystem.doc_dict, fc_parameters, self.local_filesystem.file_parameters)
+        # Also without component inference, or the default system ID would be proposed to a vehicle that has its own
+        self.data_model.set_system_id_from_fc_parameters(fc_parameters or {})
 
     def _check_data(self) -> bool:
         """Check if we have data to work with and prepare for UI setup."""
@@ -521,7 +523,7 @@ class ComponentEditorWindowBase(BaseWindow):  # pylint: disable=too-many-instanc
 
     def get_component_data(self) -> "ComponentData":
         """Return the current in-memory component data from the data model."""
-        return self.data_model.get_component_data()
+        return self.data_model.get_component_data_to_save()
 
     def add_widget(self, parent: tk.Widget, key: str, value: ComponentValue, path: list[str]) -> None:
         """

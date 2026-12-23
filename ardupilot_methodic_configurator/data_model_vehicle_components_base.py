@@ -110,7 +110,11 @@ def _normalize_numeric_text(data: ComponentData, field: str) -> None:
         data[field] = str(value)
 
 
-class ComponentDataModelBase:
+# The identity of one vehicle, unlike the other specifications it does not describe the hardware
+SYSTEM_ID_PATH: ComponentPath = ("Flight Controller", "Specifications", "MAVLink System ID")
+
+
+class ComponentDataModelBase:  # pylint: disable=too-many-instance-attributes
     """
     A class to handle component data operations separate from UI logic.
 
@@ -127,6 +131,8 @@ class ComponentDataModelBase:
         self._component_datatypes: dict[str, Any] = component_datatypes
         self._is_new_project: bool = False
         self.schema: VehicleComponentsJsonSchema = schema
+        # Remember if the project has its own system ID, update_json_structure() adds a default one
+        self._has_own_system_id: bool = "MAVLink System ID" in self._flight_controller_specifications(self._data)
 
     def get_component_data(self) -> ComponentData:
         """
@@ -135,6 +141,26 @@ class ComponentDataModelBase:
         Only used in pytest code
         """
         return self._data
+
+    @staticmethod
+    def _flight_controller_specifications(data: ComponentData) -> dict:
+        """Get the flight controller specifications of the component data, empty if it has none."""
+        node: Any = data
+        for key in ("Components", "Flight Controller", "Specifications"):
+            node = node.get(key) if isinstance(node, dict) else None
+        return node if isinstance(node, dict) else {}
+
+    def get_component_data_to_save(self) -> ComponentData:
+        """
+        Get the component data as it must be written to the project.
+
+        A default system ID that nobody chose is left out, so that the flight controller can still provide it.
+        """
+        data = deepcopy(self._data)
+        specifications = self._flight_controller_specifications(data)
+        if not self._has_own_system_id and specifications.get("MAVLink System ID") == 1:
+            del specifications["MAVLink System ID"]
+        return data
 
     def get_component_value(self, path: ComponentPath) -> ComponentData | ComponentValue:
         """Get a specific component value from the data structure."""
@@ -167,6 +193,8 @@ class ComponentDataModelBase:
                 data_path[key] = {}
             data_path = data_path[key]
 
+        previous_value = data_path.get(path[-1])
+
         # Update the value using type-safe casting
         datatype = self._get_component_datatype(path)
         if datatype:
@@ -174,6 +202,10 @@ class ComponentDataModelBase:
         else:  # fallback to a less intelligent method
             # If the component has a specific datatype, use it to process the value
             data_path[path[-1]] = self._process_value(path, str(value) if value is not None else None)
+
+        # A changed system ID is a choice, also when it is changed back to the default
+        if path == SYSTEM_ID_PATH and data_path[path[-1]] != previous_value:
+            self._has_own_system_id = True
 
     def _get_component_datatype(self, path: ComponentPath) -> type | None:
         """
@@ -289,7 +321,7 @@ class ComponentDataModelBase:
 
     def save_to_filesystem(self, filesystem: "LocalFilesystem") -> tuple[bool, str]:
         """Save component data to filesystem - centralizes save logic."""
-        return filesystem.save_vehicle_components_json_data(self.get_component_data(), filesystem.vehicle_dir)
+        return filesystem.save_vehicle_components_json_data(self.get_component_data_to_save(), filesystem.vehicle_dir)
 
     def post_init(
         self,
@@ -347,7 +379,7 @@ class ComponentDataModelBase:
                 "Flight Controller": {
                     "Product": {},
                     "Firmware": {},
-                    "Specifications": {"MCU Series": "Unknown"},
+                    "Specifications": {"MCU Series": "Unknown", "MAVLink System ID": 1},
                     "Notes": "",
                 },
                 # Files saved before the Rangefinder component existed get a neutral entry. It derives nothing,
