@@ -150,6 +150,7 @@ def test_rangefinder_check_does_not_apply_without_a_configured_rangefinder() -> 
         ("ArduCopter", COPTER_BITMASK, 4),
         ("Heli", COPTER_BITMASK, 4),
         ("ArduPlane", PLANE_BITMASK, 14),
+        ("ArduRover", ROVER_BITMASK, 10),
         ("Rover", ROVER_BITMASK, 10),
     ],
 )
@@ -160,7 +161,7 @@ def test_user_is_told_which_log_bitmask_bit_logs_rfnd_on_their_vehicle(vehicle_t
     GIVEN a log of a vehicle with a configured rangefinder, no RFND records and LOG_BITMASK at 1,
     WHEN the rangefinder availability check runs,
     THEN the issue suggests setting the bit that vehicle logs RFND with: Control Tuning on Copter and Heli,
-    Rangefinder on Plane and Rover.
+    Rangefinder on Plane and Rover, whose logs name it ArduRover.
     """
     apm_doc = {"LOG_BITMASK": {"fields": {"Bitmask": bitmask}}}
     log = _log(None)
@@ -192,6 +193,29 @@ def test_user_learns_an_undetected_rangefinder_is_not_logged() -> None:
     assert not result.available
     assert "only for rangefinders it detected" in result.reason
     assert [issue.message for issue in result.issues] == ["No RFND messages found"]
+
+
+def test_user_learns_which_of_several_rangefinders_was_not_detected() -> None:
+    """
+    Report a configured rangefinder without RFND records although another rangefinder has them.
+
+    GIVEN two configured rangefinders of which only the first has RFND records,
+    WHEN the full log analysis runs,
+    THEN one issue names rangefinder 2 without suggesting LOG_BITMASK, and rangefinder 1 is still analysed.
+    """
+    summary = analyze_log(_log([GOOD] * 20), _context({"RNGFND1_TYPE": 20.0, "RNGFND2_TYPE": 8.0}))
+
+    availability, analysis = next(
+        pair for pair in summary.paired_availability_and_analysis_results() if pair[0].subsystem_key == "rangefinder"
+    )
+    assert availability.available
+    assert availability.state == "warning"
+    (issue,) = availability.issues
+    assert issue.message == "Rangefinder 2 is configured but was not detected, check its wiring and settings"
+    assert issue.param_name is None
+    assert issue.config_step == RANGEFINDER_STEP
+    assert analysis is not None
+    assert [outcome.instance for outcome in analysis.outcomes] == [0]
 
 
 def test_user_sees_which_rfnd_field_is_missing() -> None:
@@ -247,6 +271,61 @@ def test_user_is_warned_when_the_rangefinder_fails_while_armed(status: int, stat
     assert warning.end_timestamp_us == pytest.approx(1.5e6)
     assert warning.instance == 0
     assert warning.related_step == RANGEFINDER_STEP
+
+
+@pytest.mark.parametrize("radar_type", [39.0, 44.0])
+def test_no_data_is_normal_for_radars_that_only_report_relative_motion(radar_type: float) -> None:
+    """
+    Accept NoData from the radars for which the pre-arm check accepts it.
+
+    GIVEN an NRA24_CAN or HEXSOON_RADAR rangefinder with NoData and later NotConnected while armed,
+    WHEN the rangefinder analysis runs,
+    THEN only NotConnected is warned about, and the summary still shows the time in NoData.
+    """
+    statuses = [GOOD] * 14 + [NO_DATA] * 4 + [NOT_CONNECTED] * 2
+
+    outcomes = _analyse(_log(statuses), {"RNGFND1_TYPE": radar_type})
+
+    (warning,) = _warnings(outcomes)
+    assert "reported NotConnected while armed" in warning.message
+    assert "NoData 0.4 s (40.0 %)" in outcomes[0].message
+
+
+def test_a_radar_does_not_hide_the_no_data_of_another_rangefinder() -> None:
+    """
+    Look at the type of the rangefinder that has NoData.
+
+    GIVEN a second rangefinder that is a radar and a first one, a lidar, with NoData while armed,
+    WHEN the rangefinder analysis runs,
+    THEN the lidar is warned about.
+    """
+    outcomes = _analyse(_log([GOOD] * 15 + [NO_DATA] * 5), {"RNGFND1_TYPE": 20.0, "RNGFND2_TYPE": 39.0})
+
+    (warning,) = _warnings(outcomes)
+    assert warning.message.startswith("Rangefinder 1 reported NoData")
+
+
+@pytest.mark.parametrize("arming_message", ["ARM", "POWR"])
+def test_failures_in_two_flights_are_two_intervals(arming_message: str) -> None:
+    """
+    Separate the failures of two flights when the log has no readings between them, as with LOG_DISARMED at 0.
+
+    GIVEN a rangefinder with NoData at the end of one flight and at the start of the next, and no reading in between,
+    WHEN the rangefinder analysis runs,
+    THEN the warning counts two intervals, whether the armed time comes from ARM or from POWR Safety.
+    """
+    times = [1.0, 1.1, 1.2, 1.3, 60.0, 60.1, 60.2, 60.3]
+    statuses = [GOOD, GOOD, NO_DATA, NO_DATA, NO_DATA, GOOD, GOOD, GOOD]
+    if arming_message == "ARM":
+        log = _log(statuses, TimeUS=times, arm=((1.0, 1.0), (1.35, 0.0), (60.0, 1.0)))
+    else:
+        log = _with_safety(
+            _log(statuses, TimeUS=times, arm=None), (1.0, SAFETY_ARMED), (1.35, SAFETY_DISARMED), (60.0, SAFETY_ARMED)
+        )
+
+    (warning,) = _warnings(_analyse(log))
+
+    assert "in 2 interval(s), 3 of its 8 armed readings" in warning.message
 
 
 def test_a_failure_while_disarmed_is_not_a_warning() -> None:
@@ -501,6 +580,31 @@ def test_user_is_warned_when_the_ground_clearance_does_not_match_the_reading_on_
     assert warning.suggested_value == pytest.approx(0.32)
 
 
+@pytest.mark.parametrize(
+    ("distance", "parameter", "value", "warnings"),
+    [
+        (0.4, "RNGFND1_GNDCLEAR", 30.0, 0),
+        (0.41, "RNGFND1_GNDCLEAR", 30.0, 1),
+        (float(np.float32(0.2)), "RNGFND1_GNDCLR", float(np.float32(0.1)), 0),
+        (float(np.float32(0.21)), "RNGFND1_GNDCLR", float(np.float32(0.1)), 1),
+    ],
+)
+def test_a_difference_of_exactly_the_tolerance_is_not_a_warning(
+    distance: float, parameter: str, value: float, warnings: int
+) -> None:
+    """
+    Do not let floating-point rounding turn a difference of 0.10 m into a warning.
+
+    GIVEN a reading on the ground that differs from the ground clearance by 0.10 m or by 0.11 m,
+    in centimetres or as the float32 metres ArduPilot 4.7 logs,
+    WHEN the rangefinder analysis runs,
+    THEN only the difference of 0.11 m is warned about.
+    """
+    outcomes = _analyse(_log([GOOD] * 20, distances=[distance] * 20), {parameter: value})
+
+    assert len(_warnings(outcomes)) == warnings
+
+
 def test_readings_after_landing_are_not_compared_with_the_ground_clearance() -> None:
     """
     Use only the readings before the first arming, because the vehicle may land on uneven ground.
@@ -538,7 +642,7 @@ def test_user_is_warned_about_the_ground_clearance_of_firmware_before_4_7_in_cen
 
     GIVEN a 4.6 log whose RFND Dist is a uint16 in cm, a reading of 32 cm before arming and RNGFND1_GNDCLEAR at 10 cm,
     WHEN the rangefinder analysis runs,
-    THEN the warning shows metres and suggests 32 cm.
+    THEN the warning shows metres and suggests 32 cm, and its evidence has the parameter in its own unit.
     """
     n = 20
     fields = ["TimeUS", "Instance", "Dist", "Stat", "Orient", "Quality"]
@@ -566,6 +670,7 @@ def test_user_is_warned_about_the_ground_clearance_of_firmware_before_4_7_in_cen
         "Rangefinder 1 read a median of 0.32 m on the ground before arming, but RNGFND1_GNDCLEAR is 0.10 m"
     )
     assert warning.suggested_value == 32.0
+    assert warning.evidence == {"RNGFND1_GNDCLEAR": 10.0, "readings": 10.0}
 
 
 def test_no_value_is_suggested_outside_the_parameter_range() -> None:
