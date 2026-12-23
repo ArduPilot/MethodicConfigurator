@@ -18,6 +18,7 @@ import argparse
 import os
 import re
 from collections.abc import Callable
+from itertools import takewhile
 
 import argcomplete
 from argcomplete.completers import DirectoriesCompleter, FilesCompleter
@@ -234,7 +235,12 @@ def update_pid_adjustment_params(
             f"{format(default_params_dict[param_name].value, '.6f').rstrip('0').rstrip('.')} default)"
         )
 
-    return pid_adjustment_params_dict, pid_adjustment_file_path, content[0:7]
+    # The header is the block of comment and empty lines before the first parameter, if there is one
+    return (
+        pid_adjustment_params_dict,
+        pid_adjustment_file_path,
+        list(takewhile(lambda line: not line or line.startswith("#"), content)),
+    )
 
 
 def main() -> None:
@@ -243,7 +249,7 @@ def main() -> None:
     pid_adjustment_params_dict, pid_adjustment_file_path, content_header = update_pid_adjustment_params(
         args.directory, args.optimized_param_file, args.adjustment_factor
     )
-    # export the updated PID adjust parameters to a file, preserving the first eight header lines
+    # export the updated PID adjust parameters to a file, preserving the comment header
     pid_adjustment_params_dict.export_to_param(pid_adjustment_file_path, content_header=content_header)
 
 

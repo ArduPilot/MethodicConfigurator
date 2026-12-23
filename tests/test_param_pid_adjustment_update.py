@@ -22,7 +22,7 @@ import unittest
 
 import pytest
 
-from ardupilot_methodic_configurator.data_model_par_dict import Par
+from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.param_pid_adjustment_update import (
     load_param_file_with_content,
     ranged_type,
@@ -318,6 +318,39 @@ class TestUpdatePidAdjustmentParams(unittest.TestCase):
 
         assert filename == heli_path
         assert parameters["PARAM1"].value == pytest.approx(0.75)
+
+    def test_user_can_reload_the_adjusted_file_when_it_has_no_comment_header(self) -> None:
+        """
+        A PID adjustment file without a comment header is still valid after an update.
+
+        GIVEN: A PID adjustment file that starts directly with parameters, like the vehicle templates
+        WHEN: The user applies optimized gains and the result is saved to the same file
+        THEN: Each parameter is written once, with its adjusted value, and the file can be loaded again
+        """
+        parameters, filename, header = update_pid_adjustment_params(
+            self.test_dir, os.path.basename(self.optimized_param_file), 0.5
+        )
+        ParDict(parameters).export_to_param(filename, content_header=header)
+
+        reloaded = ParDict.from_file(filename)
+        assert {name: par.value for name, par in reloaded.items()} == {"PARAM1": 0.75, "PARAM2": 1.25, "PARAM3": 1.75}
+
+    def test_user_keeps_the_comment_header_of_the_adjusted_file(self) -> None:
+        """
+        The comment header of the PID adjustment file survives an update.
+
+        GIVEN: A PID adjustment file with a two-line comment header
+        WHEN: The user applies optimized gains
+        THEN: Only the two comment lines are kept as the header
+        """
+        with open(self.adjustment_param_file, "w", encoding="utf-8") as f:
+            f.write("# PID adjustment\n# second line\nPARAM1,1.5\nPARAM2,2.5\nPARAM3,3.5\n")
+
+        _parameters, _filename, header = update_pid_adjustment_params(
+            self.test_dir, os.path.basename(self.optimized_param_file), 0.5
+        )
+
+        assert header == ["# PID adjustment", "# second line"]
 
     def test_all_parameters_present(self) -> None:
         # Remove a parameter from the default parameter file
