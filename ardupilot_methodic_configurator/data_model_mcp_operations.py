@@ -32,7 +32,11 @@ from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, Mcp
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_detail_page, build_log_report
 from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
-from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import (
+    LogSummary,
+    log_vehicle_type_for_project,
+    validate_log_matches_vehicle,
+)
 
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
@@ -409,9 +413,10 @@ class AmcMcpOperations:
             doc = inputs.apm_doc
             if data.vehicle_type is None or data.firmware_version is None:
                 raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.")
+            log_vehicle_type = log_vehicle_type_for_project(data, inputs.project_vehicle_type)
             try:
                 validate_log_matches_vehicle(
-                    data.vehicle_type, data.firmware_version, inputs.project_vehicle_type, inputs.project_firmware_version
+                    log_vehicle_type, data.firmware_version, inputs.project_vehicle_type, inputs.project_firmware_version
                 )
             except ValueError as exc:
                 if not allow_vehicle_mismatch:
@@ -426,7 +431,7 @@ class AmcMcpOperations:
                         check_cancelled=self.context.check_request,
                     )
             self.context.check_request()
-            use_project_context = data.vehicle_type == inputs.project_vehicle_type
+            use_project_context = log_vehicle_type == inputs.project_vehicle_type
             summary = pipeline.analyze(
                 data,
                 project_vehicle_type=inputs.project_vehicle_type,

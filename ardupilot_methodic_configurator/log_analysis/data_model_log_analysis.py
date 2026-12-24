@@ -210,6 +210,23 @@ def _run_subsystem_models(
     return availability_results, analysis_results, analysis_subsystem_keys
 
 
+# FRAME_CLASS values used by traditional helicopter firmware: Heli, Heli_Dual and HeliQuad
+_HELI_FRAME_CLASSES = frozenset({6, 11, 13})
+
+
+def log_vehicle_type_for_project(log_data: LogData, project_vehicle_type: object) -> str:
+    """
+    Return the log vehicle type to compare with the project vehicle type.
+
+    Helicopter firmware is built from ArduCopter and its logs say so, while AMC calls the project "Heli".
+    """
+    log_vehicle_type = log_data.vehicle_type or ""
+    history = log_data.parameter_history
+    parameters = history.latest_values if history is not None else {}
+    is_heli_log = log_vehicle_type == "ArduCopter" and parameters.get("FRAME_CLASS") in _HELI_FRAME_CLASSES
+    return "Heli" if project_vehicle_type == "Heli" and is_heli_log else log_vehicle_type
+
+
 def validate_log_matches_vehicle(
     log_vehicle_type: str,
     log_firmware_version: tuple[int, int, int],
