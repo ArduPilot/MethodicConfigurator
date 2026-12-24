@@ -62,7 +62,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table imp
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import MonitorBounds
 from ardupilot_methodic_configurator.frontend_tkinter_stage_progress import StageProgressBar
-from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData, ParameterHistory
 from ardupilot_methodic_configurator.plugins.data_model_accelerometer_calibration import AccelerometerCalibrationDataModel
 from ardupilot_methodic_configurator.plugins.data_model_ahrs_orientation import AhrsOrientationDataModel
 from ardupilot_methodic_configurator.plugins.data_model_autotune_gain_backoff import AutotuneGainBackoffDataModel
@@ -2966,6 +2966,68 @@ class TestAnalyseLogClick:
         assert parameter_editor_window._test_progress_windows[1].destroy.call_count == 1  # type: ignore[attr-defined]
         parameter_editor_window.ui.show_error.assert_called_once()
         parameter_editor_window.ui.analyze_log_data.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("project_version", "expect_prompt"),
+        [("4.6.3", False), ("4.6.0", True)],
+    )
+    def test_heli_log_in_heli_project_is_only_questioned_about_the_firmware_version(
+        self, parameter_editor_window: ParameterEditorWindow, project_version: str, expect_prompt: bool
+    ) -> None:
+        """
+        Treat a helicopter log as belonging to a Heli project.
+
+        GIVEN: A Heli project and a helicopter log, which the firmware identifies as ArduCopter
+        WHEN: The user analyses the log
+        THEN: Only a firmware version difference is reported, and metadata is requested for Heli
+        """
+        log_data = _log_data("ArduCopter", (4, 6, 3))
+        log_data.parameter_history = ParameterHistory({"FRAME_CLASS": 6})
+        window = parameter_editor_window
+        window.ui.askopenfilename = MagicMock(return_value="/fake/log.bin")
+        window.ui.ask_yesno = MagicMock(return_value=True)
+        window.ui.extract_log_data = MagicMock(return_value=log_data)
+        window.ui.load_apm_doc = MagicMock(return_value=None)
+        window.ui.analyze_log_data = MagicMock(return_value=MagicMock())
+        window.parameter_editor.get_vehicle_directory.return_value = "C:/vehicle"
+        window.parameter_editor.get_log_analysis_context_inputs = MagicMock(
+            return_value=LogAnalysisInputs("Heli", project_version, {}, {}, None)
+        )
+
+        captured_targets = []
+
+        def fake_thread(target: object, **_kwargs: object) -> MagicMock:
+            captured_targets.append(target)
+            thread = MagicMock()
+            thread.is_alive.return_value = False
+            return thread
+
+        with (
+            patch(
+                "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor.threading.Thread",
+                side_effect=fake_thread,
+            ),
+            patch("ardupilot_methodic_configurator.frontend_tkinter_parameter_editor.LogAvailabilityReportWindow"),
+            patch(
+                "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor.UsagePopupWindow.should_display",
+                return_value=False,
+            ),
+        ):
+            window.on_analyse_log_click()
+            captured_targets[0]()
+            check_done = window.root.after.call_args_list[-1].args[1]
+            check_done()
+
+        window.ui.analyze_log_data.assert_called_once()
+        window.ui.show_error.assert_not_called()
+        if expect_prompt:
+            message = window.ui.ask_yesno.call_args.args[1]
+            assert "selected log firmware version is 4.6.3" in message
+            assert "for Heli 4.6.3" in message
+            window.ui.load_apm_doc.assert_called_once_with("C:/vehicle", "Heli", "4.6.3")
+        else:
+            window.ui.ask_yesno.assert_not_called()
+            window.ui.load_apm_doc.assert_not_called()
 
 
 class TestTemperatureCalibrationWorkflows:

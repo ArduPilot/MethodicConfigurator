@@ -705,6 +705,18 @@ PARAM_1\t100
         assert "TEST_PARAM" in doc_dict
         assert doc_dict["TEST_PARAM"]["humanName"] == "Test Parameter"
 
+    def test_create_doc_dict_strips_helicopter_and_arducopter_prefixes_for_heli(self) -> None:
+        """Heli metadata uses both Helicopter: and ArduCopter: parameter prefixes."""
+        root = ET.Element("root")
+        ET.SubElement(root, "param", name="Helicopter:H_COL_MAX", humanName="Collective Max", documentation="Max.")
+        ET.SubElement(root, "param", name="ArduCopter:LOG_BITMASK", humanName="Log bitmask", documentation="Bitmask.")
+
+        doc_dict = create_doc_dict(root, "Heli")
+
+        assert "H_COL_MAX" in doc_dict
+        assert "LOG_BITMASK" in doc_dict
+        assert "ArduCopter:LOG_BITMASK" not in doc_dict
+
     @patch("os.path.isfile")
     def test_update_parameter_documentation_sorting(self, mock_isfile: MagicMock) -> None:  # type: ignore[misc]
         """Test parameter sorting in update_parameter_documentation."""

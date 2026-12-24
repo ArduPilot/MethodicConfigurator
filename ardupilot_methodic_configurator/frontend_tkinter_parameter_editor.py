@@ -92,7 +92,11 @@ from ardupilot_methodic_configurator.frontend_tkinter_usage_popup_windows import
 )
 from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
-from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import (
+    LogSummary,
+    log_vehicle_type_for_project,
+    validate_log_matches_vehicle,
+)
 from ardupilot_methodic_configurator.macos_utilities import is_macos_sequoia_or_older
 from ardupilot_methodic_configurator.plugins.plugin_constants import PLUGIN_CONTROL_SURFACE_SETUP, PLUGIN_MOTOR_TEST
 from ardupilot_methodic_configurator.plugins.plugin_factory import plugin_factory
@@ -1374,7 +1378,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                     return
                 try:
                     resolved_inputs = self._resolve_log_analysis_inputs(
-                        log_data.vehicle_type,
+                        log_vehicle_type_for_project(log_data, inputs.project_vehicle_type),
                         log_data.firmware_version,
                         inputs,
                     )

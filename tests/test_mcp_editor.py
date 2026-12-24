@@ -78,6 +78,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_availability im
     LogAvailabilityResult,
     LogAvailabilityState,
 )
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import ParameterHistory
 
 if TYPE_CHECKING:
     import tkinter as tk
@@ -484,6 +485,49 @@ def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(tmp_p
     analysis_inputs = pipeline.analyze.call_args.kwargs
     assert analysis_inputs["vehicle_components"] == (components if log_vehicle_type == "ArduPlane" else {})
     assert analysis_inputs["configuration_steps"] == (steps if log_vehicle_type == "ArduPlane" else {})
+
+
+@pytest.mark.parametrize(("frame_class", "accepted"), [(6, True), (1, False)])
+def test_log_analysis_accepts_only_helicopter_copter_logs_in_a_heli_project(
+    tmp_path: Path, frame_class: int, accepted: bool
+) -> None:
+    """
+    Treat a helicopter log as belonging to a Heli project.
+
+    GIVEN a Heli project and a log identified as ArduCopter with the same firmware version
+    WHEN the log is analysed without allowing a mismatch
+    THEN a helicopter log uses the project's inputs and a multicopter log is rejected.
+    """
+    log = tmp_path / "flight.bin"
+    log.touch()
+    components = {"Flight Controller": {"Firmware": {"Type": "Heli"}}}
+    steps = {"01_setup.param": {"Description": "Heli setup"}}
+    project = LogAnalysisInputs("Heli", "4.6.0", components, steps, None)
+    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
+    pipeline.extract.return_value = Mock(
+        vehicle_type="ArduCopter",
+        firmware_version=(4, 6, 0),
+        parameter_history=ParameterHistory({"FRAME_CLASS": frame_class}),
+    )
+    pipeline.analyze.return_value = log_summary(0, "")
+    window = WindowContext(lambda: str(tmp_path), lambda: project, analysis=pipeline)
+    operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+
+    if not accepted:
+        with pytest.raises(McpRequestError) as failed:
+            operations.amc_analyze_bin_log(log.name)
+        assert failed.value.code == McpErrorCode.LOG_MISMATCH
+        pipeline.analyze.assert_not_called()
+        return
+
+    result = operations.amc_analyze_bin_log(log.name)
+
+    assert not result.is_error
+    assert result.data["log"]["vehicle_type"] == "ArduCopter"
+    pipeline.load_metadata.assert_not_called()
+    analysis_inputs = pipeline.analyze.call_args.kwargs
+    assert analysis_inputs["vehicle_components"] == components
+    assert analysis_inputs["configuration_steps"] == steps
 
 
 @pytest.mark.parametrize("allow_mismatch", [False, True])
