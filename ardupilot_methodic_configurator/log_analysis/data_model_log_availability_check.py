@@ -39,6 +39,9 @@ if TYPE_CHECKING:
 _MAX_HEALTHY_AVG_CPU = 80.0  # percent
 _MAX_HEALTHY_PEAK_CPU = 95.0  # percent
 _MIN_HEALTHY_FREE_MEM = 10_000  # bytes
+# "should never be higher than 15%", NLoop field of the PM message in
+# https://ardupilot.org/copter/docs/common-downloading-and-analyzing-data-logs-in-mission-planner.html
+_MAX_LONG_LOOP_SHARE = 0.15
 
 
 def find_log_bit_in_apm_file(bitmask: str, bit_name: str) -> int | None:
@@ -172,7 +175,6 @@ def _pm_error_signal_issues(log_data: LogData, available: set[str]) -> list[str]
         (("InE", "IntE"), np.max, _("Internal firmware errors were detected (InE)")),
         (("ErC", "ErrC"), np.max, _("Internal error count: {count}")),
         (("ErrL",), np.max, _("An internal error line was recorded (ErrL)")),
-        (("NLon",), np.sum, _("Detected {count} scheduler long loops")),
     ):
         field_name = next((name for name in aliases if name in available), None)
         if field_name is not None:
@@ -185,12 +187,29 @@ def _pm_error_signal_issues(log_data: LogData, available: set[str]) -> list[str]
     return issues
 
 
+def _pm_long_loop_issues(log_data: LogData, available: set[str]) -> list[str]:
+    """
+    Return an issue when too many main loops ran long in any PM interval.
+
+    A few long loops are normal, for example while arming. Without the number of loops their share is unknown.
+    """
+    loops_field = next((name for name in ("NL", "NLoop") if name in available), None)
+    if "NLon" not in available or loops_field is None:
+        return []
+    long_loops = log_data.get_field("PM", "NLon")
+    if not np.isfinite(long_loops).all():
+        return []
+    if not (long_loops > _MAX_LONG_LOOP_SHARE * log_data.get_field("PM", loops_field)).any():
+        return []
+    return [_("Detected {count} scheduler long loops").format(count=int(long_loops.sum()))]
+
+
 def check_cpu_performance_message(log_data: LogData) -> MessageValidation:
     """
     Validate the PM (Performance Monitor) message for internal errors and health.
 
     Only checks documented error signals (internal error mask, error count,
-    long loops). Fields vary by firmware version.
+    share of long loops). Fields vary by firmware version.
     """
     columns = log_data.get_message_columns("PM")
     if columns is None or columns.size == 0:
@@ -199,6 +218,7 @@ def check_cpu_performance_message(log_data: LogData) -> MessageValidation:
     available = set(columns.dtype.names or ())
     issues = _pm_non_finite_issues(log_data, available)
     issues.extend(_pm_error_signal_issues(log_data, available))
+    issues.extend(_pm_long_loop_issues(log_data, available))
 
     return MessageValidation(valid=not issues, issues=issues)
 
