@@ -153,7 +153,7 @@ The `analyze_log()` function performs the following operations:
 
 1. Resolve the availability and analysis model registry.
 2. Obtain parameters and documentation from `LogAnalysisContext`.
-3. Check Performance Monitor data.
+3. Check Performance Monitor data for internal errors, and for more than 15 % long main loops in any `PM` interval.
 4. Execute the registered availability models.
 5. Store each availability result.
 6. Execute each analysis model when its required data is available, including models that can use logged parameters alone.

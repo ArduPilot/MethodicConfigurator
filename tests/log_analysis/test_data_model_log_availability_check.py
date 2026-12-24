@@ -370,10 +370,11 @@ def test_pm_error_signals_preserve_report_order() -> None:
     log_data.add_message_columns(
         "PM",
         np.array(
-            [(25.0, 3, 0, 20_000, 1, 2, 42)],
+            [(25.0, 3, 10, 0, 20_000, 1, 2, 42)],
             dtype=[
                 ("Load", "f8"),
                 ("NLon", "i4"),
+                ("NL", "i4"),
                 ("MaxT", "i4"),
                 ("Mem", "i4"),
                 ("InE", "i4"),
@@ -391,6 +392,56 @@ def test_pm_error_signals_preserve_report_order() -> None:
         "An internal error line was recorded (ErrL)",
         "Detected 3 scheduler long loops",
     ]
+
+
+@pytest.mark.parametrize("loops_field", ["NL", "NLoop"])
+@pytest.mark.parametrize(
+    ("long_loops", "expected_issues"),
+    [
+        ((0, 0, 0), []),
+        ((2, 0, 0), []),
+        ((600, 600, 600), []),
+        ((0, 601, 0), ["Detected 601 scheduler long loops"]),
+        ((10, 601, 20), ["Detected 631 scheduler long loops"]),
+    ],
+)
+def test_pm_warns_about_long_loops_only_above_the_documented_share(
+    loops_field: str, long_loops: tuple[int, ...], expected_issues: list[str]
+) -> None:
+    """
+    Accept the few long loops of a healthy flight controller.
+
+    GIVEN PM intervals of 4000 loops, with the loop count under its current or older name,
+    WHEN the log is validated,
+    THEN long loops are reported only when they are more than 15 % of an interval, even if the whole log is below that.
+    """
+    log_data = LogData()
+    log_data.add_message_columns(
+        "PM", np.array([(count, 4000) for count in long_loops], dtype=[("NLon", "u2"), (loops_field, "u2")])
+    )
+
+    result = check_cpu_performance_message(log_data)
+
+    assert result.valid is (not expected_issues)
+    assert result.issues == expected_issues
+
+
+def test_pm_long_loops_without_a_loop_count_are_not_reported() -> None:
+    """
+    Do not judge long loops when their share is unknown.
+
+    GIVEN a PM message with long loops but without the number of loops,
+    WHEN the log is validated,
+    THEN no issue is reported, and the summary still counts the long loops.
+    """
+    log_data = LogData()
+    log_data.add_message_columns("PM", np.array([(3,)], dtype=[("NLon", "u2")]))
+
+    status = get_pm_status(log_data)
+
+    assert check_cpu_performance_message(log_data).valid
+    assert status is not None
+    assert status.scheduler_long_loops == 3
 
 
 class TestValidateConfigurationSteps:
