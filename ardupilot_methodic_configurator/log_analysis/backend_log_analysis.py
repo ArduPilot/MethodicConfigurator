@@ -19,6 +19,7 @@ from ardupilot_methodic_configurator.backend_bin_log import extract_log
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import (
     LogSummary,
     analyze_log,
+    log_vehicle_type_for_project,
     validate_log_matches_vehicle,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
@@ -43,7 +44,7 @@ def analyze_log_data(  # pylint: disable=too-many-arguments
             msg = _("No firmware version information found in parsed log")
             raise ValueError(msg)
         validate_log_matches_vehicle(
-            log_data.vehicle_type,
+            log_vehicle_type_for_project(log_data, project_vehicle_type),
             log_data.firmware_version,
             project_vehicle_type,
             project_firmware_version,

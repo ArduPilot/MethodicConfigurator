@@ -32,6 +32,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_availability im
     LogAvailabilityState,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
+from ardupilot_methodic_configurator.log_analysis.data_model_parameter_history import ParameterHistory
 
 
 class RecordingAvailabilityModel(BaseLogAvailabilityModel):
@@ -285,3 +286,27 @@ def test_validate_log_matches_vehicle_accepts_matching_or_unknown_project_metada
     """Only clearly mismatched project metadata should reject a log."""
     validate_log_matches_vehicle("ArduPlane", (4, 5, 5), "ArduPlane", "4.5.5")
     validate_log_matches_vehicle("ArduPlane", (4, 5, 5), "", "")
+
+
+@pytest.mark.parametrize("frame_class", [6, 11, 13])
+def test_heli_log_is_accepted_by_a_heli_project(frame_class: int) -> None:
+    # Given: a helicopter log, which the firmware identifies as ArduCopter
+    log_data = LogData(vehicle_type="ArduCopter", parameter_history=ParameterHistory({"FRAME_CLASS": frame_class}))
+
+    # When: the log is compared with a Heli project
+    log_vehicle_type = data_model_log_analysis.log_vehicle_type_for_project(log_data, "Heli")
+
+    # Then: the vehicle matches
+    data_model_log_analysis.validate_log_matches_vehicle(log_vehicle_type, (4, 6, 3), "Heli", "4.6.3")
+
+
+@pytest.mark.parametrize(
+    ("project_vehicle_type", "parameters"),
+    [("Heli", {"FRAME_CLASS": 1}), ("Heli", {}), ("ArduPlane", {"FRAME_CLASS": 6})],
+)
+def test_other_copter_logs_keep_their_vehicle_type(project_vehicle_type: str, parameters: dict[str, float]) -> None:
+    # Given: an ArduCopter log that is not a helicopter log for a helicopter project
+    log_data = LogData(vehicle_type="ArduCopter", parameter_history=ParameterHistory(parameters))
+
+    # When / Then: it is still reported as ArduCopter, so a mismatch is raised
+    assert data_model_log_analysis.log_vehicle_type_for_project(log_data, project_vehicle_type) == "ArduCopter"
