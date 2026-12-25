@@ -591,9 +591,13 @@ The JSON structure is defined by `log_analysis_report_schema.json`.
 
 ## Frontend Integration
 
-The backend analysis pipeline does not require the frontend to know the sequence of parsing operations.
-
-The frontend interacts with the backend through the analysis entry points and receives structured results.
+The parameter editor, standalone report, and MCP tools use `LogAnalysisWorkflow` to extract once
+and analyze the resulting in-memory data. For a stable file, the parser's first pass collects
+message counts, schemas, and parameter history, and its second pass fills preallocated NumPy arrays.
+The parameter editor runs extraction on a worker and completes the workflow on the Tk thread
+so it can prompt on a vehicle or firmware mismatch. MCP runs both stages on its worker and uses
+the request's mismatch and cancellation settings. The standalone report uses the selected
+project context directly.
 
 The frontend can consume:
 

@@ -26,6 +26,7 @@ from conftest import PARAMETER_EDITOR_TABLE_HEADERS_ADVANCED, PARAMETER_EDITOR_T
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
+from ardupilot_methodic_configurator.data_model_mcp_services import AmcMcpServices
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import (
     InvalidParameterNameError,
@@ -492,6 +493,18 @@ def test_repopulate_empty_parameters(parameter_editor_table: ParameterEditorTabl
     parameter_editor_table.add_parameter_row.assert_not_called()
 
 
+def test_repopulate_resets_upload_selection_when_file_changes(parameter_editor_table: ParameterEditorTable) -> None:
+    """Selections from one file must not become defaults for the next file."""
+    selection = parameter_editor_table.parameter_editor.upload_selection
+    selection.set("PARAM", selected=False)
+    parameter_editor_table._render_table = MagicMock()
+    parameter_editor_table.repopulate_table(show_only_differences=False, gui_complexity="simple")
+    assert not selection.get("PARAM", None, True)
+
+    selection.reset()
+    assert selection.get("PARAM", None, True)
+
+
 @pytest.mark.parametrize("initial_selection", [(True, True), (True, False), (False, False)])
 @pytest.mark.parametrize("external_table", [False, True])
 def test_user_can_toggle_all_upload_checkboxes_by_clicking_header(
@@ -524,6 +537,29 @@ def test_user_can_toggle_all_upload_checkboxes_by_clicking_header(
     for expected_selection in (False, True, False):
         generate_event(header, "<Button-1>")
         assert [variable.get() for variable in table.upload_checkbutton_var.values()] == [expected_selection] * len(params)
+
+
+@pytest.mark.parametrize(
+    ("select", "fc_value", "selected"),
+    [("none", 0.0, False), ("all", 0.0, True), ("different_from_fc", 0.0, True), ("different_from_fc", 1.0, False)],
+)
+def test_upload_header_reverses_mcp_bulk_choice(
+    parameter_editor_table: ParameterEditorTable,
+    select: Literal["none", "all", "different_from_fc"],
+    fc_value: float,
+    selected: bool,
+) -> None:
+    """A single header click reverses the assistant's last bulk action after a redraw."""
+    table = parameter_editor_table
+    editor = table.parameter_editor
+    editor.current_step_parameters = {"GAIN": create_mock_data_model_ardupilot_parameter(name="GAIN", fc_value=fc_value)}
+    editor.upload_selection.set_all(editor.current_step_parameters, selected=not selected)
+    services = AmcMcpServices(editor, MagicMock(), "normal")
+    services.amc_set_upload_flags(editor.current_file, select=select)
+    table._create_upload_checkbutton("GAIN")
+    assert table.upload_checkbutton_var["GAIN"].get() is selected
+    table._toggle_all_upload_checkbuttons()
+    assert table.upload_checkbutton_var["GAIN"].get() is not selected
 
 
 def test_rebuilding_table_releases_old_upload_checkbox_resources(parameter_editor_table: ParameterEditorTable) -> None:
@@ -1134,6 +1170,7 @@ class TestParameterValueUpdateHandling:
     def test_handle_parameter_value_update_out_of_range_accepted(self, parameter_editor_table: ParameterEditorTable) -> None:
         """UI confirms out-of-range prompt and retries update ignoring range checks."""
         param = create_mock_data_model_ardupilot_parameter(name="TEST_PARAM", value=5.0)
+        parameter_editor_table.parameter_editor.current_step_parameters = {"TEST_PARAM": param}
         ask_dialog = cast("MagicMock", parameter_editor_table._dialogs.ask_yes_no)
         ask_dialog.return_value = True
         update_mock = cast("MagicMock", parameter_editor_table.parameter_editor.update_parameter_value)
@@ -1206,6 +1243,7 @@ class TestParameterValueUpdateHandling:
     def test_handle_parameter_value_update_forced_retry_failure(self, parameter_editor_table: ParameterEditorTable) -> None:
         """If retry also fails, the UI surfaces the second error message to the user."""
         param = create_mock_data_model_ardupilot_parameter(name="TEST_PARAM", value=5.0)
+        parameter_editor_table.parameter_editor.current_step_parameters = {"TEST_PARAM": param}
         ask_dialog = cast("MagicMock", parameter_editor_table._dialogs.ask_yes_no)
         ask_dialog.return_value = True
         update_mock = cast("MagicMock", parameter_editor_table.parameter_editor.update_parameter_value)
@@ -1881,6 +1919,35 @@ class TestUserParameterEditingWorkflows:
         # Assert: User was asked but deletion was cancelled
         ask_dialog.assert_called_once()
         delete_mock.assert_not_called()
+
+    @pytest.mark.parametrize("action", ["delete", "edit"])
+    def test_confirmation_does_not_change_a_row_in_the_next_step(
+        self, parameter_editor_table: ParameterEditorTable, action: str
+    ) -> None:
+        """GIVEN a pending table confirmation WHEN navigation opens a step with the same row THEN that row is untouched."""
+        table = parameter_editor_table
+        editor = table.parameter_editor
+        original = ArduPilotParameter("TEST_PARAM", Par(1), {"max": 2})
+        replacement = ArduPilotParameter("TEST_PARAM", Par(2), {"max": 2})
+        editor.current_step_parameters = {"TEST_PARAM": original}
+        update = cast("MagicMock", editor.update_parameter_value)
+        update.side_effect = [
+            ParameterValueUpdateResult(ParameterValueUpdateStatus.CONFIRM_OUT_OF_RANGE),
+            ParameterValueUpdateResult(ParameterValueUpdateStatus.UPDATED),
+        ]
+
+        def navigate_during_prompt(_title: str, _message: str) -> bool:
+            editor.current_file = "other_step.param"
+            editor.current_step_parameters = {"TEST_PARAM": replacement}
+            return True
+
+        cast("MagicMock", table._dialogs.ask_yes_no).side_effect = navigate_during_prompt
+        if action == "delete":
+            table._on_parameter_delete("TEST_PARAM")
+            cast("MagicMock", editor.delete_parameter_from_current_file).assert_not_called()
+        else:
+            assert not table._handle_parameter_value_update(original, "3")
+            update.assert_called_once_with("TEST_PARAM", "3", include_range_check=True)
 
     def test_user_can_edit_bitmask_parameter_through_dedicated_window(
         self,
@@ -2927,6 +2994,7 @@ class TestCopyFcValueShortcut:
         """Focus leaving for the range prompt must not apply the previously typed value."""
         table = parameter_editor_table
         param = create_mock_data_model_ardupilot_parameter(name="COPY_FC", value=2.0, fc_value=50.0)
+        table.parameter_editor.current_step_parameters = {"COPY_FC": param}
         entry = table._create_new_value_entry(param, None, ttk.Label(table.view_port))
         self._show_and_focus(entry)
         entry.delete(0, tk.END)
@@ -3307,8 +3375,8 @@ class TestManualUploadSelection:
         }
         table = configured_parameter_editor_table
         assert table.parameters is not None
-        table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
         table.upload_selection.set_all(table.parameters, selected=False)
+        table.upload_checkbutton_var = {name: MagicMock() for name in table.parameters}
         table.upload_selection.set("SELECTED", selected=True)
 
         result = configured_parameter_editor_table.get_unselected_manually_edited_different_parameter_names()
@@ -3501,6 +3569,21 @@ def test_add_dialog_confirms_only_above_the_bulk_add_limit(
         dialog.table.parameter_editor.add_parameters_to_current_file.assert_not_called()
         assert dialog.root.winfo_exists()
         assert dialog.listbox.curselection() == tuple(range(count))
+
+
+@pytest.mark.parametrize("event", ["<Return>", "<Double-Button-1>"])
+def test_add_dialog_rejects_selection_after_step_change(add_parameter_dialog: _AddParameterDialog, event: str) -> None:
+    """GIVEN an open add dialog WHEN navigation changes the step THEN the old selection cannot modify the new step."""
+    dialog = add_parameter_dialog
+    dialog.listbox.selection_set(1)
+    dialog.table.parameter_editor.current_file = "08_other.param"
+
+    with patch("ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table.show_warning_popup") as warning:
+        dialog.send(dialog.listbox, event)
+
+    cast("MagicMock", dialog.table.parameter_editor.add_parameters_to_current_file).assert_not_called()
+    warning.assert_called_once()
+    assert not dialog.root.winfo_exists()
 
 
 def test_double_click_adds_only_the_first_selected_parameter(add_parameter_dialog: _AddParameterDialog) -> None:

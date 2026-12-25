@@ -218,7 +218,9 @@ To semi-automate the steps and processes on that guide the following *system des
 ## 10. Local assistant access
 
 - Enable MCP only on request. Bind to loopback and authenticate each HTTP request with a session token.
-- Offer only file transfer and flight-log analysis, limited to the tools supported by the active application.
+- Check the request host and any supplied origin. Limit each application to the tools its window supports.
+- Allow project inspection, staged parameter edits, component changes and navigation in the parameter editor.
+  Check the editor session and current step before applying edits. Keep parameter upload under user control.
 - Require confirmation in AMC for controller changes and local overwrites.
 - Keep the same access checks for [HTTP and stdio clients](USERMANUAL_mcp.md).
 
