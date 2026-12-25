@@ -2541,6 +2541,7 @@ def test_rfnd_out_of_range_low_zero_is_current_observation_not_acquisition() -> 
         (2, "OutOfRangeLow", True, "not usable as Plane landing-height evidence"),
         (3, "OutOfRangeHigh", True, "not usable as Plane landing-height evidence"),
         (4, "Good", True, None),
+        (5, "PoweredDown", False, "no current range measurement"),
     ],
 )
 def test_rfnd_stage_flat_output_reports_observation_status_and_usability(
@@ -2578,7 +2579,7 @@ def test_unknown_rfnd_status_is_reported_numerically_without_current_distance() 
     _add_columns(
         log_data,
         "RFND",
-        ((15.0, 4.0, 0, 25, 5),),
+        ((15.0, 4.0, 0, 25, 6),),
         [("TimeUS", "f8"), ("Dist", "f8"), ("Instance", "u1"), ("Orient", "u1"), ("Stat", "u1")],
     )
     history = ParameterHistory({"RNGFND_LND_ORNT": 25.0, "RNGFND1_MAX": 10.0})
@@ -2586,7 +2587,7 @@ def test_unknown_rfnd_status_is_reported_numerically_without_current_distance() 
     result = PlaneLandingAnalysis(log_data, _context(history)).analyse()
 
     stage_messages = [outcome.message for outcome in result.outcomes if outcome.group == "Attempt 1 — Preflare"]
-    assert "RFND status 5" in stage_messages
+    assert "RFND status 6" in stage_messages
     assert not any("RFND distance" in message for message in stage_messages)
 
 

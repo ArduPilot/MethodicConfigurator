@@ -47,7 +47,8 @@ _POWR = "POWR"
 
 # RFND.Stat values, see RFND_STATUS_NAMES
 _STATUS_GOOD = 4
-# RangeFinder::prearm_healthy() refuses to arm with these, so they are a fault when they happen while armed
+# RangeFinder::prearm_healthy() refuses to arm with these, so they are a fault when they happen while armed.
+# It also refuses PoweredDown, but in flight that is the power saving above RNGFNDn_PWRRNG, not a fault.
 _STATUS_NOT_CONNECTED = 0
 _STATUS_NO_DATA = 1
 # RNGFNDn_TYPE of NRA24_CAN and HEXSOON_RADAR, for which prearm_healthy() accepts NoData

@@ -12,13 +12,14 @@ from typing import Any, TypeAlias
 
 APMDoc: TypeAlias = dict[str, Any]
 
-# RFND.Stat values, RangeFinder::Status in libraries/AP_RangeFinder/AP_RangeFinder.h
+# RFND.Stat values, see https://ardupilot.org/copter/docs/logmessages.html#rfnd
 RFND_STATUS_NAMES: dict[int, str] = {
     0: "NotConnected",
     1: "NoData",
     2: "OutOfRangeLow",
     3: "OutOfRangeHigh",
     4: "Good",
+    5: "PoweredDown",
 }
 
 
