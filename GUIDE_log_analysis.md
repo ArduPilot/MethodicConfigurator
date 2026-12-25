@@ -251,8 +251,8 @@ If you configured several rangefinders and only some were logged, the others are
 
 For each rangefinder, the analysis reports:
 
-* How long it spent in each status while armed, and the share of its readings: Good, OutOfRangeLow, OutOfRangeHigh, NoData and NotConnected
-* A warning when it reported NoData or NotConnected while armed, the two statuses that stop the vehicle from arming,
+* How long it spent in each status while armed, and the share of its readings: Good, OutOfRangeLow, OutOfRangeHigh, NoData, NotConnected and PoweredDown
+* A warning when it reported NoData or NotConnected while armed, which also stop the vehicle from arming,
   with when it happened, in how many intervals and for how many readings
 * The median and lowest signal quality of its good armed readings, if its driver reports a signal quality
 * For a rangefinder facing down, its median good reading before the first arming compared with the ground clearance parameter

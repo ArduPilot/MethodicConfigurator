@@ -315,10 +315,11 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
     and names the vehicle's `LOG_BITMASK` bit when no configured rangefinder was logged.
     When only some were logged, it names each configured one without `RFND` rows as not detected.
     For each rangefinder, the analysis reports the armed time and share of readings in each
-    [`RangeFinder::Status`](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder.h#L211-L217),
-    and warns only about NotConnected and NoData, the two statuses
+    [`RFND` status](https://ardupilot.org/copter/docs/logmessages.html#rfnd),
+    and warns only about NotConnected and NoData, which
     [`RangeFinder::prearm_healthy()`](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder.cpp#L967-L978)
     refuses to arm with; out-of-range readings are normal and are only reported.
+    PoweredDown is also only reported, because it is the deliberate power saving above `RNGFNDn_PWRRNG`.
     NoData is also only reported for the NRA24_CAN and HEXSOON_RADAR radars, for which [the pre-arm check accepts it](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder.cpp#L947-L958),
     because they stop sending data without relative motion.
     Failures in different armed periods count as separate intervals.

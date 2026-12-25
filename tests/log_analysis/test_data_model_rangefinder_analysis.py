@@ -26,7 +26,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData, MessageSchema
 
 # RangeFinder::Status
-NOT_CONNECTED, NO_DATA, OUT_OF_RANGE_LOW, OUT_OF_RANGE_HIGH, GOOD = 0, 1, 2, 3, 4
+NOT_CONNECTED, NO_DATA, OUT_OF_RANGE_LOW, OUT_OF_RANGE_HIGH, GOOD, POWERED_DOWN = 0, 1, 2, 3, 4, 5
 DOWN, FORWARD = 25, 0
 # POWR.Safety: bit 1 is the safety switch being armed, bit 2 the vehicle being armed
 SAFETY_DISARMED, SAFETY_ARMED = 2.0, 6.0
@@ -356,6 +356,22 @@ def test_out_of_range_readings_are_reported_but_not_flagged() -> None:
         "Rangefinder 1 time in each status while armed: OutOfRangeLow 0.1 s (10.0 %), OutOfRangeHigh 0.5 s (50.0 %), "
         "Good 0.4 s (40.0 %)"
     ) in [o.message for o in outcomes]
+
+
+def test_power_saving_in_flight_is_reported_without_a_warning() -> None:
+    """
+    Name the PoweredDown status, but do not treat the power saving as a fault.
+
+    GIVEN a rangefinder that was powered down above RNGFND1_PWRRNG for half of the armed readings,
+    WHEN the rangefinder analysis runs,
+    THEN the summary shows the time in PoweredDown and there is no warning.
+    """
+    outcomes = _analyse(_log([GOOD] * 15 + [POWERED_DOWN] * 5))
+
+    assert not _warnings(outcomes)
+    assert "Rangefinder 1 time in each status while armed: Good 0.5 s (50.0 %), PoweredDown 0.5 s (50.0 %)" in [
+        o.message for o in outcomes
+    ]
 
 
 def test_user_is_told_when_a_rangefinder_has_no_armed_readings() -> None:
