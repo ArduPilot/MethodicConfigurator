@@ -42,10 +42,12 @@ class EscLogAvailabilityModel(BaseLogAvailabilityModel):
             return self._diagnose_absence(protocol_issues)
 
         issues: list[AvailabilityIssue] = list(protocol_issues)
+        if "TimeUS" in (records.dtype.names or ()) and not self.timestamp_scaling_verified("ESC", "TimeUS"):
+            issues.append(AvailabilityIssue(_("Missing FMTU timestamp-scaling metadata for ESC.TimeUS")))
         for check in (self.check_rpm, self.check_current, self.check_error_rate):
             issues += check()
 
-        _, name = self.resolve_message_step("ESC", "ESC")
+        _step, name = self.resolve_message_step("ESC", "ESC")
         return self.build_result(issues, name)
 
     def _diagnose_absence(self, protocol_issues: list[AvailabilityIssue]) -> LogAvailabilityResult:
@@ -190,6 +192,28 @@ class EscLogAnalysis(BaseLogAnalysisModel):
         outcomes += self.check_tkoff_rpm_min()
 
         step, _name = self.resolve_message_step("ESC", "ESC")
+        unverified_messages = [
+            msg
+            for msg in ("ESC", "ARM")
+            if (cols := self.log_data.get_message_columns(msg)) is not None
+            and len(cols) > 0
+            and "TimeUS" in (cols.dtype.names or ())
+            and not self.timestamp_scaling_verified(msg, "TimeUS")
+        ]
+        if unverified_messages:
+            msg_list = ", ".join(f"{msg}.TimeUS" for msg in unverified_messages)
+            note = _("Timestamped ESC checks skipped: missing FMTU timestamp-scaling metadata for {fields}").format(
+                fields=msg_list
+            )
+            outcomes.append(LogAnalysis(message=note, timestamp_us=None, value=None, severity="warning", related_step=step))
+            return LogAnalysisResult(
+                available=True,
+                outcomes=outcomes,
+                name=_("ESC Analysis"),
+                reason=note,
+                related_step=step,
+            )
+
         return LogAnalysisResult(
             available=True,
             outcomes=outcomes,
@@ -206,7 +230,12 @@ class EscLogAnalysis(BaseLogAnalysisModel):
 
         columns = self.log_data.get_message_columns("ESC")
         names = tuple(columns.dtype.names or ()) if columns is not None else ()
-        if "Instance" not in names or "RPM" not in names or "TimeUS" not in names:
+        if (
+            "Instance" not in names
+            or "RPM" not in names
+            or "TimeUS" not in names
+            or not self.timestamp_scaling_verified("ESC", "TimeUS")
+        ):
             return []
 
         instance_numbers = self.log_data.get_field("ESC", "Instance")
@@ -280,7 +309,12 @@ class EscLogAnalysis(BaseLogAnalysisModel):
         """Report peak error rate per ESC output, as data - no threshold judgment."""
         columns = self.log_data.get_message_columns("ESC")
         names = tuple(columns.dtype.names or ()) if columns is not None else ()
-        if "Instance" not in names or "Err" not in names or "TimeUS" not in names:
+        if (
+            "Instance" not in names
+            or "Err" not in names
+            or "TimeUS" not in names
+            or not self.timestamp_scaling_verified("ESC", "TimeUS")
+        ):
             return []
 
         instance_numbers = self.log_data.get_field("ESC", "Instance")
@@ -317,7 +351,12 @@ class EscLogAnalysis(BaseLogAnalysisModel):
         """
         columns = self.log_data.get_message_columns("ESC")
         names = tuple(columns.dtype.names or ()) if columns is not None else ()
-        if "Instance" not in names or "Curr" not in names or "TimeUS" not in names:
+        if (
+            "Instance" not in names
+            or "Curr" not in names
+            or "TimeUS" not in names
+            or not self.timestamp_scaling_verified("ESC", "TimeUS")
+        ):
             return []
 
         instance_numbers = self.log_data.get_field("ESC", "Instance")

@@ -18,7 +18,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_flight_segment impo
     FlightSegment,
     FlightSegmentationResult,
 )
-from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData, has_verified_timestamp_scaling
 
 
 class PlaneFlightSegmentDetector:  # pylint: disable=too-few-public-methods
@@ -47,6 +47,12 @@ class PlaneFlightSegmentDetector:  # pylint: disable=too-few-public-methods
             return FlightSegmentationResult(
                 available=False,
                 reason=f"GPS fields are unavailable: {', '.join(missing_fields)}",
+            )
+
+        if not has_verified_timestamp_scaling(log_data, "GPS", "TimeUS"):
+            return FlightSegmentationResult(
+                available=False,
+                reason="Missing FMTU timestamp-scaling metadata for GPS.TimeUS",
             )
 
         time_s = log_data.get_field("GPS", "TimeUS")

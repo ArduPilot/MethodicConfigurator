@@ -13,6 +13,10 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 
+class MissingTimestampScalingError(ValueError):
+    """Raised when scaled TimeUS values are requested without verified FMTU scaling."""
+
+
 @dataclass(frozen=True, slots=True)
 class ParameterChange:
     """One effective parameter change after startup initialization."""
@@ -33,6 +37,7 @@ class ParameterHistory:
 
     initial_values: Mapping[str, float] = field(default_factory=dict)
     changes: Mapping[str, tuple[ParameterChange, ...]] = field(default_factory=dict)
+    timestamp_scaling_verified: bool = True
 
     def __post_init__(self) -> None:
         """Freeze mappings and change sequences so finalized histories are immutable."""
@@ -66,6 +71,9 @@ class ParameterHistory:
         changes = self.changes.get(parameter_name)
         if not changes:
             return self.initial_values.get(parameter_name)
+        if not self.timestamp_scaling_verified:
+            msg = "Missing FMTU timestamp-scaling metadata for PARM.TimeUS"
+            raise MissingTimestampScalingError(msg)
 
         index = bisect_right(changes, time_s, key=lambda item: item.time_s) - 1
         return self.initial_values.get(parameter_name) if index < 0 else changes[index].value

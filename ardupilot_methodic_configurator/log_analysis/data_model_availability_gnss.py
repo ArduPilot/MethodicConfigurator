@@ -88,6 +88,21 @@ class GPSLogAvailabilityModel(BaseLogAvailabilityModel):
                 source = f"{message}.{field}"
                 samples = numeric_fields(self.log_data, message, ("TimeUS", field))
                 if samples is None:
+                    columns = self.log_data.get_message_columns(message)
+                    if (
+                        columns is not None
+                        and columns.size
+                        and {"TimeUS", field}.issubset(columns.dtype.names or ())
+                        and not self.timestamp_scaling_verified(message, "TimeUS")
+                    ):
+                        issues.append(
+                            AvailabilityIssue(
+                                _("{source} unavailable: missing FMTU timestamp-scaling metadata for TimeUS").format(
+                                    source=source
+                                )
+                            )
+                        )
+                        continue
                     issues.append(
                         AvailabilityIssue(
                             _("{source} unavailable: no numeric timestamped samples in this log").format(source=source)

@@ -23,6 +23,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_availability im
     LogAvailabilityResult,
     LogAvailabilityState,
 )
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import MissingTimestampScalingError
 from ardupilot_methodic_configurator.log_analysis.data_model_plane_flight_segment import PlaneFlightSegmentDetector
 from ardupilot_methodic_configurator.log_analysis.data_model_plane_landing import (
     PlaneLandingAttempt,
@@ -40,6 +41,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_plane_landing impor
 )
 
 if TYPE_CHECKING:
+    from ardupilot_methodic_configurator.log_analysis.data_model_flight_segment import FlightSegment
     from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
     from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
     from ardupilot_methodic_configurator.log_analysis.data_model_parameter_history import ParameterHistory
@@ -50,6 +52,7 @@ _REQUIRED_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("LAND", ("TimeUS", "stage")),
     ("MODE", ("TimeUS", "ModeNum")),
 )
+_OPTIONAL_TIMESTAMP_MESSAGES: tuple[str, ...] = ("MSG", "RFND", "CMD", "ARSP")
 
 _RFND_STATUS_NAMES: dict[int, str] = {
     0: "NotConnected",
@@ -116,6 +119,19 @@ class PlaneLandingAvailabilityModel(BaseLogAvailabilityModel):
                 issues.append(AvailabilityIssue(_("No {message} messages found").format(message=message_name)))
                 continue
             issues.extend(self.check_fields_present(message_name, field_names))
+        for message_name in _OPTIONAL_TIMESTAMP_MESSAGES:
+            records = self.log_data.get_message_columns(message_name)
+            if (
+                records is not None
+                and len(records) > 0
+                and "TimeUS" in (records.dtype.names or ())
+                and not self.timestamp_scaling_verified(message_name, "TimeUS")
+            ):
+                issues.append(
+                    AvailabilityIssue(
+                        _("Missing FMTU timestamp-scaling metadata for {message}.TimeUS").format(message=message_name)
+                    )
+                )
         return issues
 
     @staticmethod
@@ -138,63 +154,108 @@ class PlaneLandingAnalysis(BaseLogAnalysisModel):
 
     def analyse(self) -> LogAnalysisResult:
         """Detect attempts within every operational flight and flatten them into AMC results."""
+        unverified_reason = self._unverified_required_timestamp_reason()
+        if unverified_reason is not None:
+            return LogAnalysisResult(available=False, outcomes=[], name=_("Plane Landing Analysis"), reason=unverified_reason)
+
         segmentation = PlaneFlightSegmentDetector.detect(self.log_data, self.parameters)
         if not segmentation.available:
             return LogAnalysisResult(
                 available=False,
                 outcomes=[],
                 name=_("Plane Landing Analysis"),
-                reason=_("Operational Plane flight segmentation is unavailable"),
+                reason=_("Operational Plane flight segmentation is unavailable: {reason}").format(reason=segmentation.reason),
             )
 
-        attempts = tuple(
-            attempt
-            for flight_segment in segmentation.segments
-            for attempt in PlaneLandingAttemptDetector.detect(self.log_data, flight_segment)
-        )
-        evidence_by_attempt = PlaneLandingEvidenceExtractor.extract_attempts(
-            self.log_data,
-            attempts,
-            self.parameter_history,
-        )
-        outcomes: list[LogAnalysis] = []
-        for attempt_number, (attempt, attempt_evidence) in enumerate(
-            zip(attempts, evidence_by_attempt, strict=True),
-            start=1,
-        ):
-            stage_evidence_items, rangefinder_evidence = attempt_evidence
-            firmware_evidence_items = PlaneLandingFirmwareMessageExtractor.extract(self.log_data, attempt)
-            outcomes.append(self._attempt_outcome(attempt_number, attempt))
-            outcomes.append(self._start_of_final_altitude_outcome(attempt_number, attempt))
-            for firmware_evidence in firmware_evidence_items:
-                if isinstance(firmware_evidence, PlaneLandingFirmwareGlideSlopeEvidence):
-                    outcomes.extend(self._firmware_message_outcomes(attempt_number, firmware_evidence))
-            for stage_evidence in stage_evidence_items:
-                outcomes.extend(self._stage_outcomes(attempt_number, stage_evidence))
-            for firmware_evidence in firmware_evidence_items:
-                if not isinstance(firmware_evidence, PlaneLandingFirmwareGlideSlopeEvidence):
-                    outcomes.extend(self._firmware_message_outcomes(attempt_number, firmware_evidence))
-            if rangefinder_evidence is not None:
-                outcomes.extend(self._rangefinder_outcomes(attempt_number, rangefinder_evidence))
-            target_distance = PlaneLandingMissionTargetExtractor.distance_at_gps_stop(self.log_data, attempt)
-            if target_distance is not None:
-                outcomes.append(
-                    self._measurement_outcome(
-                        round(target_distance.time_s * 1_000_000),
-                        (_("Computed distance to mission LAND target"), target_distance.distance_m, _("m")),
-                        group=self._group_label(attempt_number, _("Mission-target evidence")),
-                    )
-                )
+        try:
+            attempts, outcomes = self._collect_attempt_outcomes(segmentation.segments)
+        except MissingTimestampScalingError as error:
+            return LogAnalysisResult(available=False, outcomes=[], name=_("Plane Landing Analysis"), reason=str(error))
+
         reason = (
             _("Detected {count} Plane landing attempt(s)").format(count=len(attempts))
             if attempts
             else _("No Plane landing attempts detected")
         )
-        return LogAnalysisResult(
-            available=True,
-            outcomes=outcomes,
-            name=_("Plane Landing Analysis"),
-            reason=reason,
+        optional_warning = self._optional_timestamp_warning()
+        if optional_warning is not None:
+            outcomes.append(LogAnalysis(message=optional_warning, timestamp_us=None, value=None, severity="warning"))
+            reason = f"{reason}; {optional_warning}"
+        return LogAnalysisResult(available=True, outcomes=outcomes, name=_("Plane Landing Analysis"), reason=reason)
+
+    def _unverified_required_timestamp_reason(self) -> str | None:
+        """Return an unavailability reason when required landing streams lack FMTU TimeUS scaling."""
+        for message_name, _field_names in _REQUIRED_FIELDS:
+            records = self.log_data.get_message_columns(message_name)
+            if records is not None and len(records) > 0 and not self.timestamp_scaling_verified(message_name, "TimeUS"):
+                return _("Missing FMTU timestamp-scaling metadata for {message}.TimeUS").format(message=message_name)
+        return None
+
+    def _collect_attempt_outcomes(
+        self, segments: tuple[FlightSegment, ...]
+    ) -> tuple[tuple[PlaneLandingAttempt, ...], list[LogAnalysis]]:
+        """Detect landing attempts and extract their ordered AMC outcomes."""
+        attempts = tuple(
+            attempt
+            for flight_segment in segments
+            for attempt in PlaneLandingAttemptDetector.detect(self.log_data, flight_segment)
+        )
+        evidence_by_attempt = PlaneLandingEvidenceExtractor.extract_attempts(self.log_data, attempts, self.parameter_history)
+        outcomes: list[LogAnalysis] = []
+        for attempt_number, (attempt, (stage_evidence_items, rangefinder_evidence)) in enumerate(
+            zip(attempts, evidence_by_attempt, strict=True), start=1
+        ):
+            outcomes.extend(self._single_attempt_outcomes(attempt_number, attempt, stage_evidence_items, rangefinder_evidence))
+        return attempts, outcomes
+
+    def _single_attempt_outcomes(
+        self,
+        attempt_number: int,
+        attempt: PlaneLandingAttempt,
+        stage_evidence_items: tuple[PlaneLandingStageEvidence, ...],
+        rangefinder_evidence: PlaneLandingRangefinderEvidence | None,
+    ) -> list[LogAnalysis]:
+        """Build ordered outcomes for one detected Plane landing attempt."""
+        firmware_evidence_items = PlaneLandingFirmwareMessageExtractor.extract(self.log_data, attempt)
+        outcomes: list[LogAnalysis] = [
+            self._attempt_outcome(attempt_number, attempt),
+            self._start_of_final_altitude_outcome(attempt_number, attempt),
+        ]
+        for firmware_evidence in firmware_evidence_items:
+            if isinstance(firmware_evidence, PlaneLandingFirmwareGlideSlopeEvidence):
+                outcomes.extend(self._firmware_message_outcomes(attempt_number, firmware_evidence))
+        for stage_evidence in stage_evidence_items:
+            outcomes.extend(self._stage_outcomes(attempt_number, stage_evidence))
+        for firmware_evidence in firmware_evidence_items:
+            if not isinstance(firmware_evidence, PlaneLandingFirmwareGlideSlopeEvidence):
+                outcomes.extend(self._firmware_message_outcomes(attempt_number, firmware_evidence))
+        if rangefinder_evidence is not None:
+            outcomes.extend(self._rangefinder_outcomes(attempt_number, rangefinder_evidence))
+        target_distance = PlaneLandingMissionTargetExtractor.distance_at_gps_stop(self.log_data, attempt)
+        if target_distance is not None:
+            outcomes.append(
+                self._measurement_outcome(
+                    round(target_distance.time_s * 1_000_000),
+                    (_("Computed distance to mission LAND target"), target_distance.distance_m, _("m")),
+                    group=self._group_label(attempt_number, _("Mission-target evidence")),
+                )
+            )
+        return outcomes
+
+    def _optional_timestamp_warning(self) -> str | None:
+        """Describe optional landing streams excluded due to missing FMTU TimeUS scaling."""
+        unverified_optional = [
+            f"{message_name}.TimeUS"
+            for message_name in _OPTIONAL_TIMESTAMP_MESSAGES
+            if (cols := self.log_data.get_message_columns(message_name)) is not None
+            and len(cols) > 0
+            and "TimeUS" in (cols.dtype.names or ())
+            and not self.timestamp_scaling_verified(message_name, "TimeUS")
+        ]
+        if not unverified_optional:
+            return None
+        return _("Excluded optional telemetry with missing FMTU TimeUS scaling: {fields}").format(
+            fields=", ".join(unverified_optional)
         )
 
     def _attempt_outcome(self, attempt_number: int, attempt: PlaneLandingAttempt) -> LogAnalysis:
