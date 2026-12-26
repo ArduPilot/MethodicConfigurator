@@ -2987,6 +2987,7 @@ class TestTemperatureCalibrationWorkflows:
             show_warning: Callable[[str, str], None],
             show_error: Callable[[str, str], None],
             get_progress_callback: Callable[[], Callable | None],
+            show_figures: Callable[[list], None],  # noqa: ARG001 # pylint: disable=unused-argument
         ) -> bool:
             assert selected_file == "01_initial.param"
             assert ask_user_confirmation is parameter_editor_window.ui.ask_yesno
@@ -3091,15 +3092,15 @@ class TestTemperatureCalibrationWorkflows:
         assert clicks == ["skip"]
         progress_window.destroy.assert_called_once_with()
 
-    def test_nested_step_change_does_not_leave_the_first_progress_window_open(
+    def test_navigation_cannot_start_a_second_calibration(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
     ) -> None:
         """
-        Each calibration cleans up its own progress window.
+        A Tk event cannot re-enter calibration while progress is being reported.
 
-        GIVEN: A second calibration started while the first one was still finishing
-        WHEN: Both calibrations finish
-        THEN: Both progress windows are destroyed
+        GIVEN: A calibration that is reporting its progress
+        WHEN: A nested event tries to start a second calibration
+        THEN: Only the first workflow runs and the navigation lock is released afterwards
         """
         first_window, second_window = MagicMock(), MagicMock()
         parameter_editor_window.ui.create_progress_window = MagicMock(side_effect=[first_window, second_window])
@@ -3109,6 +3110,7 @@ class TestTemperatureCalibrationWorkflows:
             callbacks["get_progress_callback"]()
             if not calls:
                 calls.append(selected_file)
+                assert parameter_editor_window.navigation_lock.locked
                 parameter_editor_window._do_tempcal_imu("02_second.param")
             return True
 
@@ -3118,7 +3120,65 @@ class TestTemperatureCalibrationWorkflows:
 
         scheduled = [call.args[1] for call in parameter_editor_window.root.after.call_args_list]
         assert first_window.destroy in scheduled
-        assert second_window.destroy in scheduled
+        assert second_window.destroy not in scheduled
+        assert not parameter_editor_window.navigation_lock.locked
+
+    def test_queued_file_selection_during_calibration_leaves_the_new_step_selected(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        The editor and its file selector agree after a blocked navigation event.
+
+        GIVEN: The user is entering a step that runs calibration
+        WHEN: Calibration handles a queued attempt to select a different step
+        THEN: Only the original step change completes and its file is shown in the selector
+        """
+        editor = parameter_editor_window
+        combo = cast("MagicMock", editor.file_selection_combobox)
+        parameter_editor.current_file = "00_previous.param"
+        parameter_editor.get_plugin.return_value = None
+        parameter_editor.get_instructions_popup.return_value = None
+        selected = "01_initial.param"
+
+        def set_file(filename: str) -> None:
+            nonlocal selected
+            selected = filename
+
+        def report_progress(_filename: str, **_callbacks) -> bool:
+            combo.set("02_other.param")
+            editor.on_param_file_combobox_change(None)
+            return True
+
+        def change_step(filename: str, *_args, **callbacks) -> tuple[str, bool]:
+            callbacks["handle_imu_temp_cal"](filename)
+            parameter_editor.current_file = filename
+            return filename, True
+
+        combo.get.side_effect = lambda: selected
+        combo.set.side_effect = set_file
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = report_progress
+        parameter_editor.handle_param_file_change_workflow.side_effect = change_step
+
+        editor.on_param_file_combobox_change(None)
+
+        parameter_editor.handle_param_file_change_workflow.assert_called_once()
+        assert combo.get() == parameter_editor.current_file == "01_initial.param"
+
+    def test_failed_calibration_canvas_closes_its_window(self, parameter_editor_window: ParameterEditorWindow) -> None:
+        """
+        Plot setup failure does not leave an empty window.
+
+        GIVEN: A calibration figure whose canvas cannot be constructed
+        WHEN: The editor tries to show the figure
+        THEN: Its window is destroyed and the error reaches the caller
+        """
+        with (
+            patch("tkinter.Toplevel") as toplevel,
+            patch(f"{ParameterEditorWindow.__module__}.FigureCanvasTkAgg", side_effect=tk.TclError("canvas failed")),
+            pytest.raises(tk.TclError, match="canvas failed"),
+        ):
+            parameter_editor_window._show_tempcal_figures([object()])
+        toplevel.return_value.destroy.assert_called_once_with()
 
     def test_step_change_finishes_when_the_user_already_closed_the_progress_window(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
@@ -3160,6 +3220,7 @@ class TestTemperatureCalibrationWorkflows:
             show_warning: Callable[[str, str], None],
             show_error: Callable[[str, str], None],
             get_progress_callback: Callable[[], Callable | None],
+            show_figures: Callable[[list], None],  # noqa: ARG001 # pylint: disable=unused-argument
         ) -> bool:
             assert selected_file == "01_initial.param"
             assert ask_user_confirmation is parameter_editor_window.ui.ask_yesno
@@ -3178,6 +3239,7 @@ class TestTemperatureCalibrationWorkflows:
             parameter_editor_window._do_tempcal_imu("01_initial.param")
 
         parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
+        assert not parameter_editor_window.navigation_lock.locked
 
 
 class TestFileUploadHelpers:

@@ -11,6 +11,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import math
 
 from ardupilot_methodic_configurator import _
+from ardupilot_methodic_configurator.data_model_imu_calibration_parameters import (
+    IMU_CALIBRATION_PARAMETERS,
+    MIN_TEMPERATURE_SPAN,
+    temperature_span_below_minimum,
+)
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_base import (
     AvailabilityIssue,
     BaseLogAnalysisModel,
@@ -19,16 +24,13 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_base i
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis, LogAnalysisResult
 from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import LogAvailabilityState
-from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview_instances import (
-    has_nonzero_parameter,
-    imu_device_id_param,
-)
+from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview_instances import has_nonzero_parameter
 from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview_param_metadata import tcal_enabled_codes
 from ardupilot_methodic_configurator.log_analysis.utils import find_matching_param_values
 
-# This must be at least 10 degrees above TMIN for calibration
-_TCAL_MIN_REQUIRED_SPREAD = 10.0
 _TCAL_RECOMMENDED_SPREAD = 25.0
+# Uploaded bounds are float32 parameters. Allow their rounding error at the thresholds.
+_TCAL_SPREAD_TOLERANCE = 1e-5
 
 # Below this, TMIN is unlikely to reflect a real freezer.
 _TCAL_TMIN_WARM_THRESHOLD = 0.0
@@ -172,11 +174,12 @@ class ImuLogAnalysis(BaseLogAnalysisModel):
         """Check IMU temperature calibration state and, if calibrated, the achieved per IMU instance."""
         outcomes: list[LogAnalysis] = []
 
-        for instance in (1, 2, 3):
-            if not has_nonzero_parameter(self.parameters, imu_device_id_param(instance)):
+        for imu in IMU_CALIBRATION_PARAMETERS:
+            instance = imu.instance
+            if not has_nonzero_parameter(self.parameters, imu.device_id("ACC")):
                 continue  # no physical IMU detected
 
-            enable_param = f"INS_TCAL{instance}_ENABLE"
+            enable_param = imu.tcal("ENABLE")
             enable = self.parameters.get(enable_param)
             if enable is None:
                 continue  # this IMU instance is not present on the board
@@ -212,7 +215,7 @@ class ImuLogAnalysis(BaseLogAnalysisModel):
                 )
                 continue
 
-            enabled_codes = tcal_enabled_codes(self.apm_doc, instance)
+            enabled_codes = tcal_enabled_codes(self.apm_doc, imu)
             if not enabled_codes:
                 enabled_codes = {"1"}
             if str(int(enable)) not in enabled_codes:
@@ -229,8 +232,8 @@ class ImuLogAnalysis(BaseLogAnalysisModel):
                 )
                 continue
 
-            accel_caltemp = self.parameters.get(f"INS_ACC{instance}_CALTEMP")
-            gyro_caltemp = self.parameters.get(f"INS_GYR{instance}_CALTEMP")
+            accel_caltemp = self.parameters.get(imu.calibration_temperature("ACC"))
+            gyro_caltemp = self.parameters.get(imu.calibration_temperature("GYR"))
             if _INVALID_CALTEMP in (accel_caltemp, gyro_caltemp):
                 outcomes.append(
                     LogAnalysis(
@@ -246,8 +249,8 @@ class ImuLogAnalysis(BaseLogAnalysisModel):
                 )
                 continue
 
-            tmin = self.parameters.get(f"INS_TCAL{instance}_TMIN")
-            tmax = self.parameters.get(f"INS_TCAL{instance}_TMAX")
+            tmin = self.parameters.get(imu.tcal("TMIN"))
+            tmax = self.parameters.get(imu.tcal("TMAX"))
             if tmin is None or tmax is None:
                 outcomes.append(
                     LogAnalysis(
@@ -271,7 +274,7 @@ class ImuLogAnalysis(BaseLogAnalysisModel):
                         ).format(n=instance, tmin=tmin, rec=_TCAL_TMIN_RECOMMENDED),
                         timestamp_us=None,
                         value=tmin,
-                        param_name=f"INS_TCAL{instance}_TMIN",
+                        param_name=imu.tcal("TMIN"),
                     )
                 )
 
@@ -442,12 +445,12 @@ class ImuLogAnalysis(BaseLogAnalysisModel):
         """Build the LogAnalysis finding for one IMU instance's achieved calibration spread."""
         spread = tmax - tmin
 
-        if spread < _TCAL_MIN_REQUIRED_SPREAD:
+        if temperature_span_below_minimum(spread, tolerance=_TCAL_SPREAD_TOLERANCE):
             message = _(
                 "IMU {n} temperature calibration spread is only {spread:.1f}C ({tmin:.1f}C to {tmax:.1f}C), "
                 "below ArduPilot's required minimum of {min_req:.0f}C. Recalibration needed."
-            ).format(n=instance, spread=spread, tmin=tmin, tmax=tmax, min_req=_TCAL_MIN_REQUIRED_SPREAD)
-        elif spread < _TCAL_RECOMMENDED_SPREAD:
+            ).format(n=instance, spread=spread, tmin=tmin, tmax=tmax, min_req=MIN_TEMPERATURE_SPAN)
+        elif spread < _TCAL_RECOMMENDED_SPREAD - _TCAL_SPREAD_TOLERANCE:
             message = _(
                 "IMU {n} temperature calibration spread is {spread:.1f}C ({tmin:.1f}C to {tmax:.1f}C), "
                 "meets the minimum but below the recommended {rec:.0f}C for best coverage."

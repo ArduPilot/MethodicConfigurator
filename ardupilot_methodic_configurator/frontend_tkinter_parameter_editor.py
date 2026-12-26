@@ -31,7 +31,9 @@ from pathlib import Path
 from sys import exit as sys_exit
 from sys import platform as sys_platform
 from tkinter import filedialog, simpledialog, ttk
-from typing import TYPE_CHECKING, Concatenate, NamedTuple, Optional, ParamSpec, Protocol, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Concatenate, NamedTuple, Optional, ParamSpec, Protocol, TypeVar, cast
+
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk  # pyright: ignore[reportPrivateImportUsage]
 
 # from logging import critical as logging_critical
 from ardupilot_methodic_configurator import _, __version__
@@ -1744,16 +1746,18 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         This method creates GUI-specific callback functions and injects them into
         the business logic workflow method, achieving proper separation of concerns.
         """
+        if self.navigation_lock.locked:
+            return
 
         def select_file(title: str, filetypes: list[str]) -> Optional[str]:  # noqa: UP045
             """GUI callback for file selection dialog."""
             return self.ui.askopenfilename(title=title, filetypes=[(_("ArduPilot binary log files"), filetypes)])
 
-        # Local to this call: a nested step change has its own progress window
-        progress_windows: list[ProgressWindow] = []
+        progress_window: ProgressWindow | None = None
 
         def get_progress_callback() -> Callable | None:
             """Create and return progress window callback only when calibration will actually happen."""
+            nonlocal progress_window
             show_only_on_update = True
             tempcal_imu_progress_window = self.ui.create_progress_window(
                 self.root,
@@ -1764,7 +1768,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             # Closed by hide_progress_window_when_complete() and the finally clause below instead
             tempcal_imu_progress_window.auto_close_on_complete = False
             # Store reference for cleanup
-            progress_windows.append(tempcal_imu_progress_window)
+            progress_window = tempcal_imu_progress_window
 
             def hide_progress_window_when_complete(percent: int) -> None:
                 tempcal_imu_progress_window.update_progress_bar_300_pct(percent)
@@ -1775,6 +1779,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
             return hide_progress_window_when_complete
 
+        owner = object()
+        self.navigation_lock.acquire(owner)
         try:
             # Inject GUI callbacks into business logic workflow
             _success = self.parameter_editor.handle_imu_temperature_calibration_workflow(
@@ -1784,19 +1790,34 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 show_warning=self.ui.show_warning,
                 show_error=self.ui.show_error,
                 get_progress_callback=get_progress_callback,
+                show_figures=self._show_tempcal_figures,
             )
 
         finally:
-            # Clean up progress window if it was created
-            for progress_window in progress_windows:
-                with contextlib.suppress(tk.TclError):  # the user may have closed it
-                    progress_window.progress_window.withdraw()
-                # The calibration blocks the event loop for a long time. Destroying the window
-                # before the waiting events are handled crashes Tcl/Tk 9 on Windows. A timer
-                # runs after them. Do not call update() here: it would run queued clicks, such as
-                # Skip, in the middle of this step change. after_idle() is not enough either:
-                # a later update_idletasks() would run it too early.
-                self.root.after(100, progress_window.destroy)
+            try:
+                if progress_window is not None:
+                    with contextlib.suppress(tk.TclError):  # the user may have closed it
+                        progress_window.progress_window.withdraw()
+                    # Let Tcl/Tk 9 finish pending events before destroying the window. An idle callback
+                    # can run too early, and update() can dispatch clicks in the middle of this step change.
+                    self.root.after(100, progress_window.destroy)
+            finally:
+                self.navigation_lock.release(owner)
+
+    def _show_tempcal_figures(self, figures: list) -> None:
+        """Show each IMU temperature calibration figure in a window of this application."""
+        for figure in figures:
+            window = tk.Toplevel(self.root)
+            try:
+                window.title(_("IMU temperature calibration"))
+                canvas = FigureCanvasTkAgg(figure, master=window)  # type: ignore[no-untyped-call]
+                NavigationToolbar2Tk(canvas, window)  # type: ignore[no-untyped-call] # adds zoom, pan and save
+                canvas.get_tk_widget().pack(fill="both", expand=True)  # type: ignore[no-untyped-call]
+                canvas.draw()  # type: ignore[no-untyped-call]
+            except BaseException:
+                with contextlib.suppress(tk.TclError):
+                    window.destroy()
+                raise
 
     def _handle_dialog_choice(self, result: list, dialog: tk.Toplevel, choice: ExperimentChoice) -> None:
         result.append(choice)
@@ -1988,7 +2009,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         return report_bytes
 
     @_with_fc_operation
-    def on_param_file_combobox_change(self, _event: Union[tk.Event, None], forced: bool = False) -> None:  # noqa: UP007
+    def on_param_file_combobox_change(self, _event: tk.Event | None, forced: bool = False) -> None:
         if self.navigation_lock.locked:
             self.file_selection_combobox.set(self.parameter_editor.current_file)
             return
@@ -2037,8 +2058,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 self.root.quit()
                 self.ui.sys_exit(0)
 
-            # Update the combobox if file changed due to jump
-            if final_file != selected_file:
+            # A jump or a blocked Tk event can change what the combobox shows during the workflow.
+            if self.file_selection_combobox.get() != final_file:
                 self.file_selection_combobox.set(final_file)
 
             # Update GUI state
@@ -2542,7 +2563,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             self.root.bind(sequence, self.on_export_fc_params_missing_or_different_shortcut, add="+")
 
     @_with_fc_operation
-    def on_export_fc_params_missing_or_different_shortcut(self, event: Union[tk.Event, None] = None) -> None:  # noqa: UP007
+    def on_export_fc_params_missing_or_different_shortcut(self, event: tk.Event | None = None) -> None:
         """Export the FC parameters that are missing or different in the AMC files up to the current step."""
         # Preserve Ctrl-E for moving to the end of the line in writable text fields.
         if event is not None:
@@ -2980,7 +3001,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         )
         self.previous_button.configure(state="normal" if previous_file is not None else "disabled")
 
-    def on_previous_click(self, _event: Union[tk.Event, None] = None) -> None:  # noqa: UP007
+    def on_previous_click(self, _event: tk.Event | None = None) -> None:
         """Select the preceding parameter file, saving any pending edits first."""
         if self.navigation_lock.locked:
             return
@@ -2994,7 +3015,7 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         self.file_selection_combobox.set(previous_file)
         self.on_param_file_combobox_change(None)
 
-    def on_skip_click(self, _event: Union[tk.Event, None] = None) -> None:  # noqa: UP007
+    def on_skip_click(self, _event: tk.Event | None = None) -> None:
         if self.navigation_lock.locked:
             return
         self.write_changes_to_intermediate_parameter_file()

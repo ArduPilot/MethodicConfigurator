@@ -10,25 +10,49 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-import os
-import tempfile
+# pylint: disable=too-many-lines
+
+import gc
+import struct
 import unittest
-from collections.abc import Generator
-from unittest.mock import patch
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
+from pymavlink import DFReader, dfindexer
 from pymavlink.rotmat import Vector3
 
-from ardupilot_methodic_configurator.tempcal_imu import (
-    AXES,
+from ardupilot_methodic_configurator.backend_bin_log import close_log
+from ardupilot_methodic_configurator.data_model_imu_calibration_parameters import AXES, MIN_TEMPERATURE_SPAN
+from ardupilot_methodic_configurator.data_model_imu_temperature_calibration import (
     POLY_ORDER,
+    SUPPORTED_IMUS,
+    CalibrationError,
     Coefficients,
     IMUData,
     constrain,
-    generate_calibration_file,
+    fit_temperature_calibration,
+)
+from ardupilot_methodic_configurator.data_model_par_dict import ParDict
+from ardupilot_methodic_configurator.log_analysis.data_model_availability_imu import ImuLogAnalysis
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
+from ardupilot_methodic_configurator.tempcal_imu import (
+    CalibrationResult,
+    FitOptions,
+    IMUfit,
+    _draw_figure,
+    _LogInterpreter,
+    _open_log,
     generate_tempcal_accel_figures,
     generate_tempcal_gyro_figures,
+    main,
 )
 
 
@@ -41,9 +65,10 @@ class TestCoefficients(unittest.TestCase):
 
     def test_initial_values(self) -> None:
         """Test initial values are correctly set."""
-        assert self.c.enable == [0, 0, 0]
-        assert self.c.tmin == [-100, -100, -100]
-        assert self.c.tmax == [-100, -100, -100]
+        assert self.c.enable == [0] * SUPPORTED_IMUS
+        assert len(self.c.tmin) == len(self.c.tmax) == SUPPORTED_IMUS
+        assert np.isnan(self.c.tmin).all()
+        assert np.isnan(self.c.tmax).all()
         assert not self.c.acoef
         assert not self.c.gcoef
 
@@ -180,8 +205,7 @@ class TestIMUData(unittest.TestCase):
         assert len(self.data.gyro[0]["X"]) == 2
         assert self.data.gyro[0]["Y"][1] == 0.21
 
-    @patch("sys.exit")
-    def test_imus(self, mock_exit) -> None:
+    def test_imus(self) -> None:
         """Test getting IMU list."""
         # Add data for IMU 0
         self.data.add_accel(0, 25.0, 1.0, Vector3(1.0, 2.0, 3.0))
@@ -199,8 +223,8 @@ class TestIMUData(unittest.TestCase):
 
         # Test mismatched data
         del self.data.gyro[1]
-        imus = self.data.IMUs()
-        mock_exit.assert_called_once()
+        with pytest.raises(CalibrationError, match="different IMUs"):
+            self.data.IMUs()
 
     def test_moving_average(self) -> None:
         """Test moving average filter."""
@@ -246,11 +270,9 @@ class TestIMUData(unittest.TestCase):
         self.data.add_accel(0, 25.0, 2.0, Vector3(1.5, 2.5, 3.5))  # duplicate temperature
         self.data.add_accel(0, 30.0, 3.0, Vector3(2.0, 3.0, 4.0))
 
-        try:
-            value = self.data.accel_at_temp(0, "X", 25.0)
-            assert isinstance(value, float)
-        except ZeroDivisionError as e:
-            self.fail(f"accel_at_temp raised ZeroDivisionError with duplicate temperatures: {e}")
+        value = self.data.accel_at_temp(0, "X", 25.0)
+
+        assert isinstance(value, float)
 
     def test_gyro_at_temp_duplicate_temperature_does_not_crash(self) -> None:
         """
@@ -263,11 +285,9 @@ class TestIMUData(unittest.TestCase):
         self.data.add_gyro(0, 25.0, 2.0, Vector3(0.15, 0.25, 0.35))  # duplicate temperature
         self.data.add_gyro(0, 30.0, 3.0, Vector3(0.2, 0.3, 0.4))
 
-        try:
-            value = self.data.gyro_at_temp(0, "X", 25.0)
-            assert isinstance(value, float)
-        except ZeroDivisionError as e:
-            self.fail(f"gyro_at_temp raised ZeroDivisionError with duplicate temperatures: {e}")
+        value = self.data.gyro_at_temp(0, "X", 25.0)
+
+        assert isinstance(value, float)
 
 
 class TestUtilityFunctions(unittest.TestCase):
@@ -285,47 +305,119 @@ class TestUtilityFunctions(unittest.TestCase):
         assert constrain(15.0, 0.0, 10.0) == 10.0
 
 
-@pytest.fixture
-def temp_output_file() -> Generator[str, None, None]:
-    """Fixture to create a temporary output file."""
-    with tempfile.NamedTemporaryFile(delete=False) as tmp:
-        yield tmp.name
-    # Clean up after test
-    if os.path.exists(tmp.name):
-        os.unlink(tmp.name)
+def test_offline_fit_produces_validated_parameter_rows() -> None:
+    """
+    A fit produces the rows needed by the publisher.
 
-
-def test_generate_calibration_file(temp_output_file) -> None:  # pylint: disable=redefined-outer-name
-    """Test generating calibration file."""
-    # Create mock IMUData
+    GIVEN: Paired sensor samples over a sufficient temperature span
+    WHEN: The samples are fitted
+    THEN: The enabled result contains both sensors' coefficients and the temperature limits
+    """
     data = IMUData()
+    for t in range(20, 41):
+        data.add_accel(0, t, t * 2.0, Vector3(t * 0.1, t * 0.2, t * 0.3))
+        data.add_gyro(0, t, t * 2.0, Vector3(t * 0.01, t * 0.02, t * 0.03))
 
-    # Add some test data
-    for t in range(20, 41):  # Temperature range 20-40
+    fit = fit_temperature_calibration(data, Coefficients())
+    values = {name: float(value) for name, value in (line.split() for line in fit.parameter_blocks[0].splitlines())}
+    assert values["INS_TCAL1_ENABLE"] == 1
+    assert values["INS_TCAL1_TMIN"] == 20
+    assert values["INS_TCAL1_TMAX"] == 40
+    for axis, slope in zip(AXES, (0.1, 0.2, 0.3), strict=True):
+        assert values[f"INS_TCAL1_ACC1_{axis}"] == pytest.approx(slope * 1e6)
+        assert values[f"INS_TCAL1_GYR1_{axis}"] == pytest.approx(slope * 1e5)
+
+
+def test_figures_for_a_gui_do_not_create_pyplot_windows(tmp_path) -> None:
+    """
+    A GUI gets figures that it can show in its own windows.
+
+    GIVEN: Calibration data and a figure factory that does not use pyplot
+    WHEN: The figures are generated
+    THEN: Both are returned and saved, and pyplot manages no window
+    """
+    data = IMUData()
+    for t in range(20, 41):
         data.add_accel(0, t, t - 19, Vector3(t * 0.1, t * 0.2, t * 0.3))
         data.add_gyro(0, t, t - 19, Vector3(t * 0.01, t * 0.02, t * 0.03))
+    clog = Coefficients()
+    c = fit_temperature_calibration(data, clog).coefficients
+    plt.close("all")
 
-    # Create initial coefficients
-    c = Coefficients()
+    gyro = generate_tempcal_gyro_figures(str(tmp_path), data, c, clog, 1, log_parm=False, new_figure=Figure)
+    accel = generate_tempcal_accel_figures(str(tmp_path), data, c, clog, 1, log_parm=False, new_figure=Figure)
 
-    # Call function
-    _new_c, _clog = generate_calibration_file(temp_output_file, None, data, c, online=False)
+    assert isinstance(gyro, Figure)
+    assert isinstance(accel, Figure)
+    assert not plt.get_fignums()
+    assert (tmp_path / "tempcal_gyro.png").exists()
+    assert (tmp_path / "tempcal_acc.png").exists()
 
-    # Check file was created
-    assert os.path.exists(temp_output_file)
 
-    # Check file content
-    with open(temp_output_file, encoding="utf-8") as f:
-        content = f.read()
-        # Check basic params are present
-        assert "INS_TCAL1_ENABLE 1" in content
-        assert "INS_TCAL1_TMIN 20.0" in content
-        assert "INS_TCAL1_TMAX 40.0" in content
-        # Check coefficients are present
-        for p in range(POLY_ORDER):
-            for axis in AXES:
-                assert f"INS_TCAL1_ACC{p + 1}_{axis}" in content
-                assert f"INS_TCAL1_GYR{p + 1}_{axis}" in content
+def test_imufit_writes_parameters_from_a_log(tmp_path) -> None:
+    """
+    A log with IMU samples produces calibration parameters and reports progress.
+
+    GIVEN: A log with temperature dependent IMU samples
+    WHEN: The calibration runs without graphs
+    THEN: The parameters of that IMU are written and the progress reaches the fit
+    """
+    messages = [
+        SimpleNamespace(
+            get_type=lambda: "IMU",
+            I=0,
+            T=20 + t / 10,
+            TimeUS=t * 100000,
+            AccX=t * 0.001,
+            AccY=t * 0.002,
+            AccZ=t * 0.003,
+            GyrX=t * 0.0001,
+            GyrY=t * 0.0002,
+            GyrZ=t * 0.0003,
+        )
+        for t in range(200)
+    ]
+    queue = iter(messages)
+    log = SimpleNamespace(
+        recv_match=lambda **_kwargs: next(queue, None),
+        counts={0: 0, 1: len(messages)},
+        name_to_id={"PARM": 0, "IMU": 1},
+        close=lambda: None,
+    )
+    outfile = tmp_path / "results.param"
+    progress: list[int] = []
+
+    with patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True, progress_callback=progress.append)
+
+    content = outfile.read_text(encoding="utf-8")
+    assert "INS_TCAL1_ENABLE 1" in content
+    params = ParDict.from_file(str(outfile))
+    for axis, expected in zip(AXES, (1000.0, 2000.0, 3000.0), strict=True):
+        assert params[f"INS_TCAL1_GYR1_{axis}"].value == pytest.approx(expected)
+    assert 200 in progress
+    assert 210 in progress
+
+
+def test_failed_calibration_keeps_previous_results_file(tmp_path) -> None:
+    """
+    A failed fit does not damage the existing results file.
+
+    GIVEN: A results file from an earlier calibration
+    WHEN: The polynomial fit fails
+    THEN: The file keeps its content and no temporary file is left behind
+    """
+    outfile = tmp_path / "results.param"
+    outfile.write_text("INS_TCAL1_ENABLE 1\n", encoding="utf-8")
+    with (
+        _reading(_imu_messages(lambda t: 20.0 + 0.1 * t)),
+        patch("numpy.polyfit", side_effect=ValueError("fit failed")),
+        pytest.raises(CalibrationError, match="fit failed"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
+
+    assert outfile.read_text(encoding="utf-8") == "INS_TCAL1_ENABLE 1\n"
+    assert list(tmp_path.iterdir()) == [outfile]
 
 
 @patch("matplotlib.pyplot.show")
@@ -424,6 +516,1055 @@ def test_generate_tempcal_figures_multiple_imus() -> None:
         generate_tempcal_gyro_figures(None, data, c, c, 2, log_parm=False)
         generate_tempcal_accel_figures(None, data, c, c, 2, log_parm=False)
         # No assertions needed - just verifying it doesn't crash
+
+
+@pytest.mark.parametrize(
+    ("message_types", "samples"),
+    [
+        ({"PARM": 0}, 0),  # no IMU message in the log
+        ({"PARM": 0, "IMU": 1}, 0),
+        ({"PARM": 0, "IMU": 1}, 1),  # too few samples to filter and fit
+    ],
+)
+def test_log_without_usable_imu_data_is_reported_and_closed(tmp_path, message_types, samples) -> None:
+    """
+    An unusable log gives a readable error.
+
+    GIVEN: A log without enough IMU data to calibrate from
+    WHEN: The calibration runs
+    THEN: It raises an error that explains the problem
+    AND: The log is closed and no results file is written
+    """
+    message = SimpleNamespace(get_type=lambda: "IMU", I=0, T=20.0, TimeUS=0, AccX=0, AccY=0, AccZ=0, GyrX=0, GyrY=0, GyrZ=0)
+    queue = iter([message] * samples)
+    closed: list[bool] = []
+    log = SimpleNamespace(
+        recv_match=lambda **_kwargs: next(queue, None),
+        counts={0: 0, 1: samples},
+        name_to_id=message_types,
+        close=lambda: closed.append(True),
+    )
+    outfile = tmp_path / "results.param"
+
+    with (
+        patch("ardupilot_methodic_configurator.tempcal_imu._open_log", return_value=log),
+        pytest.raises(CalibrationError, match="no usable IMU data"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
+
+    assert closed == [True]
+    assert not outfile.exists()
+
+
+def _imu_messages(
+    temperature: Callable[[int], float],
+    acc_x: Callable[[int], float] = lambda _t: 0.0,
+    time_us: Callable[[int], int] = lambda t: t * 100000,
+    imu: int = 0,
+) -> list[SimpleNamespace]:
+    """Build 200 IMU messages of one IMU, 10 per second, with the given temperature and X acceleration."""
+    return [
+        SimpleNamespace(
+            get_type=lambda: "IMU",
+            I=imu,
+            T=temperature(t),
+            TimeUS=time_us(t),
+            AccX=acc_x(t),
+            AccY=0.0,
+            AccZ=0.0,
+            GyrX=0.0,
+            GyrY=0.0,
+            GyrZ=0.0,
+        )
+        for t in range(200)
+    ]
+
+
+def _reading(messages: list[SimpleNamespace]):  # noqa: ANN202
+    """Make the calibration read these messages instead of a log: the interpreter is the interface under test."""
+    return patch(
+        "ardupilot_methodic_configurator.tempcal_imu._read_log", return_value=_LogInterpreter(tclr=False).read(messages)
+    )
+
+
+@pytest.mark.parametrize(
+    ("temperature", "message"),
+    [
+        pytest.param(lambda _t: 25.0, "different temperatures", id="constant"),
+        pytest.param(lambda t: 25.0 + 0.001 * (t % 7), "needs at least 10 C", id="only-sensor-noise"),
+        pytest.param(lambda t: 25.0 + 0.045 * t, "needs at least 10 C", id="drift-of-nine-degrees"),
+        # 10.0 degrees in the log, but the 2 s filter that the fit uses trims the range to about 9.5
+        pytest.param(lambda t: 25.0 + 10.0 * t / 199, "needs at least 10 C", id="ten-degrees-before-the-filter"),
+    ],
+)
+def test_log_with_too_little_temperature_variation_is_rejected_before_writing_results(tmp_path, temperature, message) -> None:
+    """
+    A fit that cannot be determined never replaces the results.
+
+    GIVEN: A log whose temperature never changes, or only by sensor noise or a few degrees
+    WHEN: The calibration runs
+    THEN: It raises an error that explains the problem and, for a short range, the range that is needed
+    AND: No results file is written
+    """
+    outfile = tmp_path / "results.param"
+
+    with (
+        _reading(_imu_messages(temperature)),
+        pytest.raises(CalibrationError, match=message),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
+
+    assert not outfile.exists()
+
+
+def test_log_with_a_sample_that_is_not_a_number_is_rejected_before_writing_results(tmp_path) -> None:
+    """
+    One invalid sample never replaces a good results file with one that cannot be read.
+
+    GIVEN: A log whose temperature is fine but with one acceleration sample that is not a number
+    AND: A results file from an earlier calibration
+    WHEN: The calibration runs
+    THEN: It raises an error that explains the problem
+    AND: The earlier results file is untouched
+    """
+    outfile = tmp_path / "results.param"
+    outfile.write_text("INS_TCAL1_ENABLE 1\n", encoding="utf-8")
+    log = _imu_messages(lambda t: 20.0 + 0.1 * t, acc_x=lambda t: float("nan") if t == 50 else 0.0)
+
+    with (
+        _reading(log),
+        pytest.raises(CalibrationError, match="not valid numbers"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
+
+    assert outfile.read_text(encoding="utf-8") == "INS_TCAL1_ENABLE 1\n"
+
+
+@pytest.mark.parametrize(
+    ("span", "is_enough"),
+    [
+        pytest.param(MIN_TEMPERATURE_SPAN - 0.5, False, id="just-below"),
+        pytest.param(MIN_TEMPERATURE_SPAN + 0.5, True, id="just-above"),
+    ],
+)
+def test_temperature_range_is_checked_against_the_minimum_on_both_sides(span, *, is_enough) -> None:
+    """
+    The limit lets a log that covers enough temperature through and stops one that does not.
+
+    GIVEN: Samples of one IMU whose temperature covers a little less, or a little more, than the minimum
+    WHEN: The temperatures are checked
+    THEN: The log is accepted only when it covers the minimum
+    """
+    data = IMUData()
+    for i in range(50):
+        data.add_accel(0, 20.0 + span * i / 49, i * 2.0, Vector3(0.0, 0.0, 0.0))
+        data.add_gyro(0, 20.0 + span * i / 49, i * 2.0, Vector3(0.0, 0.0, 0.0))
+
+    if is_enough:
+        fit_temperature_calibration(data, Coefficients())
+    else:
+        with pytest.raises(CalibrationError, match="needs at least"):
+            fit_temperature_calibration(data, Coefficients())
+
+
+@pytest.mark.parametrize(
+    ("lowest", "highest", "is_enough"),
+    [
+        # 4.45 is written as 4.5 and 14.45 as 14.4: the file would say 9.9 although the log covers exactly 10.0
+        pytest.param(4.45, 14.45, False, id="rounds-to-9.9"),
+        pytest.param(4.5, 14.5, True, id="exactly-10.0"),
+        # 16.4 - 6.4 is 9.999999999999998 in floating point, and must not be refused for that
+        pytest.param(6.4, 16.4, True, id="floating-point-noise"),
+        # written as 20.0 and 30.0, so the file says 10.0, which the log analysis accepts
+        pytest.param(20.0, 29.968, True, id="rounds-up-to-10.0"),
+    ],
+)
+def test_temperature_range_is_checked_as_the_results_file_will_state_it(lowest, highest, *, is_enough) -> None:
+    """
+    A log is accepted when the range written to the results file reaches the minimum, and only then.
+
+    GIVEN: Samples whose lowest and highest temperature round, as TMIN and TMAX are written, to a given range
+    WHEN: The temperatures are checked
+    THEN: The log is accepted if that written range reaches the minimum, and refused otherwise
+    AND: A refusal states the written range
+    """
+    data = IMUData()
+    for i, temperature in enumerate(np.linspace(lowest, highest, 50)):
+        data.add_accel(0, float(temperature), i * 2.0, Vector3(0.0, 0.0, 0.0))
+        data.add_gyro(0, float(temperature), i * 2.0, Vector3(0.0, 0.0, 0.0))
+
+    if is_enough:
+        fit_temperature_calibration(data, Coefficients())
+    else:
+        with pytest.raises(CalibrationError, match=r"covers only 9\.9 C"):
+            fit_temperature_calibration(data, Coefficients())
+
+
+def test_range_that_is_accepted_is_the_range_that_the_results_file_states(tmp_path) -> None:
+    """
+    What the calibration accepts is what the log analysis will accept afterwards.
+
+    GIVEN: A log that can be calibrated
+    WHEN: The calibration runs
+    THEN: TMIN and TMAX in the results file are a range that reaches the minimum
+    """
+    outfile = tmp_path / "results.param"
+    log = _imu_messages(lambda t: 25.0 + 0.0603 * t)
+
+    with _reading(log):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
+
+    written = dict(
+        line.split() for line in outfile.read_text(encoding="utf-8").splitlines() if "_TMIN" in line or "_TMAX" in line
+    )
+    assert round(float(written["INS_TCAL1_TMAX"]) - float(written["INS_TCAL1_TMIN"]), 1) >= MIN_TEMPERATURE_SPAN
+
+
+@pytest.mark.parametrize(("imu", "device_id"), [(0, "INS_ACC_ID"), (3, "INS4_ACC_ID"), (4, "INS5_ACC_ID")])
+def test_log_analysis_accepts_persisted_calibrations_at_the_minimum(tmp_path: Path, imu: int, device_id: str) -> None:
+    """
+    Log analysis recognizes the calibration produced for each IMU.
+
+    GIVEN: Samples spanning ten degrees for a legacy or auxiliary IMU
+    WHEN: The saved calibration parameters are read back as firmware floats and analyzed
+    THEN: The IMU is recognized and the minimum span is accepted
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    samples = [_imu(imu, -16.4 + i * 2, i * 2.0) for i in range(6)]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+    IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    parameters = {name: float(np.float32(par.value)) for name, par in ParDict.from_file(str(outfile)).items()}
+    parameters[device_id] = 1.0
+    context = LogAnalysisContext(parameters=parameters, configuration_steps={})
+    outcomes = ImuLogAnalysis(LogData(), context).check_temperature_calibration()
+
+    assert len(outcomes) == 1
+    assert outcomes[0].value == pytest.approx(MIN_TEMPERATURE_SPAN)
+    assert f"IMU {imu + 1}" in outcomes[0].message
+    assert "meets the minimum" in outcomes[0].message
+
+
+def test_log_whose_samples_have_no_time_between_them_is_rejected_before_writing_results(tmp_path) -> None:
+    """
+    A log with a stopped clock gets an explanation, not a traceback.
+
+    GIVEN: A log whose samples all have the same time
+    WHEN: The calibration runs
+    THEN: It raises an error that explains the problem
+    AND: No results file is written
+    """
+    outfile = tmp_path / "results.param"
+    log = _imu_messages(lambda t: 20.0 + 0.1 * t, time_us=lambda _t: 5)
+
+    with (
+        _reading(log),
+        pytest.raises(CalibrationError, match="without any time between them"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
+
+    assert not outfile.exists()
+
+
+def test_log_without_the_first_imu_is_calibrated(tmp_path) -> None:
+    """
+    A log does not need IMU 0 to be calibrated.
+
+    GIVEN: A log with samples of IMU 1 only, covering enough temperature
+    WHEN: The calibration runs
+    THEN: The results file is written
+    """
+    outfile = tmp_path / "results.param"
+    log = _imu_messages(lambda t: 20.0 + 0.1 * t, imu=1)
+
+    with _reading(log):
+        IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=True)
+
+    assert "INS_TCAL2_ENABLE" in outfile.read_text(encoding="utf-8")
+
+
+def _parm(name: str, value: float) -> SimpleNamespace:
+    return SimpleNamespace(get_type=lambda: "PARM", Name=name, Value=value)
+
+
+def _imu(imu: int, temperature: float, time_s: float, acc: tuple[float, float, float] = (0.0, 0.0, 9.8)) -> SimpleNamespace:
+    return SimpleNamespace(
+        get_type=lambda: "IMU",
+        I=imu,
+        T=temperature,
+        TimeUS=int(time_s * 1e6),
+        AccX=acc[0],
+        AccY=acc[1],
+        AccZ=acc[2],
+        GyrX=0.0,
+        GyrY=0.0,
+        GyrZ=0.0,
+    )
+
+
+def _tclr(imu: int, sensor_type: int, temperature: float, time_s: float) -> SimpleNamespace:
+    return SimpleNamespace(
+        get_type=lambda: "TCLR", I=imu, SType=sensor_type, Temp=temperature, TimeUS=int(time_s * 1e6), X=1.0, Y=2.0, Z=3.0
+    )
+
+
+def test_interpreter_keeps_the_samples_of_each_imu_and_ignores_other_messages() -> None:
+    """
+    The samples go to the IMU that sent them.
+
+    GIVEN: Messages of IMU 0 and 2, and a message of another kind
+    WHEN: They are interpreted
+    THEN: The samples are kept per IMU, and nothing is left out
+    """
+    other = SimpleNamespace(get_type=lambda: "GPS")
+    messages = [_imu(0, 20.0, 0.0), other, _imu(2, 21.0, 1.0), _imu(0, 22.0, 2.0)]
+
+    contents = _LogInterpreter(tclr=False).read(messages)
+
+    assert contents.data.IMUs() == [0, 2]
+    assert list(contents.data.accel[0]["T"]) == [20.0, 22.0]
+    assert not contents.warnings
+
+
+def test_interpreter_ignores_unsupported_imus_and_says_so_once() -> None:
+    """
+    The user is warned when a log contains IMU instances beyond ArduPilot's calibration groups.
+
+    GIVEN: A log with samples of IMUs 6 and 7
+    WHEN: It is interpreted
+    THEN: Nothing of them is kept and no error is raised
+    AND: One warning names them
+    """
+    messages = [
+        _imu(0, 20.0, 0.0),
+        _imu(5, 20.0, 0.0),
+        _imu(5, 21.0, 1.0),
+        _imu(6, 21.0, 1.0),
+    ]
+
+    contents = _LogInterpreter(tclr=False).read(messages)
+
+    assert contents.data.IMUs() == [0]
+    assert contents.coefficients.enable == [0] * SUPPORTED_IMUS
+    assert len(contents.warnings) == 1
+    assert "IMU 6, 7" in contents.warnings[0]
+
+
+def test_interpreter_ignores_the_parameters_of_imu_zero_instead_of_wrapping_around() -> None:
+    """
+    A parameter name that does not exist in the firmware is not stored in the last IMU.
+
+    GIVEN: A parameter named INS_TCAL0_ENABLE
+    WHEN: It is interpreted
+    THEN: No IMU gets it
+    """
+    contents = _LogInterpreter(tclr=False).read([_parm("INS_TCAL0_ENABLE", 1)])
+
+    assert contents.coefficients.enable == [0] * SUPPORTED_IMUS
+
+
+def test_interpreter_removes_the_onboard_correction_only_while_it_is_enabled() -> None:
+    """
+    Samples taken with the onboard calibration on are corrected back to raw ones.
+
+    GIVEN: An IMU with an onboard calibration that is enabled, and the same one disabled
+    WHEN: A sample is interpreted
+    THEN: The enabled one is corrected by the onboard polynomial and the disabled one is not
+    """
+    # the polynomial of the onboard correction, valid from 0 to 60 C
+    parameters = [
+        _parm("INS_TCAL1_ACC1_X", 1.0e6),
+        _parm("INS_TCAL1_GYR1_X", 0.0),
+        _parm("INS_TCAL1_TMIN", 0),
+        _parm("INS_TCAL1_TMAX", 60),
+    ]
+    enabled = [_parm("INS_TCAL1_ENABLE", 1), *parameters, _imu(0, 36.0, 0.0, (1.0, 0.0, 0.0))]
+    disabled = [_parm("INS_TCAL1_ENABLE", 0), *parameters, _imu(0, 36.0, 0.0, (1.0, 0.0, 0.0))]
+
+    with_correction = _LogInterpreter(tclr=False).read(enabled)
+    without_correction = _LogInterpreter(tclr=False).read(disabled)
+
+    assert without_correction.data.accel[0]["X"][0] == pytest.approx(1.0)
+    assert with_correction.data.accel[0]["X"][0] != pytest.approx(1.0)
+
+
+def test_interpreter_stops_capturing_an_imu_when_its_onboard_calibration_changes_state() -> None:
+    """
+    Samples from before and after the onboard calibration changed cannot be mixed.
+
+    GIVEN: A log where the onboard calibration of IMU 0 is switched on after samples were taken
+    WHEN: It is interpreted
+    THEN: The later samples of IMU 0 are left out, and the other IMUs keep theirs
+    """
+    messages = [
+        _parm("INS_TCAL1_ENABLE", 2),
+        _imu(0, 20.0, 0.0),
+        _imu(1, 20.0, 0.0),
+        _parm("INS_TCAL1_ENABLE", 1),
+        _imu(0, 21.0, 1.0),
+        _imu(1, 21.0, 1.0),
+    ]
+
+    contents = _LogInterpreter(tclr=False).read(messages)
+
+    assert len(contents.data.accel[0]["T"]) == 1
+    assert len(contents.data.accel[1]["T"]) == 2
+
+
+def test_interpreter_undoes_the_board_orientation() -> None:
+    """
+    The samples are in the frame of the sensor, as the onboard correction expects.
+
+    GIVEN: A board that is rotated, and a sample
+    WHEN: It is interpreted
+    THEN: The sample is the one rotated back
+    """
+    expected = Vector3(1.0, 2.0, 3.0).rotate_by_inverse_id(4)
+    contents = _LogInterpreter(tclr=False).read([_parm("AHRS_ORIENTATION", 4), _imu(0, 20.0, 0.0, (1.0, 2.0, 3.0))])
+
+    assert contents.data.accel[0]["X"][0] == pytest.approx(expected.x)
+    assert contents.data.accel[0]["Y"][0] == pytest.approx(expected.y)
+
+
+def test_interpreter_refuses_an_orientation_that_does_not_exist() -> None:
+    """
+    An orientation that cannot be undone is a problem of the log, not of the code.
+
+    GIVEN: A log with an AHRS_ORIENTATION that is not a rotation
+    WHEN: A sample is interpreted
+    THEN: It raises a CalibrationError that names the orientation
+    """
+    with pytest.raises(CalibrationError, match="Invalid AHRS_ORIENTATION: 250"):
+        _LogInterpreter(tclr=False).read([_parm("AHRS_ORIENTATION", 250), _imu(0, 20.0, 0.0)])
+
+
+def test_interpreter_reads_the_calibration_messages_only_in_tclr_mode() -> None:
+    """
+    The two kinds of log give samples in different messages.
+
+    GIVEN: Calibration messages (TCLR) of accel and gyro, and IMU messages
+    WHEN: They are interpreted in each mode
+    THEN: TCLR mode keeps the TCLR samples of each sensor and ignores the IMU messages, and the normal mode the opposite
+    """
+    messages = [_tclr(0, 0, 20.0, 0.0), _tclr(0, 1, 21.0, 0.0), _tclr(0, 7, 22.0, 0.0), _imu(1, 20.0, 0.0)]
+
+    tclr = _LogInterpreter(tclr=True).read(messages)
+    normal = _LogInterpreter(tclr=False).read(messages)
+
+    assert tclr.data.IMUs() == [0]
+    assert list(tclr.data.accel[0]["T"]) == [20.0]
+    assert list(tclr.data.gyro[0]["T"]) == [21.0]
+    assert normal.data.IMUs() == [1]
+
+
+@pytest.mark.parametrize("no_graph", [True, False])
+def test_calibration_reports_the_imus_that_it_left_out(tmp_path, no_graph) -> None:
+    """
+    The caller learns which IMUs of the log were not calibrated.
+
+    GIVEN: A log with a calibratable IMU and an unsupported sixth IMU
+    WHEN: The calibration runs, with or without figures
+    THEN: The results file has the first IMU only
+    AND: The result warns about the sixth
+    """
+    outfile = tmp_path / "results.param"
+
+    with _reading([*_imu_messages(lambda t: 20.0 + 0.1 * t), *_imu_messages(lambda t: 20.0 + 0.1 * t, imu=5)]):
+        result = IMUfit(str(tmp_path / "log.bin"), str(outfile), no_graph=no_graph, show_figures=lambda _figures: None)
+
+    assert "INS_TCAL1_ENABLE" in outfile.read_text(encoding="utf-8")
+    assert len(ParDict.from_file(str(outfile))) == 3 + 2 * POLY_ORDER * len(AXES)
+    assert len(result.warnings) == 1
+    assert "IMU 6" in result.warnings[0]
+
+
+_DATAFLASH_HEADER = b"\xa3\x95"
+_DATAFLASH_FORMAT_LAYOUT = struct.Struct("<BB4s16s64s")
+_DATAFLASH_FORMAT_DEFINITION = (
+    _DATAFLASH_HEADER + b"\x80" + _DATAFLASH_FORMAT_LAYOUT.pack(128, 89, b"FMT", b"BBnNZ", b"Type,Length,Name,Format,Columns")
+)
+
+
+def _dataflash_format(type_id: int, name: bytes, format_codes: bytes, columns: bytes, layout: struct.Struct) -> bytes:
+    return _DATAFLASH_HEADER + b"\x80" + _DATAFLASH_FORMAT_LAYOUT.pack(type_id, layout.size + 3, name, format_codes, columns)
+
+
+def _dataflash_log_without_gps(samples: int, imu_format: bytes = b"QB") -> bytes:
+    """Build a minimal binary log holding IMU messages and no GPS message."""
+    imu_fmt = _dataflash_format(129, b"IMU", imu_format, b"TimeUS,I", struct.Struct("<QB"))
+    imu = b"".join(_DATAFLASH_HEADER + bytes([129]) + struct.pack("<QB", 1000 * i, 0) for i in range(samples))
+    return _DATAFLASH_FORMAT_DEFINITION + imu_fmt + imu
+
+
+def _write_tempcal_log(path: Path, messages: list[SimpleNamespace]) -> None:
+    """Write calibration messages in the binary DataFlash format used by pymavlink."""
+    formats = {
+        "PARM": (129, b"QNff", b"TimeUS,Name,Value,Default", struct.Struct("<Q16sff")),
+        "IMU": (130, b"QBfffffff", b"TimeUS,I,GyrX,GyrY,GyrZ,AccX,AccY,AccZ,T", struct.Struct("<QBfffffff")),
+        "TCLR": (131, b"QBBffffI", b"TimeUS,I,SType,Temp,X,Y,Z,NSamp", struct.Struct("<QBBffffI")),
+    }
+    data = bytearray(_DATAFLASH_FORMAT_DEFINITION)
+    for name, (type_id, format_codes, columns, layout) in formats.items():
+        data.extend(_dataflash_format(type_id, name.encode(), format_codes, columns, layout))
+    for message in messages:
+        message_type = message.get_type()
+        type_id, _, _, layout = formats[message_type]
+        if message_type == "PARM":
+            payload = layout.pack(0, message.Name.encode(), message.Value, 0)
+        elif message_type == "TCLR":
+            payload = layout.pack(message.TimeUS, message.I, message.SType, message.Temp, message.X, message.Y, message.Z, 1)
+        else:
+            payload = layout.pack(
+                message.TimeUS,
+                message.I,
+                message.GyrX,
+                message.GyrY,
+                message.GyrZ,
+                message.AccX,
+                message.AccY,
+                message.AccZ,
+                message.T,
+            )
+        data.extend(_DATAFLASH_HEADER + bytes([type_id]) + payload)
+    path.write_bytes(data)
+
+
+_PREVIOUS_RESULTS = "INS_TCAL1_ENABLE 1\n"
+
+
+def test_clustered_imu_temperatures_leave_the_previous_calibration_intact(tmp_path: Path) -> None:
+    """
+    Widely separated endpoints do not make a cubic fit reliable.
+
+    GIVEN: A log with four distinct float32 temperatures grouped around two endpoints 10 C apart
+    WHEN: The user calibrates the IMU
+    THEN: The fit is rejected and the user's previous results are preserved
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    outfile.write_text(_PREVIOUS_RESULTS, encoding="utf-8")
+    temperatures = [30.0, 30.000002, 40.0, 40.000004] * 10
+    samples = [_imu(0, temperature, i * 2.0, (0.01 * (1 + i % 2), 0.0, 9.8)) for i, temperature in enumerate(temperatures)]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+
+    with pytest.raises(CalibrationError, match="reliable polynomial fit"):
+        IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    assert outfile.read_text(encoding="utf-8") == _PREVIOUS_RESULTS
+
+
+def test_firmware_coefficient_overflow_leaves_the_previous_calibration_intact(tmp_path: Path) -> None:
+    """
+    Every fitted coefficient must fit in the flight controller's parameter type.
+
+    GIVEN: A log with finite but corrupt accelerometer readings at well-spaced temperatures
+    WHEN: The user calibrates the IMU
+    THEN: Coefficients that would overflow in the firmware are rejected before replacing the previous results
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    outfile.write_text(_PREVIOUS_RESULTS, encoding="utf-8")
+    samples = [
+        _imu(0, temperature, i * 2.0, (1e35 * (temperature - 35), 0.0, 9.8)) for i, temperature in enumerate(range(20, 36, 3))
+    ]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+
+    with pytest.raises(CalibrationError, match="firmware"):
+        IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    assert outfile.read_text(encoding="utf-8") == _PREVIOUS_RESULTS
+
+
+def test_calibrating_one_imu_preserves_existing_rows_for_the_other_imus(tmp_path: Path) -> None:
+    """
+    A new calibration replaces only the rows it generated.
+
+    GIVEN: A results file with an earlier calibration for IMU 1 and IMU 2, and a log containing only IMU 2
+    WHEN: The user calibrates from the log
+    THEN: IMU 1's exact coefficient and comment survive and IMU 2 gets a single updated result
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    previous_coefficient = "INS_TCAL1_ACC1_X,0.000000123 # Keep the existing coefficient"
+    outfile.write_text(f"{_PREVIOUS_RESULTS}{previous_coefficient}\nINS_TCAL2_TMIN\t5.0\n", encoding="utf-16")
+    samples = [_imu(1, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+
+    IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    params = ParDict.from_file(str(outfile))
+    assert previous_coefficient in outfile.read_text(encoding="utf-8").splitlines()
+    assert params["INS_TCAL1_ENABLE"].value == 1
+    assert params["INS_TCAL2_ENABLE"].value == 1
+    assert params["INS_TCAL2_TMIN"].value == 20
+
+
+def test_calibration_reads_and_writes_the_firmware_parameter_names_for_auxiliary_imus(tmp_path: Path) -> None:
+    """
+    Auxiliary IMUs can be calibrated when the firmware exposes their parameter groups.
+
+    GIVEN: A log with samples from IMUs 4 and 5, and an active onboard linear gyro correction for IMU 4
+    WHEN: The log is calibrated
+    THEN: Both auxiliary groups get results and IMU 4's original drift is recovered
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    parameters = [
+        _parm("INS4_TCAL_ENABLE", 1),
+        _parm("INS4_TCAL_TMIN", 0),
+        _parm("INS4_TCAL_TMAX", 65),
+        _parm("INS4_GYR_CALTEMP", 40),
+        _parm("INS4_TCAL_ACC1_X", 0),
+        _parm("INS4_TCAL_GYR1_X", 10_000),
+        _parm("INS5_TCAL_ENABLE", 2),
+    ]
+    samples = [_imu(imu, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3)) for imu in (3, 4)]
+    _write_tempcal_log(logfile, [*parameters, *samples])
+
+    result = IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    assert not result.warnings
+    params = ParDict.from_file(str(outfile))
+    assert params["INS4_TCAL_ENABLE"].value == params["INS5_TCAL_ENABLE"].value == 1
+    assert params["INS4_TCAL_GYR1_X"].value == pytest.approx(10_000)
+    assert "INS_TCAL4_ENABLE" not in params
+
+
+@pytest.mark.parametrize(
+    ("gyro_min", "expected_bounds"),
+    [(34, None), (26.125, (26.2, 39.9))],
+    ids=["overlap-too-small", "shared-bounds-rounded-inward"],
+)
+def test_tclr_calibration_requires_ten_degrees_where_both_sensors_have_data(
+    tmp_path: Path, gyro_min: float, expected_bounds: tuple[float, float] | None
+) -> None:
+    """
+    Both sensors must support the temperature range applied by the flight controller.
+
+    GIVEN: Accelerometer and gyro fit samples that each span at least 10 C over differing ranges
+    WHEN: The user runs the TCLR calibration
+    THEN: A narrow overlap is rejected and a sufficient overlap is written as the common usable range
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    outfile.write_text(_PREVIOUS_RESULTS, encoding="utf-8")
+    accel = np.linspace(20.0, 39.9375, 6)
+    gyro = np.linspace(gyro_min, 48.0, 6)
+    samples = [
+        _tclr(0, sensor, temp, i * 2.0 + sensor)
+        for i, pair in enumerate(zip(accel, gyro, strict=True))
+        for sensor, temp in enumerate(pair)
+    ]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+
+    if expected_bounds is None:
+        with pytest.raises(CalibrationError, match="overlap"):
+            IMUfit(str(logfile), str(outfile), no_graph=True, options=FitOptions(tclr=True))
+        assert outfile.read_text(encoding="utf-8") == _PREVIOUS_RESULTS
+    else:
+        IMUfit(str(logfile), str(outfile), no_graph=True, options=FitOptions(tclr=True))
+        params = ParDict.from_file(str(outfile))
+        assert (params["INS_TCAL1_TMIN"].value, params["INS_TCAL1_TMAX"].value) == expected_bounds
+
+
+def test_tclr_reports_different_imu_instances_even_when_the_sensor_counts_match(tmp_path: Path) -> None:
+    """
+    TCLR calibration requires an accelerometer and a gyroscope for the same IMU.
+
+    GIVEN: A log with equal sensor counts but accelerometer and gyroscope samples from different IMUs
+    WHEN: The user calibrates the log
+    THEN: The error explains the instance mismatch before writing any results
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    samples = [_tclr(sensor, sensor, temp, i * 2.0) for i, temp in enumerate((20.0, 35.0)) for sensor in (0, 1)]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+    with pytest.raises(CalibrationError, match="different IMUs"):
+        IMUfit(str(logfile), str(outfile), no_graph=True, options=FitOptions(tclr=True))
+    assert not outfile.exists()
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        pytest.param(b"", "damaged or is not an ArduPilot log|could not be processed", id="empty-file"),
+        pytest.param(bytes(range(256)) * 16, "no usable IMU data", id="not-a-log"),
+        pytest.param(
+            _dataflash_log_without_gps(5, imu_format=b"QJ"), "damaged or is not an ArduPilot log", id="bad-format-character"
+        ),
+        pytest.param(None, "could not be used", id="missing-file"),
+    ],
+)
+def test_damaged_log_is_reported_as_a_calibration_error_and_leaves_the_results_untouched(tmp_path, content, message) -> None:
+    """
+    Whatever is wrong with the log, the caller gets one kind of error and its old results are safe.
+
+    GIVEN: A log that is empty, is not a log, has a damaged format description, or does not exist
+    AND: A results file from an earlier calibration
+    WHEN: The calibration runs
+    THEN: It raises a CalibrationError with an explanation, and nothing else
+    AND: The earlier results file is untouched
+    """
+    logfile = tmp_path / "log.bin"
+    if content is not None:
+        logfile.write_bytes(content)
+    outfile = tmp_path / "results.param"
+    outfile.write_text(_PREVIOUS_RESULTS, encoding="utf-8")
+
+    with pytest.raises(CalibrationError, match=message) as error:
+        IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    assert error.type is CalibrationError
+    assert outfile.read_text(encoding="utf-8") == _PREVIOUS_RESULTS
+
+
+@pytest.mark.parametrize("fast_index", ["0", "1"])
+def test_log_is_closed_when_pymavlink_fails_to_open_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fast_index: str
+) -> None:
+    """
+    A failed opening leaves nothing open, so the log file can be moved or deleted afterwards.
+
+    GIVEN: pymavlink opens the log file and then fails while reading its format descriptions
+    WHEN: The log is opened
+    THEN: The file and its memory map are closed
+    AND: The failure is reported as a CalibrationError
+    """
+    if fast_index == "1" and not dfindexer.available:
+        pytest.skip("pymavlink's native indexer is unavailable")
+    monkeypatch.setenv("PYMAVLINK_FAST_INDEX", fast_index)
+    path = tmp_path / "log.bin"
+    path.write_bytes(_dataflash_log_without_gps(5, imu_format=b"QJ"))
+    readers: list[DFReader.DFReader_binary] = []
+    original_init = DFReader.DFReader_binary.__init__
+
+    def remember_reader(reader: DFReader.DFReader_binary, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+        readers.append(reader)
+        original_init(reader, *args, **kwargs)
+
+    monkeypatch.setattr(DFReader.DFReader_binary, "__init__", remember_reader)
+    try:
+        with pytest.raises(CalibrationError) as error:
+            _open_log(str(path), None)
+        assert readers[0].filehandle.closed
+        assert readers[0].data_map.closed
+        path.rename(path.with_suffix(".bad"))
+        assert "Unsupported format char" in str(error.value)
+    finally:
+        readers.clear()
+        gc.collect()  # Allow pytest to clean up on Windows even if the regression returns.
+
+
+@pytest.mark.parametrize(("field", "value"), [("I", 0.0), ("T", "35")])
+def test_interpreter_reports_malformed_sample_fields(field: str, value: float | str) -> None:
+    """
+    Bad IMU field types produce a calibration error with the field name.
+
+    GIVEN: A decoded IMU sample with a malformed instance or temperature field
+    WHEN: The log is interpreted
+    THEN: The error identifies the field
+    """
+    sample = _imu(0, 35.0, 0)
+    setattr(sample, field, value)
+    with pytest.raises(CalibrationError, match=f"IMU message has an invalid {field} field"):
+        _LogInterpreter(tclr=False).read([sample])
+
+
+def test_two_logged_temperatures_cannot_gain_coverage_from_smoothing(tmp_path: Path) -> None:
+    """
+    The cubic fit needs raw temperature measurements across the span.
+
+    GIVEN: A log recorded at 10 Hz with two temperature plateaus
+    WHEN: The user calibrates the IMU
+    THEN: The intermediate averages from smoothing cannot make the calibration pass
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    outfile.write_text(_PREVIOUS_RESULTS, encoding="utf-8")
+    samples = [_imu(0, 20.0 if i < 50 else 40.0, i / 10) for i in range(100)]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+    with pytest.raises(CalibrationError, match="different temperatures"):
+        IMUfit(str(logfile), str(outfile), no_graph=True)
+    assert outfile.read_text(encoding="utf-8") == _PREVIOUS_RESULTS
+
+
+@pytest.mark.parametrize(
+    ("mode", "parameters", "missing"),
+    [
+        ("undo", [("INS_TCAL1_TMIN", 0)], "INS_TCAL1_TMAX"),
+        ("undo", [("INS_TCAL1_TMAX", 65)], "INS_TCAL1_TMIN"),
+        ("online", [], "INS_ACC1_CALTEMP"),
+    ],
+)
+def test_calibration_identifies_missing_required_log_parameters(
+    tmp_path: Path, mode: str, parameters: list[tuple[str, float]], missing: str
+) -> None:
+    """
+    Incomplete calibration parameters are diagnosed before fitting.
+
+    GIVEN: A log missing a limit for an enabled correction, or the accelerometer baseline for an online fit
+    WHEN: The user runs the calibration
+    THEN: The missing parameter is named and previous results stay intact
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    outfile.write_text(_PREVIOUS_RESULTS, encoding="utf-8")
+    params = [
+        _parm("INS_TCAL1_ENABLE", int(mode == "undo")),
+        _parm("INS_TCAL1_ACC1_X", 0),
+        _parm("INS_TCAL1_GYR1_X", 500),
+        *(_parm(name, value) for name, value in parameters),
+    ]
+    samples = [_imu(0, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
+    _write_tempcal_log(logfile, [*params, *samples])
+    with pytest.raises(CalibrationError, match=missing):
+        IMUfit(str(logfile), str(outfile), no_graph=True, options=FitOptions(online=mode == "online"))
+    assert outfile.read_text(encoding="utf-8") == _PREVIOUS_RESULTS
+
+
+def test_missing_logged_gyro_offsets_skip_only_the_overlay(tmp_path: Path) -> None:
+    """
+    The log-parameter overlay is optional when historic parameter records are missing.
+
+    GIVEN: A calibratable log with a historic gyro fit but no gyro offsets
+    WHEN: The user asks for plots with the historic fit overlaid
+    THEN: Both new fit plots are shown and a warning identifies the missing gyro overlay
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    shown: list[list[Figure]] = []
+    params = [
+        _parm("INS_TCAL1_ENABLE", 1),
+        _parm("INS_TCAL1_TMIN", 0),
+        _parm("INS_TCAL1_TMAX", 65),
+        _parm("INS_GYR1_CALTEMP", 25),
+        _parm("INS_ACC1_CALTEMP", 25),
+        *(_parm(f"INS_TCAL1_{sensor}1_{axis}", 0) for sensor in ("ACC", "GYR") for axis in AXES),
+    ]
+    samples = [_imu(0, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
+    _write_tempcal_log(logfile, [*params, *samples])
+    result = IMUfit(str(logfile), str(outfile), show_figures=shown.append, options=FitOptions(log_parm=True))
+    assert [len(figures) for figures in shown] == [2]
+    assert len(shown[0][0].axes[0].lines) == 6
+    assert len(shown[0][1].axes[0].lines) == 9
+    assert any("gyro offsets" in warning for warning in result.warnings)
+
+
+def test_failed_plot_save_leaves_no_stale_calibration_graphs(tmp_path: Path) -> None:
+    """
+    Graph exports cannot mix two different calibrations.
+
+    GIVEN: Existing graphs and a new calibration whose second plot cannot be saved
+    WHEN: The user runs the calibration
+    THEN: Parameters are written, a warning is reported, and neither old graph can be exported
+    """
+    outfile = tmp_path / "results.param"
+    plots = [tmp_path / name for name in ("tempcal_gyro.png", "tempcal_acc.png")]
+    for plot in plots:
+        plot.write_bytes(b"old")
+    with (
+        _reading(_imu_messages(lambda t: 20.0 + 0.1 * t)),
+        patch.object(Figure, "savefig", side_effect=[None, OSError("disk full")]),
+    ):
+        result = IMUfit(str(tmp_path / "log.bin"), str(outfile), figpath=str(tmp_path), show_figures=lambda _figures: None)
+    assert outfile.is_file()
+    assert result.warnings
+    assert all(not plot.exists() for plot in plots)
+
+
+@pytest.mark.parametrize(
+    ("show_figures", "figpath"),
+    [
+        pytest.param(MagicMock(side_effect=RuntimeError("window failed")), None, id="window-cannot-be-opened"),
+        pytest.param(lambda _figures: None, "missing-folder", id="graph-cannot-be-saved"),
+    ],
+)
+def test_figure_problems_are_warnings_because_the_results_are_already_written(tmp_path, show_figures, figpath) -> None:
+    """
+    A problem with the graphs never invalidates a calibration that is already written.
+
+    GIVEN: A log that can be calibrated and figures that cannot be shown, or saved
+    WHEN: The calibration runs
+    THEN: The results file is written
+    AND: The result carries a warning that explains the problem, and nothing is raised
+    """
+    outfile = tmp_path / "results.param"
+    log = _imu_messages(lambda t: 20.0 + 0.1 * t)
+
+    with _reading(log):
+        result = IMUfit(
+            str(tmp_path / "log.bin"),
+            str(outfile),
+            figpath=str(tmp_path / figpath) if figpath else None,
+            show_figures=show_figures,
+        )
+
+    assert "INS_TCAL1_ENABLE" in outfile.read_text(encoding="utf-8")
+    assert len(result.warnings) == 1
+    assert "could not be drawn, saved or shown" in result.warnings[0]
+
+
+def test_successful_calibration_shows_the_figures_and_has_no_warnings(tmp_path) -> None:
+    """
+    A calibration without problems tells the caller there is nothing to report.
+
+    GIVEN: A log that can be calibrated
+    WHEN: The calibration runs with a GUI that shows the figures
+    THEN: The results file is written and the GUI receives the gyro and accel figures
+    AND: The result has no warnings
+    """
+    shown: list[list[Figure]] = []
+
+    with _reading(_imu_messages(lambda t: 20.0 + 0.1 * t)):
+        result = IMUfit(
+            str(tmp_path / "log.bin"), str(tmp_path / "results.param"), figpath=str(tmp_path), show_figures=shown.append
+        )
+
+    assert result == CalibrationResult()
+    assert [len(figures) for figures in shown] == [2]
+    assert (tmp_path / "results.param").exists()
+    assert (tmp_path / "tempcal_gyro.png").is_file()
+    assert (tmp_path / "tempcal_acc.png").is_file()
+
+
+def test_calibration_plots_translate_their_titles_and_legends(tmp_path: Path) -> None:
+    """
+    Results plots use the selected application language.
+
+    GIVEN: The application can translate each plot label
+    WHEN: The user displays the calibration results
+    THEN: The title, sensor legend, and temperature legend are translated
+    """
+    labels = {
+        "Gyro (deg/s)": "Gyroscope traduit",
+        "Accel (m/s^2)": "Accéléromètre traduit",
+        "Uncorrected {axis}": "Non corrigé {axis}",
+        "Temperature (°C)": "Température (°C)",
+    }
+    shown: list[list[Figure]] = []
+    with (
+        _reading(_imu_messages(lambda t: 20.0 + 0.1 * t)),
+        patch("ardupilot_methodic_configurator.tempcal_imu._", side_effect=lambda text: labels.get(text, text)),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"), show_figures=shown.append)
+    gyro, accel = shown[0]
+    assert gyro.axes[0].get_title().endswith(labels["Gyro (deg/s)"])
+    assert accel.axes[0].get_title().endswith(labels["Accel (m/s^2)"])
+    assert gyro.axes[0].lines[0].get_label() == "Non corrigé X"
+    assert gyro.axes[1].lines[0].get_label() == labels["Temperature (°C)"]
+
+
+def test_error_in_the_code_itself_is_not_disguised_as_a_damaged_log(tmp_path) -> None:
+    """
+    Only what a damaged log can cause becomes a CalibrationError.
+
+    GIVEN: A bug that raises a TypeError while the log is read
+    WHEN: The calibration runs
+    THEN: The TypeError reaches the caller, so it gets noticed and fixed
+    """
+    with (
+        patch("ardupilot_methodic_configurator.tempcal_imu._read_log", side_effect=TypeError("bug")),
+        pytest.raises(TypeError, match="bug"),
+    ):
+        IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"))
+
+
+def test_options_of_the_command_line_cannot_be_passed_by_position(tmp_path) -> None:
+    """
+    Swapping two adjacent flags cannot go unnoticed.
+
+    GIVEN: The old call style, with the flags after the file names
+    WHEN: The calibration is called with them by position
+    THEN: Python refuses the call
+    """
+    with pytest.raises(TypeError):
+        IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"), True, False)  # type: ignore[call-arg, arg-type]  # ty: ignore[too-many-positional-arguments]  # noqa: FBT003  # pylint: disable=too-many-function-args
+
+
+def test_command_line_passes_its_options_and_reports_the_warnings(caplog) -> None:
+    """
+    The command line maps its flags to the options of the calibration and shows what it warns about.
+
+    GIVEN: A command line with --online and --tclr, and a calibration that finishes with a warning
+    WHEN: The command line tool runs
+    THEN: The calibration receives those options
+    AND: The warning is logged and the tool does not exit with an error
+    """
+    calibration = MagicMock(return_value=CalibrationResult(warnings=("graphs failed",)))
+
+    with (
+        patch("sys.argv", ["tempcal_imu.py", "--online", "--tclr", "--no-graph", "log.bin"]),
+        patch("ardupilot_methodic_configurator.tempcal_imu.IMUfit", calibration),
+        caplog.at_level("WARNING"),
+    ):
+        main()
+
+    assert calibration.call_args.kwargs["options"] == FitOptions(log_parm=False, online=True, tclr=True)
+    assert calibration.call_args.kwargs["no_graph"] is True
+    assert "graphs failed" in caplog.text
+
+
+def test_figures_are_drawn_for_imus_with_gaps_in_their_numbers() -> None:
+    """
+    The figure has one panel per IMU, whatever the IMU numbers are.
+
+    GIVEN: A log with IMU 0 and IMU 2 only
+    WHEN: The figure is drawn
+    THEN: It has one panel for each of them, titled with its IMU number
+    """
+    time = np.arange(5.0)
+    samples = {imu: {"time": time, "T": time + 20.0, "X": time} for imu in (0, 2)}
+
+    figure = _draw_figure(samples, lambda imu: [("X", samples[imu]["X"])], "Gyro", 2, Figure, None)
+
+    titles = [ax.get_title() for ax in figure.get_axes() if ax.get_title()]
+    assert titles == ["IMU[0] Gyro", "IMU[2] Gyro"]
+
+
+def test_command_line_reports_an_unusable_log_without_a_traceback() -> None:
+    """
+    The command line tool exits cleanly on an unusable log.
+
+    GIVEN: A log that cannot be calibrated from
+    WHEN: The command line tool runs
+    THEN: It exits with status 1
+    """
+    with (
+        patch("sys.argv", ["tempcal_imu.py", "log.bin"]),
+        patch("ardupilot_methodic_configurator.tempcal_imu.IMUfit", side_effect=CalibrationError("no data")),
+        pytest.raises(SystemExit) as exit_info,
+    ):
+        main()
+
+    assert exit_info.value.code == 1
+
+
+def test_binary_log_without_gps_is_opened_without_reading_every_message(tmp_path) -> None:
+    """
+    The reading starts, with its progress, as soon as the log is indexed.
+
+    GIVEN: A binary log without any GPS message, as recorded on a bench
+    WHEN: The log is opened for calibration
+    THEN: No message is parsed while opening it
+    AND: All messages can then be read with their TimeUS
+    """
+    logfile = tmp_path / "bench.bin"
+    logfile.write_bytes(_dataflash_log_without_gps(50))
+
+    with patch.object(DFReader.DFReader_binary, "recv_msg", return_value=None) as recv_msg:
+        close_log(_open_log(str(logfile), None))
+    recv_msg.assert_not_called()
+
+    log = _open_log(str(logfile), None)
+    try:
+        times = []
+        while (message := log.recv_match(type=["IMU"])) is not None:
+            times.append(message.TimeUS)
+    finally:
+        close_log(log)
+
+    assert times == [1000 * i for i in range(50)]
 
 
 if __name__ == "__main__":
