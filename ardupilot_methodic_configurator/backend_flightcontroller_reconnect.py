@@ -57,6 +57,7 @@ class FlightControllerReconnect:  # pylint: disable=too-many-instance-attributes
         self._target = (0, 0)
         self._last_heartbeat = clock()
         self.cancelled = Event()
+        self._stop_observing_address_changes: Callable[[], None] | None = None
         if self.enabled:
             self._target = (int(flight_controller.info.system_id), int(flight_controller.info.component_id))
             # Discovery is metadata-only. The radio's USB identity locates the
@@ -67,6 +68,9 @@ class FlightControllerReconnect:  # pylint: disable=too-many-instance-attributes
                         self._serial_identity = (port.serial_number, port.vid, port.pid, port.interface)
                         break
             self._attach()
+            self._stop_observing_address_changes = flight_controller.observe_autopilot_address_changes(
+                self._accept_verified_address_change
+            )
 
     @property
     def enabled(self) -> bool:
@@ -100,6 +104,15 @@ class FlightControllerReconnect:  # pylint: disable=too-many-instance-attributes
         if message.get_type() == "HEARTBEAT" and (message.get_srcSystem(), message.get_srcComponent()) == self._target:
             self._last_heartbeat = self._clock()
 
+    def _accept_verified_address_change(self, uid: str, previous: tuple[int, int], current: tuple[int, int]) -> None:
+        if uid == self._uid and previous == self._target and not self.cancelled.is_set():
+            self._target = current
+            self.defer()
+
+    def _matches_target(self) -> bool:
+        info = self._fc.info
+        return (int(info.system_id or 0), int(info.component_id or 0)) == self._target
+
     def defer(self) -> None:
         """Allow a full grace period after reception was intentionally unavailable."""
         self._last_heartbeat = self._clock()
@@ -108,7 +121,7 @@ class FlightControllerReconnect:  # pylint: disable=too-many-instance-attributes
         """Check liveness; drain queued packets within a time budget only after the current owner yields."""
         if not self.enabled or self.cancelled.is_set():
             return True
-        if self._fc.master is None or self._fc.info.hw_unique_id != self._uid:
+        if self._fc.master is None or self._fc.info.hw_unique_id != self._uid or not self._matches_target():
             return False
         self._attach()
         if getattr(self._master, "portdead", False):
@@ -156,12 +169,14 @@ class FlightControllerReconnect:  # pylint: disable=too-many-instance-attributes
             if self.cancelled.is_set():
                 return _("Reconnection cancelled.")
             self._fc.disconnect()
-            error = self._fc.connect(device, log_errors=False, baudrate=self._baudrate)
+            error = self._fc.connect(
+                device, log_errors=False, baudrate=self._baudrate, expected_target=self._target, expected_uid=self._uid
+            )
             if not error and self._fc.info.hw_unique_id != self._uid:
                 error = _(
                     "The connected flight controller has a different or unknown hardware ID. Waiting for the original FC."
                 )
-            if not error and (int(self._fc.info.system_id or 0), int(self._fc.info.component_id or 0)) != self._target:
+            if not error and not self._matches_target():
                 error = _(
                     "The connected flight controller has a different MAVLink system or component ID. "
                     "Waiting for the original FC."
@@ -213,4 +228,7 @@ class FlightControllerReconnect:  # pylint: disable=too-many-instance-attributes
     def close(self) -> None:
         """Cancel further attempts; the caller waits for any worker to yield before releasing the FC."""
         self.cancelled.set()
+        if self._stop_observing_address_changes is not None:
+            self._stop_observing_address_changes()
+            self._stop_observing_address_changes = None
         self._detach()

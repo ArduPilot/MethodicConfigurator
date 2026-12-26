@@ -20,11 +20,14 @@ from time import sleep as time_sleep
 from time import time as time_time
 from typing import TYPE_CHECKING, Any, Optional
 
+from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_flightcontroller_connection import DEVICE_FC_PARAM_FROM_FILE
 from ardupilot_methodic_configurator.backend_flightcontroller_factory_mavftp import create_mavftp, is_slow_serial_link
 from ardupilot_methodic_configurator.backend_mavftp import FtpError
-from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo
+from ardupilot_methodic_configurator.data_model_fc_diagnostics import message_source
+from ardupilot_methodic_configurator.data_model_flightcontroller_info import FlightControllerInfo, autopilot_request_target
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict, validate_param_name
 
 # Type hint for connection manager to avoid circular imports
@@ -99,6 +102,21 @@ class FlightControllerParams:
         self._connection_manager: FlightControllerConnectionProtocol = connection_manager
         # Use provided fc_parameters dict or create new one
         self.fc_parameters: dict[str, float] = fc_parameters if fc_parameters is not None else {}
+        self._default_system_id: tuple[MavlinkConnection, str | tuple[int, int], int] | None = None
+
+    def _is_current(self, master: "MavlinkConnection", target: tuple[int, int]) -> bool:
+        """A transport may be replaced or retargeted while a request is in flight."""
+        return self.master is master and autopilot_request_target(self.info, master) == target
+
+    @property
+    def default_system_id(self) -> int | None:
+        """Return the factory address downloaded for this controller, including OEM overrides."""
+        if self._default_system_id is None:
+            return None
+        master, identity, system_id = self._default_system_id
+        # A verified live address change preserves the hardware identity.
+        current = self.info.hw_unique_id or autopilot_request_target(self.info, master)
+        return system_id if self.master is master and current == identity else None
 
     @property
     def master(self) -> Optional["MavlinkConnection"]:
@@ -114,6 +132,20 @@ class FlightControllerParams:
     def comport_device(self) -> str:
         """Get comport device string."""
         return self._connection_manager.comport_device
+
+    @staticmethod
+    def _is_from_flight_controller(message: object, target: tuple[int, int]) -> bool:
+        """Return False for a packet another system or component on the link sent; accept packets with no source."""
+        source = message_source(message)
+        if source is None:
+            # Only the in-package fake and test transports deliver packets without a source.
+            return True
+        target_system, target_component = target
+        if not isinstance(target_system, int) or target_system <= 0:
+            return True
+        if not isinstance(target_component, int) or target_component <= 0:
+            return source[0] == target_system
+        return source == target
 
     def download_params(
         self,
@@ -140,11 +172,12 @@ class FlightControllerParams:
                 default_parameters is a ParDict of default parameter values
 
         """
+        master = self.master
         if (cancellation_requested is not None and cancellation_requested()) or (
-            self.master is None and self.comport_device != DEVICE_FC_PARAM_FROM_FILE
+            master is None and self.comport_device != DEVICE_FC_PARAM_FROM_FILE
         ):
             return {}, ParDict()
-        if self.master is None and self.comport_device == DEVICE_FC_PARAM_FROM_FILE:
+        if master is None:
             filename = "params.param"
             logging_warning(_("Testing active, will load all parameters from the %s file"), filename)
             par_dict_with_comments = ParDict.from_file(filename)
@@ -152,6 +185,7 @@ class FlightControllerParams:
             self.fc_parameters = param_dict
             return param_dict, ParDict()
 
+        target = autopilot_request_target(self.info, master)
         progress_reporter = _ProgressReporter(progress_callback)
 
         # Check if MAVFTP is supported
@@ -165,10 +199,14 @@ class FlightControllerParams:
                 response_timeout=response_timeout,
                 cancellation_requested=cancellation_requested,
             )
-            if cancellation_requested is not None and cancellation_requested():
+            if (cancellation_requested is not None and cancellation_requested()) or not self._is_current(master, target):
                 return {}, ParDict()
             if param_dict:
                 self.fc_parameters = param_dict
+                default = default_param_dict.get("MAV_SYSID") or default_param_dict.get("SYSID_THISMAV")
+                self._default_system_id = None
+                if default is not None and 1 <= default.value <= 255 and default.value == int(default.value):
+                    self._default_system_id = master, self.info.hw_unique_id or target, int(default.value)
                 return param_dict, default_param_dict
             logging_info(_("MAVFTP parameter download failed on the %s, fallback to MAVLink"), self.comport_device)
         else:
@@ -178,7 +216,11 @@ class FlightControllerParams:
             response_timeout=10.0 if response_timeout is None else response_timeout,
             cancellation_requested=cancellation_requested,
         )
-        if not download_complete or (cancellation_requested is not None and cancellation_requested()):
+        if (
+            not download_complete
+            or (cancellation_requested is not None and cancellation_requested())
+            or not self._is_current(master, target)
+        ):
             logging_error(_("Incomplete parameter download from the %s flight controller"), self.comport_device)
             return {}, ParDict()
         self.fc_parameters = param_dict
@@ -217,27 +259,39 @@ class FlightControllerParams:
         parameters: dict[str, float] = {}
 
         # Request all parameters
-        if self.master is None or (cancellation_requested is not None and cancellation_requested()):
+        master = self.master
+        if master is None or (cancellation_requested is not None and cancellation_requested()):
             return parameters, False
 
-        self.master.mav.param_request_list_send(self.master.target_system, self.master.target_component)
+        target = autopilot_request_target(self.info, master)
+        master.mav.param_request_list_send(*target)
 
         progress_deadline = time_monotonic() + response_timeout
         try:
             # Loop to receive all parameters
             while True:
                 remaining = progress_deadline - time_monotonic()
-                if remaining <= 0 or (cancellation_requested is not None and cancellation_requested()):
+                if (
+                    remaining <= 0
+                    or (cancellation_requested is not None and cancellation_requested())
+                    or not self._is_current(master, target)
+                ):
                     return parameters, False
                 # Bound every receive by the deadline; poll recovery shutdown in short slices.
-                wait = min(0.1, remaining) if cancellation_requested is not None else remaining
-                m = self.master.recv_match(type="PARAM_VALUE", blocking=True, timeout=wait)
+                m = master.recv_match(
+                    type="PARAM_VALUE",
+                    blocking=True,
+                    timeout=min(0.1, remaining) if cancellation_requested is not None else remaining,
+                )
                 if cancellation_requested is not None and cancellation_requested():
                     return parameters, False
                 if m is None:
                     if cancellation_requested is not None:
                         continue
                     return parameters, False
+                if not self._is_from_flight_controller(m, target):
+                    # Another GCS or companion on the link must not supply or complete the download.
+                    continue
                 message = m.to_dict()
                 param_id = message["param_id"]
                 param_value = message["param_value"]
@@ -281,25 +335,23 @@ class FlightControllerParams:
             tuple[dict[str, float], ParDict]: (parameter_values, default_parameters)
 
         """
-        if self.master is None or (cancellation_requested is not None and cancellation_requested()):
+        master = self.master
+        if master is None or (cancellation_requested is not None and cancellation_requested()):
             return {}, ParDict()
-        progress_reporter = (
-            progress_callback if isinstance(progress_callback, _ProgressReporter) else _ProgressReporter(progress_callback)
-        )
+        if not isinstance(progress_callback, _ProgressReporter):
+            progress_callback = _ProgressReporter(progress_callback)
         try:
-            mavftp = create_mavftp(self.master)
+            mavftp = create_mavftp(master, target=autopilot_request_target(self.info, master))
             if cancellation_requested is not None and cancellation_requested():
                 return {}, ParDict()
             if response_timeout is None:
                 response_timeout = (
-                    self.MAVFTP_GETPARAMS_TELEMETRY_TIMEOUT
-                    if is_slow_serial_link(self.master)
-                    else self.MAVFTP_GETPARAMS_TIMEOUT
+                    self.MAVFTP_GETPARAMS_TELEMETRY_TIMEOUT if is_slow_serial_link(master) else self.MAVFTP_GETPARAMS_TIMEOUT
                 )
 
             def get_params_progress_callback(completion: float) -> None:
-                if progress_callback is not None and completion is not None:
-                    progress_reporter(int(completion * 100), 100)
+                if completion is not None:
+                    progress_callback(int(completion * 100), 100)
 
             complete_param_filename = str(parameter_values_filename) if parameter_values_filename else "complete.param"
             default_param_filename = str(parameter_defaults_filename) if parameter_defaults_filename else "00_default.param"
@@ -324,7 +376,7 @@ class FlightControllerParams:
                 ret.display_message()
 
             if pdict:
-                progress_reporter(100, 100)
+                progress_callback(100, 100)
             return pdict, defdict
         except Exception as error:  # pylint: disable=broad-exception-caught
             logging_warning(
@@ -350,7 +402,8 @@ class FlightControllerParams:
                              (False, error_message) if no connection available or invalid parameters
 
         """
-        if self.master is None:
+        master = self.master
+        if master is None:
             return False, _("No flight controller connection available")
 
         # Validate parameter name using ArduPilot standards
@@ -365,7 +418,12 @@ class FlightControllerParams:
             logging_error(error_msg)
             return False, error_msg
 
-        self.master.param_set_send(param_name, param_value)
+        master.mav.param_set_send(
+            *autopilot_request_target(self.info, master),
+            param_name.encode("utf-8"),
+            param_value,
+            mavlink.MAV_PARAM_TYPE_REAL32,
+        )
         # Note: We do NOT update fc_parameters here because:
         # 1. ArduPilot's param_set doesn't send confirmation (no ACK)
         # 2. The parameter should only be updated when read back from FC (via MAVFTP or fetch_param)
@@ -395,10 +453,11 @@ class FlightControllerParams:
             timeout: Timeout in seconds to wait for the response. Default is 5
 
         Returns:
-            float: The value of the parameter
+            The parameter value, or None if the controller disconnected or changed.
 
         """
-        if self.master is None:
+        master = self.master
+        if master is None:
             return None
 
         # Validate parameter name using ArduPilot standards
@@ -413,9 +472,9 @@ class FlightControllerParams:
             raise ValueError(msg)
 
         # Send PARAM_REQUEST_READ message
-        self.master.mav.param_request_read_send(
-            self.master.target_system,
-            self.master.target_component,
+        target = autopilot_request_target(self.info, master)
+        master.mav.param_request_read_send(
+            *target,
             param_name.encode("utf-8"),
             -1,  # param_index: -1 means use param_id instead
         )
@@ -423,8 +482,10 @@ class FlightControllerParams:
         # Wait for PARAM_VALUE response
         start_time = time_time()
         while time_time() - start_time < timeout:
-            param_msg: Any = self.master.recv_match(type="PARAM_VALUE", blocking=False)
-            if param_msg is not None:
+            param_msg: Any = master.recv_match(type="PARAM_VALUE", blocking=False)
+            if not self._is_current(master, target):
+                return None
+            if param_msg is not None and self._is_from_flight_controller(param_msg, target):
                 # Check if this is the parameter we requested
                 received_param_name = param_msg.param_id.rstrip("\x00")
                 if received_param_name == param_name:
@@ -433,7 +494,9 @@ class FlightControllerParams:
                     # Update local cache
                     self.fc_parameters[param_name] = value
                     return value
-            time_sleep(self.PARAM_FETCH_POLL_DELAY)  # Small sleep to prevent busy waiting
+            if param_msg is None:
+                # Sleep only when idle: queued packets from other senders must not delay the FC's answer.
+                time_sleep(self.PARAM_FETCH_POLL_DELAY)
 
         raise TimeoutError(_("Timeout waiting for parameter %s") % param_name)
 
@@ -456,7 +519,6 @@ class FlightControllerParams:
         Cancellation stops further requests and returns the absences confirmed so far.
         """
         master = self.master
-        cancelled = cancellation_requested or (lambda: False)
         if master is None:
             return set()
         if timeout <= 0:
@@ -470,7 +532,11 @@ class FlightControllerParams:
             if not is_valid_name:
                 logging_error(name_error)
                 raise InvalidParamNameError(name_error)
-        target = self._parameter_presence_target(master)
+        target = autopilot_request_target(self.info, master)
+
+        def cancelled() -> bool:
+            return (cancellation_requested is not None and cancellation_requested()) or not self._is_current(master, target)
+
         nonexistent: set[str] = set()
         for start in range(0, len(names), self.PARAM_PRESENCE_BATCH_SIZE):
             if cancelled():
@@ -481,16 +547,6 @@ class FlightControllerParams:
                 )
             )
         return nonexistent
-
-    def _parameter_presence_target(self, master: "MavlinkConnection") -> tuple[int, int]:
-        """Use the selected autopilot IDs when pymavlink leaves the component at broadcast."""
-        info = self.info
-        system_id = getattr(info, "system_id", None)
-        component_id = getattr(info, "component_id", None)
-        return (
-            int(system_id) if isinstance(system_id, str) and system_id else master.target_system,
-            int(component_id) if isinstance(component_id, str) and component_id else master.target_component,
-        )
 
     @staticmethod
     def _send_parameter_presence_requests(master: "MavlinkConnection", names: set[str], target: tuple[int, int]) -> None:
@@ -556,3 +612,4 @@ class FlightControllerParams:
         to ensure stale parameter data is not retained.
         """
         self.fc_parameters.clear()
+        self._default_system_id = None

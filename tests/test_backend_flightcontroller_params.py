@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import pytest
 from pymavlink.dialects.v20 import ardupilotmega as mavlink
@@ -40,14 +40,15 @@ class TestParameterDownloadCancellation:
         """
         Closing during session initialization must prevent subsequent transport work.
 
-        GIVEN: The real FTP factory is waiting for a session-reset reply
+        GIVEN: The real FTP factory is waiting for a session-reset reply from the selected controller
         WHEN: Closing cancels recovery before that reset completes or times out
         THEN: No parameter download or MAVLink fallback starts and cached values stay intact
         """
         cancelled = Event()
         clock = [0.0]
-        master = Mock(baud=57600, target_system=1, target_component=1, source_system=255, source_component=190)
+        master = Mock(baud=57600, target_system=2, target_component=191, source_system=255, source_component=190)
         info = FlightControllerInfo()
+        info.set_system_id_and_component_id("1", "1")
         info.is_mavftp_supported = True
         manager = FlightControllerParams(connection_manager=Mock(master=master, info=info), fc_parameters={"OLD": 1.0})
         reply = Mock(target_system=255, target_component=190)
@@ -71,8 +72,10 @@ class TestParameterDownloadCancellation:
         assert values == {}
         assert not defaults
         assert manager.fc_parameters == {"OLD": 1.0}
-        sent_opcodes = [call.args[3][3] for call in master.mav.file_transfer_protocol_send.call_args_list]
-        assert sent_opcodes == [OP_ResetSessions]
+        sent_requests = [
+            (call.args[1], call.args[2], call.args[3][3]) for call in master.mav.file_transfer_protocol_send.call_args_list
+        ]
+        assert sent_requests == [(1, 1, OP_ResetSessions)]
         master.mav.param_request_list_send.assert_not_called()
 
     @pytest.mark.parametrize("late_parameter", [False, True], ids=["silence", "late-parameter"])
@@ -295,10 +298,10 @@ class TestFlightControllerParamsSetParameter:
         GIVEN: Connected flight controller
         WHEN: User sets a parameter value
         THEN: Parameter should be sent to flight controller
-        AND: Parameter should be cached locally
+        AND: The cache waits for readback
         """
         # Given: Connected FC
-        mock_master = MagicMock()
+        mock_master = MagicMock(target_system=1, target_component=1)
         mock_conn_mgr = Mock()
         mock_conn_mgr.master = mock_master
         mock_conn_mgr.info = FlightControllerInfo()
@@ -308,11 +311,11 @@ class TestFlightControllerParamsSetParameter:
         # When: Set parameter
         success, error = params_mgr.set_param("BATT_MONITOR", 4.0)
 
-        # Then: Parameter sent (but NOT cached - cache only updates from actual FC reads)
+        # Then: Send the parameter and wait for readback before caching it.
         assert success is True
         assert error == ""
-        mock_master.param_set_send.assert_called_once_with("BATT_MONITOR", 4.0)
-        # Note: fc_parameters is NOT updated by set_param to ensure cache accuracy
+        mock_master.mav.param_set_send.assert_called_once_with(1, 1, b"BATT_MONITOR", 4.0, mavlink.MAV_PARAM_TYPE_REAL32)
+        assert params_mgr.fc_parameters == {}
 
     def test_set_parameter_fails_without_connection(self) -> None:
         """
@@ -719,6 +722,293 @@ class TestFlightControllerParamsParameterPresence:
         if cancel_before_request:
             master.mav.param_request_read_send.assert_not_called()
             master.recv_match.assert_not_called()
+
+
+def _param_value_from(
+    source: tuple[int, int], name: str, value: float, *, count: int = 1, index: int = 0
+) -> mavlink.MAVLink_param_value_message:
+    """Build a CRC-checked PARAM_VALUE packet as it arrives from the given system and component."""
+    sender = mavlink.MAVLink(None, srcSystem=source[0], srcComponent=source[1])
+    message = sender.param_value_encode(name.encode("ascii"), value, mavlink.MAV_PARAM_TYPE_REAL32, count, index)
+    decoded = mavlink.MAVLink(None).parse_char(message.pack(sender))
+    assert isinstance(decoded, mavlink.MAVLink_param_value_message)
+    return decoded
+
+
+def _selected_fc_params(
+    replies: list[mavlink.MAVLink_param_value_message],
+    *,
+    system_id: str = "1",
+    component_id: str = "1",
+    master_target: tuple[int, int] = (1, 0),
+) -> FlightControllerParams:
+    """Connect to the selected FC (1/1 by default) over a link that delivers the given packets, then nothing."""
+    master = MagicMock(
+        target_system=master_target[0], target_component=master_target[1], source_system=255, source_component=190
+    )
+    master.recv_match.side_effect = [*replies, *([None] * 20)]
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id(system_id, component_id)
+    return FlightControllerParams(connection_manager=Mock(master=master, info=info, comport_device="udp"))
+
+
+FOREIGN_SOURCES = [
+    pytest.param((255, 190), id="another-system-gcs"),
+    pytest.param((1, 191), id="another-component-companion"),
+]
+
+
+class TestFlightControllerParamsIgnoreOtherSenders:
+    """PARAM_VALUE packets from other systems or components on the link must not reach the FC parameter cache."""
+
+    @pytest.mark.parametrize("replace_master", [True, False])
+    def test_late_readback_cannot_update_another_controllers_cache(self, replace_master: bool) -> None:
+        """GIVEN a pending read WHEN the link or selection changes THEN discard the old controller's reply."""
+        master = MagicMock()
+        info = FlightControllerInfo()
+        info.set_system_id_and_component_id("7", "1")
+        connection = Mock(master=master, info=info)
+        params = FlightControllerParams(connection_manager=connection)
+
+        def receive(**_kwargs: object) -> mavlink.MAVLink_param_value_message:
+            if replace_master:
+                connection.master = MagicMock()
+            else:
+                info.set_system_id_and_component_id("8", "1")
+            params.clear_parameters()
+            return _param_value_from((7, 1), "FRAME_CLASS", 4.0)
+
+        master.recv_match.side_effect = receive
+        assert params.fetch_param("FRAME_CLASS") is None
+        assert params.fc_parameters == {}
+
+    def test_write_and_readback_use_the_selected_controller(self) -> None:
+        """
+        Write and verify a parameter on the selected controller.
+
+        GIVEN: The connection defaults to another vehicle on the link
+        WHEN: A parameter is written and read back
+        THEN: Both requests target the selected controller and only its readback updates the cache
+        """
+        foreign = (2, 191)
+        selected = (1, 1)
+        params = _selected_fc_params(
+            [_param_value_from(foreign, "BATT_MONITOR", 0.0), _param_value_from(selected, "BATT_MONITOR", 4.0)],
+            master_target=foreign,
+        )
+        master = params.master
+
+        assert params.set_param("BATT_MONITOR", 4.0) == (True, "")
+        assert params.fc_parameters == {}
+        assert params.fetch_param("BATT_MONITOR") == 4.0
+
+        assert master is not None
+        master.mav.param_set_send.assert_called_once_with(*selected, b"BATT_MONITOR", 4.0, mavlink.MAV_PARAM_TYPE_REAL32)
+        master.mav.param_request_read_send.assert_called_once_with(*selected, b"BATT_MONITOR", -1)
+        assert params.fc_parameters == {"BATT_MONITOR": 4.0}
+
+    @pytest.mark.parametrize("foreign", FOREIGN_SOURCES)
+    def test_download_ignores_values_from_another_sender(self, foreign: tuple[int, int]) -> None:
+        """
+        A foreign sender cannot change downloaded values or complete the download.
+
+        GIVEN: A link where another sender reports a one-parameter list before the FC answers
+        WHEN: The parameters are downloaded over MAVLink
+        THEN: Only the FC's two values are kept and the download completes on the FC's own count
+        """
+        params = _selected_fc_params(
+            [
+                _param_value_from(foreign, "BATT_MONITOR", 0.0, count=1),
+                _param_value_from((1, 1), "BATT_MONITOR", 4.0, count=2, index=0),
+                _param_value_from(foreign, "BATT_CAPACITY", 1.0, count=2, index=1),
+                _param_value_from((1, 1), "BATT_CAPACITY", 5000.0, count=2, index=1),
+            ]
+        )
+
+        values, complete = params._download_params_via_mavlink(response_timeout=1.0)  # pylint: disable=protected-access
+
+        assert complete is True
+        assert values == {"BATT_MONITOR": 4.0, "BATT_CAPACITY": 5000.0}
+
+    @pytest.mark.parametrize("foreign", FOREIGN_SOURCES)
+    def test_download_from_only_another_sender_is_incomplete(self, foreign: tuple[int, int]) -> None:
+        """
+        Packets from another sender alone never produce a parameter set.
+
+        GIVEN: A link where only another sender answers the parameter request
+        WHEN: The parameters are downloaded over MAVLink
+        THEN: No values are returned and the download is reported incomplete
+        """
+        params = _selected_fc_params([_param_value_from(foreign, "BATT_MONITOR", 0.0, count=1)])
+
+        values, complete = params._download_params_via_mavlink(response_timeout=1.0)  # pylint: disable=protected-access
+
+        assert not values
+        assert complete is False
+
+    @pytest.mark.parametrize("foreign", FOREIGN_SOURCES)
+    def test_fetch_keeps_waiting_for_the_flight_controller(self, foreign: tuple[int, int]) -> None:
+        """
+        A single-parameter read waits past a foreign answer for the FC's own.
+
+        GIVEN: Another sender answers the read first with a different value
+        WHEN: A parameter is fetched
+        THEN: The FC's value is returned and cached
+        """
+        params = _selected_fc_params(
+            [_param_value_from(foreign, "BATT_MONITOR", 0.0), _param_value_from((1, 1), "BATT_MONITOR", 4.0)]
+        )
+
+        with patch("ardupilot_methodic_configurator.backend_flightcontroller_params.time_sleep"):
+            value = params.fetch_param("BATT_MONITOR", timeout=5)
+
+        assert value == 4.0
+        assert params.fc_parameters == {"BATT_MONITOR": 4.0}
+
+    @pytest.mark.parametrize("foreign", FOREIGN_SOURCES)
+    def test_fetch_times_out_when_only_another_sender_answers(self, foreign: tuple[int, int]) -> None:
+        """
+        A foreign answer never satisfies a single-parameter read.
+
+        GIVEN: Only another sender answers the read, reporting the battery monitor as disabled
+        WHEN: A parameter is fetched
+        THEN: The read times out and the cache is unchanged
+        AND: A foreign BATT_MONITOR=0 cannot make later steps skip their battery voltage checks
+        """
+        params = _selected_fc_params([_param_value_from(foreign, "BATT_MONITOR", 0.0)])
+
+        with (
+            patch(
+                "ardupilot_methodic_configurator.backend_flightcontroller_params.time_time", side_effect=[0.0, 0.0, 0.5, 2.0]
+            ),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_params.time_sleep"),
+            pytest.raises(TimeoutError, match="BATT_MONITOR"),
+        ):
+            params.fetch_param("BATT_MONITOR", timeout=1)
+
+        assert not params.fc_parameters
+
+    def test_fetch_does_not_sleep_between_queued_foreign_packets(self) -> None:
+        """
+        A backlog of foreign packets is drained without delaying the FC's answer.
+
+        GIVEN: Many packets from another sender are queued ahead of the FC's answer
+        WHEN: A parameter is fetched
+        THEN: The FC's value is returned without sleeping once per foreign packet
+        """
+        params = _selected_fc_params(
+            [_param_value_from((1, 191), "BATT_MONITOR", 0.0)] * 500 + [_param_value_from((1, 1), "BATT_MONITOR", 4.0)]
+        )
+
+        with patch("ardupilot_methodic_configurator.backend_flightcontroller_params.time_sleep") as sleep:
+            value = params.fetch_param("BATT_MONITOR", timeout=5)
+
+        assert value == 4.0
+        sleep.assert_not_called()
+
+    def test_download_requests_parameters_from_the_selected_autopilot(self) -> None:
+        """
+        The selected FC receives the list request even when pymavlink targets another system.
+
+        GIVEN: The selected FC answers only list requests addressed to it
+        WHEN: Parameters are downloaded over MAVLink
+        THEN: The download completes with the selected FC's values
+        """
+        params = _selected_fc_params([], master_target=(3, 2))
+        master = params.master
+        assert isinstance(master, MagicMock)
+        reply = _param_value_from((1, 1), "BATT_MONITOR", 4.0)
+        master.recv_match.side_effect = lambda **_kwargs: (
+            reply if master.mav.param_request_list_send.call_args == call(1, 1) else None
+        )
+
+        values, complete = params._download_params_via_mavlink(response_timeout=1.0)  # pylint: disable=protected-access
+
+        assert (values, complete) == ({"BATT_MONITOR": 4.0}, True)
+
+    @pytest.mark.parametrize(
+        ("info_ids", "master_target", "source", "accepted"),
+        [
+            pytest.param(("", ""), (1, 0), (1, 1), True, id="fc-system"),
+            pytest.param(("", ""), (1, 0), (1, 191), True, id="same-system-other-component"),
+            pytest.param(("", ""), (1, 0), (255, 190), False, id="another-system"),
+            pytest.param(("1", ""), (0, 0), (1, 191), True, id="selected-system-with-broadcast-target"),
+            pytest.param(("1", ""), (0, 0), (3, 1), False, id="empty-component-rejects-foreign-system"),
+            pytest.param(("1", "0"), (3, 1), (3, 1), False, id="zero-component-rejects-foreign-system"),
+        ],
+    )
+    def test_unknown_component_falls_back_to_system_check(
+        self, info_ids: tuple[str, str], master_target: tuple[int, int], source: tuple[int, int], accepted: bool
+    ) -> None:
+        """
+        Without a known FC component ID only the system ID can be checked.
+
+        GIVEN: The FC's component ID is unknown or broadcast
+        WHEN: A parameter is fetched
+        THEN: Packets from the FC's system are accepted and other systems are ignored
+        """
+        params = _selected_fc_params(
+            [_param_value_from(source, "BATT_MONITOR", 4.0)],
+            system_id=info_ids[0],
+            component_id=info_ids[1],
+            master_target=master_target,
+        )
+
+        with (
+            patch(
+                "ardupilot_methodic_configurator.backend_flightcontroller_params.time_time", side_effect=[0.0, 0.0, 0.5, 2.0]
+            ),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_params.time_sleep"),
+        ):
+            if accepted:
+                assert params.fetch_param("BATT_MONITOR", timeout=1) == 4.0
+            else:
+                with pytest.raises(TimeoutError):
+                    params.fetch_param("BATT_MONITOR", timeout=1)
+
+    @pytest.mark.parametrize(
+        ("info_ids", "master_target", "source", "accepted"),
+        [
+            pytest.param(("", ""), (1, 1), (1, 1), True, id="unknown-info-strict-master-target-fc"),
+            pytest.param(("", ""), (1, 1), (1, 191), False, id="unknown-info-strict-master-target-companion"),
+            pytest.param(("1", "1"), (3, 2), (1, 1), True, id="selected-fc-overrides-master-target"),
+            pytest.param(("1", "1"), (3, 2), (3, 2), False, id="master-target-system-not-selected"),
+        ],
+    )
+    def test_selected_autopilot_takes_precedence_over_connection_target(
+        self, info_ids: tuple[str, str], master_target: tuple[int, int], source: tuple[int, int], accepted: bool
+    ) -> None:
+        """
+        The selected autopilot's IDs decide, and the connection target is the fallback.
+
+        GIVEN: Senders answer only requests addressed to them and the selected IDs may differ from the connection target
+        WHEN: A parameter is fetched
+        THEN: Only packets from the selected autopilot, or from the full connection target when none is selected, are used
+        """
+        params = _selected_fc_params(
+            [],
+            system_id=info_ids[0],
+            component_id=info_ids[1],
+            master_target=master_target,
+        )
+        master = params.master
+        assert isinstance(master, MagicMock)
+        reply = _param_value_from(source, "BATT_MONITOR", 4.0)
+        master.recv_match.side_effect = lambda **_kwargs: (
+            reply if master.mav.param_request_read_send.call_args == call(*source, b"BATT_MONITOR", -1) else None
+        )
+
+        with (
+            patch(
+                "ardupilot_methodic_configurator.backend_flightcontroller_params.time_time", side_effect=[0.0, 0.0, 0.5, 2.0]
+            ),
+            patch("ardupilot_methodic_configurator.backend_flightcontroller_params.time_sleep"),
+        ):
+            if accepted:
+                assert params.fetch_param("BATT_MONITOR", timeout=1) == 4.0
+            else:
+                with pytest.raises(TimeoutError):
+                    params.fetch_param("BATT_MONITOR", timeout=1)
 
 
 class TestFlightControllerParamsGetParameter:
@@ -1322,6 +1612,34 @@ class TestFlightControllerParamsDownload:
         assert isinstance(defaults, ParDict)
         assert params_mgr.fc_parameters == {"EXISTING": 1.0}
         assert output_file.read_text(encoding="utf-8") == "EXISTING,1\n"
+
+
+def test_parameter_download_leaves_the_replacement_controllers_cache_intact(tmp_path: Path) -> None:
+    """
+    Discard downloaded values after a connection change.
+
+    GIVEN: The final parameter from the old controller has arrived
+    WHEN: The progress callback replaces the connection and updates the parameter cache
+    THEN: The old values are neither cached nor exported
+    """
+    master = MagicMock()
+    master.recv_match.return_value = _param_value_from((1, 1), "BATT_MONITOR", 4.0)
+    info = FlightControllerInfo()
+    info.set_system_id_and_component_id("1", "1")
+    connection = Mock(master=master, info=info, comport_device="udp")
+    params = FlightControllerParams(connection_manager=connection)
+    output_file = tmp_path / "complete.param"
+
+    def replace_connection(_received: int, _total: int) -> None:
+        connection.master = MagicMock()
+        params.fc_parameters = {"BATT_MONITOR": 0.0}
+
+    values, defaults = params.download_params(replace_connection, parameter_values_filename=output_file)
+
+    assert values == {}
+    assert not defaults
+    assert params.fc_parameters == {"BATT_MONITOR": 0.0}
+    assert not output_file.exists()
 
 
 class TestFlightControllerParamsFileOperations:  # pylint: disable=too-few-public-methods

@@ -36,7 +36,7 @@ def create_mavftp_settings(master: object) -> MAVFTPSettings:
     return settings
 
 
-def create_mavftp(master: Union["MavlinkConnection", None]) -> MAVFTP:
+def create_mavftp(master: Union["MavlinkConnection", None], *, target: tuple[int, int] | None = None) -> MAVFTP:
     """
     Factory function for creating MAVFTP instances.
 
@@ -44,6 +44,7 @@ def create_mavftp(master: Union["MavlinkConnection", None]) -> MAVFTP:
 
     Args:
         master: The MAVLink connection object
+        target: Optional system and component IDs overriding the connection targets
 
     Returns:
         MAVFTP: The MAVFTP instance
@@ -55,17 +56,16 @@ def create_mavftp(master: Union["MavlinkConnection", None]) -> MAVFTP:
     if master is None:
         msg = "No MAVLink connection available for MAVFTP"
         raise RuntimeError(msg)
+    target_system, target_component = target if target is not None else (master.target_system, master.target_component)
     return MAVFTP(
         master,
-        target_system=master.target_system,
-        target_component=master.target_component,
+        target_system=target_system,
+        target_component=target_component,
         settings=create_mavftp_settings(master),
     )
 
 
-def create_mavftp_safe(
-    master: Union["MavlinkConnection", None],
-) -> MAVFTP | None:  # pyright: ignore[reportGeneralTypeIssues]
+def create_mavftp_safe(master: Union["MavlinkConnection", None], *, target: tuple[int, int] | None = None) -> MAVFTP | None:  # pyright: ignore[reportGeneralTypeIssues]
     """
     Factory function for creating MAVFTP instances with safe error handling.
 
@@ -75,6 +75,7 @@ def create_mavftp_safe(
 
     Args:
         master: The MAVLink connection object
+        target: Optional system and component IDs overriding the connection targets
 
     Returns:
         MAVFTP: The MAVFTP instance, or None if not available
@@ -83,7 +84,7 @@ def create_mavftp_safe(
     if master is None or MAVFTP is None:
         return None
     try:
-        return create_mavftp(master)
+        return create_mavftp(master, target=target)
     except Exception as e:  # pylint: disable=broad-exception-caught
         logging_error(_("Failed to initialize MAVFTP: %(error)s"), {"error": str(e)})
         return None
