@@ -38,6 +38,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_plane_landing impor
     PlaneLandingStage,
     PlaneLandingStageEvidence,
 )
+from ardupilot_methodic_configurator.log_analysis.utils import RFND_STATUS_NAMES
 
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
@@ -50,14 +51,6 @@ _REQUIRED_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("LAND", ("TimeUS", "stage")),
     ("MODE", ("TimeUS", "ModeNum")),
 )
-
-_RFND_STATUS_NAMES: dict[int, str] = {
-    0: "NotConnected",
-    1: "NoData",
-    2: "OutOfRangeLow",
-    3: "OutOfRangeHigh",
-    4: "Good",
-}
 
 
 class PlaneLandingAvailabilityModel(BaseLogAvailabilityModel):
@@ -295,7 +288,7 @@ class PlaneLandingAnalysis(BaseLogAnalysisModel):
         group: str,
     ) -> LogAnalysis:
         """Report selected RFND firmware status without conflating it with lifecycle evidence."""
-        status_name = _RFND_STATUS_NAMES.get(status)
+        status_name = RFND_STATUS_NAMES.get(status)
         if status_name is None:
             status_evidence = _("RFND status {status}").format(status=status)
         elif status == 4:
@@ -405,7 +398,7 @@ class PlaneLandingAnalysis(BaseLogAnalysisModel):
             outcomes.append(
                 LogAnalysis(
                     message=_("Last disengagement status: {status_name} ({status}); distance unavailable").format(
-                        status_name=_RFND_STATUS_NAMES.get(
+                        status_name=RFND_STATUS_NAMES.get(
                             evidence.last_disengagement_status,
                             _("Unknown"),
                         ),

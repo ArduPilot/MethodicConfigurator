@@ -228,6 +228,7 @@ The availability and analysis model registry is defined in [`data_model_log_anal
 | ARM                     | Arming and safety                 |
 | MODE                    | None                              |
 | Plane landing           | Plane landing                     |
+| Rangefinder             | Rangefinder                       |
 
 An entry with `None` as the analysis model means that the availability check exists but a corresponding analysis model is not currently registered.
 
@@ -304,6 +305,38 @@ Automatic dynamic-notch fitting has its own availability and analysis registrati
     Armed time comes from `ARM`, corrected for logs that start or end armed; without `ARM`, from bit 2 of `POWR.Safety`;
     with neither, the analysis is unavailable.
     Findings link the configuration step that sets `BATT_MONITOR`, because some vehicles document `POWR` in two steps.
+
+15. **Rangefinder (RFND)** - `data_model_availability_rangefinder.py` provides an availability model and an analysis model.
+    [`RangeFinder::Log_RFND()`](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder.cpp#L865-L893)
+    writes one `RFND` row per rangefinder that ArduPilot detected, under the `LOG_BITMASK` bit each vehicle sets with
+    `set_log_rfnd_bit()`: Control Tuning on [Copter](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/ArduCopter/sensors.cpp#L14),
+    Rangefinder on [Plane](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/ArduPlane/system.cpp#L42) and [Rover](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/Rover/system.cpp#L42).
+    The availability check is not applicable when no `RNGFNDn_TYPE` is set and the log has no `RFND`,
+    and names the vehicle's `LOG_BITMASK` bit when no configured rangefinder was logged.
+    When only some were logged, it names each configured one without `RFND` rows as not detected.
+    For each rangefinder, the analysis reports the armed time and share of readings in each
+    [`RFND` status](https://ardupilot.org/copter/docs/logmessages.html#rfnd),
+    and warns only about NotConnected and NoData, which
+    [`RangeFinder::prearm_healthy()`](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder.cpp#L967-L978)
+    refuses to arm with; out-of-range readings are normal and are only reported.
+    PoweredDown is also only reported, because it is the deliberate power saving above `RNGFNDn_PWRRNG`.
+    NoData is also only reported for the NRA24_CAN and HEXSOON_RADAR radars, for which [the pre-arm check accepts it](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder.cpp#L947-L958),
+    because they stop sending data without relative motion.
+    Failures in different armed periods count as separate intervals.
+    It reports the signal quality of good armed readings when the driver logs one (`Quality` is not -1).
+    For a downward-facing rangefinder (orientation 25), it compares the median good reading before the first arming with the ground
+    clearance, `RNGFNDn_GNDCLEAR` in cm [up to 4.6](https://github.com/ArduPilot/ardupilot/blob/92b0cd788ec29406f26c6f9c31d5ceedbd1cc538/libraries/AP_RangeFinder/AP_RangeFinder_Params.cpp#L92-L99)
+    and `RNGFNDn_GNDCLR` in m [from 4.7](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_RangeFinder/AP_RangeFinder_Params.cpp#L142-L149),
+    the range that
+    [EKF3 accepts as the lowest on the ground](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_NavEKF3/AP_NavEKF3_Measurements.cpp#L29).
+    ArduPilot has no tolerance for this comparison, so the analysis uses 0.10 m of its own, a judgement call,
+    and suggests the measured value when it is within the parameter's documented range.
+    `RFND.Dist` is centimetres with a fixed-point multiplier [up to 4.6](https://github.com/ArduPilot/ardupilot/blob/92b0cd788ec29406f26c6f9c31d5ceedbd1cc538/libraries/AP_Logger/LogStructure.h#L1208-L1209)
+    and a float in metres [from 4.7](https://github.com/ArduPilot/ardupilot/blob/d9c5097c3d8333435712ffed86bca8ce00c4bb46/libraries/AP_Logger/LogStructure.h#L1231-L1232);
+    `LogData` returns metres for both.
+    Armed time comes from `ARM`, corrected for logs that start armed; without `ARM`, from bit 2 of `POWR.Safety`;
+    with neither, the analysis is unavailable.
+    No configuration step lists `RFND`, so findings link the step that sets `RNGFND1_TYPE`.
 
 ## Automatic Dynamic Notch Analysis
 
