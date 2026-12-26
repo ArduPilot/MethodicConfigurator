@@ -102,6 +102,14 @@ class _GroundClearance:
         return self.value / self.units_per_metre
 
 
+@dataclass(frozen=True)
+class _ArmedTime:
+    """When each RFND sample was taken, relative to the arming and disarming of the vehicle."""
+
+    periods: np.ndarray  # index of the armed period each sample is in, -1 while disarmed
+    before_arming: np.ndarray  # True until the first arming in the log
+
+
 class _RangefinderStepMixin(BaseLogModel):
     """Resolve the configuration step and name for rangefinder findings."""
 
@@ -199,28 +207,26 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
             )
 
         time_seconds = np.asarray(self.log_data.get_field(_RFND, "TimeUS"), dtype=float)
-        armed_periods = self._arm_message_periods(time_seconds)
+        armed_time = self._arm_message_time(time_seconds)
         reason = _("Rangefinder analysis complete")
-        if armed_periods is None:
-            armed_periods = self._powr_safety_periods(time_seconds)
-            if armed_periods is None:
+        if armed_time is None:
+            armed_time = self._powr_safety_time(time_seconds)
+            if armed_time is None:
                 reason = _("No ARM message and no POWR Safety field, so the armed time is unknown")
                 return LogAnalysisResult(available=False, outcomes=[], name=name, reason=reason)
             reason = f"{reason}; {_('No ARM message; armed time taken from the POWR Safety field')}"
 
-        # only until the first arming: after a flight the vehicle may have landed on uneven ground
-        before_arming = ~np.logical_or.accumulate(armed_periods >= 0)
         instances = np.asarray(self.log_data.get_field(_RFND, "Instance")).astype(int)
         outcomes: list[LogAnalysis] = []
         for instance in sorted(set(instances.tolist())):
             selected = instances == instance
-            outcomes += self._instance_outcomes(instance, selected, time_seconds, armed_periods, step)
-            outcomes += self._ground_clearance_outcomes(instance, selected, before_arming[selected], step)
+            outcomes += self._instance_outcomes(instance, selected, time_seconds, armed_time.periods, step)
+            outcomes += self._ground_clearance_outcomes(instance, selected, armed_time.before_arming[selected], step)
         return LogAnalysisResult(available=True, outcomes=outcomes, name=name, reason=reason, related_step=step)
 
-    def _arm_message_periods(self, time_seconds: np.ndarray) -> np.ndarray | None:
+    def _arm_message_time(self, time_seconds: np.ndarray) -> _ArmedTime | None:
         """
-        Return the armed period of each sample from the ARM rows, or None when the log has none.
+        Return the armed time of the samples from the ARM rows, or None when the log has none.
 
         Samples before the first ARM row take the opposite of its state, so a log that starts armed (its first row is a
         disarm) counts as armed until then. The last state lasts to the end of the log.
@@ -231,11 +237,11 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
         if len(arm_times) == 0:
             return None
         states = np.asarray(self.log_data.get_field("ARM", "ArmState")) != 0
-        return self._periods_at(time_seconds, arm_times, states, armed_at_start=not states[np.argmin(arm_times)])
+        return self._armed_time_at(time_seconds, arm_times, states, armed_at_start=not states[np.argmin(arm_times)])
 
-    def _powr_safety_periods(self, time_seconds: np.ndarray) -> np.ndarray | None:
+    def _powr_safety_time(self, time_seconds: np.ndarray) -> _ArmedTime | None:
         """
-        Return the armed period of each sample from the armed bit of the POWR rows, for logs without ARM rows.
+        Return the armed time of the samples from the armed bit of the POWR rows, for logs without ARM rows.
 
         Samples before the first POWR row take its state. None when there is no POWR Safety.
         """
@@ -245,24 +251,24 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
         if len(powr_times) == 0:
             return None
         states = (np.asarray(self.log_data.get_field(_POWR, "Safety")).astype(int) & _SAFETY_ARMED) != 0
-        return self._periods_at(time_seconds, powr_times, states, armed_at_start=bool(states[np.argmin(powr_times)]))
+        return self._armed_time_at(time_seconds, powr_times, states, armed_at_start=bool(states[np.argmin(powr_times)]))
 
     @staticmethod
-    def _periods_at(
+    def _armed_time_at(
         time_seconds: np.ndarray, row_times: np.ndarray, row_states: np.ndarray, *, armed_at_start: bool
-    ) -> np.ndarray:
+    ) -> _ArmedTime:
         """
-        Return the index of the armed period each sample is in, or -1 while disarmed, from the last row at or before it.
+        Return the armed time of each sample, from the last row at or before it.
 
-        The periods are counted on the rows, because the log may have no samples between two flights.
+        The arming is followed on the rows, because the log may have no samples during a flight or between two flights.
         """
         order = np.argsort(row_times, kind="stable")
         states = np.concatenate(([armed_at_start], row_states[order]))
-        disarmed_rows = np.cumsum(~states)
-        periods: np.ndarray = np.where(states, disarmed_rows, -1)[
-            np.searchsorted(row_times[order], time_seconds, side="right")
-        ]
-        return periods
+        last_row = np.searchsorted(row_times[order], time_seconds, side="right")
+        return _ArmedTime(
+            periods=np.where(states, np.cumsum(~states), -1)[last_row],
+            before_arming=~np.logical_or.accumulate(states)[last_row],
+        )
 
     def _instance_outcomes(
         self, instance: int, selected: np.ndarray, time_seconds: np.ndarray, armed_periods: np.ndarray, step: str
@@ -380,7 +386,11 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
     def _ground_clearance_outcomes(
         self, instance: int, selected: np.ndarray, before_arming: np.ndarray, step: str
     ) -> list[LogAnalysis]:
-        """Compare the median good reading before arming with the ground clearance, for a downward-facing rangefinder."""
+        """
+        Compare the median good reading before arming with the ground clearance, for a downward-facing rangefinder.
+
+        Only the readings before the first arming count, because the vehicle may land on uneven ground.
+        """
         label = _instance_label(instance)
         if self._orientation(instance, selected) != _ROTATION_PITCH_270:
             return []
