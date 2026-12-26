@@ -59,6 +59,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import (
     ParameterEditorWindow,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table import ParameterEditorTable
+from ardupilot_methodic_configurator.frontend_tkinter_progress_window import TkThreadCallbacks
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import MonitorBounds
 from ardupilot_methodic_configurator.frontend_tkinter_stage_progress import StageProgressBar
@@ -76,6 +77,7 @@ from ardupilot_methodic_configurator.plugins.plugin_constants import (
 )
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginFactory
 from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginPauseReason
+from ardupilot_methodic_configurator.tempcal_imu import CalibrationResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Sequence
@@ -642,6 +644,28 @@ def test_external_reservation_releases_navigation_and_plugins_after_failure(
     assert not window._log_analysis_running
     assert not window._external_operation_active
     assert resume.call_count == unlock.call_count == int(uses_controller)
+
+
+def _run_task_pumping_callbacks(self: TkThreadCallbacks, _parent: object, task: Callable[[], object]) -> object:
+    """Stand in for TkThreadCallbacks.run() without a Tk window: run the task in a thread, serve its UI requests here."""
+    errors: list[BaseException] = []
+    results: list[object] = []
+
+    def work() -> None:
+        try:
+            results.append(task())
+        except BaseException as error:  # pylint: disable=broad-exception-caught
+            errors.append(error)
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    while worker.is_alive():
+        self.poll()
+        worker.join(timeout=0.005)
+    self.poll()
+    if errors:
+        raise errors[0]
+    return results[0]
 
 
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
@@ -2987,6 +3011,8 @@ class TestTemperatureCalibrationWorkflows:
             show_warning: Callable[[str, str], None],
             show_error: Callable[[str, str], None],
             get_progress_callback: Callable[[], Callable | None],
+            show_figures: Callable[[list], None],  # noqa: ARG001 # pylint: disable=unused-argument
+            run_in_background: Callable[[Callable[[], CalibrationResult]], CalibrationResult],  # noqa: ARG001 # pylint: disable=unused-argument
         ) -> bool:
             assert selected_file == "01_initial.param"
             assert ask_user_confirmation is parameter_editor_window.ui.ask_yesno
@@ -3058,6 +3084,33 @@ class TestTemperatureCalibrationWorkflows:
         parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
 
         parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+    def test_progress_window_is_hidden_before_the_result_graphs_open(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        The result graphs never open in front of a progress window that is still showing.
+
+        GIVEN: A calibration whose progress window was not hidden yet
+        WHEN: The calibration shows its result graphs
+        THEN: The progress window is hidden before the graphs are created
+        """
+        events: list[str] = []
+        progress_window = MagicMock()
+        progress_window.progress_window.withdraw.side_effect = lambda: events.append("hidden")
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()
+            callbacks["show_figures"]([])
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        with patch.object(parameter_editor_window, "_show_tempcal_figures", side_effect=lambda _: events.append("graphs")):
+            parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        assert events[:2] == ["hidden", "graphs"]
 
     def test_progress_window_cleanup_does_not_run_queued_clicks(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
@@ -3144,6 +3197,84 @@ class TestTemperatureCalibrationWorkflows:
 
         parameter_editor_window.root.after.assert_called_once_with(100, progress_window.destroy)
 
+    def test_calibration_runs_off_the_gui_thread_and_reports_back_to_it(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        The calibration does not block the GUI thread.
+
+        GIVEN: A calibration that reports progress and shows its result graphs
+        WHEN: The user runs it from the parameter editor
+        THEN: The calibration runs on another thread, with step navigation locked
+        AND: Progress and result graphs are handled by the GUI thread
+        AND: The calibration result reaches the workflow, which shows its warnings
+        """
+        gui_thread = get_ident()
+        threads: dict[str, object] = {}
+        progress_window = MagicMock()
+        progress_window.update_progress_bar_300_pct.side_effect = lambda _percent: threads.update(progress=get_ident())
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            report = callbacks["get_progress_callback"]()
+
+            def calibrate() -> CalibrationResult:
+                threads["calibration"] = get_ident()
+                assert parameter_editor_window.navigation_lock.locked, "step navigation is not locked"
+                report(210)
+                callbacks["show_figures"]([])
+                return CalibrationResult(warnings=("a warning",))
+
+            threads["result"] = callbacks["run_in_background"](calibrate)
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        with (
+            patch.object(TkThreadCallbacks, "run", _run_task_pumping_callbacks),
+            patch.object(
+                parameter_editor_window,
+                "_show_tempcal_figures",
+                side_effect=lambda _figures: threads.update(figures=get_ident()),
+            ),
+        ):
+            parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        assert not parameter_editor_window.navigation_lock.locked
+        assert threads["calibration"] != gui_thread
+        assert threads["progress"] == gui_thread
+        assert threads["figures"] == gui_thread
+        assert threads["result"] == CalibrationResult(warnings=("a warning",)), "the editor gets the result of the calibration"
+
+    def test_user_cannot_close_the_progress_window_while_calibrating(
+        self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
+    ) -> None:
+        """
+        The progress stays visible until the calibration ends.
+
+        GIVEN: A running calibration showing its progress window
+        WHEN: The user clicks the close button of the progress window
+        THEN: Nothing happens and the progress window is not destroyed
+        """
+        progress_window = MagicMock()
+        parameter_editor_window.ui.create_progress_window = MagicMock(return_value=progress_window)
+        closed: list[object] = []
+
+        def workflow(_selected_file: str, **callbacks) -> bool:
+            callbacks["get_progress_callback"]()
+            protocol = progress_window.progress_window.protocol
+            protocol.assert_called_once_with("WM_DELETE_WINDOW", ANY)
+            closed.append(protocol.call_args.args[1]())  # the user clicks the close button
+            progress_window.destroy.assert_not_called()
+            progress_window.progress_window.destroy.assert_not_called()
+            return True
+
+        parameter_editor.handle_imu_temperature_calibration_workflow.side_effect = workflow
+
+        parameter_editor_window._do_tempcal_imu("01_initial.param")
+
+        assert closed == [None]
+
     def test_user_closes_tempcal_window_even_when_workflow_errors(
         self, parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock
     ) -> None:
@@ -3160,6 +3291,8 @@ class TestTemperatureCalibrationWorkflows:
             show_warning: Callable[[str, str], None],
             show_error: Callable[[str, str], None],
             get_progress_callback: Callable[[], Callable | None],
+            show_figures: Callable[[list], None],  # noqa: ARG001 # pylint: disable=unused-argument
+            run_in_background: Callable[[Callable[[], CalibrationResult]], CalibrationResult],  # noqa: ARG001 # pylint: disable=unused-argument
         ) -> bool:
             assert selected_file == "01_initial.param"
             assert ask_user_confirmation is parameter_editor_window.ui.ask_yesno
