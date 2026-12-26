@@ -66,6 +66,45 @@ def test_build_imu_info_handles_missing_health_fields_without_crashing() -> None
     assert info.gyro_healthy is None
 
 
+@pytest.mark.parametrize("instance", [4, 5])
+def test_extract_hardware_report_reads_auxiliary_imu_parameters(instance: int) -> None:
+    """Use the auxiliary IMU's parameter names and the corresponding log health fields."""
+    prefix = f"INS{instance}_"
+    log_data = LogData()
+    imu_dtype = [("I", "i4"), ("AH", "i4"), ("GH", "i4")]
+    log_data.add_message_columns("IMU", np.array([(instance - 1, 1, 0)], dtype=imu_dtype))
+    report = extract_hardware_report(
+        log_data=log_data,
+        params={
+            f"{prefix}ACC_ID": 123.0,
+            f"{prefix}GYR_ID": 456.0,
+            f"{prefix}USE": 1.0,
+            f"{prefix}ACCOFFS_X": 0.0,
+            f"{prefix}ACCOFFS_Y": 0.1,
+            f"{prefix}ACCOFFS_Z": 0.0,
+            f"{prefix}GYROFFS_X": 0.0,
+            f"{prefix}GYROFFS_Y": 0.0,
+            f"{prefix}GYROFFS_Z": 0.2,
+            f"{prefix}POS_X": 0.25,
+            f"{prefix}POS_Y": 0.0,
+            f"{prefix}POS_Z": 0.0,
+            f"{prefix}TCAL_ENABLE": 7.0,
+        },
+        apm_doc={f"{prefix}TCAL_ENABLE": {"values": {"1": "Disabled", "7": "Enabled"}}},
+    )
+
+    (imu,) = report.imus
+    assert imu.instance == instance
+    assert imu.use is True
+    assert imu.accel_calibrated is True
+    assert imu.gyro_calibrated is True
+    assert imu.accel_temp_calibrated is True
+    assert imu.gyro_temp_calibrated is True
+    assert imu.position_offset_set is True
+    assert imu.accel_healthy is True
+    assert imu.gyro_healthy is False
+
+
 def test_build_baro_info_handles_missing_instance_field_without_crashing() -> None:
     """BARO schemas missing instance field I should leave health as unknown."""
     baro_data = np.array(

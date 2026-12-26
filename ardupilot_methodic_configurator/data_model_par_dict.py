@@ -12,7 +12,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import logging
 import re
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_BE, BOM_UTF32_LE
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterable
+from contextlib import closing
 from io import TextIOWrapper
 from math import isfinite as math_isfinite
 from os import path as os_path
@@ -80,7 +81,7 @@ def _detect_param_file_encoding(sample: bytes) -> str:
     return "utf-8-sig"
 
 
-def read_param_file_lines(param_file: str) -> Iterator[str]:
+def read_param_file_lines(param_file: str) -> Generator[str, None, None]:
     """Yield parameter-file lines from UTF-8/16/32 files, with or without BOMs."""
     with open(param_file, "rb") as binary_handle:
         sample = binary_handle.read(256)
@@ -88,6 +89,15 @@ def read_param_file_lines(param_file: str) -> Iterator[str]:
         encoding = _detect_param_file_encoding(sample)
         with TextIOWrapper(binary_handle, encoding=encoding) as text_handle:
             yield from text_handle
+
+
+def split_param_file_row(line: str) -> tuple[str, str] | None:
+    """Split a parameter row, with its inline comment already removed, using the supported separators."""
+    for separator in (",", " ", "\t"):
+        parameter, found, value = line.partition(separator)
+        if found:
+            return parameter.strip(), value.strip()
+    return None
 
 
 def validate_param_name(param_name: str) -> tuple[bool, str]:
@@ -198,41 +208,35 @@ class ParDict(dict[str, Par]):
             ParDict: A ParDict containing the parameters from the file.
 
         """
-        parameter_dict = ParDict()
         try:
-            for i, f_line in enumerate(read_param_file_lines(param_file), start=1):
-                original_line = f_line
-                line = f_line.strip()
-                comment = None
-                if not line:
-                    continue  # skip empty lines
-                if line[0] == "#":
-                    continue  # skip comments
-                if "#" in line:
-                    line, comment = line.split("#", 1)  # strip trailing comments
-                    comment = comment.strip()
-                if "," in line:
-                    # parse mission planner style parameter files
-                    parameter, value = line.split(",", 1)
-                elif " " in line:
-                    # parse mavproxy style parameter files
-                    parameter, value = line.split(" ", 1)
-                elif "\t" in line:
-                    parameter, value = line.split("\t", 1)
-                else:
-                    msg = _("Missing parameter-value separator: {line} in {param_file} line {i}").format(
-                        line=line, param_file=param_file, i=i
-                    )
-                    raise ParamFileError(msg)
-                # Strip whitespace from both parameter name and value immediately after splitting
-                parameter = parameter.strip()
-                value = value.strip()
-                ParDict._validate_parameter(param_file, parameter_dict, i, original_line, comment, parameter, value)
+            with closing(read_param_file_lines(param_file)) as lines:
+                return ParDict.from_numbered_lines(param_file, enumerate(lines, start=1))
         except UnicodeDecodeError as exp:
             msg = _("Fatal error reading {param_file}, file must be UTF-8, UTF-16, or UTF-32 encoded: {exp}").format(
                 param_file=param_file, exp=exp
             )
             raise ParamFileError(msg) from exp
+
+    @classmethod
+    def from_numbered_lines(cls, param_file: str, lines: Iterable[tuple[int, str]]) -> "ParDict":
+        """Parse parameter rows and report errors using their source file and line numbers."""
+        parameter_dict = cls()
+        for i, original_line in lines:
+            line = original_line.strip()
+            comment = None
+            if not line or line.startswith("#"):
+                continue
+            if "#" in line:
+                line, comment = line.split("#", 1)
+                comment = comment.strip()
+            row = split_param_file_row(line)
+            if row is None:
+                msg = _("Missing parameter-value separator: {line} in {param_file} line {i}").format(
+                    line=line, param_file=param_file, i=i
+                )
+                raise ParamFileError(msg)
+            parameter, value = row
+            cls._validate_parameter(param_file, parameter_dict, i, original_line, comment, parameter, value)
         return parameter_dict
 
     @staticmethod

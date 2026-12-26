@@ -36,7 +36,6 @@ def extract_strings(directory: str, output_dir: str) -> None:
                     or "mavftp_example" in file
                     or "param_pid_adjustment_update" in file
                     or "safe_eval" in file
-                    or "tempcal_imu" in file
                 ):
                     # pylint: enable=too-many-boolean-expressions
                     continue

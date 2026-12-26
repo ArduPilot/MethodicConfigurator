@@ -23,10 +23,6 @@ def instance_suffix(instance: int) -> str:
     return "" if instance == 1 else str(instance)
 
 
-def imu_device_id_param(instance: int) -> str:
-    return f"INS_ACC{instance_suffix(instance)}_ID"
-
-
 def compass_device_id_param(instance: int) -> str:
     return f"COMPASS_DEV_ID{instance_suffix(instance)}"
 
