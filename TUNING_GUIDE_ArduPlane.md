@@ -699,6 +699,7 @@ Provide deliberate access to [Plane AUTOTUNE](https://ardupilot.org/plane/docs/a
 either as a selected flight mode or through supported auxiliary activation (`RCx_OPTION=107`) in an applicable mode.
 Following the official Plane procedure, you may take off in AUTOTUNE or activate AUTOTUNE after reaching a suitable altitude in stable flight.
 AUTOTUNE mode provides stabilized attitude control, as in FBWA, while retaining pilot throttle control.
+After flight, [Plane AUTOTUNE Analysis](GUIDE_log_analysis.md#plane-autotune-analysis) can review recorded session and per-axis completion evidence.
 This preparation does not prescribe a switch layout or replace aircraft-specific first-flight checks and subsequent flight-log review.
 
 Before relying on navigation modes, verify the required GNSS/navigation solution and the controller's home position.
@@ -893,6 +894,8 @@ Complete the applicable [Plane first-flight preparation](https://ardupilot.org/p
 
 Collect representative logs during cruise, gentle manoeuvres and representative throttle settings, within the aircraft's safe operating envelope. These logging segments complement the AUTOTUNE procedure; they do not replace its prescribed pilot inputs.
 Review the flight and logs for attitude oscillations, excessive control surface activity and vibration. Correct abnormal behaviour before proceeding, using further flights as necessary to verify the correction.
+
+Review recorded AUTOTUNE sessions and per-axis milestones with [Plane AUTOTUNE Analysis](GUIDE_log_analysis.md#plane-autotune-analysis); these observations do not establish tuning quality or persistent gain storage.
 
 Use [Section 8.1](#81-notch-filter-calibration) to retrieve the logs and review harmonic notch filtering with AMC's **Filter Review** and log-analysis workflow. Refine filtering and controller tuning as necessary in light of the results; the first flight and initial AUTOTUNE are not the end of tuning.
 

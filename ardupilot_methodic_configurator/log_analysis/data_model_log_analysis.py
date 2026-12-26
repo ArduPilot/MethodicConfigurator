@@ -39,6 +39,10 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_fft im
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_gnss import GPSLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_imu import ImuLogAnalysis, ImuLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_mode import ModeLogAvailabilityModel
+from ardupilot_methodic_configurator.log_analysis.data_model_availability_plane_autotune import (
+    PlaneAutotuneAnalysis,
+    PlaneAutotuneAvailabilityModel,
+)
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_plane_landing import (
     PlaneLandingAnalysis,
     PlaneLandingAvailabilityModel,
@@ -110,6 +114,7 @@ LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
     LogAnalysisModelSpec("arm", ArmLogAvailabilityModel, ArmLogAnalysis),
     LogAnalysisModelSpec("mode", ModeLogAvailabilityModel),
     LogAnalysisModelSpec("plane_landing", PlaneLandingAvailabilityModel, PlaneLandingAnalysis),
+    LogAnalysisModelSpec("plane_autotune", PlaneAutotuneAvailabilityModel, PlaneAutotuneAnalysis),
 )
 
 ResolvedModel = tuple[type[BaseLogAvailabilityModel], type[BaseLogAnalysisModel] | None, str]
