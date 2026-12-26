@@ -8,6 +8,11 @@ SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+from ardupilot_methodic_configurator.data_model_imu_calibration_parameters import (
+    AXES,
+    IMU_CALIBRATION_PARAMETERS,
+    ImuCalibrationParameters,
+)
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
 from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview import (
     AirspeedInfo,
@@ -38,8 +43,6 @@ from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview_id
     resolve_board_name,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview_imu_rules import (
-    imu_axes_offsets,
-    imu_axes_offsets_by_instance,
     imu_calibration_from_offsets,
     imu_temp_calibrated,
 )
@@ -49,7 +52,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview_in
     baro_device_id_param,
     collect_present_instances,
     compass_device_id_param,
-    imu_device_id_param,
+    has_nonzero_parameter,
     instance_suffix,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_vehicle_overview_param_metadata import (
@@ -72,12 +75,11 @@ def extract_hardware_report(log_data: LogData, params: dict[str, float], apm_doc
     vehicle = extract_vehicle_info(log_data)
     board_name = resolve_board_name(vehicle.board_id)
 
-    imus = collect_present_instances(
-        params,
-        (1, 2, 3),
-        imu_device_id_param,
-        lambda instance: build_imu_info(apm_doc, log_data, params, instance),
-    )
+    imus = [
+        build_imu_info(apm_doc, log_data, params, imu.instance)
+        for imu in IMU_CALIBRATION_PARAMETERS
+        if has_nonzero_parameter(params, imu.device_id("ACC"))
+    ]
 
     compasses = collect_present_instances(
         params,
@@ -112,27 +114,27 @@ def extract_hardware_report(log_data: LogData, params: dict[str, float], apm_doc
 
 def build_imu_info(apm_doc: APMDoc | None, log_data: LogData, params: dict[str, float], instance: int) -> ImuInfo:  # pylint: disable=too-many-locals
     """Build ImuInfo for one IMU instance."""
-    suffix = instance_suffix(instance)
+    imu = ImuCalibrationParameters(instance)
 
-    acc_id = params.get(f"INS_ACC{suffix}_ID")
-    gyr_id = params.get(f"INS_GYR{suffix}_ID")
+    acc_id = params.get(imu.device_id("ACC"))
+    gyr_id = params.get(imu.device_id("GYR"))
 
     accel_name, accel_bus_type = decode_name_and_bus(acc_id, "imu")
     gyro_name, gyro_bus_type = decode_name_and_bus(gyr_id, "imu")
 
-    use = parameter_enabled(params, f"INS_USE{suffix}")
+    use = parameter_enabled(params, imu.use)
 
-    accel_offsets = imu_axes_offsets(params, "INS_ACC", f"{suffix}OFFS")
+    accel_offsets = [params.get(imu.offset("ACC", axis)) for axis in AXES]
     accel_calibrated = imu_calibration_from_offsets(accel_offsets)
 
-    gyro_offsets = imu_axes_offsets(params, "INS_GYR", f"{suffix}OFFS")
+    gyro_offsets = [params.get(imu.offset("GYR", axis)) for axis in AXES]
     gyro_calibrated = imu_calibration_from_offsets(gyro_offsets)
 
-    enabled_codes = tcal_enabled_codes(apm_doc, instance)
-    tcal_enable = params.get(f"INS_TCAL{instance}_ENABLE")
+    enabled_codes = tcal_enabled_codes(apm_doc, imu)
+    tcal_enable = params.get(imu.tcal("ENABLE"))
     accel_temp_calibrated = imu_temp_calibrated(tcal_enable, enabled_codes)
     gyro_temp_calibrated = accel_temp_calibrated
-    position_offsets = imu_axes_offsets_by_instance(params, "INS_POS", instance)
+    position_offsets = [params.get(imu.position(axis)) for axis in AXES]
     position_offset_set = imu_calibration_from_offsets(position_offsets)
 
     accel_healthy, gyro_healthy = imu_health(log_data, instance)

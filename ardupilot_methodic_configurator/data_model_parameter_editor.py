@@ -555,8 +555,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # Ask user for confirmation using injected callback
         confirmation_msg = _(
-            "If you proceed the {tempcal_imu_result_param_filename}\n"
-            "will be overwritten with the new calibration results.\n"
+            "The new calibration results will update {tempcal_imu_result_param_filename}.\n"
             "Do you want to provide a .bin log file and\n"
             "run the IMU temperature calibration using it?"
         ).format(tempcal_imu_result_param_filename=tempcal_imu_result_param_filename)

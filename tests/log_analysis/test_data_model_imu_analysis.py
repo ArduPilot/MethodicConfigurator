@@ -451,7 +451,11 @@ class TestImuLogAnalysisTemperatureSpread:
         """The 10C minimum and 25C recommendation use the documented inclusive boundaries."""
         cases = [
             (-10.0, 0.0, "meets the minimum but below the recommended"),
+            (-16.4, -6.4, "meets the minimum but below the recommended"),
+            (float(np.float32(-16.4)), float(np.float32(-6.4)), "meets the minimum but below the recommended"),
+            (-16.4, -6.5, "below ArduPilot's required minimum"),
             (-10.0, 15.0, "good coverage"),
+            (-39.8, -14.8, "good coverage"),
             (-10.0, 20.0, "good coverage"),
         ]
         for tmin, tmax, expected_message in cases:
