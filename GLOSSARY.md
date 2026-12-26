@@ -20,14 +20,14 @@ workflow. A shortcut can include an intermediate stop before its final destinati
 
 The offline fit, from a binary flight log, of per-IMU polynomials that correct
 the accelerometer and gyroscope offsets for temperature. It is written to the
-calibration results file as the `INS_TCAL` parameters, and needs a
+calibration results file as the `INS_TCALn_*` or auxiliary `INSn_TCAL_*` parameters, and needs a
 **Temperature span** of at least 10 °C.
 _Avoid_: tempcal, IMU fit
 
 ### Temperature span
 
-The difference between the lowest and the highest IMU temperature of a log,
-after the 2 s smoothing, as the calibration results file states it with one
-decimal in `INS_TCAL1_TMIN` and `INS_TCAL1_TMAX` (and the same for the other
-IMUs).
+The difference between the lowest and highest temperatures used for an IMU's
+fit, as recorded to one decimal in the calibration results file. Standard IMU
+logs use temperatures after 2 s of smoothing. TCLR logs use the temperature
+range shared by the accelerometer and gyroscope.
 _Avoid_: temperature range, spread

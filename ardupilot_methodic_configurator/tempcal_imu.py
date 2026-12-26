@@ -18,10 +18,12 @@ import math
 import os
 import re
 import sys
+import traceback
 from argparse import ArgumentParser
 from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from functools import partial
+from tempfile import TemporaryDirectory
 from typing import IO, Any
 
 import numpy as np
@@ -33,20 +35,28 @@ from pymavlink.rotmat import Vector3
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_bin_log import close_log
 from ardupilot_methodic_configurator.backend_safe_file_io import safe_write
+from ardupilot_methodic_configurator.data_model_imu_calibration_parameters import (
+    AXES,
+    IMU_CALIBRATION_PARAMETERS,
+    ImuCalibrationParameters,
+    ImuSensor,
+)
+from ardupilot_methodic_configurator.data_model_imu_temperature_calibration import (
+    POLY_ORDER,
+    SCALE_FACTOR,
+    SUPPORTED_IMUS,
+    TEMP_REF,
+    CalibrationError,
+    Coefficients,
+    IMUData,
+    fit_temperature_calibration,
+)
+from ardupilot_methodic_configurator.data_model_par_dict import read_param_file_lines
 
-# fit an order 3 polynomial
-POLY_ORDER = 3
+__all__ = ["CalibrationError", "CalibrationResult", "FitOptions", "IMUfit"]
 
-# the firmware has the parameters INS_TCAL1 to INS_TCAL3 only, so only three IMUs can be calibrated
-SUPPORTED_IMUS = 3
-
-
-class CalibrationError(ValueError):
-    """
-    The calibration cannot be done from this log.
-
-    The message is translated and meant for the user. When it is raised the results file is untouched.
-    """
+_GYRO_GRAPH = "tempcal_gyro.png"
+_ACCEL_GRAPH = "tempcal_acc.png"
 
 
 @dataclass(frozen=True)
@@ -65,304 +75,8 @@ class CalibrationResult:
     warnings: tuple[str, ...] = ()  # translated texts about problems that do not invalidate the results
 
 
-# The least temperature range, in degrees Celsius, that a log needs to be calibrated from. Below this the
-# temperature does not move enough and the fit cannot be trusted. It is the range that the log analysis asks
-# of a finished calibration (_TCAL_MIN_REQUIRED_SPREAD in log_analysis/data_model_availability_imu.py); a test
-# keeps the two equal.
-MIN_TEMPERATURE_SPAN = 10.0
-
-# How the lowest and the highest temperature are written to the results file
-_TEMPERATURE_FORMAT = ".1f"
-
-# we use a fixed reference temperature of 35C. This has the advantage that
-# we don't need to know the final temperature when doing an online calibration
-# which allows us to have a calibration timeout
-TEMP_REF = 35.0
-
-# we scale the parameters so the values work nicely in
-# parameter editors and parameter files that don't
-# use exponential notation
-SCALE_FACTOR = 1.0e6
-
-AXES = ["X", "Y", "Z"]
-AXEST = ["X", "Y", "Z", "T", "time"]
-
-# parameter names found in the PARM messages of a log
-_ENABLE_PATTERN = re.compile(r"^INS_TCAL(?P<imu>\d)_ENABLE$")
-_COEFF_PATTERN = re.compile(r"^INS_TCAL(?P<imu>\d)_(ACC|GYR)([1-3])_([XYZ])$")
-_TMIN_PATTERN = re.compile(r"^INS_TCAL(?P<imu>\d)_TMIN$")
-_TMAX_PATTERN = re.compile(r"^INS_TCAL(?P<imu>\d)_TMAX$")
-_GYR_CALTEMP_PATTERN = re.compile(r"^INS_GYR(?P<imu>\d)_CALTEMP")
-_ACC_CALTEMP_PATTERN = re.compile(r"^INS_ACC(?P<imu>\d)_CALTEMP")
-_OFFSET_PATTERN = re.compile(r"^INS_(ACC|GYR)(?P<imu>\d?)OFFS_([XYZ])$")
-
-
-class Coefficients:  # pylint: disable=too-many-instance-attributes
-    """class representing a set of coefficients."""
-
-    def __init__(self) -> None:
-        self.acoef: dict = {}
-        self.gcoef: dict = {}
-        self.enable: list[int] = [0] * SUPPORTED_IMUS
-        self.tmin: list[float] = [-100] * SUPPORTED_IMUS
-        self.tmax: list[float] = [-100] * SUPPORTED_IMUS
-        self.gtcal: dict = {}
-        self.atcal: dict = {}
-        self.gofs: dict = {}
-        self.aofs: dict = {}
-
-    def set_accel_poly(self, imu: int, axis: str, values) -> None:
-        if imu not in self.acoef:
-            self.acoef[imu] = {}
-        self.acoef[imu][axis] = values
-
-    def set_gyro_poly(self, imu: int, axis: str, values) -> None:
-        if imu not in self.gcoef:
-            self.gcoef[imu] = {}
-        self.gcoef[imu][axis] = values
-
-    def set_acoeff(self, imu: int, axis: str, order: int, value: dict) -> None:
-        if imu not in self.acoef:
-            self.acoef[imu] = {}
-        if axis not in self.acoef[imu]:
-            self.acoef[imu][axis] = [0] * 4
-        self.acoef[imu][axis][POLY_ORDER - order] = value
-
-    def set_gcoeff(self, imu: int, axis: str, order: int, value: dict) -> None:
-        if imu not in self.gcoef:
-            self.gcoef[imu] = {}
-        if axis not in self.gcoef[imu]:
-            self.gcoef[imu][axis] = [0] * 4
-        self.gcoef[imu][axis][POLY_ORDER - order] = value
-
-    def set_aoffset(self, imu: int, axis: str, value: dict) -> None:
-        if imu not in self.aofs:
-            self.aofs[imu] = {}
-        self.aofs[imu][axis] = value
-
-    def set_goffset(self, imu: int, axis: str, value: dict) -> None:
-        if imu not in self.gofs:
-            self.gofs[imu] = {}
-        self.gofs[imu][axis] = value
-
-    def set_tmin(self, imu: int, tmin: float) -> None:
-        self.tmin[imu] = tmin
-
-    def set_tmax(self, imu: int, tmax: float) -> None:
-        self.tmax[imu] = tmax
-
-    def set_gyro_tcal(self, imu: int, value: dict) -> None:
-        self.gtcal[imu] = value
-
-    def set_accel_tcal(self, imu: int, value: dict) -> None:
-        self.atcal[imu] = value
-
-    def set_enable(self, imu: int, value: int) -> None:
-        self.enable[imu] = value
-
-    def correction(self, coeff: dict, imu: int, temperature: float, axis: str, cal_temp: float) -> float:
-        """Calculate correction from temperature calibration from log data using parameters."""
-        if self.enable[imu] != 1:  # called once per sample, np.isclose() is too slow here
-            return 0.0
-        if cal_temp < -80:
-            return 0.0
-        if axis not in coeff:
-            return 0.0
-        temperature = constrain(temperature, self.tmin[imu], self.tmax[imu])
-        cal_temp = constrain(cal_temp, self.tmin[imu], self.tmax[imu])
-        poly = np.poly1d(coeff[axis])
-        return poly(cal_temp - TEMP_REF) - poly(temperature - TEMP_REF)  # type: ignore[no-any-return]
-
-    def correction_accel(self, imu: int, temperature: float) -> Vector3:
-        """Calculate accel correction from temperature calibration from log data using parameters."""
-        cal_temp = self.atcal.get(imu, TEMP_REF)
-        return Vector3(
-            self.correction(self.acoef[imu], imu, temperature, "X", cal_temp),
-            self.correction(self.acoef[imu], imu, temperature, "Y", cal_temp),
-            self.correction(self.acoef[imu], imu, temperature, "Z", cal_temp),
-        )
-
-    def correction_gyro(self, imu: int, temperature: float) -> Vector3:
-        """Calculate gyro correction from temperature calibration from log data using parameters."""
-        cal_temp = self.gtcal.get(imu, TEMP_REF)
-        return Vector3(
-            self.correction(self.gcoef[imu], imu, temperature, "X", cal_temp),
-            self.correction(self.gcoef[imu], imu, temperature, "Y", cal_temp),
-            self.correction(self.gcoef[imu], imu, temperature, "Z", cal_temp),
-        )
-
-    def param_string(self, imu: int) -> str:
-        params = ""
-        params += f"INS_TCAL{imu + 1}_ENABLE 1\n"
-        params += f"INS_TCAL{imu + 1}_TMIN {self.tmin[imu]:{_TEMPERATURE_FORMAT}}\n"
-        params += f"INS_TCAL{imu + 1}_TMAX {self.tmax[imu]:{_TEMPERATURE_FORMAT}}\n"
-        for p in range(POLY_ORDER):
-            for axis in AXES:
-                params += (
-                    f"INS_TCAL{imu + 1}_ACC{p + 1}_{axis} {self.acoef[imu][axis][POLY_ORDER - (p + 1)] * SCALE_FACTOR:.9f}\n"
-                )
-        for p in range(POLY_ORDER):
-            for axis in AXES:
-                params += (
-                    f"INS_TCAL{imu + 1}_GYR{p + 1}_{axis} {self.gcoef[imu][axis][POLY_ORDER - (p + 1)] * SCALE_FACTOR:.9f}\n"
-                )
-        return params
-
-
-class OnlineIMUfit:  # pylint: disable=too-few-public-methods
-    """implement the online learning used in ArduPilot."""
-
-    def __init__(self) -> None:
-        self.porder: int = 0
-        self.mat = np.zeros((1, 1))
-        self.vec = np.zeros(1)
-
-    def __update(self, x, y) -> None:
-        temp = 1.0
-
-        for i in range(2 * (self.porder - 1), -1, -1):
-            k = 0 if (i < self.porder) else (i - self.porder + 1)
-            for j in range(i - k, k - 1, -1):
-                self.mat[j][i - j] += temp
-            temp *= x
-
-        temp = 1.0
-        for i in range(self.porder - 1, -1, -1):
-            self.vec[i] += y * temp
-            temp *= x
-
-    def __get_polynomial(self) -> np.ndarray:
-        inv_mat = np.linalg.inv(self.mat)
-        res = np.zeros(self.porder)
-        for i in range(self.porder):
-            for j in range(self.porder):
-                res[i] += inv_mat[i][j] * self.vec[j]
-        return res
-
-    def polyfit(self, x, y, order: int) -> np.ndarray:
-        self.porder = order + 1
-        self.mat = np.zeros((self.porder, self.porder))
-        self.vec = np.zeros(self.porder)
-        for i, value in enumerate(x):
-            self.__update(value, y[i])
-        return self.__get_polynomial()
-
-
-# pylint: disable=invalid-name
-class IMUData:
-    """
-    A class to manage IMU data, including acceleration and gyroscope readings.
-
-    This class provides methods to add acceleration and gyroscope data, apply
-    moving average filters, and retrieve data for specific IMUs and temperatures.
-    """
-
-    def __init__(self) -> None:
-        self._accel: dict[int, dict[str, np.ndarray]] = {}
-        self._gyro: dict[int, dict[str, np.ndarray]] = {}
-        # Samples not yet in the arrays. Appending to a NumPy array copies all of it,
-        # so samples are collected in lists and converted once, on first use.
-        self._new_accel: dict[int, list[tuple[float, ...]]] = {}
-        self._new_gyro: dict[int, list[tuple[float, ...]]] = {}
-
-    @property
-    def accel(self) -> dict[int, dict[str, np.ndarray]]:
-        """Accelerometer data of each IMU."""
-        self._convert(self._accel, self._new_accel)
-        return self._accel
-
-    @property
-    def gyro(self) -> dict[int, dict[str, np.ndarray]]:
-        """Gyroscope data of each IMU."""
-        self._convert(self._gyro, self._new_gyro)
-        return self._gyro
-
-    @staticmethod
-    def _convert(data: dict[int, dict[str, np.ndarray]], new: dict[int, list[tuple[float, ...]]]) -> None:
-        """Move the collected samples into the arrays."""
-        for imu, samples in new.items():
-            for axis, column in zip(AXEST, np.array(samples, dtype=float).T, strict=True):
-                data[imu][axis] = np.concatenate((data[imu][axis], column))
-        new.clear()
-
-    def IMUs(self) -> list[int]:  # noqa: N802
-        """Return list of IMUs."""
-        if len(self.accel.keys()) != len(self.gyro.keys()):
-            raise CalibrationError(_("The accelerometer and the gyroscope of the log file have different IMUs"))
-        return list(self.accel)
-
-    def add_accel(self, imu: int, temperature: float, time: float, value: Vector3) -> None:
-        if imu not in self._accel:
-            self._accel[imu] = {axis: np.zeros(0, dtype=float) for axis in AXEST}
-        # same order as AXEST
-        self._new_accel.setdefault(imu, []).append((value.x, value.y, value.z, temperature, time))
-
-    def add_gyro(self, imu: int, temperature: float, time: float, value: Vector3) -> None:
-        if imu not in self._gyro:
-            self._gyro[imu] = {axis: np.zeros(0, dtype=float) for axis in AXEST}
-        # same order as AXEST
-        self._new_gyro.setdefault(imu, []).append((value.x, value.y, value.z, temperature, time))
-
-    def moving_average(self, data: np.ndarray, w: int) -> np.ndarray:
-        """Apply a moving average filter over a window of width w."""
-        ret: np.ndarray = np.cumsum(data)
-        ret[w:] = ret[w:] - ret[:-w]
-        return ret[w - 1 :] / w
-
-    def filter_array(self, data: dict[str, np.ndarray], width_s: int) -> dict[str, np.ndarray]:
-        """Apply moving average filter of width width_s seconds."""
-        nseconds = data["time"][-1] - data["time"][0]
-        if not nseconds > 0:
-            raise CalibrationError(_("The log file has IMU samples without any time between them"))
-        nsamples = len(data["time"])
-        window = int(nsamples / nseconds) * width_s
-        if window > 1:
-            for axis in AXEST:
-                data[axis] = self.moving_average(data[axis], window)
-        return data
-
-    def filter(self, width_s: int) -> None:
-        """Apply moving average filter of width width_s seconds."""
-        for imu in self.IMUs():
-            self.accel[imu] = self.filter_array(self.accel[imu], width_s)
-            self.gyro[imu] = self.filter_array(self.gyro[imu], width_s)
-
-    def accel_at_temp(self, imu: int, axis: str, temperature: float) -> float:
-        """Return the accel value closest to the given temperature."""
-        if temperature < self.accel[imu]["T"][0]:
-            return float(self.accel[imu][axis][0])
-        for i in range(len(self.accel[imu]["T"]) - 1):
-            if self.accel[imu]["T"][i] <= temperature <= self.accel[imu]["T"][i + 1]:
-                v1 = self.accel[imu][axis][i]
-                v2 = self.accel[imu][axis][i + 1]
-                delta_t = self.accel[imu]["T"][i + 1] - self.accel[imu]["T"][i]
-                if np.isclose(delta_t, 0.0, rtol=1e-09, atol=1e-09):
-                    return float(v1)
-                p = (temperature - self.accel[imu]["T"][i]) / delta_t
-                return float(v1 + (v2 - v1) * p)
-        return float(self.accel[imu][axis][-1])
-
-    def gyro_at_temp(self, imu: int, axis: str, temperature: float) -> float:
-        """Return the gyro value closest to the given temperature."""
-        if temperature < self.gyro[imu]["T"][0]:
-            return float(self.gyro[imu][axis][0])
-        for i in range(len(self.gyro[imu]["T"]) - 1):
-            if self.gyro[imu]["T"][i] <= temperature <= self.gyro[imu]["T"][i + 1]:
-                v1 = self.gyro[imu][axis][i]
-                v2 = self.gyro[imu][axis][i + 1]
-                delta_t = self.gyro[imu]["T"][i + 1] - self.gyro[imu]["T"][i]
-                if np.isclose(delta_t, 0.0, rtol=1e-09, atol=1e-09):
-                    return float(v1)
-                p = (temperature - self.gyro[imu]["T"][i]) / delta_t
-
-                return float(v1 + (v2 - v1) * p)
-        return float(self.gyro[imu][axis][-1])
-
-
-def constrain(value: float, minv: float, maxv: float) -> float | int:
-    """Constrain a value to a range."""
-    value = max(minv, value)
-    return min(maxv, value)
+_AXIS_NAMES = frozenset(AXES)
+_PARAMETER_NAME = re.compile(r"^\s*([A-Z][A-Z0-9_]*)(?=[, \t])")
 
 
 def _report_progress(callback: Callable[[int], None] | None, pct: int) -> None:
@@ -387,30 +101,42 @@ def _make_progress_reporter(total_msgs: int, callback: Callable[[int], None] | N
     return report
 
 
-def _store_coefficient(c: Coefficients, imu: int, match: re.Match[str], value: float) -> None:
-    set_coefficient = c.set_acoeff if match.group(2) == "ACC" else c.set_gcoeff
-    set_coefficient(imu, match.group(4), int(match.group(3)), value / SCALE_FACTOR)  # type: ignore[arg-type]
+# Recognize malformed IMU 0 records so the interpreter can report them instead of storing them.
+_LOGGED_IMU_PARAMETERS = (ImuCalibrationParameters(0), *IMU_CALIBRATION_PARAMETERS)
+_ENABLE_IMU_INDEX = {names.tcal("ENABLE"): names.instance - 1 for names in _LOGGED_IMU_PARAMETERS}
 
 
-def _store_offset(c: Coefficients, imu: int, match: re.Match[str], value: float) -> None:
-    set_offset = c.set_aoffset if match.group(1) == "ACC" else c.set_goffset
-    set_offset(imu, match.group(3), value)  # type: ignore[arg-type]
+def _store_scaled_coefficient(store: Callable[[float], None], value: float) -> None:
+    store(value / SCALE_FACTOR)
 
 
-# how to store each kind of parameter. INS_TCALx_ENABLE is not here: it also controls the capture
-_PARAMETER_STORES: tuple[tuple[re.Pattern[str], Callable[[Coefficients, int, re.Match[str], float], None]], ...] = (
-    (_COEFF_PATTERN, _store_coefficient),
-    (_OFFSET_PATTERN, _store_offset),
-    (_TMIN_PATTERN, lambda c, imu, _match, value: c.set_tmin(imu, value)),
-    (_TMAX_PATTERN, lambda c, imu, _match, value: c.set_tmax(imu, value)),
-    (_GYR_CALTEMP_PATTERN, lambda c, imu, _match, value: c.set_gyro_tcal(imu, value)),  # type: ignore[arg-type]
-    (_ACC_CALTEMP_PATTERN, lambda c, imu, _match, value: c.set_accel_tcal(imu, value)),  # type: ignore[arg-type]
-)
-
-
-def _imu_index(match: re.Match[str]) -> int:
-    """Zero based IMU number of a parameter name. The first IMU has no number in the offset parameters."""
-    return int(match["imu"] or 1) - 1
+def _logged_parameter_stores(coefficients: Coefficients) -> dict[str, tuple[int, Callable[[float], None]]]:
+    """Map firmware parameter names to their zero-based IMU and the corresponding store."""
+    stores: dict[str, tuple[int, Callable[[float], None]]] = {}
+    sensor_stores: tuple[
+        tuple[
+            ImuSensor, Callable[[int, float], None], Callable[[int, str, float], None], Callable[[int, str, int, float], None]
+        ],
+        ...,
+    ] = (
+        ("ACC", coefficients.set_accel_tcal, coefficients.set_aoffset, coefficients.set_acoeff),
+        ("GYR", coefficients.set_gyro_tcal, coefficients.set_goffset, coefficients.set_gcoeff),
+    )
+    for names in _LOGGED_IMU_PARAMETERS:
+        imu = names.instance - 1
+        stores[names.tcal("TMIN")] = (imu, partial(coefficients.set_tmin, imu))
+        stores[names.tcal("TMAX")] = (imu, partial(coefficients.set_tmax, imu))
+        for sensor, set_caltemp, set_offset, set_coeff in sensor_stores:
+            stores[names.calibration_temperature(sensor)] = (imu, partial(set_caltemp, imu))
+            for axis in AXES:
+                offset_name = names.offset(sensor, axis)
+                stores[offset_name] = (imu, partial(set_offset, imu, axis))
+                if names.instance == 1:
+                    stores[offset_name.replace("OFFS_", "1OFFS_")] = stores[offset_name]
+                for order in range(1, POLY_ORDER + 1):
+                    store = partial(set_coeff, imu, axis, order)
+                    stores[names.tcal(f"{sensor}{order}_{axis}")] = (imu, partial(_store_scaled_coefficient, store))
+    return stores
 
 
 @dataclass(frozen=True)
@@ -427,13 +153,14 @@ class _LogInterpreter:  # pylint: disable=too-few-public-methods
     Turn the messages of a log into IMU samples and onboard calibration parameters.
 
     It does not know where the messages come from: a pymavlink log or a list of messages are the same to it.
-    This is the one place that knows which IMUs can be calibrated (see SUPPORTED_IMUS) and what each message means.
+    The interpreter applies the capture rules for each message and skips unsupported IMU instances.
     """
 
     def __init__(self, tclr: bool) -> None:
         self._tclr = tclr
         self.data = IMUData()
         self.coefficients = Coefficients()
+        self._parameter_stores = _logged_parameter_stores(self.coefficients)
         self._orientation = 0
         self._stop_capture = [False] * SUPPORTED_IMUS
         self._ignored_imus: set[int] = set()
@@ -454,7 +181,7 @@ class _LogInterpreter:  # pylint: disable=too-few-public-methods
         if not self._ignored_imus:
             return ()
         numbers = ", ".join(str(imu + 1) for imu in sorted(self._ignored_imus))
-        msg = _("The log has data of IMU {numbers}. Only the first {supported} IMUs can be calibrated, so it was left out.")
+        msg = _("Skipped data from IMU {numbers}. This tool supports the first {supported} IMUs.")
         return (msg.format(numbers=numbers, supported=SUPPORTED_IMUS),)
 
     def _is_supported(self, imu: int) -> bool:
@@ -471,18 +198,15 @@ class _LogInterpreter:  # pylint: disable=too-few-public-methods
             return
 
         # build up the old coefficients so we can remove the impact of existing coefficients from the data
-        if match := _ENABLE_PATTERN.match(name):
-            imu = _imu_index(match)
+        if (imu := _ENABLE_IMU_INDEX.get(name)) is not None:
             if self._is_supported(imu) and not self._stop_capture[imu]:
                 self._read_enable(imu, value)
             return
 
-        for pattern, store in _PARAMETER_STORES:
-            if match := pattern.match(name):
-                imu = _imu_index(match)
-                if self._is_supported(imu) and not self._stop_capture[imu]:
-                    store(self.coefficients, imu, match, value)
-                return
+        if entry := self._parameter_stores.get(name):
+            imu, store = entry
+            if self._is_supported(imu) and not self._stop_capture[imu]:
+                store(value)
 
     def _read_enable(self, imu: int, value: float) -> None:
         """Track INS_TCALx_ENABLE and stop capturing an IMU when its onboard calibration changes state."""
@@ -493,23 +217,25 @@ class _LogInterpreter:  # pylint: disable=too-few-public-methods
             logging.info("TCAL[%d] disabled", imu)
             self._stop_capture[imu] = True
         else:
-            self.coefficients.set_enable(imu, value)  # type: ignore[arg-type]
+            self.coefficients.set_enable(imu, value)
 
     def _read_tclr_sample(self, msg: Any) -> None:  # noqa: ANN401
-        if not self._is_supported(msg.I):
+        imu = _sample_instance(msg.I)
+        if not self._is_supported(imu):
             return
+        temp = _sample_temperature(msg.Temp, "Temp")
         time = msg.TimeUS * 1.0e-6
         if msg.SType == 0:
-            self.data.add_accel(msg.I, msg.Temp, time, Vector3(msg.X, msg.Y, msg.Z))
+            self.data.add_accel(imu, temp, time, Vector3(msg.X, msg.Y, msg.Z))
         elif msg.SType == 1:
-            self.data.add_gyro(msg.I, msg.Temp, time, Vector3(msg.X, msg.Y, msg.Z))
+            self.data.add_gyro(imu, temp, time, Vector3(msg.X, msg.Y, msg.Z))
 
     def _read_imu_sample(self, msg: Any) -> None:  # noqa: ANN401
-        imu = msg.I
+        imu = _sample_instance(msg.I)
         if not self._is_supported(imu) or self._stop_capture[imu]:
             return
 
-        temp = msg.T
+        temp = _sample_temperature(msg.T, "T")
         acc = Vector3(msg.AccX, msg.AccY, msg.AccZ)
         gyr = Vector3(msg.GyrX, msg.GyrY, msg.GyrZ)
 
@@ -521,12 +247,28 @@ class _LogInterpreter:  # pylint: disable=too-few-public-methods
             raise CalibrationError(_("Invalid AHRS_ORIENTATION: {}").format(self._orientation))
 
         if self.coefficients.enable[imu] == 1:
+            for name, value in (("TMIN", self.coefficients.tmin[imu]), ("TMAX", self.coefficients.tmax[imu])):
+                if not math.isfinite(value):
+                    msg_text = _("The log needs {param} to undo the enabled onboard temperature calibration")
+                    raise CalibrationError(msg_text.format(param=IMU_CALIBRATION_PARAMETERS[imu].tcal(name)))
             acc -= self.coefficients.correction_accel(imu, temp)
             gyr -= self.coefficients.correction_gyro(imu, temp)
 
         time = msg.TimeUS * 1.0e-6
         self.data.add_accel(imu, temp, time, acc)
         self.data.add_gyro(imu, temp, time, gyr)
+
+
+def _sample_instance(value: object) -> int:
+    if not isinstance(value, int):
+        raise CalibrationError(_("The IMU message has an invalid {field} field").format(field="I"))
+    return value
+
+
+def _sample_temperature(value: object, field: str) -> float:
+    if not isinstance(value, (int, float)):
+        raise CalibrationError(_("The IMU message has an invalid {field} field").format(field=field))
+    return value
 
 
 def _select_messages(tclr: bool) -> list[str]:
@@ -549,11 +291,13 @@ class _BinLogWithoutClock(DFReader.DFReader_binary):  # type: ignore[misc]  # py
     def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
         try:
             super().__init__(*args, **kwargs)
-        except BaseException:
-            # pymavlink opens the file before it reads it and never closes it when it fails half way,
-            # which on Windows keeps the file locked until the garbage collector runs
+        except BaseException as error:
+            # The fast indexer's failed frame retains memoryviews into the map. Release them before closing it,
+            # while retaining the original exception and its stack. Close the file even if closing the map fails.
+            if error.__traceback__ is not None:
+                traceback.clear_frames(error.__traceback__)
             for name in ("data_map", "filehandle"):
-                with contextlib.suppress(AttributeError, OSError, ValueError):
+                with contextlib.suppress(AttributeError, BufferError, OSError, ValueError):
                     getattr(self, name).close()
             raise
 
@@ -588,53 +332,37 @@ def _log_messages(mlog: Any, messages: list[str], progress_callback: Callable[[i
 
 
 def _read_log(logfile: str, tclr: bool, progress_callback: Callable[[int], None] | None) -> _LogContents:
-    """Read the IMU samples and the parameters of a log, raising CalibrationError if it has no usable data."""
+    """Read the IMU samples and the parameters of a log and close its reader."""
     mlog = _open_log(logfile, progress_callback)
     try:
         contents = _LogInterpreter(tclr).read(_log_messages(mlog, _select_messages(tclr), progress_callback))
     finally:
         close_log(mlog)
 
-    # the filter and the fit need at least two samples of each sensor
-    data = contents.data
-    if not data.IMUs() or any(len(sensor[imu]["T"]) < 2 for sensor in (data.accel, data.gyro) for imu in data.IMUs()):
-        raise CalibrationError(_("The log file has no usable IMU data"))
-
     return contents
 
 
-def _check_finite_samples(data: IMUData) -> None:
-    """Raise CalibrationError if a sample is not a finite number: the fit would write a calibration nobody can read."""
-    for sensor in (data.accel, data.gyro):
-        for imu in data.IMUs():
-            if not all(np.isfinite(values).all() for values in sensor[imu].values()):
-                raise CalibrationError(_("The log file has IMU samples that are not valid numbers"))
+def _remove_outdated_graphs(figpath: str) -> list[str]:
+    warnings = []
+    for name in (_GYRO_GRAPH, _ACCEL_GRAPH):
+        try:
+            os.unlink(os.path.join(figpath, name))
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            msg = _("Could not remove the outdated calibration graph {file}: {error}")
+            warnings.append(msg.format(file=name, error=error))
+    return warnings
 
 
-def _written_temperature(temperature: float) -> float:
-    """The temperature as the results file will say it."""
-    return float(format(temperature, _TEMPERATURE_FORMAT))
-
-
-def _check_enough_temperatures(data: IMUData) -> None:
-    """
-    Raise CalibrationError if a sensor has too few different temperatures, or too narrow a range, for the fit.
-
-    The range is the one the results file will state, once TMIN and TMAX are rounded. The log analysis reads it from
-    there, so a log whose range rounds to less than the minimum would produce a calibration that it rejects.
-    """
-    for sensor in (data.accel, data.gyro):
-        for imu in data.IMUs():
-            temperatures = sensor[imu]["T"]
-            if len(np.unique(temperatures)) <= POLY_ORDER:
-                raise CalibrationError(_("The log file does not have enough different temperatures to calibrate the IMU"))
-            # rounded again, because the difference of two rounded temperatures can be 9.999999999999998
-            span = round(_written_temperature(np.amax(temperatures)) - _written_temperature(np.amin(temperatures)), 1)
-            if span < MIN_TEMPERATURE_SPAN:
-                error = _(
-                    "The log file covers only {span:.1f} C of temperature, the IMU calibration needs at least {minimum:.0f} C"
-                )
-                raise CalibrationError(error.format(span=span, minimum=MIN_TEMPERATURE_SPAN))
+def _publish_tempcal_graphs(figpath: str, figures: list[Figure]) -> None:
+    """Render both plots before making either available for export."""
+    names = (_GYRO_GRAPH, _ACCEL_GRAPH)
+    with TemporaryDirectory(dir=figpath) as staging:
+        for name, figure in zip(names, figures, strict=True):
+            figure.savefig(os.path.join(staging, name))
+        for name in names:
+            os.replace(os.path.join(staging, name), os.path.join(figpath, name))
 
 
 def _draw_and_show_figures(  # pylint: disable=too-many-arguments, too-many-positional-arguments
@@ -647,27 +375,33 @@ def _draw_and_show_figures(  # pylint: disable=too-many-arguments, too-many-posi
     show_figures: Callable[[list[Figure]], None] | None,
 ) -> tuple[str, ...]:
     """Draw, save and show the figures. A failure here is a warning: the results file is already written."""
+    warnings: list[str] = []
+    published = False
     try:
-        num_imus = len(data.IMUs())
+        imus = data.IMUs()
+        if log_parm:
+            warnings.extend(filter(None, (_overlay_problem(clog, imu, gyro=gyro) for imu in imus for gyro in (True, False))))
         new_figure = _select_figure_factory(show_figures)
-        gyro_figure = generate_tempcal_gyro_figures(figpath, data, c, clog, num_imus, log_parm, new_figure)
-
+        figures = [generate_tempcal_gyro_figures(None, data, c, clog, len(imus), log_parm, new_figure)]
         _report_progress(progress_callback, 290)
-
-        accel_figure = generate_tempcal_accel_figures(figpath, data, c, clog, num_imus, log_parm, new_figure)
-
+        figures.append(generate_tempcal_accel_figures(None, data, c, clog, len(imus), log_parm, new_figure))
+        if figpath:
+            _publish_tempcal_graphs(figpath, figures)
+        published = True
         _report_progress(progress_callback, 300)
 
         if show_figures:
-            show_figures([gyro_figure, accel_figure])
+            show_figures(figures)
         else:
             plt.show()
     except Exception as error:  # pylint: disable=broad-exception-caught
         # whatever fails here, for example a window the GUI cannot open, never invalidates the results
         logging.exception("The graphs of the calibration failed")
         msg = _("The results were written but the graphs could not be drawn, saved or shown: {error}")
-        return (msg.format(error=error),)
-    return ()
+        warnings.append(msg.format(error=error))
+        if figpath and not published:
+            warnings.extend(_remove_outdated_graphs(figpath))
+    return tuple(warnings)
 
 
 def _calibrate(  # pylint: disable=too-many-arguments, too-many-positional-arguments
@@ -690,20 +424,18 @@ def _calibrate(  # pylint: disable=too-many-arguments, too-many-positional-argum
     )
 
     _report_progress(progress_callback, 210)
-    _check_finite_samples(data)
-    if not options.tclr:
-        data.filter(2)  # apply moving average filter with 2s width
-    _check_enough_temperatures(data)
-
-    c, clog = generate_calibration_file(outfile, progress_callback, data, c, options.online)
+    fit = fit_temperature_calibration(data, c, tclr=options.tclr, online=options.online, progress_callback=progress_callback)
+    _write_calibration_parameters(outfile, fit.parameter_blocks)
 
     if no_graph:
         return CalibrationResult(warnings=contents.warnings)
-    figure_warnings = _draw_and_show_figures(data, c, clog, figpath, options.log_parm, progress_callback, show_figures)
+    figure_warnings = _draw_and_show_figures(
+        data, fit.coefficients, c, figpath, options.log_parm, progress_callback, show_figures
+    )
     return CalibrationResult(warnings=contents.warnings + figure_warnings)
 
 
-def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments
+def IMUfit(  # noqa: N802 # pylint: disable=invalid-name,too-many-arguments
     logfile: str,
     outfile: str,
     *,
@@ -737,72 +469,41 @@ def IMUfit(  # noqa: N802 # pylint: disable=too-many-arguments
         raise CalibrationError(_("A file of the calibration could not be used: {error}").format(error=error)) from error
 
 
-def _make_fit_reporter(callback: Callable[[int], None] | None, num_fits: int) -> Callable[[], None]:
-    """Report the start of the fit as 220 and return a callable to be called after each of the num_fits fits."""
-    if callback is None:
-        return lambda: None
-
-    progress = 220
-    step = int(60 / num_fits)
-    callback(progress)
-
-    def report() -> None:
-        nonlocal progress
-        progress += step
-        callback(progress)
-
-    return report
-
-
-def _accel_offset(data: IMUData, clog: Coefficients, imu: int, axis: str, online: bool) -> float:
-    """Accelerometer value at the calibration temperature, or the mean value if the log does not have one."""
-    if online or imu in clog.atcal:
-        return data.accel_at_temp(imu, axis, clog.atcal[imu])
-    return float(np.mean(data.accel[imu][axis]))
-
-
-def _fit_imu(  # pylint: disable=too-many-arguments, too-many-positional-arguments
-    data: IMUData, c: Coefficients, clog: Coefficients, imu: int, online: bool, report_fit: Callable[[], None]
-) -> None:
-    """Fit the temperature polynomials of one IMU into c."""
-    c.set_tmin(imu, np.amin(data.accel[imu]["T"]))
-    c.set_tmax(imu, np.amax(data.accel[imu]["T"]))
-
-    for axis in AXES:
-        polyfit = OnlineIMUfit().polyfit if online else np.polyfit
-        offset = _accel_offset(data, clog, imu, axis, online)
-        c.set_accel_poly(imu, axis, polyfit(data.accel[imu]["T"] - TEMP_REF, data.accel[imu][axis] - offset, POLY_ORDER))
-        c.set_gyro_poly(imu, axis, polyfit(data.gyro[imu]["T"] - TEMP_REF, data.gyro[imu][axis], POLY_ORDER))
-        report_fit()
-
-
-def generate_calibration_file(
-    outfile: str, progress_callback: Callable[[int], None] | None, data: IMUData, c: Coefficients, online: bool
-) -> tuple[Coefficients, Coefficients]:
-    clog = c
-    c = Coefficients()
-
-    report_fit = _make_fit_reporter(progress_callback, len(data.IMUs()) * len(AXES))
+def _write_calibration_parameters(outfile: str, parameter_blocks: tuple[str, ...]) -> None:
+    """Update the generated rows while preserving the original text of all other parameters."""
+    replaced_names = {line.split(maxsplit=1)[0] for params in parameter_blocks for line in params.splitlines()}
 
     def write_parameters(calfile: IO[str]) -> None:
-        for imu in data.IMUs():
-            _fit_imu(data, c, clog, imu, online, report_fit)
-            params = c.param_string(imu)
-            print(params)  # noqa: T201
-            calfile.write(params)
+        # Preserve text for untouched rows, including comments and precision beyond the editor's export format.
+        with contextlib.suppress(FileNotFoundError):
+            for line in read_param_file_lines(outfile):
+                match = _PARAMETER_NAME.match(line)
+                if match is None or match[1] not in replaced_names:
+                    calfile.write(line.rstrip("\n") + "\n")
+        calfile.writelines(parameter_blocks)
 
+    for params in parameter_blocks:
+        print(params)  # noqa: T201
     safe_write(outfile, write_parameters)
 
     logging.info("Calibration written to %s", outfile)
-    return c, clog
 
 
-def _has_log_parm(clog: Coefficients, imu: int) -> bool:
-    """Whether the log had temperature calibration parameters enabled for this IMU."""
-    if np.isclose(clog.enable[imu], 0.0, rtol=1e-09, atol=1e-09):
-        logging.info("IMU[%d] disabled in log params", imu)
-        return False
-    return True
+def _overlay_problem(clog: Coefficients, imu: int, *, gyro: bool) -> str:
+    """Explain why an enabled log calibration cannot be plotted for this sensor."""
+    if clog.enable[imu] == 0:
+        return ""
+    if gyro:
+        if not _AXIS_NAMES.issubset(clog.gofs.get(imu, {})):
+            msg = _("Skipping the logged gyroscope correction for IMU {imu} because gyro offsets are missing")
+            return msg.format(imu=imu + 1)
+        if imu not in clog.gtcal or not _AXIS_NAMES.issubset(clog.gcoef.get(imu, {})):
+            msg = _("Skipping the logged gyroscope correction for IMU {imu} because calibration parameters are missing")
+            return msg.format(imu=imu + 1)
+    elif imu not in clog.atcal or not _AXIS_NAMES.issubset(clog.acoef.get(imu, {})):
+        msg = _("Skipping the logged accelerometer correction for IMU {imu} because calibration parameters are missing")
+        return msg.format(imu=imu + 1)
+    return ""
 
 
 def _gyro_lines(
@@ -812,15 +513,15 @@ def _gyro_lines(
     gyro = data.gyro[imu]
     scale = math.degrees(1)
     for axis in AXES:
-        yield f"Uncorrected {axis}", gyro[axis] * scale
+        yield _("Uncorrected {axis}").format(axis=axis), gyro[axis] * scale
     for axis in AXES:
         correction = np.poly1d(c.gcoef[imu][axis])(gyro["T"] - TEMP_REF)
-        yield f"Corrected {axis}", (gyro[axis] - correction) * scale
-    if log_parm and _has_log_parm(clog, imu):
+        yield _("Corrected {axis}").format(axis=axis), (gyro[axis] - correction) * scale
+    if log_parm and clog.enable[imu] != 0 and not _overlay_problem(clog, imu, gyro=True):
         for axis in AXES:
             poly = np.poly1d(clog.gcoef[imu][axis])
             correction = poly(gyro["T"] - TEMP_REF) - poly(clog.gtcal[imu] - TEMP_REF) + clog.gofs[imu][axis]
-            yield f"Corrected {axis} (log parm)", (gyro[axis] - correction) * scale
+            yield _("Corrected {axis} (log parameters)").format(axis=axis), (gyro[axis] - correction) * scale
 
 
 def _accel_lines(
@@ -830,16 +531,16 @@ def _accel_lines(
     accel = data.accel[imu]
     offsets = {axis: data.accel_at_temp(imu, axis, clog.atcal.get(imu, TEMP_REF)) for axis in AXES}
     for axis in AXES:
-        yield f"Uncorrected {axis}", accel[axis] - offsets[axis]
+        yield _("Uncorrected {axis}").format(axis=axis), accel[axis] - offsets[axis]
     for axis in AXES:
         correction = np.poly1d(c.acoef[imu][axis])(accel["T"] - TEMP_REF)
-        yield f"Corrected {axis}", (accel[axis] - offsets[axis]) - correction
-    if log_parm and _has_log_parm(clog, imu):
+        yield _("Corrected {axis}").format(axis=axis), (accel[axis] - offsets[axis]) - correction
+    if log_parm and clog.enable[imu] != 0 and not _overlay_problem(clog, imu, gyro=False):
         for axis in AXES:
             poly = np.poly1d(clog.acoef[imu][axis])
             offset = data.accel_at_temp(imu, axis, clog.atcal[imu])
             correction = poly(accel["T"] - TEMP_REF) - poly(clog.atcal[imu] - TEMP_REF)
-            yield f"Corrected {axis} (log parm)", (accel[axis] - offset) - correction
+            yield _("Corrected {axis} (log parameters)").format(axis=axis), (accel[axis] - offset) - correction
 
 
 def _draw_figure(  # pylint: disable=too-many-arguments, too-many-positional-arguments
@@ -861,10 +562,10 @@ def _draw_figure(  # pylint: disable=too-many-arguments, too-many-positional-arg
         for label, values in lines(imu):
             ax.plot(imu_samples["time"], values, label=label)
         ax2 = ax.twinx()
-        ax2.plot(imu_samples["time"], imu_samples["T"], label="Temperature(C)", color="black")
+        ax2.plot(imu_samples["time"], imu_samples["T"], label=_("Temperature (°C)"), color="black")
         ax2.legend(loc="upper right")
         ax.legend(loc="upper left")
-        ax.set_title(f"IMU[{imu}] {title}")
+        ax.set_title(_("IMU[{imu}] {title}").format(imu=imu, title=title))
 
     if filepath:
         figure.savefig(filepath)
@@ -880,9 +581,9 @@ def generate_tempcal_gyro_figures(  # pylint: disable=too-many-arguments, too-ma
     log_parm: bool,
     new_figure: Callable[[], Figure] | None = None,
 ) -> Figure:
-    filepath = os.path.join(figpath, "tempcal_gyro.png") if figpath else None
+    filepath = os.path.join(figpath, _GYRO_GRAPH) if figpath else None
     lines = partial(_gyro_lines, data, c, clog, log_parm)
-    return _draw_figure(data.gyro, lines, "Gyro (deg/s)", num_imus, new_figure, filepath)
+    return _draw_figure(data.gyro, lines, _("Gyro (deg/s)"), num_imus, new_figure, filepath)
 
 
 def generate_tempcal_accel_figures(  # pylint: disable=too-many-arguments, too-many-positional-arguments
@@ -894,9 +595,9 @@ def generate_tempcal_accel_figures(  # pylint: disable=too-many-arguments, too-m
     log_parm: bool,
     new_figure: Callable[[], Figure] | None = None,
 ) -> Figure:
-    filepath = os.path.join(figpath, "tempcal_acc.png") if figpath else None
+    filepath = os.path.join(figpath, _ACCEL_GRAPH) if figpath else None
     lines = partial(_accel_lines, data, c, clog, log_parm)
-    return _draw_figure(data.accel, lines, "Accel (m/s^2)", num_imus, new_figure, filepath)
+    return _draw_figure(data.accel, lines, _("Accel (m/s^2)"), num_imus, new_figure, filepath)
 
 
 def main() -> None:
