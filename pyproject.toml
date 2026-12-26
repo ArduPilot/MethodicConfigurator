@@ -43,7 +43,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "argcomplete==3.8.0",
+    "argcomplete==3.9.1",
     "defusedxml==0.7.1",
     "mcp==2.3.0",
     "uvicorn==0.56.0",
