@@ -19,11 +19,15 @@ import re
 import sys
 from argparse import ArgumentParser
 from collections.abc import Callable
+from copy import deepcopy
 
 import numpy as np
 from matplotlib import pyplot as plt
+from matplotlib.axes import Axes
 from pymavlink import mavutil
 from pymavlink.rotmat import Vector3
+
+from ardupilot_methodic_configurator import _
 
 # fit an order 3 polynomial
 POLY_ORDER = 3
@@ -55,6 +59,7 @@ class Coefficients:  # pylint: disable=too-many-instance-attributes
         self.atcal: dict = {}
         self.gofs: dict = {}
         self.aofs: dict = {}
+        self.ascale: dict[int, dict[str, float]] = {}
 
     def set_accel_poly(self, imu: int, axis: str, values) -> None:
         if imu not in self.acoef:
@@ -136,6 +141,23 @@ class Coefficients:  # pylint: disable=too-many-instance-attributes
             self.correction(self.gcoef[imu], imu, temperature, "Z", cal_temp),
         )
 
+    def temperature_correction(
+        self, imu: int, coefficients: list[float], temperatures: np.ndarray, cal_temp: float
+    ) -> np.ndarray:
+        """Evaluate the fit over its calibrated temperature range relative to the calibration temperature."""
+        tmin, tmax = self.tmin[imu], self.tmax[imu]
+        if -100 < tmin <= tmax:
+            temperatures = np.clip(temperatures, tmin, tmax)
+            cal_temp = constrain(cal_temp, tmin, tmax)
+        poly = np.poly1d(coefficients)
+        return poly(temperatures - TEMP_REF) - poly(cal_temp - TEMP_REF)  # type: ignore[no-any-return]
+
+    def copy_fit(self, imu: int, source: "Coefficients") -> None:
+        """Copy the polynomial coefficients and bounds for one IMU."""
+        self.acoef[imu] = deepcopy(source.acoef.get(imu, {}))
+        self.gcoef[imu] = deepcopy(source.gcoef.get(imu, {}))
+        self.tmin[imu], self.tmax[imu] = source.tmin[imu], source.tmax[imu]
+
     def param_string(self, imu: int) -> str:
         params = ""
         params += f"INS_TCAL{imu + 1}_ENABLE 1\n"
@@ -143,9 +165,10 @@ class Coefficients:  # pylint: disable=too-many-instance-attributes
         params += f"INS_TCAL{imu + 1}_TMAX {self.tmax[imu]:.1f}\n"
         for p in range(POLY_ORDER):
             for axis in AXES:
-                params += (
-                    f"INS_TCAL{imu + 1}_ACC{p + 1}_{axis} {self.acoef[imu][axis][POLY_ORDER - (p + 1)] * SCALE_FACTOR:.9f}\n"
-                )
+                # The fit uses scaled IMU samples, while firmware applies TCAL before scaling.
+                accel_scale = self.ascale.get(imu, {}).get(axis, 1.0)
+                coefficient = self.acoef[imu][axis][POLY_ORDER - (p + 1)] / accel_scale
+                params += f"INS_TCAL{imu + 1}_ACC{p + 1}_{axis} {coefficient * SCALE_FACTOR:.9f}\n"
         for p in range(POLY_ORDER):
             for axis in AXES:
                 params += (
@@ -312,11 +335,18 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
     data = IMUData()
 
     c = Coefficients()
+    onboard = Coefficients()
+    saved_onboard = Coefficients()
+    pending_fits: set[int] = set()
+    finished_learning: set[int] = set()
+    seen_parameters: set[str] = set()
     orientation = 0
 
     stop_capture = [False] * 3
 
     messages = ["PARM", "TCLR"] if tclr else ["PARM", "IMU"]
+    if log_parm and not no_graph and "MSG" in mlog.name_to_id:
+        messages.append("MSG")
 
     # Pre-compile regular expressions used frequently inside the loop
     enable_pattern = re.compile(r"^INS_TCAL(\d)_ENABLE$")
@@ -326,6 +356,8 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
     gyr_caltemp_pattern = re.compile(r"^INS_GYR(\d)_CALTEMP")
     acc_caltemp_pattern = re.compile(r"^INS_ACC(\d)_CALTEMP")
     offset_pattern = re.compile(r"^INS_(ACC|GYR)(\d?)OFFS_([XYZ])$")
+    accel_scale_pattern = re.compile(r"^INS_ACC([1-3]?)SCAL_([XYZ])$")
+    completion_pattern = re.compile(r"^TCAL\[([1-3])\]: completed calibration\b")
 
     total_msgs = 0
     for mtype in messages:
@@ -348,7 +380,18 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
                 pct = new_pct
 
         msg_type = msg.get_type()
+        if msg_type == "MSG":
+            m = completion_pattern.match(msg.Message)
+            if m:
+                imu = int(m.group(1)) - 1
+                if c.enable[imu] == 2 and not stop_capture[imu]:
+                    finished_learning.add(imu)
+            continue
         if msg_type == "PARM":
+            # Startup snapshots include defaults. For older logs, a repeated name signals an update.
+            default = getattr(msg, "Default", None)
+            is_update = msg.Name in seen_parameters if default is None else math.isnan(default)
+            seen_parameters.add(msg.Name)
             # build up the old coefficients so we can remove the impact of
             # existing coefficients from the data
             m = enable_pattern.match(msg.Name)
@@ -358,9 +401,13 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
                     continue
                 if msg.Value == 1 and c.enable[imu] == 2:
                     logging.info("TCAL[%d] enabled", imu)
+                    # The firmware logs completion before it queues the enable change.
+                    # A manual enable change lacks that confirmation.
+                    if imu in finished_learning and -100 < onboard.tmin[imu] <= onboard.tmax[imu]:
+                        saved_onboard.copy_fit(imu, onboard)
                     stop_capture[imu] = True
                     continue
-                if msg.Value == 0 and c.enable[imu] == 1:
+                if msg.Value == 0 and c.enable[imu] in (1, 2):
                     logging.info("TCAL[%d] disabled", imu)
                     stop_capture[imu] = True
                     continue
@@ -374,10 +421,15 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
                 axis = m.group(4)
                 if stop_capture[imu]:
                     continue
-                if stype == "ACC":
-                    c.set_acoeff(imu, axis, p, msg.Value / SCALE_FACTOR)
-                if stype == "GYR":
-                    c.set_gcoeff(imu, axis, p, msg.Value / SCALE_FACTOR)
+                if c.enable[imu] == 2 and is_update:
+                    pending_fits.add(imu)
+                # Learning saves coefficients before the firmware starts applying them.
+                targets = (onboard,) if c.enable[imu] == 2 else (c, onboard)
+                for coefficients in targets:
+                    if stype == "ACC":
+                        coefficients.set_acoeff(imu, axis, p, msg.Value / SCALE_FACTOR)
+                    else:
+                        coefficients.set_gcoeff(imu, axis, p, msg.Value / SCALE_FACTOR)
                 continue
             m = tmin_pattern.match(msg.Name)
             if m:
@@ -385,6 +437,7 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
                 if stop_capture[imu]:
                     continue
                 c.set_tmin(imu, msg.Value)
+                onboard.set_tmin(imu, msg.Value)
                 continue
             m = tmax_pattern.match(msg.Name)
             if m:
@@ -392,6 +445,11 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
                 if stop_capture[imu]:
                     continue
                 c.set_tmax(imu, msg.Value)
+                onboard.set_tmax(imu, msg.Value)
+                # The firmware saves TMAX after both sensor fits and TMIN.
+                if is_update and imu in pending_fits and -100 < onboard.tmin[imu] <= onboard.tmax[imu]:
+                    saved_onboard.copy_fit(imu, onboard)
+                    pending_fits.discard(imu)
                 continue
             m = gyr_caltemp_pattern.match(msg.Name)
             if m:
@@ -416,8 +474,15 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
                     continue
                 if stype == "ACC":
                     c.set_aoffset(imu, axis, msg.Value)
-                if stype == "GYR":
+                # IMU records already have the static gyro offset removed.
+                if stype == "GYR" and tclr:
                     c.set_goffset(imu, axis, msg.Value)
+                continue
+            m = accel_scale_pattern.match(msg.Name)
+            if m and not tclr:
+                imu = int(m.group(1) or "1") - 1
+                if not stop_capture[imu]:
+                    c.ascale.setdefault(imu, {})[m.group(2)] = msg.Value or 1.0
                 continue
             if msg.Name == "AHRS_ORIENTATION":
                 orientation = int(msg.Value)
@@ -459,7 +524,13 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
                 sys.exit(1)
 
             if c.enable[imu] == 1:
-                acc -= c.correction_accel(imu, temp)
+                accel_correction = c.correction_accel(imu, temp)
+                scale = c.ascale.get(imu, {})
+                acc -= Vector3(
+                    accel_correction.x * scale.get("X", 1.0),
+                    accel_correction.y * scale.get("Y", 1.0),
+                    accel_correction.z * scale.get("Z", 1.0),
+                )
                 gyr -= c.correction_gyro(imu, temp)
 
             time = msg.TimeUS * 1.0e-6
@@ -485,6 +556,9 @@ def IMUfit(  # noqa: C901, PLR0912, PLR0915, N802, pylint: disable=too-many-loca
         return
     num_imus = len(data.IMUs())
 
+    for imu in data.IMUs():
+        if clog.enable[imu] == 2:
+            clog.copy_fit(imu, saved_onboard)
     generate_tempcal_gyro_figures(figpath, data, c, clog, num_imus, log_parm)
 
     if progress_callback:
@@ -503,6 +577,7 @@ def generate_calibration_file(  # pylint: disable=too-many-locals
 ) -> tuple[Coefficients, Coefficients]:
     clog = c
     c = Coefficients()
+    c.ascale = clog.ascale
 
     if progress_callback:
         progress = 220
@@ -551,6 +626,14 @@ def generate_calibration_file(  # pylint: disable=too-many-locals
     return c, clog
 
 
+def _label_tempcal_axes(plot: Axes, samples: dict[str, np.ndarray], title: str) -> None:
+    temperature_axis = plot.twinx()
+    temperature_axis.plot(samples["time"], samples["T"], label="Temperature(C)", color="black")
+    temperature_axis.legend(loc="upper right")
+    plot.legend(loc="upper left")
+    plot.set_title(title)
+
+
 def generate_tempcal_gyro_figures(  # pylint: disable=too-many-arguments, too-many-positional-arguments
     figpath: str | None, data: IMUData, c: Coefficients, clog: Coefficients, num_imus: int, log_parm: bool
 ) -> None:
@@ -560,28 +643,31 @@ def generate_tempcal_gyro_figures(  # pylint: disable=too-many-arguments, too-ma
 
     for imu in data.IMUs():
         scale = math.degrees(1)
+        cal_temp = clog.gtcal.get(imu, TEMP_REF)
+        offsets = clog.gofs.get(imu, {})
         for axis in AXES:
             axs[imu].plot(data.gyro[imu]["time"], data.gyro[imu][axis] * scale, label=f"Uncorrected {axis}")
         for axis in AXES:
-            poly = np.poly1d(c.gcoef[imu][axis])
-            trel = data.gyro[imu]["T"] - TEMP_REF
-            correction = poly(trel)
-            axs[imu].plot(data.gyro[imu]["time"], (data.gyro[imu][axis] - correction) * scale, label=f"Corrected {axis}")
-        if log_parm:
-            for axis in AXES:
-                if clog.enable[imu] == 0.0:
-                    logging.info("IMU[%d] disabled in log params", imu)
-                    continue
-                poly = np.poly1d(clog.gcoef[imu][axis])
-                correction = poly(data.gyro[imu]["T"] - TEMP_REF) - poly(clog.gtcal[imu] - TEMP_REF) + clog.gofs[imu][axis]
-                axs[imu].plot(
-                    data.gyro[imu]["time"], (data.gyro[imu][axis] - correction) * scale, label=f"Corrected {axis} (log parm)"
+            correction = c.temperature_correction(imu, c.gcoef[imu][axis], data.gyro[imu]["T"], cal_temp) + offsets.get(
+                axis, 0.0
+            )
+            axs[imu].plot(
+                data.gyro[imu]["time"],
+                (data.gyro[imu][axis] - correction) * scale,
+                label=_("Offline fit ({axis})").format(axis=axis),
+            )
+        if log_parm and clog.enable[imu] != 0:
+            for axis, coefficients in clog.gcoef.get(imu, {}).items():
+                correction = clog.temperature_correction(imu, coefficients, data.gyro[imu]["T"], cal_temp) + offsets.get(
+                    axis, 0.0
                 )
-        ax2 = axs[imu].twinx()
-        ax2.plot(data.gyro[imu]["time"], data.gyro[imu]["T"], label="Temperature(C)", color="black")
-        ax2.legend(loc="upper right")
-        axs[imu].legend(loc="upper left")
-        axs[imu].set_title(f"IMU[{imu}] Gyro (deg/s)")
+                axs[imu].plot(
+                    data.gyro[imu]["time"],
+                    (data.gyro[imu][axis] - correction) * scale,
+                    linestyle="--",
+                    label=_("ArduPilot onboard fit ({axis})").format(axis=axis),
+                )
+        _label_tempcal_axes(axs[imu], data.gyro[imu], f"IMU[{imu}] Gyro (deg/s)")
 
     if figpath:
         _fig.savefig(os.path.join(figpath, "tempcal_gyro.png"))
@@ -595,31 +681,28 @@ def generate_tempcal_accel_figures(  # pylint: disable=too-many-arguments, too-m
         axs = [axs]
 
     for imu in data.IMUs():
+        cal_temp = clog.atcal.get(imu, TEMP_REF)
+        offsets = {axis: data.accel_at_temp(imu, axis, cal_temp) for axis in AXES}
         for axis in AXES:
-            ofs = data.accel_at_temp(imu, axis, clog.atcal.get(imu, TEMP_REF))
-            axs[imu].plot(data.accel[imu]["time"], data.accel[imu][axis] - ofs, label=f"Uncorrected {axis}")
+            axs[imu].plot(data.accel[imu]["time"], data.accel[imu][axis] - offsets[axis], label=f"Uncorrected {axis}")
         for axis in AXES:
-            poly = np.poly1d(c.acoef[imu][axis])
-            trel = data.accel[imu]["T"] - TEMP_REF
-            correction = poly(trel)
-            ofs = data.accel_at_temp(imu, axis, clog.atcal.get(imu, TEMP_REF))
-            axs[imu].plot(data.accel[imu]["time"], (data.accel[imu][axis] - ofs) - correction, label=f"Corrected {axis}")
-        if log_parm:
-            for axis in AXES:
-                if clog.enable[imu] == 0.0:
-                    logging.info("IMU[%d] disabled in log params", imu)
-                    continue
-                poly = np.poly1d(clog.acoef[imu][axis])
-                ofs = data.accel_at_temp(imu, axis, clog.atcal[imu])
-                correction = poly(data.accel[imu]["T"] - TEMP_REF) - poly(clog.atcal[imu] - TEMP_REF)
+            correction = c.temperature_correction(imu, c.acoef[imu][axis], data.accel[imu]["T"], cal_temp)
+            axs[imu].plot(
+                data.accel[imu]["time"],
+                (data.accel[imu][axis] - offsets[axis]) - correction,
+                label=_("Offline fit ({axis})").format(axis=axis),
+            )
+        if log_parm and clog.enable[imu] != 0:
+            for axis, coefficients in clog.acoef.get(imu, {}).items():
+                scale = clog.ascale.get(imu, {}).get(axis, 1.0)
+                correction = clog.temperature_correction(imu, coefficients, data.accel[imu]["T"], cal_temp) * scale
                 axs[imu].plot(
-                    data.accel[imu]["time"], (data.accel[imu][axis] - ofs) - correction, label=f"Corrected {axis} (log parm)"
+                    data.accel[imu]["time"],
+                    (data.accel[imu][axis] - offsets[axis]) - correction,
+                    linestyle="--",
+                    label=_("ArduPilot onboard fit ({axis})").format(axis=axis),
                 )
-        ax2 = axs[imu].twinx()
-        ax2.plot(data.accel[imu]["time"], data.accel[imu]["T"], label="Temperature(C)", color="black")
-        ax2.legend(loc="upper right")
-        axs[imu].legend(loc="upper left")
-        axs[imu].set_title(f"IMU[{imu}] Accel (m/s^2)")
+        _label_tempcal_axes(axs[imu], data.accel[imu], f"IMU[{imu}] Accel (m/s^2)")
 
     if figpath:
         _fig.savefig(os.path.join(figpath, "tempcal_acc.png"))
