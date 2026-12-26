@@ -637,6 +637,33 @@ def test_readings_after_landing_are_not_compared_with_the_ground_clearance() -> 
     assert "Rangefinder 1 read a median of 0.10 m on the ground before arming" in outcomes[-1].message
 
 
+@pytest.mark.parametrize("arming_message", ["ARM", "POWR"])
+def test_readings_after_a_flight_without_rangefinder_data_are_not_readings_before_arming(arming_message: str) -> None:
+    """
+    Do not suggest a ground clearance measured after landing when the first flight has no rangefinder readings.
+
+    GIVEN a flight from 1 s to 50 s without RFND rows, as when its LOG_BITMASK bit is set only afterwards,
+    and a rangefinder that reads 0.80 m from 60 s, on the ground after landing,
+    WHEN the rangefinder analysis runs against RNGFND1_GNDCLR at 0.10 m,
+    THEN the ground clearance is not compared, whether the armed time comes from ARM or from POWR Safety.
+    """
+    times = [round(60.0 + 0.1 * i, 1) for i in range(10)]
+    if arming_message == "ARM":
+        log = _log([GOOD] * 10, distances=[0.80] * 10, TimeUS=times, arm=((1.0, 1.0), (50.0, 0.0)))
+    else:
+        log = _with_safety(
+            _log([GOOD] * 10, distances=[0.80] * 10, TimeUS=times, arm=None),
+            (0.0, SAFETY_DISARMED),
+            (1.0, SAFETY_ARMED),
+            (50.0, SAFETY_DISARMED),
+        )
+
+    outcomes = _analyse(log, {"RNGFND1_GNDCLR": 0.10})
+
+    assert not _warnings(outcomes)
+    assert "Rangefinder 1 has no good readings before arming" in outcomes[-1].message
+
+
 def test_a_gap_in_the_log_does_not_count_as_time_in_a_status() -> None:
     """
     Count the time of the logged readings only.
