@@ -34,6 +34,7 @@ def translatable_strings() -> None:
     _vehicle_components_strings = _("Frame")
     _vehicle_components_strings = _("Frame class")
     _vehicle_components_strings = _("GNSS Receiver")
+    _vehicle_components_strings = _("MAVLink System ID")
     _vehicle_components_strings = _("MCU Series")
     _vehicle_components_strings = _("Manufacturer")
     _vehicle_components_strings = _("Model")
@@ -101,6 +102,9 @@ def translatable_descriptions() -> None:  # noqa: PLR0915 # pylint: disable=too-
     _vehicle_components_descriptions = _("How this component connects to the flight controller")
     _vehicle_components_descriptions = _("Information about the firmware running on a component")
     _vehicle_components_descriptions = _("Low voltage threshold per cell when battery should be changed (e.g., 3.5V)")
+    _vehicle_components_descriptions = _(
+        "MAVLink system ID of the vehicle (MAV_SYSID), must match the ExpressLRS MAVLink receiver Target SysID"
+    )
     _vehicle_components_descriptions = _("Main power source for the vehicle")
     _vehicle_components_descriptions = _("Maximum take-off weight in kilograms")
     _vehicle_components_descriptions = _("Maximum voltage per cell when fully charged (e.g., 4.2V for LiPo)")

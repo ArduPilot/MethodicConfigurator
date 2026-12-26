@@ -136,7 +136,7 @@ class TestComponentDataModelBase:
 
         assert result == (True, "saved")
         filesystem.save_vehicle_components_json_data.assert_called_once_with(
-            basic_model.get_component_data(), "/vehicle/project"
+            basic_model.get_component_data_to_save(), "/vehicle/project"
         )
 
     def test_system_retrieves_component_values_from_nested_paths(self, basic_model) -> None:
@@ -329,7 +329,7 @@ class TestComponentDataModelBase:
         assert components["Flight Controller"] == {
             "Product": {},
             "Firmware": {},
-            "Specifications": {"MCU Series": "Unknown"},
+            "Specifications": {"MCU Series": "Unknown", "MAVLink System ID": 1},
             "Notes": "",
         }
         data = model.get_component_data()
@@ -2142,7 +2142,7 @@ class TestSavedComponentStructure:
         assert components["Flight Controller"] == {
             "Product": {},
             "Firmware": {},
-            "Specifications": {"MCU Series": "Unknown"},
+            "Specifications": {"MCU Series": "Unknown", "MAVLink System ID": 1},
             "Notes": "",
         }
         assert components["Frame"] == {"Specifications": {"TOW min Kg": 1, "TOW max Kg": 1, "Frame class": "Undefined"}}
@@ -2187,7 +2187,9 @@ class TestSavedComponentStructure:
             "FC Connection": {"Type": "None", "Protocol": "None"},
         }
         expected = {**original, "Program version": __version__}
-        expected["Components"] = {**original["Components"], "Rangefinder": rangefinder_default}
+        expected["Components"] = deepcopy({**original["Components"], "Rangefinder": rangefinder_default})
+        # ... and the MAVLink system ID of the ArduPilot default
+        expected["Components"]["Flight Controller"]["Specifications"]["MAVLink System ID"] = 1
         assert loaded == expected
         assert data == original
         before_reopening = deepcopy(loaded)

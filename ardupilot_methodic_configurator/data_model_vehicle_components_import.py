@@ -33,12 +33,14 @@ from ardupilot_methodic_configurator.data_model_rangefinder import (
     rangefinder_parameter_integer,
     rangefinder_ports_for_type,
 )
-from ardupilot_methodic_configurator.data_model_vehicle_components_base import ComponentDataModelBase
+from ardupilot_methodic_configurator.data_model_vehicle_components_base import SYSTEM_ID_PATH, ComponentDataModelBase
 from ardupilot_methodic_configurator.data_model_vehicle_components_validation import (
     BATT_MONITOR_CONNECTION,
     ESC_TELEMETRY_ONLY_PROTOCOLS,
     GNSS_RECEIVER_CONNECTION,
+    MAVLINK2_SERIAL_PROTOCOL,
     PWM_OUT_PORTS,
+    RC_MAVLINK2_PROTOCOL,
     RC_PROTOCOLS_DICT,
     SERIAL_PROTOCOLS_DICT,
     SERVO_FUNCTION_ESC_CONTROL,
@@ -230,8 +232,31 @@ class ComponentDataModelImport(ComponentDataModelBase):
         if not esc_is_serial:
             self._set_esc_type_from_fc_parameters(fc_parameters, doc)
 
+        self.set_system_id_from_fc_parameters(fc_parameters)
         self._set_battery_type_from_fc_parameters(fc_parameters)
         self._set_motor_poles_from_fc_parameters(fc_parameters)
+
+    def set_system_id_from_fc_parameters(self, fc_parameters: dict[str, float], replace_existing: bool = False) -> None:
+        """
+        Take the system ID of the flight controller, unless the project or the user already has one.
+
+        A new project only has the ID of its vehicle template, use replace_existing to not keep that one.
+        """
+        has_id = self._has_own_system_id or self.get_component_value(SYSTEM_ID_PATH) not in (None, "", 1)
+        if has_id and not replace_existing:
+            return
+        # MAV_SYSID was called SYSID_THISMAV before ArduPilot 4.7
+        param_name = "MAV_SYSID" if "MAV_SYSID" in fc_parameters else "SYSID_THISMAV"
+        if param_name not in fc_parameters:
+            return
+        try:
+            system_id = int(fc_parameters[param_name])
+        except (ValueError, TypeError):
+            logging_error(_("Invalid non-integer value for %s: %s"), param_name, fc_parameters[param_name])
+            return
+        if 1 <= system_id <= 255:
+            self.set_component_value(SYSTEM_ID_PATH, system_id)
+            self._has_own_system_id = True
 
     def _set_gnss_type_from_fc_parameters(self, fc_parameters: dict) -> None:
         """Process GNSS receiver parameters and update the data model."""
@@ -340,8 +365,26 @@ class ComponentDataModelImport(ComponentDataModelBase):
         self._process_rc_protocols(fc_parameters)
         return self._process_serial_components(fc_parameters)
 
+    def _is_elrs_mavlink_receiver_port(self, serial: str, fc_parameters: dict) -> bool:
+        """
+        Tell if the project has an ExpressLRS MAVLink receiver on this port, and the flight controller agrees.
+
+        Such a port has SERIALx_PROTOCOL 2 and RC_PROTOCOLS 1, which look like a telemetry port and an
+        auto-detecting receiver, so the saved choice in the project must win over the flight controller values.
+        """
+        return (
+            self.get_component_value(("RC Receiver", "FC Connection", "Type")) == serial
+            and self.get_component_value(("RC Receiver", "FC Connection", "Protocol")) == RC_MAVLINK2_PROTOCOL
+            and fc_parameters.get(f"{serial}_PROTOCOL") == MAVLINK2_SERIAL_PROTOCOL
+            # any other RC protocol means the receiver was changed outside this software
+            and fc_parameters.get("RC_PROTOCOLS", 1) == 1
+        )
+
     def _process_rc_protocols(self, fc_parameters: dict) -> None:
         """Process RC_PROTOCOLS parameter and set RC receiver protocol and type."""
+        rc_type = str(self.get_component_value(("RC Receiver", "FC Connection", "Type")) or "")
+        if self._is_elrs_mavlink_receiver_port(rc_type, fc_parameters):
+            return
         if "RC_PROTOCOLS" in fc_parameters:
             try:
                 rc_protocols_nr = int(fc_parameters["RC_PROTOCOLS"])
@@ -371,14 +414,25 @@ class ComponentDataModelImport(ComponentDataModelBase):
                         rc_protocols_nr,
                     )
 
+    def _set_rcin_receiver_port(self, serial: str) -> None:
+        """Connect the RC receiver to a port that is set to RCIN."""
+        self.set_component_value(("RC Receiver", "FC Connection", "Type"), serial)
+        # Protocol is set by RC_PROTOCOLS processing, not SERIAL_PROTOCOLS,
+        # but a receiver on an RCIN port is not an ExpressLRS MAVLink receiver (anymore)
+        if self.get_component_value(("RC Receiver", "FC Connection", "Protocol")) == RC_MAVLINK2_PROTOCOL:
+            self.set_component_value(("RC Receiver", "FC Connection", "Protocol"), "All")
+
     def _process_serial_components(self, fc_parameters: dict) -> bool:  # pylint: disable=too-many-branches
         """Process serial port components and return True if ESC is serial controlled."""
-        rc = telem = gnss = 1
+        telem = gnss = 1
         # esc counts FC->ESC *control* serial protocols only (FETtecOneWire, Torqeedo, CoDevESC).
         # Telemetry-only protocols (ESC Telemetry=16, Scripting=28) do NOT count here because
         # FC->ESC is still PWM/DShot/BDShot in those cases and _set_esc_type_from_fc_parameters must run.
         esc = 1
         esc_telemetry_set = False  # True once ESC->FC Telemetry is populated from a serial port
+        # Look for the ExpressLRS MAVLink receiver before any port can change the receiver connection Type
+        elrs_port = next((port for port in SERIAL_PORTS if self._is_elrs_mavlink_receiver_port(port, fc_parameters)), None)
+        rc = 2 if elrs_port else 1  # 2: the receiver is taken, another RCIN port must not replace it
         for serial in SERIAL_PORTS:
             if serial + "_PROTOCOL" not in fc_parameters:
                 continue
@@ -399,12 +453,12 @@ class ComponentDataModelImport(ComponentDataModelBase):
 
             component = SERIAL_PROTOCOLS_DICT[index_str].get("component")
             protocol = SERIAL_PROTOCOLS_DICT[index_str].get("protocol")
-            if component is None:
+            # MAVLink2 on the ExpressLRS receiver port is not a telemetry radio
+            if component is None or serial == elrs_port:
                 continue
 
             if component == "RC Receiver" and rc == 1:
-                self.set_component_value(("RC Receiver", "FC Connection", "Type"), serial)
-                # Note: Protocol is set by RC_PROTOCOLS processing, not SERIAL_PROTOCOLS
+                self._set_rcin_receiver_port(serial)
                 rc += 1
             elif component == "Telemetry" and telem == 1:
                 self.set_component_value(("Telemetry", "FC Connection", "Type"), serial)

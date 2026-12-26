@@ -1367,6 +1367,7 @@ class TestUIInitializationWorkflows:
 
         # Assert: Data model should be post-initialized
         data_model.post_init.assert_called_once_with(mock_filesystem.doc_dict, {}, mock_filesystem.file_parameters)
+        data_model.set_system_id_from_fc_parameters.assert_called_once_with({})
 
 
 class TestVehicleImageDisplayWorkflows:

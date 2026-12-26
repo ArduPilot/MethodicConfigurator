@@ -2998,6 +2998,7 @@ class TestSavedConnectionChoices:
                     "Ghost",
                     "MAVRadio",
                     "SITL UDP",
+                    "MAVLink2",
                 ),
             ),
             ("Telemetry", "None", "None", ("None",)),

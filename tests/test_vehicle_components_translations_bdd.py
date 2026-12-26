@@ -11,6 +11,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import json
+import runpy
 from pathlib import Path
 
 from gettext_capture_helper import capture_gettext_calls
@@ -74,3 +75,20 @@ class TestVehicleComponentsTranslationHelpers:
         )
 
         assert component_names - set(captured_values) == set()
+
+    def test_every_schema_specification_name_is_translatable(self, monkeypatch) -> None:
+        """
+        Every specification the editor can show has a translatable name.
+
+        GIVEN: The schema defines specifications, some of which no vehicle template contains
+        WHEN: The translation file generator reads them from the schema
+        THEN: Each of them is among the translatable strings
+        """
+        schema_file = Path(vehicle_components.__file__).with_name("vehicle_components_schema.json")
+        generator_file = Path(__file__).resolve().parent.parent / "update_vehicle_components_translation.py"
+
+        names = runpy.run_path(str(generator_file))["extract_specification_names_from_schema"](str(schema_file))
+        captured_values = capture_gettext_calls(monkeypatch, vehicle_components, vehicle_components.translatable_strings)
+
+        assert "MAVLink System ID" in names
+        assert not set(names) - set(captured_values)
