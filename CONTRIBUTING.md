@@ -60,6 +60,18 @@ The above scripts will:
 * Set up pre-commit hooks for linting and formatting
 * Install GNU gettext tools for internationalization support
 
+### Upgrading the Python patch version on Windows
+
+From the repository root, run the following in PowerShell with the virtual environment deactivated:
+
+```powershell
+.\scripts\upgrade_venv_python.ps1
+```
+
+The script uses uv to install the pinned Python patch and updates the existing `.venv` in place.
+Recreate the environment when changing Python major or minor versions or when using `--system-site-packages`.
+If you installed uv with `SetupDeveloperPC.bat` and need to update it, run `python -m pip install --upgrade uv`.
+
 ### Pymavlink fast log indexing
 
 The uv project configuration enables pymavlink's native DataFlash indexer when it builds

@@ -15,6 +15,7 @@
     "*.sh",
     "*.bash",
     "*.bat",
+    "scripts/*.ps1",
     "scripts/*.py",
     "tests/*.sh",
     "tests/*.bash",
@@ -111,6 +112,15 @@
       "allowedVersions": "/^3\\.15\\.\\d+$/",
       "groupName": "Python 3.15",
       "automerge": false
+    },
+    {
+      "description": "Review the venv upgrade script's uv minimum alongside Python patch updates",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["astral-sh/uv"],
+      "matchFileNames": ["scripts/upgrade_venv_python.ps1"],
+      "groupName": "Python 3.15",
+      "automerge": false
     }
   ],
   "pin": {"enabled": true},
@@ -133,6 +143,25 @@
       "datasourceTemplate": "python-version",
       "depNameTemplate": "python",
       "versioningTemplate": "python"
+    },
+    {
+      "customType": "regex",
+      "description": "Update the Python version used by the local venv upgrade script",
+      "managerFilePatterns": ["/^scripts\\/upgrade_venv_python\\.ps1$/"],
+      "matchStrings": ["\\$PythonVersion = '(?<currentValue>3\\.15\\.\\d+)'"],
+      "datasourceTemplate": "python-version",
+      "depNameTemplate": "python",
+      "versioningTemplate": "python"
+    },
+    {
+      "customType": "regex",
+      "description": "Update the minimum uv version used by the local venv upgrade script",
+      "managerFilePatterns": ["/^scripts\\/upgrade_venv_python\\.ps1$/"],
+      "matchStrings": ["\\$MinimumUvVersion = \\[version\\]'(?<currentValue>\\d+\\.\\d+\\.\\d+)'"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "astral-sh/uv",
+      "extractVersionTemplate": "^v?(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver"
     },
     {
       "customType": "regex",
