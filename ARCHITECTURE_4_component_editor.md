@@ -207,6 +207,13 @@ The GUI uses these rules as the user edits. MCP stages each batch on a private c
 dependent fields, and validates the result before asking the user to confirm the full diff.
 The parameter editor applies accepted changes, rebuilds the derived parameters, and handles saving.
 
+Vehicle mission and operating context is stored separately from hardware under the top-level `usecase` object in
+`vehicle_components.json`. The component editor displays these optional free-text fields in its standalone window.
+Loading older vehicle files fills missing fields with empty strings. The MCP component inspection response returns
+the saved `usecase` alongside `components`, and `usecase_fields` provides each field's schema description. The
+session-guarded `amc_set_vehicle_usecase` tool confirms edits in AMC, stages them in memory, and can save the vehicle
+components file on request.
+
 ### Integration Points
 
 - **Directory Selection**: Receives vehicle directory path

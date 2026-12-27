@@ -190,7 +190,7 @@ class EditorSession:
                 window.refresh_live_parameters, check_cancelled=request.check_deadline, progress=request.progress
             )
         result = tool.invoke(services, arguments, editor_session_id=self.session_id)
-        if tool.method is EditorOperations.amc_set_vehicle_component_values:
+        if tool.method in (EditorOperations.amc_set_vehicle_component_values, EditorOperations.amc_set_vehicle_usecase):
             window.reload_inline_component_editor()
         if editing and (not result.is_error or window.parameter_editor.current_file == expected):
             window.refresh_current_step_table()

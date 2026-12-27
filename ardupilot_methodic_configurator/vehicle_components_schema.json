@@ -96,6 +96,41 @@
       "additionalProperties": false,
       "description": "Collection of all components that make up the vehicle system"
     },
+    "usecase": {
+      "type": "object",
+      "description": "Intended use and operating constraints for the vehicle configuration",
+      "properties": {
+        "mission": {
+          "type": "string",
+          "description": "What the vehicle is intended to do, including flight modes, tasks, and typical mission duration"
+        },
+        "payload": {
+          "type": "string",
+          "description": "Payload type, mass, mounting location, and whether it changes between flights"
+        },
+        "flight_environment": {
+          "type": "string",
+          "description": "Where and in what conditions the vehicle will operate, including altitude, weather, obstacles, and GNSS availability"
+        },
+        "performance_goals": {
+          "type": "string",
+          "description": "Desired endurance, speed, precision, stability, range, or other measurable outcomes"
+        },
+        "pilot_experience": {
+          "type": "string",
+          "description": "Pilot experience and who will operate or supervise the vehicle"
+        },
+        "risk_limits": {
+          "type": "string",
+          "description": "Operational boundaries and safety limits, such as test area, people nearby, allowed altitude, and abort conditions"
+        },
+        "additional_information": {
+          "type": "string",
+          "description": "Other constraints, assumptions, or details that could affect configuration choices"
+        }
+      },
+      "additionalProperties": false
+    },
     "Program version": {
       "type": "string",
       "description": "Version of the program"

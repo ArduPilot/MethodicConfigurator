@@ -3049,6 +3049,38 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
     def get_vehicle_components(self) -> dict[str, Any]:
         return deepcopy((self._local_filesystem.vehicle_components_fs.data or {}).get("Components", {}))
 
+    def get_vehicle_usecase(self) -> dict[str, str]:
+        """Return the saved mission and operating context for the active vehicle."""
+        usecase = (self._local_filesystem.vehicle_components_fs.data or {}).get("usecase", {})
+        return deepcopy(usecase) if isinstance(usecase, dict) else {}
+
+    def get_vehicle_usecase_fields(self) -> dict[str, dict[str, str]]:
+        """Return the usecase field types and descriptions from the vehicle schema."""
+        properties = self._local_filesystem.load_schema().get("properties", {}).get("usecase", {}).get("properties", {})
+        return {
+            name: {key: value for key, value in field.items() if key in ("type", "description") and isinstance(value, str)}
+            for name, field in properties.items()
+            if isinstance(field, dict)
+        }
+
+    def set_vehicle_usecase(self, changes: dict[str, str]) -> dict[str, dict[str, str]]:
+        """Apply validated usecase text changes to the in-memory vehicle data."""
+        data = self._local_filesystem.vehicle_components_fs.data
+        if data is None:
+            return {}
+        fields = self.get_vehicle_usecase_fields()
+        usecase = data.setdefault("usecase", {})
+        if not isinstance(usecase, dict):
+            return {}
+        updated = {}
+        for name, value in changes.items():
+            if name not in fields:
+                continue
+            old = usecase.get(name, "")
+            usecase[name] = value
+            updated[name] = {"old": old, "new": value}
+        return updated
+
     def project_identity(self) -> dict[str, str]:
         return {
             "vehicle_type": str(self._local_filesystem.vehicle_type),
@@ -3252,8 +3284,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         return self._local_filesystem.get_component(step)
 
     def _has_component_unsaved_changes(self) -> bool:
-        """Return True if the in-memory component data differs from what was last saved to disk."""
-        return self._local_filesystem.vehicle_components_fs.has_unsaved_changes("Components")
+        """Return True if in-memory hardware or usecase data differs from what was last saved."""
+        component_fs = self._local_filesystem.vehicle_components_fs
+        return component_fs.has_unsaved_changes("Components") or component_fs.has_unsaved_changes("usecase")
 
     def expected_derived_values(self, step: str | None = None) -> ParDict:
         """Evaluate component-derived values without changing staged edits."""

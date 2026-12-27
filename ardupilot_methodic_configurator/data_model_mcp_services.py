@@ -71,6 +71,14 @@ class ComponentChange(BaseModel):
     value: str | bool | int | float
 
 
+class UsecaseChange(BaseModel):
+    """One free-text vehicle usecase field update."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    value: str = Field(max_length=4000)
+
+
 def bounded(items: Iterable[Any], limit: int) -> list[Any]:
     result = list(items)
     if len(result) > limit:
@@ -717,7 +725,7 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         return issues
 
     def amc_get_vehicle_components(self, component: str | None = None) -> Result:
-        """Read the hardware configuration used to compute derived parameters."""
+        """Read hardware configuration, usecase values and their field descriptions."""
         components = self.editor.get_vehicle_components()
         if component:
             if component not in components:
@@ -731,6 +739,8 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         return {
             "ok": True,
             "components": components,
+            "usecase": self.editor.get_vehicle_usecase(),
+            "usecase_fields": self.editor.get_vehicle_usecase_fields(),
             "current_step_component": self.editor.get_current_component(),
             "schema_hints": hints,
             "has_unsaved_changes": self.editor.has_unsaved_component_changes(),
@@ -991,3 +1001,50 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
             result.update(ok=not error_occurred, message=message)
         result["has_unsaved_changes"] = self.editor.has_unsaved_component_changes()
         return result
+
+    def amc_set_vehicle_usecase(self, expected_step: str, changes: list[UsecaseChange], save: bool = False) -> Result:
+        """Update mission and operating context fields after confirmation in AMC; optionally save to disk."""
+        self.check_step(expected_step)
+        items = bounded(changes, 7)
+        names = [change.name for change in items]
+        if not items or len(names) != len(set(names)):
+            raise McpRequestError(McpErrorCode.INVALID_VALUE, "Provide unique usecase field names.")
+        fields = self.editor.get_vehicle_usecase_fields()
+        unknown = [name for name in names if name not in fields]
+        if unknown:
+            raise McpRequestError(McpErrorCode.INVALID_VALUE, "Unknown usecase field.", fields=unknown)
+        before = self.editor.get_vehicle_usecase()
+        proposed = {change.name: change.value for change in items}
+        changed = [
+            {"name": name, "old": before.get(name, ""), "new": value}
+            for name, value in proposed.items()
+            if before.get(name, "") != value
+        ]
+        if changed or save:
+            lines = [
+                f"{item['name']}\n{json.dumps(item['old'], ensure_ascii=False)} → "
+                f"{json.dumps(item['new'], ensure_ascii=False)}"
+                for item in changed
+            ]
+            question = (
+                _("Apply these usecase changes and save all pending vehicle component and usecase edits now?")
+                if save
+                else _("Apply these usecase changes in memory without saving them to disk?")
+            )
+            self.confirm("component_edit", "\n\n".join([question, *lines]))
+            self.check_step(expected_step)
+            if changed:
+                updated = self.editor.set_vehicle_usecase(proposed)
+                if set(updated) != set(proposed):
+                    raise McpRequestError(McpErrorCode.INVALID_VALUE, "The vehicle usecase could not be updated.")
+        if save:
+            error_occurred, message = self.editor.save_vehicle_components()
+            if error_occurred:
+                return {"ok": False, "changes": changed, "message": message}
+        return {
+            "ok": True,
+            "changes": changed,
+            "usecase": self.editor.get_vehicle_usecase(),
+            "saved": save,
+            "has_unsaved_changes": self.editor.has_unsaved_component_changes(),
+        }

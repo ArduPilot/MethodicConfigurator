@@ -104,7 +104,11 @@ If you use `.vscode/mcp.json`, keep the token out of version control.
 ## Working in the editor
 
 Try asking “Why is this step here?” or “Which parameters differ from the controller, and which steps set them?”
-The assistant can read documentation, inspect components, check the current step, and prepare edits and change reasons.
+The assistant can read documentation, inspect components and the saved vehicle use case, check the current step, and prepare edits and change reasons.
+`amc_get_vehicle_components` returns `usecase_fields` with the schema description for each field.
+Use `amc_set_vehicle_usecase` to stage free-text changes after reviewing AMC's confirmation. Pass the current
+`editor_session_id` and `expected_step`; set `save=true` to save the vehicle components file immediately, including
+other pending component edits.
 Review those edits in AMC. You decide when to save the step and press **Upload** to send the selected values.
 In simple mode the GUI uploads the whole step. Downloaded controller values reflect the last read.
 Ask for a live read to refresh them.

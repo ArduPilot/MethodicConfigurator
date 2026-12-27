@@ -97,12 +97,13 @@ and signals cancellation to the active operation. An in-flight controller call c
 | Operations (all names use the `amc_` prefix) | Effects |
 | --- | --- |
 | `get_status`, `get_current_step`, `get_step_parameters`, `get_parameter_documentation`, `search_parameters` | Read editor state and documentation |
-| `get_project_overview`, `get_parameter_provenance`, `validate_current_step`, `validate_step`, `get_vehicle_components` | Read project state |
+| `get_project_overview`, `get_parameter_provenance`, `validate_current_step`, `validate_step`, `get_vehicle_components` | Read project state, including usecase values and field descriptions |
 | `get_steps`, `get_step_diffs`, `get_param_info`, `get_firmware_defaults`, `get_upload_preview` | Read step values, validation, cached differences and local metadata |
 | `get_fc_parameters` | Read cached data or refresh values from the connected controller |
 | `set_parameter_values`, `set_change_reasons`, `add_parameters`, `set_upload_flags`, `set_manual_override` | Stage editor changes |
 | `delete_parameters` | Remove staged parameters after confirmation |
 | `set_vehicle_component_values` | Validate a copy, confirm, update the project and optionally save |
+| `set_vehicle_usecase` | Confirm and stage usecase text changes, optionally save the vehicle components file |
 | `navigate` | Run the editor's normal step-change workflow, including its save prompts |
 | `ftp_list`, `ftp_verify` | Inspect controller files |
 | `ftp_download`, `ftp_download_last_log` | Write local files under an allowed root |

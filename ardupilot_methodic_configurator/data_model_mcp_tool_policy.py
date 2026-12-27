@@ -143,6 +143,7 @@ TOOLS = (
     ),
     Tool("amc_set_upload_flags", EditorOperations.amc_set_upload_flags, replace(_EDIT, optional_confirmation="flag_edit")),
     Tool("amc_set_vehicle_component_values", EditorOperations.amc_set_vehicle_component_values, _EDIT),
+    Tool("amc_set_vehicle_usecase", EditorOperations.amc_set_vehicle_usecase, _EDIT),
     Tool("amc_validate_current_step", EditorOperations.amc_validate_current_step, _QUERY),
     Tool("amc_validate_step", EditorOperations.amc_validate_step, _QUERY),
     Tool("amc_ftp_delete", AmcMcpOperations.amc_ftp_delete, _REMOTE_CHANGE),

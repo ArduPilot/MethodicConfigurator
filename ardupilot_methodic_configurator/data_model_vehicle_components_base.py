@@ -136,6 +136,17 @@ class ComponentDataModelBase:
         """
         return self._data
 
+    def get_usecase_data(self) -> dict[str, str]:
+        """Return the vehicle's mission and operating context fields."""
+        usecase = self._data.get("usecase", {})
+        return usecase if isinstance(usecase, dict) else {}
+
+    def set_usecase_value(self, name: str, value: str) -> None:
+        """Update one free-text usecase field."""
+        usecase = self._data.setdefault("usecase", {})
+        if isinstance(usecase, dict) and name in usecase:
+            usecase[name] = value
+
     def get_component_value(self, path: ComponentPath) -> ComponentData | ComponentValue:
         """Get a specific component value from the data structure."""
         data_path = self._data["Components"]
@@ -323,6 +334,15 @@ class ComponentDataModelBase:
         default_structure = {
             "Format version": 1,
             "Program version": __version__,
+            "usecase": {
+                "mission": "",
+                "payload": "",
+                "flight_environment": "",
+                "performance_goals": "",
+                "pilot_experience": "",
+                "risk_limits": "",
+                "additional_information": "",
+            },
             "Components": {
                 "Battery": {
                     "Specifications": {

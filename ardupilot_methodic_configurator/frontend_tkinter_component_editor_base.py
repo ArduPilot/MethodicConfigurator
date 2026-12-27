@@ -481,8 +481,51 @@ class ComponentEditorWindowBase(BaseWindow):  # pylint: disable=too-many-instanc
         finally:
             self._populating = False
 
+        if self._embedded_parent_frame is None:
+            self._add_usecase_section(self.scroll_frame.view_port)
+
         # Scroll to the top after (re-)populating
         self.scroll_frame.scroll_to_top()
+
+    def _add_usecase_section(self, parent: tk.Widget) -> None:
+        """Add editable mission and operating context fields to the standalone editor."""
+        usecase = self.data_model.get_usecase_data()
+        schema = self.data_model.schema.schema.get("properties", {}).get("usecase", {}).get("properties", {})
+        section = ttk.LabelFrame(parent, text=_("Vehicle use case"))
+        section.pack(fill=tk.X, side=tk.TOP, pady=5, padx=5, anchor=tk.NW)
+        show_tooltip(section, _("Describe how and where this vehicle will be used to guide configuration decisions."))
+
+        labels = {
+            "mission": _("Mission"),
+            "payload": _("Payload"),
+            "flight_environment": _("Flight environment"),
+            "performance_goals": _("Performance goals"),
+            "pilot_experience": _("Pilot experience"),
+            "risk_limits": _("Risk limits"),
+            "additional_information": _("Additional information"),
+        }
+        for name, label_text in labels.items():
+            row = ttk.Frame(section)
+            row.pack(fill=tk.X, side=tk.TOP, pady=(0, 5), padx=5)
+            label = ttk.Label(row, text=label_text)
+            label.pack(side=tk.TOP, anchor=tk.W)
+            field = tk.Text(row, height=3, wrap=tk.WORD, undo=True)
+            field.pack(fill=tk.X, expand=True)
+            field.insert("1.0", usecase.get(name, ""))
+            field.edit_modified(False)
+            description = schema.get(name, {}).get("description", "")
+            if description:
+                show_tooltip(label, description)
+                show_tooltip(field, description)
+
+            def save_usecase_value(event: tk.Event, field_name: str = name) -> None:
+                widget = event.widget
+                if isinstance(widget, tk.Text) and widget.edit_modified():
+                    self.data_model.set_usecase_value(field_name, widget.get("1.0", "end-1c"))
+                    widget.edit_modified(False)
+                    self._trigger_change_callback()
+
+            field.bind("<<Modified>>", save_usecase_value)
 
     def populate_single_component(self, component_name: str) -> None:
         """

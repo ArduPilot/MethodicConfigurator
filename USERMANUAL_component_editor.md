@@ -41,6 +41,8 @@ The data you enter is saved to the `vehicle_components.json` file in your vehicl
   If there is no `vehicle.jpg` file, the window asks you to add one.
 - **Component sections**: one section per component. Switch to **normal** GUI complexity to access the **Template** controls
   (see [Templates](#templates)).
+- **Vehicle use case**: describe the mission, payload, flight environment, performance goals, pilot experience, and risk limits.
+  Add other constraints or assumptions that could affect configuration choices.
 - **Help button**: at the bottom left of the window. Opens this user manual in your web browser.
 - **Save button**: `Save data and start configuration`, at the bottom right of the window.
 
@@ -78,6 +80,14 @@ Components marked as required must be filled in for every vehicle.
 Components whose properties are all optional are hidden in *simple* GUI complexity.
 Components with non-optional properties remain visible even when the component itself is optional.
 Switch to *normal* to see all components and properties.
+
+## Vehicle use case
+
+The **Vehicle use case** section records the intended mission and operating constraints in `vehicle_components.json`.
+These fields are optional free text. Include details that may change configuration choices, such as what the vehicle
+must do, payload mass and mounting, expected weather and operating area, measurable performance goals, pilot experience,
+and test boundaries or abort conditions. Add any other relevant assumptions under **Additional information**.
+This information is also available to connected AI assistants through AMC's MCP component inspection tool.
 
 ## Component details
 
