@@ -328,6 +328,9 @@ def parameter_editor_table(
 
         # Mock the parameters attribute that gets populated during _repopulate_configuration_step_parameters
         mock_param_editor.current_step_parameters = {}
+        mock_param_editor.set_change_reason.side_effect = lambda name, reason: mock_param_editor.current_step_parameters[
+            name
+        ].set_change_reason(reason)
 
         # Mock the delete method to actually delete from the _local_filesystem parameters
         def mock_delete_parameter(param_name: str) -> None:
@@ -2845,19 +2848,29 @@ class TestHandlerEdgeCases:
 
         assert handle_mock.call_count == 1
 
-    def test_change_reason_handler_removes_duplicate_events(self, parameter_editor_table: ParameterEditorTable) -> None:
+    @pytest.mark.parametrize("row_replaced", [False, True])
+    def test_change_reason_only_commits_once_to_the_original_row(
+        self, parameter_editor_table: ParameterEditorTable, *, row_replaced: bool
+    ) -> None:
+        """GIVEN a reason entry, WHEN Enter and focus-out fire, THEN only a current row is edited once."""
         param = create_mock_data_model_ardupilot_parameter()
-        param.set_change_reason = MagicMock(return_value=True)
+        editor = parameter_editor_table.parameter_editor
+        editor.current_step_parameters[param.name] = param
         entry = parameter_editor_table._create_change_reason_entry(param)
         entry.delete(0, tk.END)
         entry.insert(0, "Updated")
+        if row_replaced:
+            editor.current_step_parameters[param.name] = create_mock_data_model_ardupilot_parameter()
 
         key_event = SimpleNamespace(widget=entry, type=tk.EventType.KeyPress)
         focus_event = SimpleNamespace(widget=entry, type=tk.EventType.FocusOut)
         entry.testing_on_change_reason_change(key_event)
         entry.testing_on_change_reason_change(focus_event)
 
-        param.set_change_reason.assert_called_once_with("Updated")
+        if row_replaced:
+            editor.set_change_reason.assert_not_called()
+        else:
+            editor.set_change_reason.assert_called_once_with(param.name, "Updated")
 
 
 class TestCopyFcValueShortcut:
@@ -3066,6 +3079,7 @@ class TestChangeReasonPaste:
         THEN: The field and the stored reason contain spaces at both line breaks
         """
         param = create_mock_data_model_ardupilot_parameter(comment="" if paste_selection else "A 📋 old Z")
+        parameter_editor_table.parameter_editor.current_step_parameters[param.name] = param
         entry = parameter_editor_table._create_change_reason_entry(param)
         entry.pack()
         mock_master.update_idletasks()
@@ -3107,6 +3121,7 @@ class TestChangeReasonPaste:
         THEN: The line breaks become spaces and the saved parameter reloads with the same reason
         """
         param = create_mock_data_model_ardupilot_parameter(comment="old")
+        parameter_editor_table.parameter_editor.current_step_parameters[param.name] = param
         entry = parameter_editor_table._create_change_reason_entry(param)
         entry.pack()
         mock_master.update_idletasks()
@@ -3287,8 +3302,11 @@ class TestManualOverrideBehavior:
         THEN: The table is rebuilt and its previous scroll position is restored
         """
         configured_parameter_editor_table.options.manual_override_for_all_parameters = False
+        configured_parameter_editor_table.parameters = None
         configured_parameter_editor_table.canvas.yview.return_value = (0.4, 0.8)
-        param = MagicMock(is_forced=True, is_derived=False, is_readonly=False, is_manual_override=False)
+        param = create_mock_data_model_ardupilot_parameter(is_forced=True)
+        editor = configured_parameter_editor_table.parameter_editor
+        editor.current_step_parameters[param.name] = param
         value = MagicMock()
         value.get.return_value = True
 
@@ -3300,7 +3318,7 @@ class TestManualOverrideBehavior:
             configured_parameter_editor_table._create_manual_override_widget(param)
             checkbutton.call_args.kwargs["command"]()
 
-        assert param.set_manual_override.call_args.args == (True,)
+        editor.set_manual_override.assert_called_once_with(param.name, enabled=True)
         configured_parameter_editor_table.parameter_editor_window.repopulate_parameter_table.assert_called_once_with()
         configured_parameter_editor_table.canvas.yview_moveto.assert_called_once_with(0.4)
 

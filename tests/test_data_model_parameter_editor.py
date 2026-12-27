@@ -665,16 +665,21 @@ def test_user_added_and_deleted_rows_survive_a_rebuild_until_the_file_is_saved(
     assert set(parameter_editor.current_step_parameters) == {"KEPT", "EXTRA"}
 
 
-def test_unsaved_bitmask_edit_and_reason_survive_a_rebuild(parameter_editor: ParameterEditor) -> None:
+def test_unsaved_bitmask_edit_and_reason_survive_a_rebuild(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+) -> None:
     """GIVEN an unsaved bitmask edit with a reason, WHEN the step is rebuilt, THEN the edit and reason are restored."""
-    original = ArduPilotParameter("FLAGS", Par(1.0), metadata={"Bitmask": {0: "Option 1", 1: "Option 2"}})
-    original.set_new_value("3")
-    original.set_change_reason("Enable both options")
-    rebuilt = ArduPilotParameter("FLAGS", Par(1.0), metadata={"Bitmask": {0: "Option 1", 1: "Option 2"}})
-    parameter_editor.current_step_parameters = {"FLAGS": rebuilt}
+    filename = "test_file.param"
+    mock_local_filesystem.file_parameters[filename] = ParDict({"FLAGS": Par(1.0)})
+    mock_local_filesystem.doc_dict["FLAGS"] = {"Bitmask": {0: "Option 1", 1: "Option 2"}}
+    parameter_editor.current_file = filename
+    parameter_editor.rebuild_current_step_parameters()
+    parameter_editor.update_parameter_value("FLAGS", "3")
+    parameter_editor.set_change_reason("FLAGS", "Enable both options")
 
-    parameter_editor._restore_unsaved_parameter_edits({"FLAGS": original})  # pylint: disable=protected-access
+    parameter_editor.rebuild_current_step_parameters()
 
+    rebuilt = parameter_editor.current_step_parameters["FLAGS"]
     assert rebuilt.get_new_value() == 3.0
     assert rebuilt.change_reason == "Enable both options"
     assert rebuilt.is_dirty
@@ -693,10 +698,9 @@ def test_presence_rebuild_preserves_manual_edits_and_refreshes_the_underlying_co
     computed = {filename: ParDict({"PARAM1": Par(3.0)})}
     setattr(mock_local_filesystem, computed_kind, computed)
     parameter_editor.rebuild_current_step_parameters()
-    original = parameter_editor.current_step_parameters["PARAM1"]
-    original.set_manual_override(enabled=True)
-    original.set_new_value("9")
-    original.set_change_reason("Measured on this vehicle")
+    parameter_editor.set_manual_override("PARAM1", enabled=True)
+    parameter_editor.update_parameter_value("PARAM1", "9")
+    parameter_editor.set_change_reason("PARAM1", "Measured on this vehicle")
     computed[filename]["PARAM1"] = Par(5.0)
 
     parameter_editor.rebuild_current_step_parameters()
@@ -707,7 +711,7 @@ def test_presence_rebuild_preserves_manual_edits_and_refreshes_the_underlying_co
     assert refreshed.change_reason == "Measured on this vehicle"
     assert refreshed.change_reason_for_file.count("@manual_override") == 1
     assert refreshed.is_dirty
-    refreshed.set_manual_override(enabled=False)
+    parameter_editor.set_manual_override("PARAM1", enabled=False)
     assert refreshed.get_new_value() == 5.0
 
 
@@ -998,7 +1002,7 @@ def test_recovery_keeps_unsaved_additions_and_deletions_when_an_absent_parameter
     editor.delete_parameter_from_current_file("PARAM1")
 
     editor.fc_parameters.update({"ABSENT": 6.0, "NEW_GAIN": 5.0})
-    editor.rebuild_current_step_parameters()
+    editor.reconcile_fc_parameter_snapshot()
 
     assert editor.current_step_parameters["NEW_GAIN"].fc_value_as_string == "5"
     assert editor.handle_write_changes_workflow(
@@ -1101,17 +1105,24 @@ def test_presence_rebuild_reports_each_message_only_once(parameter_editor: Param
     [(True, True, True), (False, True, False), (True, False, False)],
 )
 def test_unsaved_edits_are_restored_only_between_editable_parameters(
-    parameter_editor: ParameterEditor, previous_editable: bool, new_editable: bool, restored: bool
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    previous_editable: bool,
+    new_editable: bool,
+    restored: bool,
 ) -> None:
     """GIVEN an unsaved edit, WHEN the rebuilt parameter is not editable (or was not), THEN the edit is not forced onto it."""
+    filename = "test_file.param"
     previous = ArduPilotParameter("PARAM", Par(1.0), metadata={"ReadOnly": not previous_editable})
     previous.set_new_value("5")
-    rebuilt = ArduPilotParameter("PARAM", Par(1.0), metadata={"ReadOnly": not new_editable})
-    parameter_editor.current_step_parameters = {"PARAM": rebuilt}
+    parameter_editor.current_file = filename
+    parameter_editor.current_step_parameters = {"PARAM": previous}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"PARAM": Par(1.0)})
+    mock_local_filesystem.doc_dict["PARAM"] = {"ReadOnly": not new_editable}
 
-    parameter_editor._restore_unsaved_parameter_edits({"PARAM": previous})  # pylint: disable=protected-access
+    parameter_editor.rebuild_current_step_parameters()
 
-    assert rebuilt.get_new_value() == (5.0 if restored else 1.0)
+    assert parameter_editor.current_step_parameters["PARAM"].get_new_value() == (5.0 if restored else 1.0)
 
 
 class TestExternalParameterFiles:

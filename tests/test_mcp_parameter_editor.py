@@ -559,6 +559,24 @@ def test_live_reads_continue_when_one_parameter_does_not_answer(
     assert editor.current_step_parameters["EXAMPLE"].fc_value_as_string == "4"
 
 
+def test_unanswered_live_read_leaves_the_working_step_as_it_was(services: EditorOperations) -> None:
+    """GIVEN a cached value, WHEN the live read times out, THEN the working row and its cached value stay available."""
+    editor = services.editor
+    row = editor.current_step_parameters["EXAMPLE"]
+    editor.set_change_reason("EXAMPLE", "Bench measurement")
+    controller = editor.flight_controller
+    assert isinstance(controller, MagicMock)
+    controller.fetch_param.side_effect = TimeoutError("No controller response")
+
+    result = services.amc_get_fc_parameters(names=["EXAMPLE"], source="live")
+
+    assert result["missing"] == ["EXAMPLE"]
+    assert "step_infos" not in result
+    assert editor.fc_parameters["EXAMPLE"] == 1
+    assert editor.current_step_parameters["EXAMPLE"] is row
+    assert row.change_reason == "Bench measurement"
+
+
 @pytest.mark.parametrize("expired", [False, True], ids=["cancelled", "expired"])
 def test_interrupted_live_read_stops_before_requesting_the_next_parameter(
     services: EditorOperations, expired: bool, project_files: LocalFilesystem
@@ -1737,9 +1755,33 @@ def test_readding_a_row_removed_by_a_rule_saves_only_the_new_edit(
     assert saved.comment == "New edit"
 
 
-@pytest.mark.parametrize(
-    "scenario", ["original", "re-added", "saved_override", "new_override", "row_override", "cache_refreshed"]
-)
+def test_reenabling_a_saved_override_on_a_readded_row_survives_rebuild(
+    services: EditorOperations, project_files: LocalFilesystem
+) -> None:
+    """GIVEN a re-added forced row, WHEN the user restores its saved override, THEN it stays active after a rebuild."""
+    editor = services.editor
+    project_files.configuration_steps[STEP] = {
+        "forced_parameters": {"EXAMPLE": {"New Value": "1", "Change Reason": "Step rule"}}
+    }
+    saved = Par(2, "@manual_override Bench measurement")
+    project_files.file_parameters[STEP] = ParDict({"EXAMPLE": saved})
+    editor.rebuild_current_step_parameters()
+    editor.delete_parameter_from_current_file("EXAMPLE")
+    assert services.amc_add_parameters(STEP, ["EXAMPLE"])["results"][0]["status"] == "updated"
+    editor.rebuild_current_step_parameters()
+    assert not editor.current_step_parameters["EXAMPLE"].is_manual_override
+
+    assert services.amc_set_manual_override(STEP, {"EXAMPLE": True})["results"][0]["status"] == "updated"
+    assert not editor.current_step_parameters["EXAMPLE"].is_dirty
+    editor.rebuild_current_step_parameters()
+
+    row = editor.current_step_parameters["EXAMPLE"]
+    assert row.is_manual_override
+    assert row.get_new_value() == saved.value
+    assert row.change_reason_for_file == saved.comment
+
+
+@pytest.mark.parametrize("scenario", ["original", "re-added", "saved_override", "new_override", "cache_refreshed"])
 def test_changed_cached_hover_recalculates_step(
     services: EditorOperations, project_files: LocalFilesystem, scenario: str
 ) -> None:
@@ -1760,7 +1802,7 @@ def test_changed_cached_hover_recalculates_step(
         row = editor.current_step_parameters[name]
         assert not row.is_manual_override
         assert "measured at 0.25" not in row.change_reason_for_file
-        if scenario in {"new_override", "row_override"}:
+        if scenario == "new_override":
             editor.set_manual_override(name, enabled=True)
             editor.update_parameter_value(name, "0.35")
             editor.set_change_reason(name, "New measurement")
@@ -1778,14 +1820,11 @@ def test_changed_cached_hover_recalculates_step(
     services.amc_get_fc_parameters(names=[name], source="live")
     preview = {p["name"]: p["value"] for p in services.amc_get_upload_preview()["parameters"]}
     row = editor.current_step_parameters[name]
-    if scenario in {"new_override", "row_override"}:
+    if scenario == "new_override":
         assert preview[name] == pytest.approx(0.35)
         assert row.change_reason_for_file == "@manual_override New measurement"
-        if scenario == "new_override":
-            result = services.amc_set_manual_override(step, {name: False})
-            assert result["results"][0]["status"] == "updated"
-        else:
-            row.set_manual_override(enabled=False)  # The table checkbox edits the row directly.
+        result = services.amc_set_manual_override(step, {name: False})
+        assert result["results"][0]["status"] == "updated"
         editor.rebuild_current_step_parameters()
         row = editor.current_step_parameters[name]
     else:

@@ -16,7 +16,7 @@ import contextlib
 import platform
 import subprocess
 import textwrap
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from csv import writer as csv_writer
 from dataclasses import dataclass
@@ -79,6 +79,7 @@ from ardupilot_methodic_configurator.data_model_rangefinder import (
     rangefinder_ports_for_type,
 )
 from ardupilot_methodic_configurator.data_model_safe_evaluator import ConfigurationStepEvalError, safe_evaluate
+from ardupilot_methodic_configurator.data_model_staged_parameter_edits import StagedParameterEdits
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.data_model_vehicle_components import ComponentDataModel
 from ardupilot_methodic_configurator.data_model_vehicle_components_json_schema import VehicleComponentsJsonSchema
@@ -134,12 +135,15 @@ class ComponentEditorDeps:
     fc_parameters: dict[str, float]
 
 
+StepMessages = tuple[list[tuple[str, str]], list[tuple[str, str]]]
+
+
 @dataclass(frozen=True)
 class LiveParameterRefresh:
     """Controller replies and new step messages from a live parameter batch."""
 
     values: dict[str, float | None]
-    step_messages: tuple[list[tuple[str, str]], list[tuple[str, str]]] | None
+    step_messages: StepMessages | None
 
 
 # Type aliases for callback functions used in workflow methods
@@ -248,10 +252,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # Track parameters deleted by user (were in original file) or renamed by the system in the current configuration step
         self._deleted_parameters: set[str] = set()
-        # Explicit additions and deletions survive a rebuild of the same step.
-        self._parameter_membership_edits: dict[str, ArduPilotParameter | None] = {}
+        self._staged_edits = StagedParameterEdits()
         self._autoimported_parameters: set[str] = set()
-        self._deferred_parameter_edits: dict[str, ArduPilotParameter] = {}
         # Connection for the rows currently on screen, before component edits take effect.
         self._step_connection = ""
         # The rangefinder's serial port in the step file when its component has no connection, otherwise empty.
@@ -392,9 +394,25 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """Check for an explicit absence reply from the current controller."""
         return self.is_fc_link_connected and name in self._parameters_absent_from_firmware and name not in self.fc_parameters
 
-    def rebuild_current_step_parameters(
-        self, absent_names: Iterable[str] = ()
-    ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    def reconcile_live_parameter_replies(self, values: dict[str, float | None]) -> LiveParameterRefresh:
+        """Merge replies even from interrupted batches, keeping cached values for unanswered names."""
+        received = {name: value for name, value in values.items() if value is not None}
+        if not received:
+            return LiveParameterRefresh(values, None)
+        self.fc_parameters.update(received)
+        errors, infos = self.rebuild_current_step_parameters()
+        return LiveParameterRefresh(values, (errors, [*infos, *self.new_final_row_infos()]))
+
+    def reconcile_fc_parameter_snapshot(self, snapshot: Mapping[str, float] | None = None) -> StepMessages | None:
+        """Refresh rows from a full download or the cache, rebuilding when an absent parameter returns."""
+        fc_values = self.fc_parameters if snapshot is None else snapshot
+        for name, row in self.current_step_parameters.items():
+            row.set_fc_value(fc_values.get(name))
+        if self.has_absent_parameters_with_fc_value():
+            return self.rebuild_current_step_parameters()
+        return None
+
+    def rebuild_current_step_parameters(self, absent_names: Iterable[str] = ()) -> StepMessages:
         """
         Re-run the step-load logic after component data or FC parameters changed, retaining unsaved user changes.
 
@@ -411,41 +429,24 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """
         self._parameters_absent_from_firmware.update(absent_names)
         self._parameters_absent_from_firmware.difference_update(self.fc_parameters)
-        # Key edits by the name in the file, so a renamed row keeps its edit under its new name.
-        # Rows the user added are not in the file, so their names must not be mapped.
-        file_name_of = {new: old for old, new in self._connection_renames.items()}
         self._snapshot_retired_serial_protocol_edits()
-        for name in self._autoimported_parameters & self.current_step_parameters.keys():
-            parameter = self.current_step_parameters[name]
-            if parameter.is_editable and parameter.is_dirty:
-                # Once edited, keep the staged row even if its FC value returns to the default.
-                self._parameter_membership_edits.setdefault(name, parameter)
-        edited_parameters = self._deferred_parameter_edits | {
-            file_name_of.get(name, name): param
-            for name, param in self.current_step_parameters.items()
-            if param.is_dirty
-            and (param.is_manual_override or not isinstance(self._parameter_membership_edits.get(name), ArduPilotParameter))
-            and name not in self._retired_serial_protocols
-            and (param.is_editable or file_name_of.get(name, name) not in self._deferred_parameter_edits)
-        }
+        edits = self._staged_edits.snapshot(
+            self.current_step_parameters,
+            renames=self._connection_renames,
+            autoimported=self._autoimported_parameters,
+            retained_protocols=self._retired_serial_protocols,
+        )
         previous_errors, previous_infos = self._step_ui_messages
         errors, infos = self._rebuild_step_for_connection()
         for name, retirement in self._retired_serial_protocols.items():
             if not self._apply_retired_serial_protocol(name, retirement.previous, retirement.kept):
                 logging_warning("Could not restore the serial protocol on %s.", name)
-        # A retired row already has its edits, so an edit of the port selected meanwhile must not replace its value.
-        self._deferred_parameter_edits.clear()
-        restorable = {}
-        for name, previous in edited_parameters.items():
-            new_name = self._connection_renames.get(name, name)
-            if new_name in self._retired_serial_protocols:
-                continue
-            current = self.current_step_parameters.get(new_name)
-            if previous.is_editable and (current is None or (not current.is_editable and not previous.is_manual_override)):
-                self._deferred_parameter_edits[name] = previous
-            else:
-                restorable[new_name] = previous
-        self._restore_unsaved_parameter_edits(restorable)
+        self._staged_edits.restore_values(
+            self.current_step_parameters,
+            edits,
+            renames=self._connection_renames,
+            retained_protocols=self._retired_serial_protocols,
+        )
         self._delete_parameters_absent_from_firmware()
         self._step_ui_messages = (previous_errors | set(errors), previous_infos | set(infos))
         return (
@@ -478,46 +479,19 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """Reapply explicit adds and deletes after recomputing the step's automatic changes."""
         file_parameters = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
         fc_parameters = self.fc_parameters
-        for name, staged in self._parameter_membership_edits.items():
-            if staged is None:
-                self._remove_parameter_from_current_step(name)
-            else:
-                rebuilt = self.current_step_parameters.get(name)
-                staged_rule = staged.is_forced or staged.is_derived
-                if rebuilt is not None and (rebuilt.is_forced or rebuilt.is_derived or staged_rule):
-                    self._restore_unsaved_parameter_edits({name: staged})
-                    if staged.is_manual_override or not (rebuilt.is_forced or rebuilt.is_derived):
-                        # Keep subsequent override toggles on the visible row in the membership record.
-                        self._parameter_membership_edits[name] = rebuilt
-                else:
-                    parameter = staged
-                    if staged_rule:
-                        parameter = self._config_step_processor.create_ardupilot_parameter(
-                            name, Par(staged.value_on_file, ""), self.current_file, fc_parameters
-                        )
-                        self._parameter_membership_edits[name] = parameter
-                    parameter.set_fc_value(fc_parameters.get(name))
-                    self.current_step_parameters[name] = parameter
-                    if staged_rule:
-                        self._restore_unsaved_parameter_edits({name: staged})
-                self._deleted_parameters.discard(name)
-                if name not in file_parameters:
-                    self._added_parameters.add(name)
-
-    def _restore_unsaved_parameter_edits(self, edited_parameters: dict[str, ArduPilotParameter]) -> None:
-        """Restore copied values, reasons and manual overrides through the parameter APIs."""
-        for name, previous in edited_parameters.items():
-            parameter = self.current_step_parameters.get(name)
-            if parameter is None:
-                continue
-            if parameter.is_forced or parameter.is_derived:
-                parameter.set_manual_override(previous.is_manual_override)
-            if previous.is_editable and parameter.is_editable:
-                # Bitmask values must be restored as integer text (e.g. "3", not "3.0")
-                restored_value = previous.value_as_string if previous.is_bitmask else str(previous.get_new_value())
-                with contextlib.suppress(ParameterUnchangedError):
-                    parameter.set_new_value(restored_value, ignore_out_of_range=True)
-                parameter.set_change_reason(previous.change_reason)
+        self._staged_edits.restore_added_rows(
+            self.current_step_parameters,
+            fc_parameters,
+            lambda name, baseline: self._config_step_processor.create_ardupilot_parameter(
+                name, baseline, self.current_file, fc_parameters
+            ),
+        )
+        for name in self._staged_edits.deleted_names():
+            self._remove_parameter_from_current_step(name)
+        for name in self._staged_edits.added_names():
+            self._deleted_parameters.discard(name)
+            if name not in file_parameters:
+                self._added_parameters.add(name)
 
     @property
     def fc_parameters(self) -> dict[str, float]:
@@ -927,8 +901,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # Process configuration step and create domain model parameters
         self._parameters_absent_from_firmware.clear()
-        self._parameter_membership_edits.clear()
-        self._deferred_parameter_edits.clear()
+        self._staged_edits.reset()
         self._retired_serial_protocols.clear()
         self._step_connection = ""
         self._active_serial_protocol_restored = False
@@ -1149,17 +1122,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         # via params_manager.download_params()
 
         if fc_parameters:
-            # Synchronize every current-step value with the complete FC snapshot.
-            # Thread-safety: This assumes single-threaded execution during parameter upload.
-            # The parameter editor UI is not designed for concurrent uploads, and the upload
-            # workflow blocks the UI thread. If multi-threading is added in the future,
-            # this loop would need synchronization (e.g., threading.Lock) to prevent
-            # race conditions when modifying current_step_parameters during iteration.
-            for param_name, param_obj in self.current_step_parameters.items():
-                param_obj.set_fc_value(fc_parameters.get(param_name))
-            if self.has_absent_parameters_with_fc_value():
-                # A parameter that was absent before a reset may now be available.
-                errors, infos = self.rebuild_current_step_parameters()
+            messages = self.reconcile_fc_parameter_snapshot(fc_parameters)
+            if messages is not None:
+                errors, infos = messages
                 for title, message in errors:
                     logging_warning("%s: %s", title, message)
                 for title, message in [*infos, *self.new_final_row_infos()]:
@@ -1867,7 +1832,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
     def is_parameter_explicitly_added(self, name: str) -> bool:
         """Return whether the user added or re-added this row in the current step."""
-        return self._parameter_membership_edits.get(name) is not None
+        return self._staged_edits.is_added(name)
 
     def parameter_requires_reboot(self, name: str) -> bool:
         """Check the firmware documentation and known boot-only parameters."""
@@ -2654,13 +2619,14 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         new_value: str,
         *,
         include_range_check: bool = True,
+        change_reason: str | None = None,
     ) -> ParameterValueUpdateResult:
-        """Update any parameter object and describe the outcome for a presenter."""
+        """Update a row and apply its optional reason once the value is accepted."""
         try:
             param.set_new_value(new_value, ignore_out_of_range=not include_range_check)
-            return ParameterValueUpdateResult(ParameterValueUpdateStatus.UPDATED)
+            status = ParameterValueUpdateStatus.UPDATED
         except ParameterUnchangedError:
-            return ParameterValueUpdateResult(ParameterValueUpdateStatus.UNCHANGED)
+            status = ParameterValueUpdateStatus.UNCHANGED
         except ParameterOutOfRangeError as exc:
             if include_range_check:
                 return ParameterValueUpdateResult(
@@ -2681,6 +2647,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 title=_("Invalid value"),
                 message=str(exc),
             )
+        if change_reason is not None and param.set_change_reason(change_reason):
+            status = ParameterValueUpdateStatus.UPDATED
+        return ParameterValueUpdateResult(status)
 
     def load_external_parameter_file(self, filepath: str) -> dict[str, ArduPilotParameter]:
         """Load a parameter file without adding it to the AMC-managed project files."""
@@ -2747,8 +2716,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if self._serial_detour is not None and param_name == f"{self._serial_detour.port}_PROTOCOL":
             file_port = self._serial_detour.file_port
             self._serial_detour = SerialDetour(file_port, file_port, None)
-        self._parameter_membership_edits[param_name] = None
-        self._deferred_parameter_edits.pop(self._connection_rename_origin(param_name), None)
+        self._staged_edits.replace_membership(param_name, None, self._connection_rename_origin(param_name))
         self._remove_parameter_from_current_step(param_name)
 
     def _remove_parameter_from_current_step(self, param_name: str) -> None:
@@ -2835,9 +2803,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 parameter.set_change_reason("")
         if prepare is not None:
             prepare(parameter)
-        self._deferred_parameter_edits.pop(self._connection_rename_origin(param_name), None)
+        self._staged_edits.replace_membership(param_name, parameter, self._connection_rename_origin(param_name))
         self.current_step_parameters[param_name] = parameter
-        self._parameter_membership_edits[param_name] = parameter
         if not is_in_original:
             self._added_parameters.add(param_name)
         self._deleted_parameters.discard(param_name)
@@ -3089,14 +3056,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             "vehicle_dir": self.get_vehicle_directory(),
         }
 
-    def set_manual_override(self, name: str, enabled: bool) -> None:
+    def set_manual_override(self, name: str, enabled: bool) -> bool:
+        """Set a current row's manual override and report whether it changed."""
         if name not in self.current_step_parameters:
             raise InvalidParameterNameError(name)
-        parameter = self.current_step_parameters[name]
-        previous = parameter.is_manual_override
-        parameter.set_manual_override(enabled)
-        if previous != enabled:
-            self._deferred_parameter_edits.pop(self._connection_rename_origin(name), None)
+        return self._staged_edits.set_manual_override(
+            self.current_step_parameters[name], enabled, self._connection_rename_origin(name)
+        )
 
     def _connection_rename_origin(self, name: str) -> str:
         return next((original for original, renamed in self._connection_renames.items() if renamed == name), name)
@@ -3132,10 +3098,9 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         self._added_parameters.clear()
         self._deleted_parameters.clear()
-        for name in self._parameter_membership_edits:
+        for name in self._staged_edits.changed_membership():
             self._retired_serial_protocols.pop(name, None)
-        self._parameter_membership_edits.clear()
-        self._deferred_parameter_edits.clear()
+        self._staged_edits.reset()
         self._autoimported_parameters.clear()
         self._connection_renames.clear()
         self._active_serial_protocol_restored = False
@@ -3147,7 +3112,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         """Keep the disable marker through saves and edits to a retained row's reason."""
         saved = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
         for name, row in export_params.items():
-            if row.value != -1 or name in self._parameter_membership_edits:
+            if row.value != -1 or name in self._staged_edits.changed_membership():
                 continue
             retirement = self._retired_serial_protocols.get(name)
             if (retirement is not None and retirement.disabled_by_editor) or self._was_serial_protocol_disabled(
@@ -3454,11 +3419,11 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         target_name = self._connection_renames.get(name, "")
         if (
             target_name in self.current_step_parameters
-            and target_name not in self._parameter_membership_edits
+            and target_name not in self._staged_edits.changed_membership()
             and not self._set_serial_protocol_row(target_name, previous, prefer_derived=True)
         ):
             logging_warning("Could not restore the serial protocol on %s.", target_name)
-        if name in self._parameter_membership_edits:
+        if name in self._staged_edits.changed_membership():
             return True  # Explicit additions and deletions take precedence over the retained row.
         return self._set_serial_protocol_row(name, kept)
 
@@ -3486,7 +3451,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                 (row.get_new_value() == -1 and self._was_serial_protocol_disabled(name, saved))
                 or name in self._kept_rangefinder_protocols()
             )
-            and name not in self._parameter_membership_edits
+            and name not in self._staged_edits.changed_membership()
         )
 
     @staticmethod
@@ -3507,7 +3472,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         if retirement is None and not restore_protocol:
             return
         protocol = active_protocol or (retirement.previous if retirement is not None else None)
-        if protocol is not None and name not in self._parameter_membership_edits:
+        if protocol is not None and name not in self._staged_edits.changed_membership():
             self._active_serial_protocol_restored = self._set_serial_protocol_row(name, protocol, prefer_derived=True)
             if not self._active_serial_protocol_restored:
                 logging_warning("Could not restore the serial protocol on %s.", name)
@@ -3529,11 +3494,11 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         kept = Par(-1.0, _("Disable the previously selected serial connection")) if disable else previous
         if not self._apply_retired_serial_protocol(name, previous, kept):
             return False
-        if disable and isinstance(self._parameter_membership_edits.get(name), ArduPilotParameter):
+        if disable and self._staged_edits.is_added(name):
             # The confirmed disable supersedes the earlier manual addition.
             if not self._set_serial_protocol_row(name, kept):
                 return False
-            del self._parameter_membership_edits[name]
+            self._staged_edits.forget_membership(name)
         self._retired_serial_protocols[name] = _RetiredSerialProtocol(previous, kept, disable)
         return True
 
@@ -3622,13 +3587,13 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             for name, row in self.current_step_parameters.items()
             if (port := name.removesuffix("_PROTOCOL")) not in {selected, name}
             and row.get_new_value() == RANGEFINDER_SERIAL_PROTOCOL
-            and name not in self._parameter_membership_edits
+            and name not in self._staged_edits.changed_membership()
             and (port in left_ports or self._is_kept_rangefinder_protocol(name))
         }
 
     def _explicitly_added_parameter_names(self) -> Iterable[str]:
         """Return names reserved by rows explicitly added or replaced in the editor."""
-        return (name for name, row in self._parameter_membership_edits.items() if row is not None)
+        return self._staged_edits.added_names()
 
     def _load_serial_detour(self) -> None:
         """
@@ -3696,7 +3661,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         file_parameters = self._local_filesystem.file_parameters.get(self.current_file, ParDict())
         return (
             ConfigurationStepProcessor.is_serial_port(port)
-            and name not in self._parameter_membership_edits
+            and name not in self._staged_edits.changed_membership()
             and name not in self._connection_renames.values()
             and (
                 (name in self._added_parameters and name not in file_parameters)
@@ -3709,7 +3674,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         )
 
     def _can_reactivate_retired_serial_protocol(self, name: str) -> bool:
-        return name in self._retired_serial_protocols and name not in self._parameter_membership_edits
+        return name in self._retired_serial_protocols and name not in self._staged_edits.changed_membership()
 
     def preview_connection_change(self, components: dict) -> ConnectionChange | None:
         """Describe the effects of changing this step's connection before asking the user."""
@@ -3763,10 +3728,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         )
 
     def _is_pending_saved_deletion(self, name: str) -> bool:
-        return (
-            name in self._parameter_membership_edits
-            and self._parameter_membership_edits[name] is None
-            and name in self._local_filesystem.file_parameters.get(self.current_file, ParDict())
+        return self._staged_edits.is_deleted(name) and name in self._local_filesystem.file_parameters.get(
+            self.current_file, ParDict()
         )
 
     def _connection_change_conflicts(self, old: str, new: str, file_conflicts: list[tuple[str, str]]) -> list[tuple[str, str]]:

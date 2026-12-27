@@ -515,20 +515,16 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
                 confirm_range(range_error)
             elif all(value != float(choice) for choice in p.choices_dict):
                 raise McpRequestError(McpErrorCode.INVALID_VALUE, "Select a documented choice for this parameter.")
-        update = self.editor.update_parameter_object(p, numeric)
+        reason = " ".join(change.change_reason.splitlines()) if change.change_reason is not None else None
+        update = self.editor.update_parameter_object(p, numeric, change_reason=reason)
         if update.status is ParameterValueUpdateStatus.CONFIRM_OUT_OF_RANGE:
             if not change.allow_out_of_range:
                 raise McpRequestError(McpErrorCode.OUT_OF_RANGE, update.message or "Outside documented limits.")
             confirm_range(update.message or "Outside documented limits.")
-            update = self.editor.update_parameter_object(p, numeric, include_range_check=False)
+            update = self.editor.update_parameter_object(p, numeric, include_range_check=False, change_reason=reason)
         if update.status is ParameterValueUpdateStatus.ERROR:
             raise McpRequestError(McpErrorCode.INVALID_VALUE, update.message or "Invalid value.")
-        status = str(update.status.value)
-        if change.change_reason is not None:
-            reason = " ".join(change.change_reason.splitlines())
-            if p.set_change_reason(reason):
-                status = "updated"
-        return status
+        return str(update.status.value)
 
     def _set_value(self, name: str, change: ValueChange) -> Result:
         parameter = self._row(name)
@@ -649,8 +645,7 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
             p = self._row(name)
             if p.is_readonly or not (p.is_forced or p.is_derived):
                 raise McpRequestError(McpErrorCode.PARAMETER_NOT_EDITABLE, "Requires a writable forced or derived parameter.")
-            changed = p.is_manual_override != flags[name]
-            self.editor.set_manual_override(name, flags[name])
+            changed = self.editor.set_manual_override(name, flags[name])
             return {"status": "updated" if changed else "unchanged", "parameter": self._info(p, docs=False)}
 
         return self._batch(expected_step, list(flags), edit)

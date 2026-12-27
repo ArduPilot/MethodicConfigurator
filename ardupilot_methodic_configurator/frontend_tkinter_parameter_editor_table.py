@@ -1158,8 +1158,14 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         var = tk.BooleanVar(value=param.is_manual_override)
 
         def on_toggle() -> None:
+            editor = self.parameter_editor
+            if self.parameters is None and editor.current_step_parameters.get(param.name) is not param:
+                return
             current_scroll = self.canvas.yview()[0]
-            param.set_manual_override(var.get())
+            if self.parameters is None:
+                editor.set_manual_override(param.name, enabled=var.get())
+            else:
+                param.set_manual_override(var.get())
             self.parameter_editor_window.repopulate_parameter_table()
             self.canvas.yview_moveto(current_scroll)
 
@@ -1204,12 +1210,19 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
                 if hasattr(event, "type") and event.type == tk.EventType.KeyPress:  # KeyPress event (Return/Enter)
                     self._last_return_values[change_reason_entry] = new_comment
 
-                # Only set the flag and update file if the comment actually changes
-                if param.set_change_reason(new_comment):
+                old_comment = param.change_reason
+                editor = self.parameter_editor
+                if self.parameters is not None:
+                    changed = param.set_change_reason(new_comment)
+                elif editor.current_step_parameters.get(param.name) is param:
+                    changed = editor.set_change_reason(param.name, new_comment)
+                else:
+                    return
+                if changed:
                     logging_debug(
                         _("Parameter %s change reason changed from %s to %s, will later ask if should be saved to file."),
                         param.name,
-                        param.change_reason,
+                        old_comment,
                         new_comment,
                     )
 
