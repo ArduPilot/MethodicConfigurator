@@ -16,7 +16,11 @@ from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem, validate_project_vehicle_type
+from ardupilot_methodic_configurator.backend_filesystem import (
+    LocalFilesystem,
+    ProjectVehicleTypeMismatchError,
+    validate_project_vehicle_type,
+)
 from ardupilot_methodic_configurator.backend_filesystem_migration import migrate_vehicle_project_if_needed
 from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
 from ardupilot_methodic_configurator.data_model_flightcontroller_info import vehicle_type_for_project_validation
@@ -46,6 +50,10 @@ class VehicleProjectNotFoundError(VehicleProjectOpenError):
     """The directory does not contain a vehicle project to open."""
 
 
+class VehicleProjectTypeMismatchError(VehicleProjectOpenError):
+    """The project belongs to a different firmware family."""
+
+
 class VehicleProjectOpener:
     """Validate, migrate, and load an existing project before making it active."""
 
@@ -69,19 +77,25 @@ class VehicleProjectOpener:
             )
         return self.open_vehicle_directory(last_vehicle_dir)
 
-    def open_vehicle_directory(self, vehicle_dir: str, *, fallback_vehicle_type: str = "") -> str:
-        """Open a project without replacing the active state if loading fails."""
+    @staticmethod
+    def validate_vehicle_type(vehicle_dir: str, controller: "FlightController | None") -> tuple[str, str]:
+        """Return the project and controller types after checking their compatibility."""
         try:
-            controller = self._flight_controller
             connected_type = (
                 vehicle_type_for_project_validation(controller.info, controller.fc_parameters)
                 if controller is not None and controller.master is not None
                 else ""
             )
             project_type = validate_project_vehicle_type(vehicle_dir, connected_type)
-            connected_type = canonical_vehicle_type(connected_type)
+        except ProjectVehicleTypeMismatchError as error:
+            raise VehicleProjectTypeMismatchError(_("Incompatible vehicle project"), str(error)) from error
         except (OSError, ValueError) as error:
             raise VehicleProjectOpenError(_("Incompatible vehicle project"), str(error)) from error
+        return project_type, canonical_vehicle_type(connected_type)
+
+    def open_vehicle_directory(self, vehicle_dir: str, *, fallback_vehicle_type: str = "") -> str:
+        """Open a project without replacing the active state if loading fails."""
+        project_type, connected_type = self.validate_vehicle_type(vehicle_dir, self._flight_controller)
 
         try:
             has_step_files = self._validate_directory(vehicle_dir)
