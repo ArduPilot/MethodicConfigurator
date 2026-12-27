@@ -16,12 +16,11 @@ from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.log_analysis.data_model_gnss_samples import (
     SensorSeries,
     aligned_values,
-    continuous_slices,
     event_intervals,
-    sensor_series,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
+from ardupilot_methodic_configurator.log_analysis.data_model_log_samples import continuous_slices, sensor_series
 from ardupilot_methodic_configurator.log_analysis.data_model_parameter_history import ParameterHistory
 
 _GRAVITY = 9.80665
