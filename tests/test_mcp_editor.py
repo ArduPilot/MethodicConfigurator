@@ -1008,6 +1008,54 @@ def test_bridge_reports_busy_without_starting_a_controller_operation(tk_root: "t
     editor.get_remote_files.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("tool_name", "opt_in", "expected_code"),
+    [
+        ("amc_analyze_bin_log", None, McpErrorCode.FILE_NOT_FOUND),
+        ("amc_analyze_bin_log", False, McpErrorCode.FILE_NOT_FOUND),
+        ("amc_analyze_bin_log", True, McpErrorCode.USER_DECLINED),
+        ("amc_analyze_bin_log", True, McpErrorCode.FILE_NOT_FOUND),
+        ("amc_get_log_analysis_details", True, McpErrorCode.FILE_NOT_FOUND),
+    ],
+    ids=["unset", "disabled", "declined", "accepted", "details"],
+)
+def test_log_tools_prompt_only_for_opted_in_analysis(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    opt_in: bool | None,
+    expected_code: McpErrorCode,
+) -> None:
+    """
+    Use the log-analysis setting when dispatching a tool.
+
+    GIVEN: A report window with no analysis yet and a request for a missing log or cached details
+    WHEN: The request arrives with or without the analysis confirmation enabled
+    THEN: Only an opted-in analysis prompts, and a decline stops it before checking the file
+    """
+    monkeypatch.setattr(ProgramSettings, "get_setting", {"mcp_confirmations/log_analysis": opt_in}.get)
+    ask = Mock(return_value=expected_code != McpErrorCode.USER_DECLINED)
+    monkeypatch.setattr(frontend_tkinter_mcp_bridge, "ask_yesno_popup", ask)
+    root = Mock()
+    bridge = TkMcpBridge()
+    window = WindowContext(lambda: str(tmp_path), Mock())
+    tool = next(entry for entry in TOOLS if entry.name == tool_name)
+    analysis = tool_name == "amc_analyze_bin_log"
+    arguments = {"path": "missing.bin"} if analysis else {"analysis_key": "test", "analysis_id": "test"}
+
+    async def dispatch() -> WireResult:
+        pending = asyncio.create_task(bridge.call(tool, arguments, Mock()))
+        await asyncio.sleep(0)
+        root.after.call_args.args[1]()
+        return await asyncio.wait_for(pending, timeout=2)
+
+    with bridge.bind(root, window, {ToolKind.LOG_ANALYSIS: lambda: nullcontext(enter_result=True)}):
+        result = asyncio.run(dispatch())
+
+    assert result.data["code"] == expected_code
+    assert ask.call_count == int(analysis and opt_in is True)
+
+
 def test_failed_worker_releases_tk_variable_while_error_is_retained(tk_root: "tk.Tk") -> None:
     bridge = TkMcpBridge()
     editor = create_autospec(ParameterEditor, instance=True)

@@ -299,10 +299,8 @@ class TkMcpBridge:
                     check_request=request.check_deadline,
                     notify_progress=request.progress,
                 )
-                if (
-                    request.tool.method is AmcMcpOperations.amc_analyze_bin_log
-                    and ProgramSettings.get_setting("mcp_confirmations/log_analysis") is True
-                ):
+                confirmation = policy.optional_confirmation
+                if confirmation and ProgramSettings.get_setting("mcp_confirmations/" + confirmation) is True:
                     context.confirm(_("Allow {tool} in the current step?").format(tool=request.tool.name))
                 return request.tool.invoke(AmcMcpOperations(context), request.arguments)
 
