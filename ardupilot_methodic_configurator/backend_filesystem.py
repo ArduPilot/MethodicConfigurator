@@ -91,6 +91,10 @@ def is_configuration_step_filename(filename: str) -> bool:
     )
 
 
+class ProjectVehicleTypeMismatchError(ValueError):
+    """The project's firmware family differs from the connected controller's."""
+
+
 def validate_project_vehicle_type(vehicle_dir: str, connected_type: str) -> str:
     """Return the recorded project type and validate it against the controller when known."""
     if not vehicle_dir:
@@ -135,7 +139,7 @@ def validate_project_vehicle_type(vehicle_dir: str, connected_type: str) -> str:
     if project_type and families.get(project_type, project_type) != families.get(controller_type, controller_type):
         msg = _("Project vehicle type {project_type} does not match connected flight controller type {connected_type}.")
         msg = msg.format(project_type=firmware_type, connected_type=connected_type)
-        raise ValueError(msg)
+        raise ProjectVehicleTypeMismatchError(msg)
     return project_type
 
 

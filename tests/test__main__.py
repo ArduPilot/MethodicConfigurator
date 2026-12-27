@@ -2375,22 +2375,22 @@ class TestConnectionAndFilesystemBranches:
                 assert not state.local_filesystem.file_parameters
                 show_error.assert_not_called()
 
-    def test_vehicle_directory_selection_resets_fc_when_flag_is_set(self) -> None:
+    def test_vehicle_directory_selection_resets_fc_when_flag_is_set(self, tmp_path: Path) -> None:
         """
         vehicle_directory_selection resets FC parameters when the user requests it.
 
         GIVEN: vehicle_project_manager.reset_fc_parameters_to_their_defaults is True
         AND: reset_all_parameters_to_default_and_reconnect returns success
         WHEN: vehicle_directory_selection is called
-        THEN: flight_controller resets and reconnects once
+        THEN: flight_controller resets and reconnects once and downloads to the selected project
         """
         # Arrange
         state = ApplicationState(argparse.Namespace(vehicle_dir="/some/dir", device=None))
         state.flight_controller = MagicMock()
         state.flight_controller.reset_all_parameters_to_default_and_reconnect.return_value = (True, "")
         state.flight_controller.fc_parameters = {MagicMock(): MagicMock()}
-        state.flight_controller.master = None
         state.local_filesystem = MagicMock()
+        state.local_filesystem.vehicle_dir = str(tmp_path)
         state.vehicle_type = MagicMock()
         state.param_default_values = {}
 
@@ -2420,6 +2420,7 @@ class TestConnectionAndFilesystemBranches:
 
         # Assert
         state.flight_controller.reset_all_parameters_to_default_and_reconnect.assert_called_once_with()
+        mock_fciw.assert_called_once_with(state.flight_controller, tmp_path)
 
     def test_vehicle_directory_selection_logs_error_when_fc_reset_fails(self) -> None:
         """
@@ -2467,6 +2468,73 @@ class TestConnectionAndFilesystemBranches:
         # Assert
         mock_log_err.assert_called()
         mock_fciw.assert_not_called()
+
+
+@pytest.mark.parametrize("explicit_path", [False, True], ids=["working-directory", "specified-path"])
+def test_mismatched_startup_project_keeps_files_and_reports_the_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, explicit_path: bool
+) -> None:
+    """
+    Use a compatible project when starting with MCP enabled.
+
+    GIVEN: The working directory holds Copter metadata and the connected controller runs Plane
+    WHEN: AMC starts with MCP enabled using the default or an explicit project path
+    THEN: It preserves the snapshot files and offers the chooser or exits with a reported error
+    """
+    monkeypatch.chdir(tmp_path)
+    argv = ["amc", "--mcp-server"]
+    if explicit_path:
+        argv.extend(("--vehicle-dir", str(tmp_path)))
+    monkeypatch.setattr(sys, "argv", argv)
+    (tmp_path / "vehicle_components.json").write_text(
+        '{"Components":{"Flight Controller":{"Firmware":{"Type":"ArduCopter"}}}}', encoding="utf-8"
+    )
+    snapshots = ("complete.param", "00_default.param")
+    for filename in snapshots:
+        (tmp_path / filename).write_text("COPTER_PARAM,1\n", encoding="utf-8")
+
+    controller = MagicMock()
+    controller.info.vehicle_type = "ArduPlane"
+    controller.info.flight_sw_version = "4.7.0"
+    controller.fc_parameters = {}
+
+    def download_parameters(_controller: object, directory: Path) -> MagicMock:
+        for filename in snapshots:
+            (directory / filename).write_text("PLANE_PARAM,2\n", encoding="utf-8")
+        window = MagicMock()
+        window.get_param_default_values.return_value = {}
+        return window
+
+    monkeypatch.setattr(amc_main, "register_plugins", MagicMock())
+    monkeypatch.setattr(amc_main.FreeDesktop, "create_desktop_icon_if_needed", MagicMock())
+    monkeypatch.setattr(amc_main, "setup_logging", MagicMock())
+    monkeypatch.setattr(amc_main.ProgramSettings, "migrate_settings_to_latest_version", MagicMock())
+    monkeypatch.setattr(amc_main.ProgramSettings, "get_setting", lambda _key: False)
+    monkeypatch.setattr(amc_main, "check_updates", lambda _state: False)
+    monkeypatch.setattr(PopupWindow, "should_display", lambda _popup: False)
+    monkeypatch.setattr(amc_main, "connect_to_fc_and_set_vehicle_type", lambda _args: (controller, "ArduPlane"))
+    with (
+        patch("ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge.AmcMcpServer") as server,
+        patch.object(amc_main, "FlightControllerInfoWindow", side_effect=download_parameters) as download,
+        patch.object(amc_main, "show_error_message") as show_error,
+        patch.object(amc_main, "vehicle_directory_selection", side_effect=SystemExit(0)) as chooser,
+        patch.object(amc_main, "parameter_editor_and_uploader") as editor,
+        pytest.raises(SystemExit) as stopped,
+    ):
+        main()
+
+    assert stopped.value.code == int(explicit_path)
+    show_error.assert_called_once_with(
+        "Incompatible vehicle project",
+        "Project vehicle type ArduCopter does not match connected flight controller type ArduPlane.",
+    )
+    assert chooser.call_count == int(not explicit_path)
+    assert controller.disconnect.call_count == int(explicit_path)
+    editor.assert_not_called()
+    server.return_value.stop.assert_called_once_with()
+    assert download.call_args.args[1] != tmp_path
+    for filename in snapshots:
+        assert (tmp_path / filename).read_text(encoding="utf-8") == "COPTER_PARAM,1\n"
 
 
 @pytest.mark.parametrize("refresh_failed", [True, False], ids=["fallback", "no-fallback"])

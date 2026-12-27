@@ -25,6 +25,7 @@ import os
 import sys
 import tempfile
 from collections.abc import Callable
+from contextlib import ExitStack
 from functools import partial
 from logging import basicConfig as logging_basicConfig
 from logging import debug as logging_debug
@@ -65,6 +66,7 @@ from ardupilot_methodic_configurator.data_model_vehicle_project_opener import (
     VehicleProjectNotFoundError,
     VehicleProjectOpener,
     VehicleProjectOpenError,
+    VehicleProjectTypeMismatchError,
 )
 from ardupilot_methodic_configurator.frontend_tkinter_component_editor import ComponentEditorWindow
 from ardupilot_methodic_configurator.frontend_tkinter_component_editor_base import (
@@ -429,13 +431,21 @@ def initialize_flight_controller(state: ApplicationState) -> None:
 
     # Get default parameter values from flight controller
     if state.flight_controller.master is not None or state.args.device == DEVICE_FC_PARAM_FROM_FILE:
-        vehicle_dir = resolve_writable_vehicle_dir_for_initial_download(get_preferred_vehicle_dir(state.args))
-        logging_debug(
-            _("Using Vehicle directory %(new_dir)s for initial parameter download."),
-            {"new_dir": vehicle_dir},
-        )
-        fciw = FlightControllerInfoWindow(state.flight_controller, vehicle_dir)
-        state.param_default_values = fciw.get_param_default_values()
+        preferred_dir = get_preferred_vehicle_dir(state.args)
+        with ExitStack() as cleanup:
+            try:
+                VehicleProjectOpener.validate_vehicle_type(str(preferred_dir), state.flight_controller)
+            except VehicleProjectOpenError:
+                # The download can refine the detected firmware type. Keep its files away from a rejected project.
+                vehicle_dir = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
+            else:
+                vehicle_dir = resolve_writable_vehicle_dir_for_initial_download(preferred_dir)
+            logging_debug(
+                _("Using Vehicle directory %(new_dir)s for initial parameter download."),
+                {"new_dir": vehicle_dir},
+            )
+            fciw = FlightControllerInfoWindow(state.flight_controller, vehicle_dir)
+            state.param_default_values = fciw.get_param_default_values()
 
 
 def initialize_filesystem(state: ApplicationState) -> None:
@@ -466,9 +476,11 @@ def initialize_filesystem(state: ApplicationState) -> None:
             state.args.vehicle_dir, fallback_vehicle_type=state.vehicle_type
         )
     except VehicleProjectOpenError as error:
-        # When no path was specified, a missing project in the working directory opens the chooser.
-        if not isinstance(error, VehicleProjectNotFoundError) or getattr(state.args, "vehicle_dir_explicit", False):
+        explicit_path = getattr(state.args, "vehicle_dir_explicit", False)
+        if explicit_path or not isinstance(error, VehicleProjectNotFoundError):
             show_error_message(error.title, error.message)
+        # A missing or mismatched working-directory project leaves the user free to select another.
+        if explicit_path or not isinstance(error, (VehicleProjectNotFoundError, VehicleProjectTypeMismatchError)):
             raise
     state.local_filesystem = filesystem
 
@@ -511,7 +523,7 @@ def vehicle_directory_selection(state: ApplicationState) -> VehicleProjectOpener
         if not success:
             logging_error(_("Failed to reset parameters to defaults: %(error)s"), {"error": error_msg})
         elif state.flight_controller.master is not None or state.args.device == DEVICE_FC_PARAM_FROM_FILE:
-            fciw = FlightControllerInfoWindow(state.flight_controller, Path(state.args.vehicle_dir))
+            fciw = FlightControllerInfoWindow(state.flight_controller, Path(state.local_filesystem.vehicle_dir))
             default_values = fciw.get_param_default_values()
             state.param_default_values = ParDict(default_values) if default_values else ParDict()
 
@@ -938,7 +950,12 @@ def _run_application(state: ApplicationState, bind: BindWindow[ParameterEditorWi
 
     initialize_flight_controller(state)
 
-    initialize_filesystem(state)
+    try:
+        initialize_filesystem(state)
+    except VehicleProjectOpenError as error:
+        logging_error("%s: %s", error.title, error.message)
+        state.flight_controller.disconnect()
+        raise SystemExit(1) from None
 
     if getattr(args, "bin_log", ""):
         create_vehicle_project_from_bin_log(state)
