@@ -32,7 +32,7 @@ FileTarget = Literal["local", "remote"]
 
 @dataclass(frozen=True, slots=True)
 class ToolPolicy:
-    """Describe tool side effects and how long a request may run."""
+    """Describe tool effects, opt-in confirmation and request time limits."""
 
     kind: ToolKind
     writes: FileTarget | None = None
@@ -108,7 +108,6 @@ _REMOTE_CREATE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="remote")
 _REMOTE_CHANGE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="remote", destructive=True)
 _LOCAL_CREATE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="local")
 _LOCAL_CHANGE = ToolPolicy(ToolKind.FILE_TRANSFER, writes="local", destructive=True)
-_LOG_QUERY = ToolPolicy(ToolKind.LOG_ANALYSIS, open_world=True)
 
 _QUERY = ToolPolicy(ToolKind.EDITOR, timeout_seconds=30)
 _EDIT = ToolPolicy(ToolKind.EDITOR, requires_editor_session=True)
@@ -154,7 +153,11 @@ TOOLS = (
     Tool("amc_ftp_rename", AmcMcpOperations.amc_ftp_rename, _REMOTE_CHANGE),
     Tool("amc_ftp_upload", AmcMcpOperations.amc_ftp_upload, _REMOTE_CHANGE),
     Tool("amc_ftp_verify", AmcMcpOperations.amc_ftp_verify, _FILE_QUERY),
-    Tool("amc_analyze_bin_log", AmcMcpOperations.amc_analyze_bin_log, _LOG_QUERY),
+    Tool(
+        "amc_analyze_bin_log",
+        AmcMcpOperations.amc_analyze_bin_log,
+        ToolPolicy(ToolKind.LOG_ANALYSIS, open_world=True, optional_confirmation="log_analysis"),
+    ),
     Tool(
         "amc_get_log_analysis_details",
         AmcMcpOperations.amc_get_log_analysis_details,
