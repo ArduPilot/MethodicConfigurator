@@ -102,6 +102,7 @@ class FlightControllerParams:
         self._connection_manager: FlightControllerConnectionProtocol = connection_manager
         # Use provided fc_parameters dict or create new one
         self.fc_parameters: dict[str, float] = fc_parameters if fc_parameters is not None else {}
+        self.download_complete = False
         self._default_system_id: tuple[MavlinkConnection, str | tuple[int, int], int] | None = None
 
     def _is_current(self, master: "MavlinkConnection", target: tuple[int, int]) -> bool:
@@ -147,6 +148,11 @@ class FlightControllerParams:
             return source[0] == target_system
         return source == target
 
+    def _cache_download(self, parameters: dict[str, float]) -> None:
+        """Only a successful full download establishes which parameters are missing."""
+        self.fc_parameters = parameters
+        self.download_complete = bool(parameters)
+
     def download_params(
         self,
         progress_callback: Callable[[int, int], None] | None = None,
@@ -182,7 +188,7 @@ class FlightControllerParams:
             logging_warning(_("Testing active, will load all parameters from the %s file"), filename)
             par_dict_with_comments = ParDict.from_file(filename)
             param_dict = {k: v.value for k, v in par_dict_with_comments.items()}
-            self.fc_parameters = param_dict
+            self._cache_download(param_dict)
             return param_dict, ParDict()
 
         target = autopilot_request_target(self.info, master)
@@ -202,7 +208,7 @@ class FlightControllerParams:
             if (cancellation_requested is not None and cancellation_requested()) or not self._is_current(master, target):
                 return {}, ParDict()
             if param_dict:
-                self.fc_parameters = param_dict
+                self._cache_download(param_dict)
                 default = default_param_dict.get("MAV_SYSID") or default_param_dict.get("SYSID_THISMAV")
                 self._default_system_id = None
                 if default is not None and 1 <= default.value <= 255 and default.value == int(default.value):
@@ -223,7 +229,7 @@ class FlightControllerParams:
         ):
             logging_error(_("Incomplete parameter download from the %s flight controller"), self.comport_device)
             return {}, ParDict()
-        self.fc_parameters = param_dict
+        self._cache_download(param_dict)
         if parameter_values_filename is not None and param_dict:
             ParDict({name: Par(value) for name, value in param_dict.items()}).export_to_param(str(parameter_values_filename))
         return param_dict, ParDict()
@@ -617,4 +623,5 @@ class FlightControllerParams:
         to ensure stale parameter data is not retained.
         """
         self.fc_parameters.clear()
+        self.download_complete = False
         self._default_system_id = None

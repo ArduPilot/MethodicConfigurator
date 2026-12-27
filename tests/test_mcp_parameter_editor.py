@@ -577,6 +577,24 @@ def test_live_reads_continue_when_one_parameter_does_not_answer(
     assert editor.current_step_parameters["EXAMPLE"].fc_value_as_string == "4"
 
 
+def test_unanswered_live_read_leaves_the_working_step_as_it_was(services: EditorOperations) -> None:
+    """GIVEN a cached value, WHEN the live read times out, THEN the working row and its cached value stay available."""
+    editor = services.editor
+    row = editor.current_step_parameters["EXAMPLE"]
+    editor.set_change_reason("EXAMPLE", "Bench measurement")
+    controller = editor.flight_controller
+    assert isinstance(controller, MagicMock)
+    controller.fetch_param.side_effect = TimeoutError("No controller response")
+
+    result = services.amc_get_fc_parameters(names=["EXAMPLE"], source="live")
+
+    assert result["missing"] == ["EXAMPLE"]
+    assert "step_infos" not in result
+    assert editor.fc_parameters["EXAMPLE"] == 1
+    assert editor.current_step_parameters["EXAMPLE"] is row
+    assert row.change_reason == "Bench measurement"
+
+
 @pytest.mark.parametrize("expired", [False, True], ids=["cancelled", "expired"])
 def test_interrupted_live_read_stops_before_requesting_the_next_parameter(
     services: EditorOperations, expired: bool, project_files: LocalFilesystem
@@ -1755,8 +1773,34 @@ def test_readding_a_row_removed_by_a_rule_saves_only_the_new_edit(
     assert saved.comment == "New edit"
 
 
+def test_reenabling_a_saved_override_on_a_readded_row_survives_rebuild(
+    services: EditorOperations, project_files: LocalFilesystem
+) -> None:
+    """GIVEN a re-added forced row, WHEN the user restores its saved override, THEN it stays active after a rebuild."""
+    editor = services.editor
+    project_files.configuration_steps[STEP] = {
+        "forced_parameters": {"EXAMPLE": {"New Value": "1", "Change Reason": "Step rule"}}
+    }
+    saved = Par(2, "@manual_override Bench measurement")
+    project_files.file_parameters[STEP] = ParDict({"EXAMPLE": saved})
+    editor.rebuild_current_step_parameters()
+    editor.delete_parameter_from_current_file("EXAMPLE")
+    assert services.amc_add_parameters(STEP, ["EXAMPLE"])["results"][0]["status"] == "updated"
+    editor.rebuild_current_step_parameters()
+    assert not editor.current_step_parameters["EXAMPLE"].is_manual_override
+
+    assert services.amc_set_manual_override(STEP, {"EXAMPLE": True})["results"][0]["status"] == "updated"
+    assert not editor.current_step_parameters["EXAMPLE"].is_dirty
+    editor.rebuild_current_step_parameters()
+
+    row = editor.current_step_parameters["EXAMPLE"]
+    assert row.is_manual_override
+    assert row.get_new_value() == saved.value
+    assert row.change_reason_for_file == saved.comment
+
+
 @pytest.mark.parametrize(
-    "scenario", ["original", "re-added", "saved_override", "new_override", "row_override", "cache_refreshed"]
+    "scenario", ["original", "re-added", "saved_override", "new_override", "cache_refreshed", "reconnect"]
 )
 def test_changed_cached_hover_recalculates_step(
     services: EditorOperations, project_files: LocalFilesystem, scenario: str
@@ -1772,13 +1816,13 @@ def test_changed_cached_hover_recalculates_step(
     editor.current_file = step
     editor.fc_parameters.update(MOT_THST_HOVER=0.2, PSC_ACCZ_I=0.4, PSC_ACCZ_P=0.2, MOT_BAT_VOLT_MAX=16.8)
     editor.rebuild_current_step_parameters()
-    if scenario not in {"original", "cache_refreshed"}:
+    if scenario not in {"original", "cache_refreshed", "reconnect"}:
         editor.delete_parameter_from_current_file(name)
         assert services.amc_add_parameters(step, [name])["results"][0]["status"] == "updated"
         row = editor.current_step_parameters[name]
         assert not row.is_manual_override
         assert "measured at 0.25" not in row.change_reason_for_file
-        if scenario in {"new_override", "row_override"}:
+        if scenario == "new_override":
             editor.set_manual_override(name, enabled=True)
             editor.update_parameter_value(name, "0.35")
             editor.set_change_reason(name, "New measurement")
@@ -1791,19 +1835,20 @@ def test_changed_cached_hover_recalculates_step(
         return 0.3
 
     controller.fetch_param.side_effect = fetch
-    if scenario == "cache_refreshed":
+    if scenario in {"cache_refreshed", "reconnect"}:
         editor.fc_parameters[name] = 0.3
-    services.amc_get_fc_parameters(names=[name], source="live")
+    if scenario == "reconnect":
+        controller.parameter_download_complete = True
+        editor.reconcile_fc_parameter_snapshot()
+    else:
+        services.amc_get_fc_parameters(names=[name], source="live")
     preview = {p["name"]: p["value"] for p in services.amc_get_upload_preview()["parameters"]}
     row = editor.current_step_parameters[name]
-    if scenario in {"new_override", "row_override"}:
+    if scenario == "new_override":
         assert preview[name] == pytest.approx(0.35)
         assert row.change_reason_for_file == "@manual_override New measurement"
-        if scenario == "new_override":
-            result = services.amc_set_manual_override(step, {name: False})
-            assert result["results"][0]["status"] == "updated"
-        else:
-            row.set_manual_override(enabled=False)  # The table checkbox edits the row directly.
+        result = services.amc_set_manual_override(step, {name: False})
+        assert result["results"][0]["status"] == "updated"
         editor.rebuild_current_step_parameters()
         row = editor.current_step_parameters[name]
     else:
@@ -1812,6 +1857,40 @@ def test_changed_cached_hover_recalculates_step(
     assert not row.is_manual_override
     assert preview["PSC_ACCZ_I"] == pytest.approx(0.6)
     assert preview["PSC_ACCZ_P"] == pytest.approx(0.3)
+
+
+@pytest.mark.parametrize("added_again", [False, True])
+def test_override_survives_temporary_rule_release(
+    services: EditorOperations, project_files: LocalFilesystem, *, added_again: bool
+) -> None:
+    """GIVEN a manual override, WHEN live reads release and restore its rule, THEN the latest edit survives."""
+    editor = services.editor
+    step = "26_motor_notch_logging.param"
+    name = "MOT_HOVER_LEARN"
+    project_files.file_parameters[step] = ParDict({name: Par(0)})
+    editor.current_file = step
+    editor.fc_parameters.update(MOT_HOVER_LEARN=0, MOT_THST_HOVER=0.2)
+    editor.rebuild_current_step_parameters()
+    if added_again:
+        editor.delete_parameter_from_current_file(name)
+        services.amc_add_parameters(step, [name])
+    editor.set_manual_override(name, enabled=True)
+    editor.update_parameter_value(name, "1")
+    editor.set_change_reason(name, "Measured")
+    controller = editor.flight_controller
+    assert isinstance(controller, MagicMock)
+    controller.fetch_param.side_effect = [0.1, 0.1, 0.2]
+    services.amc_get_fc_parameters(names=["MOT_THST_HOVER"], source="live")
+    assert not editor.current_step_parameters[name].is_forced
+    assert editor.current_step_parameters[name].change_reason == "Measured"
+    editor.set_change_reason(name, "Updated")
+    for _read in range(2):
+        services.amc_get_fc_parameters(names=["MOT_THST_HOVER"], source="live")
+    row = editor.current_step_parameters[name]
+    assert row.is_forced
+    assert row.is_manual_override
+    assert row.get_new_value() == 1
+    assert row.change_reason_for_file == "@manual_override Updated"
 
 
 def test_numeric_choice_outside_range_confirms_once(services: EditorOperations) -> None:
@@ -2013,3 +2092,125 @@ def test_late_upload_progress_is_harmless_after_the_server_loop_closes() -> None
     capture.assert_called_once()
     progress = capture.call_args.args[0]
     progress(1, 1)
+
+
+@pytest.mark.parametrize("disable", [False, True])
+def test_saved_override_during_rule_release(
+    services: EditorOperations, project_files: LocalFilesystem, *, disable: bool
+) -> None:
+    """GIVEN a saved override, WHEN its rule disappears and returns, THEN keep the latest choice."""
+    editor = services.editor
+    step = "26_motor_notch_logging.param"
+    name = "MOT_HOVER_LEARN"
+    project_files.file_parameters[step] = ParDict({name: Par(1, "@manual_override Measured")})
+    editor.current_file = step
+    editor.fc_parameters.update(MOT_HOVER_LEARN=0, MOT_THST_HOVER=0.2)
+    editor.rebuild_current_step_parameters()
+    assert editor.current_step_parameters[name].is_manual_override
+    if disable:
+        editor.set_manual_override(name, enabled=False)
+    editor.reconcile_live_parameter_replies({"MOT_THST_HOVER": 0.1})
+    assert not editor.current_step_parameters[name].is_forced
+    if not disable:
+        editor.update_parameter_value(name, "0")
+        editor.set_change_reason(name, "Updated")
+    editor.reconcile_live_parameter_replies({"MOT_THST_HOVER": 0.1})
+    editor.reconcile_live_parameter_replies({"MOT_THST_HOVER": 0.2})
+
+    row = editor.current_step_parameters[name]
+    assert row.is_forced
+    assert row.is_manual_override != disable
+    if not disable:
+        assert row.get_new_value() == 0
+        assert row.change_reason_for_file == "@manual_override Updated"
+
+
+@pytest.mark.parametrize("disable", [False, True])
+def test_save_preserves_override_choice_while_rule_is_inactive(
+    services: EditorOperations, project_files: LocalFilesystem, tmp_path: Path, *, disable: bool
+) -> None:
+    """GIVEN a saved override, WHEN saving while the rule is inactive, THEN its latest state survives reloading."""
+    editor = services.editor
+    step = "26_motor_notch_logging.param"
+    name = "MOT_HOVER_LEARN"
+    project_files.file_parameters[step] = ParDict({name: Par(1, "@manual_override Measured")})
+    editor.current_file = step
+    editor.fc_parameters.update(MOT_HOVER_LEARN=0, MOT_THST_HOVER=0.2)
+    editor.rebuild_current_step_parameters()
+    if disable:
+        editor.set_manual_override(name, enabled=False)
+
+    editor.reconcile_live_parameter_replies({"MOT_THST_HOVER": 0.1})
+    assert not editor.current_step_parameters[name].is_forced
+    assert editor.handle_write_changes_workflow(
+        annotate_params_into_files=False, ask_user_confirmation=MagicMock(return_value=True)
+    )
+
+    saved = ParDict.from_file(str(tmp_path / step))
+    assert saved[name].comment == ("Measured" if disable else "@manual_override Measured")
+    project_files.file_parameters[step] = saved
+    editor = ParameterEditor(step, editor.flight_controller, project_files)
+    editor.rebuild_current_step_parameters()
+    assert editor.current_step_parameters[name].change_reason == "Measured"
+    editor.reconcile_live_parameter_replies({"MOT_THST_HOVER": 0.2})
+    row = editor.current_step_parameters[name]
+    assert row.is_manual_override != disable
+    assert row.get_new_value() == (2 if disable else 1)
+
+
+def test_disabled_override_stays_off_when_a_missing_row_returns(
+    services: EditorOperations, project_files: LocalFilesystem
+) -> None:
+    """GIVEN a disabled saved override, WHEN firmware hides and restores the row, THEN the forced value still applies."""
+    editor = services.editor
+    step = "26_motor_notch_logging.param"
+    name = "MOT_HOVER_LEARN"
+    project_files.file_parameters[step] = ParDict({name: Par(1, "@manual_override Measured")})
+    editor.current_file = step
+    editor.fc_parameters.update(MOT_HOVER_LEARN=0, MOT_THST_HOVER=0.2)
+    editor.rebuild_current_step_parameters()
+    assert editor.set_manual_override(name, enabled=False)
+
+    del editor.fc_parameters[name]
+    editor.rebuild_current_step_parameters({name})
+    assert name not in editor.current_step_parameters
+    editor.reconcile_live_parameter_replies({name: 0})
+
+    row = editor.current_step_parameters[name]
+    assert not row.is_manual_override
+    assert row.get_new_value() == 2
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_derived_rows_follow_controller_download_status(project_files: LocalFilesystem, *, reopen: bool) -> None:
+    """GIVEN a failed download, WHEN reopening or reconnecting, THEN only a full download filters derived rows."""
+    connection = MagicMock()
+    connection.master = None
+    connection.info.is_mavftp_supported = False
+    controller = FlightController(connection_manager=connection)
+    editor = ParameterEditor(STEP, controller, project_files)
+    assert not editor.download_flight_controller_parameters()[0]
+    project_files.configuration_steps[STEP] = {
+        "derived_parameters": {"RC5_OPTION": {"New Value": "3", "Change Reason": "Switch"}}
+    }
+    editor.rebuild_current_step_parameters()
+    assert "RC5_OPTION" in editor.current_step_parameters
+    connection.master = MagicMock()
+    editor.reconcile_live_parameter_replies({"EXAMPLE": 2.0})
+    operations = EditorOperations(editor, MagicMock(), "normal")
+    assert not operations.amc_get_status()["fc"]["parameters_downloaded"]
+    assert "RC5_OPTION" in editor.current_step_parameters
+    if reopen:
+        editor = ParameterEditor(STEP, controller, project_files)
+        editor.rebuild_current_step_parameters()
+        assert "RC5_OPTION" in editor.current_step_parameters
+
+    connection.master.recv_match.return_value = MagicMock(param_id="EXAMPLE", param_value=2.0, param_count=1, param_index=0)
+    assert controller.download_params(response_timeout=0.2)[0] == {"EXAMPLE": 2.0}
+    assert operations.amc_get_status()["fc"]["parameters_downloaded"]
+    editor.reconcile_fc_parameter_snapshot()
+    assert "RC5_OPTION" not in editor.current_step_parameters
+
+    controller.disconnect()
+    editor.reconcile_live_parameter_replies({"EXAMPLE": 2.0})
+    assert "RC5_OPTION" in editor.current_step_parameters

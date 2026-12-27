@@ -31,3 +31,9 @@ fit, as recorded to one decimal in the calibration results file. Standard IMU
 logs use temperatures after 2 s of smoothing. TCLR logs use the temperature
 range shared by the accelerometer and gyroscope.
 _Avoid_: temperature range, spread
+
+### Staged parameter edit
+
+An unsaved addition, deletion, value, change reason, or manual override in the
+current configuration step. A step refresh can temporarily hide the edit. Saving
+records the resulting parameter rows in that step's file.

@@ -602,7 +602,6 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         """Read a batch and reconcile received values before releasing the editor reservation."""
         editor = self.parameter_editor
         values: dict[str, float | None] = {}
-        step_messages = None
 
         def fetch_values() -> None:
             fetch = editor.flight_controller.fetch_param
@@ -628,17 +627,12 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             finally:
                 self.commit_focused_parameter_edit()
                 try:
-                    # Preserve replies received before interruption, even if they already updated the controller cache.
-                    received = {name: value for name, value in values.items() if value is not None}
-                    if received:
-                        editor.fc_parameters.update(received)
-                        errors, infos = editor.rebuild_current_step_parameters()
-                        step_messages = errors, [*infos, *editor.new_final_row_infos()]
-                        if not completed:
-                            self._show_step_messages(*step_messages)
+                    refresh = editor.reconcile_live_parameter_replies(values)
+                    if not completed and refresh.step_messages is not None:
+                        self._show_step_messages(*refresh.step_messages)
                 finally:
                     self.refresh_current_step_table()
-            return LiveParameterRefresh(values, step_messages)
+            return refresh
 
     def _retain_fc_operation_until_closed(self, root: tk.Misc) -> None:
         """Retain receive ownership for a tool whose window outlives its opening callback."""
@@ -693,11 +687,9 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         """Refresh FC cells on Tk without saving edits or advancing the configuration step."""
         self._connection_status.pack_forget()
         self._commit_focused_parameter_edit()
-        fc_parameters = self.parameter_editor.flight_controller.fc_parameters
-        for name, parameter in self.parameter_editor.current_step_parameters.items():
-            parameter.set_fc_value(fc_parameters.get(name))
-        if self.parameter_editor.has_absent_parameters_with_fc_value():
-            self._rebuild_step_and_report_new_messages()
+        messages = self.parameter_editor.reconcile_fc_parameter_snapshot()
+        if messages is not None:
+            self._show_step_messages(*messages)
         self._report_final_row_messages()
         # A component edit during recovery may have left only a connection placeholder.
         if self.current_plugin is not None and self.current_plugin_view is None:

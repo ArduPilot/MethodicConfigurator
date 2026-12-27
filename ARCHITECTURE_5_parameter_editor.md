@@ -259,6 +259,11 @@ the preferred paired suspend/resume hooks or the legacy hide/show pair.
    - Allow user modifications and validation
    - Enable parameter selection for upload
 
+   `ParameterEditor` applies staged parameter edits for both the table and MCP.
+   `StagedParameterEdits` retains membership changes and deferred edits while the
+   editor rebuilds the current step. The editor reapplies those edits around
+   connection rename and serial protocol handling.
+
 3. **Parameter Upload**
    - Validate selected parameters
    - Upload parameters to flight controller

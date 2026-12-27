@@ -93,6 +93,8 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         fc_value: float | None = None,
         forced_par: Par | None = None,
         derived_par: Par | None = None,
+        *,
+        has_override_rule: bool = False,
     ) -> None:
         """
         Initialize the parameter with all its attributes.
@@ -105,6 +107,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
             fc_value: Value from the flight controller, if connected
             forced_par: Parameter object containing forced value and change reason
             derived_par: Parameter object containing derived value and change reason
+            has_override_rule: Whether the step declares a rule even if its condition is currently false
 
         """
         self._name = name
@@ -128,12 +131,12 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         # these are the values read from file, not the new values
         self._value_on_file = par_obj.value
         raw_comment = par_obj.comment if par_obj.comment is not None else ""
-        # Only forced/derived params can have a meaningful manual override. A regular
-        # param whose comment happens to start with the prefix is NOT treated as
-        # overridden; its comment is preserved verbatim.
-        self._is_manual_override = (self._is_forced or self._is_derived) and raw_comment.startswith(MANUAL_OVERRIDE_PREFIX)
-        self._manual_override_on_file = self._is_manual_override
-        if self._is_manual_override:
+        # A conditional rule can be inactive at load time. Preserve literal comments on unrelated rows.
+        self._manual_override = (has_override_rule or self._is_forced or self._is_derived) and raw_comment.startswith(
+            MANUAL_OVERRIDE_PREFIX
+        )
+        self._manual_override_on_file = self._manual_override
+        if self._manual_override:
             # Strip the "@manual_override " prefix so the user sees only their typed reason
             stripped = raw_comment[len(MANUAL_OVERRIDE_PREFIX) :]
             self._change_reason_on_file = stripped.lstrip(" ")
@@ -141,7 +144,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
             self._change_reason_on_file = raw_comment
 
         # new value and change reason to be sent to the flight controller and/or saved to file
-        if self._is_manual_override:
+        if self._manual_override:
             # Manual override active: use the file value regardless of forced/derived definition
             self._new_value = par_obj.value
             self._change_reason = self._change_reason_on_file
@@ -207,12 +210,17 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
     @property
     def is_manual_override(self) -> bool:
         """Return True if this forced/derived parameter has manual override active."""
-        return self._is_manual_override
+        return (self._is_forced or self._is_derived) and self._manual_override
+
+    @property
+    def manual_override_for_file(self) -> bool:
+        """Return the override choice even while its rule is inactive."""
+        return self._manual_override
 
     @property
     def is_editable(self) -> bool:
         """Return True if the parameter can be edited, False otherwise."""
-        return not self.is_readonly and (not (self._is_forced or self._is_derived) or self._is_manual_override)
+        return not self.is_readonly and (not (self._is_forced or self._is_derived) or self._manual_override)
 
     @property
     def has_fc_value(self) -> bool:
@@ -261,7 +269,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         return (
             value_dirty
             or self._change_reason != self._change_reason_on_file
-            or self._is_manual_override != self._manual_override_on_file
+            or self._manual_override != self._manual_override_on_file
         )
 
     @property
@@ -343,7 +351,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         ``@manual_override`` placeholder so the backend can detect and
         respect the override on the next load.
         """
-        if self._is_manual_override:
+        if self._manual_override:
             reason = self._change_reason
             return f"{MANUAL_OVERRIDE_PREFIX} {reason}" if reason else MANUAL_OVERRIDE_PREFIX
         return self._change_reason
@@ -455,7 +463,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
                 change the currently stored value.
 
         """
-        if (self._is_forced or self._is_derived) and not self._is_manual_override:
+        if (self._is_forced or self._is_derived) and not self._manual_override:
             raise ParameterForcedOrDerivedError(_("This parameter is forced or derived and cannot be changed."))
 
         if not isinstance(value, str):
@@ -538,7 +546,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
             True if the change_reason was changed, False otherwise
 
         """
-        if (self._is_forced or self._is_derived) and not self._is_manual_override:
+        if (self._is_forced or self._is_derived) and not self._manual_override:
             return False
 
         if change_reason == self._change_reason or (change_reason == "" and self._change_reason is None):
@@ -591,6 +599,13 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
 
         self._change_reason = change_reason
 
+    def restore_manual_override(self, enabled: bool) -> None:
+        """Restore a staged choice without changing an inactive rule's editable value or reason."""
+        if self._is_forced or self._is_derived:
+            self.set_manual_override(enabled)
+        else:
+            self._manual_override = enabled
+
     def set_manual_override(self, enabled: bool) -> None:
         """
         Enable or disable manual override for a forced or derived parameter.
@@ -610,11 +625,11 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         if not (self._is_forced or self._is_derived):
             raise ValueError(_("Manual override is only applicable to forced or derived parameters."))
 
-        if enabled == self._is_manual_override:
+        if enabled == self._manual_override:
             return
 
         if enabled:
-            self._is_manual_override = True
+            self._manual_override = True
             if self._manual_override_on_file:
                 # The file already had @manual_override: restore the persisted value and reason
                 # so re-enabling the checkbox does not overwrite the user's previous manual values.
@@ -630,7 +645,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
                 self._new_value = self._value_on_file
                 self._change_reason = self._change_reason_on_file
         else:
-            self._is_manual_override = False
+            self._manual_override = False
             if self._is_forced and self._forced_value is not None:
                 self._new_value = self._forced_value
                 self._change_reason = self._forced_reason or ""
@@ -642,7 +657,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         """Copy the new value to the value on file, marking it as saved, resetting the is_dirty property."""
         self._value_on_file = self._new_value
         self._change_reason_on_file = self._change_reason
-        self._manual_override_on_file = self._is_manual_override
+        self._manual_override_on_file = self._manual_override
 
 
 class BitmaskHelper:

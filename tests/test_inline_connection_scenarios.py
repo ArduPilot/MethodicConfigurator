@@ -378,6 +378,15 @@ def test_returning_to_a_disabled_serial_port_reactivates_it(session: Session, sa
     assert session.save()["SERIAL1_PROTOCOL"].value == 2.0
 
 
+def test_deleted_baud_follows_port_changes(session: Session) -> None:
+    """GIVEN a removed baud row, WHEN moving the component, THEN the row stays deleted."""
+    session.editor.delete_parameter_from_current_file("SERIAL1_BAUD")
+    session.select("SERIAL2")
+    assert "SERIAL2_BAUD" not in session.rows
+    session.select("SERIAL3")
+    assert "SERIAL3_BAUD" not in session.save()
+
+
 def test_keeping_the_old_protocol_leaves_the_file_clean(session: Session) -> None:
     """GIVEN the user declines disabling the old port, WHEN returning to it, THEN nothing is unsaved."""
     session.select("None", disable_previous=False)

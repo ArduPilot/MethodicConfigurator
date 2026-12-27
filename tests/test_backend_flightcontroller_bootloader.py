@@ -1562,10 +1562,12 @@ class _Params:
     def __init__(self) -> None:
         self.cleared = 0
         self.fc_parameters: dict[str, float] = {}
+        self.download_complete = False
 
     def clear_parameters(self) -> None:
         self.cleared += 1
         self.fc_parameters.clear()
+        self.download_complete = False
 
 
 class _Commands:
@@ -3186,15 +3188,18 @@ def test_abort_recovery_requires_bootloader_entry_and_confirmed_safe_reboot(
         bootloader_rebooted=rebooted,
         reconnect=reconnect,
         connected_board_id=9,
-        previous_parameters={"ROLL_P": 0.2},
+        previous_parameters=({"ROLL_P": 0.2}, True),
     )
 
     reconnect.assert_not_called()
     assert recovery_controller.fc_parameters == unchanged_parameters
 
 
+@pytest.mark.parametrize("complete", [False, True])
 def test_safe_cancel_recovery_restores_the_shared_parameter_cache_without_flashing(
     recovery_controller: FlightController,
+    *,
+    complete: bool,
 ) -> None:
     """
     Safe cancellation recovery is independently testable without APJ or serial I/O.
@@ -3215,11 +3220,12 @@ def test_safe_cancel_recovery_restores_the_shared_parameter_cache_without_flashi
         bootloader_rebooted=True,
         reconnect=reconnect,
         connected_board_id=9,
-        previous_parameters=previous_parameters,
+        previous_parameters=(previous_parameters, complete),
     )
 
     reconnect.assert_called_once_with()
     assert recovery_controller.fc_parameters is shared_parameters
+    assert recovery_controller.parameter_download_complete is complete
     assert shared_parameters == previous_parameters
     assert previous_parameters == {"ROLL_P": 0.2}
     assert ProgramSettings.get_last_successful_connection() == ("COM7", 921600)
@@ -3249,7 +3255,7 @@ def test_cancel_recovery_reports_failure_without_reusing_parameters(
             bootloader_rebooted=True,
             reconnect=reconnect,
             connected_board_id=9,
-            previous_parameters={"ROLL_P": 0.2},
+            previous_parameters=({"ROLL_P": 0.2}, True),
         )
 
     reconnect.assert_called_once_with()
@@ -3282,7 +3288,7 @@ def test_non_cancellation_abort_reconnects_safely_without_restoring_cached_param
         bootloader_rebooted=True,
         reconnect=reconnect,
         connected_board_id=9,
-        previous_parameters={"ROLL_P": 0.2},
+        previous_parameters=({"ROLL_P": 0.2}, True),
     )
 
     reconnect.assert_called_once_with()

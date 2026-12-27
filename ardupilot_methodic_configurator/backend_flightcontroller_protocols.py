@@ -239,6 +239,7 @@ class FlightControllerParamsProtocol(Protocol):
 
     # Class constant exposed as property for backward compatibility
     PARAM_FETCH_POLL_DELAY: float
+    download_complete: bool
 
     @property
     def default_system_id(self) -> int | None:

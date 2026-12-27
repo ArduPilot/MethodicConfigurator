@@ -504,7 +504,7 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         if success:
             logging_info(_("Parameter reset to defaults command confirmed by flight controller"))
             # Clear local cache in params manager
-            self._params_manager.fc_parameters.clear()
+            self._params_manager.clear_parameters()
         else:
             error_msg = _("Parameter reset command failed: %(error)s") % {"error": error_msg}
             logging_error(error_msg)

@@ -459,6 +459,7 @@ def parameter_editor() -> MagicMock:
     manager.update_vehicle_components.return_value = True
     manager.preview_connection_change.return_value = None
     manager.rebuild_current_step_parameters.return_value = ([], [])
+    manager.reconcile_fc_parameter_snapshot.return_value = None
     manager.handle_copy_fc_values_workflow = MagicMock(return_value="close")
     manager.open_documentation_in_browser = MagicMock()
 
@@ -7300,12 +7301,11 @@ def test_recovery_refreshes_fc_cells_without_advancing_or_overwriting_edits(
     editor = monitored_editor
     parameter = ArduPilotParameter("TEST_GAIN", Par(new_value, "Keep this reason"), fc_value=1.0)
     parameters = {parameter.name: parameter}
-    editor.parameter_editor.current_step_parameters = parameters
-    editor.parameter_editor.flight_controller.fc_parameters = (
-        {parameter.name: refreshed_value} if refreshed_value is not None else {"OTHER_GAIN": 4.0}
-    )
+    model, controller, _filesystem = _install_real_step_model(editor, {}, {parameter.name: 1.0})
+    model.current_step_parameters = parameters
+    controller.fc_parameters = {parameter.name: refreshed_value} if refreshed_value is not None else {"OTHER_GAIN": 4.0}
     editor.show_only_differences.get.return_value = True
-    table = ParameterEditorTable(root, editor.parameter_editor, editor, parameters=parameters)
+    table = ParameterEditorTable(root, model, editor, parameters=parameters)
     editor.parameter_editor_table = table
     editor._connection_recovery._worker = MagicMock()
     editor._connection_recovery._worker.is_alive.return_value = False
@@ -7390,14 +7390,14 @@ def test_user_can_close_bitmask_editor_after_recovery_repaints_rows(
         "TEST_OPTIONS", Par(1, "Keep this reason"), metadata={"Bitmask": {0: "First", 1: "Second"}}, fc_value=1
     )
     parameters = {parameter.name: parameter}
-    editor.parameter_editor.current_step_parameters = parameters
-    editor.parameter_editor.flight_controller.fc_parameters = {parameter.name: 3}
-    editor.parameter_editor.update_parameter_object.side_effect = ParameterEditor.update_parameter_object
+    model, controller, _filesystem = _install_real_step_model(editor, {}, {parameter.name: 1.0})
+    model.current_step_parameters = parameters
+    controller.fc_parameters = {parameter.name: 3.0}
     with patch(
         "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table.UsagePopupWindow.should_display",
         return_value=False,
     ):
-        table = ParameterEditorTable(root, editor.parameter_editor, editor, parameters=parameters)
+        table = ParameterEditorTable(root, model, editor, parameters=parameters)
         editor.parameter_editor_table = table
         table.repopulate_table(show_only_differences=False, gui_complexity=editor.gui_complexity)
         entry = table._new_value_widgets[parameter.name]
