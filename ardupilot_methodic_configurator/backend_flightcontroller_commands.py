@@ -1303,8 +1303,21 @@ class FlightControllerCommands:  # pylint: disable=too-many-public-methods
         time_sleep(self.BATTERY_STATUS_ACTIVATION_WAIT)
         return True, ""
 
+    def _is_from_flight_controller(self, message: object) -> bool:
+        """Return False for a packet another system or component on the link sent; accept packets with no source."""
+        source = message_source(message)
+        if source is None:
+            return True
+        target = self._message_interval_target()
+        if target is not None:
+            return source == target
+        target_system = getattr(self.master, "target_system", None)
+        return not isinstance(target_system, int) or target_system <= 0 or source[0] == target_system
+
     def _store_battery_status(self, battery_status: Any, received_at: float) -> None:  # noqa: ANN401
-        """Cache one battery measurement with its original receipt time."""
+        """Cache one battery measurement with its original receipt time, if the flight controller sent it."""
+        if not self._is_from_flight_controller(battery_status):
+            return
         battery_id = int(battery_status.id)
         voltages = cast("Sequence[int]", battery_status.voltages)
         # Extension fields are absent from MAVLink 1 messages.

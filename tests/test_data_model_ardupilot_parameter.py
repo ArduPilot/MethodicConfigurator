@@ -492,6 +492,43 @@ def test_is_editable(param_fixture) -> None:
     assert not param_fixture["readonly_param"].is_editable
 
 
+def test_change_reason_dirty_ignores_value_edits_and_saving() -> None:
+    """
+    A typed change reason is reported as unsaved until it is copied to the file.
+
+    GIVEN: A parameter loaded with a change reason
+    WHEN: Its value changes, then its reason changes, then it is saved
+    THEN: Only the reason edit marks the change reason dirty, and saving clears it
+    """
+    parameter = ArduPilotParameter("BATT_VOLT_MULT", Par(10.1, "From the datasheet"), fc_value=10.1)
+    assert not parameter.is_change_reason_dirty
+
+    parameter.set_new_value("10.3")
+    assert not parameter.is_change_reason_dirty
+
+    parameter.set_change_reason("Power module replaced")
+    assert parameter.is_change_reason_dirty
+
+    parameter.copy_new_value_to_file()
+    assert not parameter.is_change_reason_dirty
+
+
+def test_change_reason_on_file_stays_until_saved() -> None:
+    """
+    The change reason as last loaded or saved is available while an edit is pending.
+
+    GIVEN: A parameter loaded with a change reason
+    WHEN: The user edits the reason, and then the file is saved
+    THEN: The reason on file stays the loaded one until the save, and then becomes the edited one
+    """
+    parameter = ArduPilotParameter("BATT_VOLT_MULT", Par(10.1, "From the datasheet"), fc_value=10.1)
+    parameter.set_change_reason("Power module replaced")
+    assert parameter.change_reason_on_file == "From the datasheet"
+
+    parameter.copy_new_value_to_file()
+    assert parameter.change_reason_on_file == "Power module replaced"
+
+
 def test_is_dirty(param_fixture) -> None:
     """
     Parameter correctly detects unsaved changes for save workflow.

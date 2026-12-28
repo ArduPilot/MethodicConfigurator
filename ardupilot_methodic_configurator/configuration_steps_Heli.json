@@ -976,7 +976,7 @@
                     "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] == 'Analog' and vehicle_components['Battery Monitor']['FC Connection']['Protocol'] == 'Analog Voltage and Current'"
                 },
                 "BATT_VOLT_MULT": {
-                    "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] == 'Analog'"
+                    "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] == 'Analog' or vehicle_components['Battery Monitor']['FC Connection']['Protocol'] == 'AD7091R5'"
                 },
                 "BATT_VOLT_PIN": {
                     "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] == 'Analog'"
@@ -993,7 +993,7 @@
                     "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] != 'Analog' or vehicle_components['Battery Monitor']['FC Connection']['Protocol'] in ['Analog Voltage Only', 'FuelLevelAnalog']"
                 },
                 "BATT_VOLT_MULT": {
-                    "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] != 'Analog'"
+                    "if": "vehicle_components['Battery Monitor']['FC Connection']['Type'] != 'Analog' and vehicle_components['Battery Monitor']['FC Connection']['Protocol'] != 'AD7091R5'"
                 }
             },
             "plugin": {

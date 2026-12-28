@@ -21,6 +21,7 @@ from math import isnan
 from pathlib import Path
 from threading import Event, RLock, Thread
 from types import SimpleNamespace
+from typing import TypeVar
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -2328,6 +2329,15 @@ class TestCompassCalibrationTelemetryRequests:
         master.mav.command_long_send.assert_not_called()
 
 
+_MessageT = TypeVar("_MessageT")
+
+
+def _from_autopilot(message: _MessageT, source: tuple[int, int] = (1, 1)) -> _MessageT:
+    """Give a constructed MAVLink message the source the mock_connected_master autopilot uses."""
+    message._header.srcSystem, message._header.srcComponent = source  # type: ignore[attr-defined] # pylint: disable=protected-access
+    return message
+
+
 class TestMultipleBatteryTelemetry:
     """Keep each battery's readings independent through actual MAVLink message handling."""
 
@@ -2686,7 +2696,7 @@ def test_battery_cache_uses_original_valid_receipt_times_and_skips_missing_prima
     THEN: Missing primary data does not hide the secondary battery and invalid times are rejected
     """
     master, connection = mock_connected_master
-    battery = mavlink2.MAVLink_battery_status_message(1, 0, 0, 32767, [24800] + [65535] * 9, 210, -1, -1, -1)
+    battery = _from_autopilot(mavlink2.MAVLink_battery_status_message(1, 0, 0, 32767, [24800] + [65535] * 9, 210, -1, -1, -1))
     battery._timestamp = timestamp  # pylint: disable=protected-access
     master.messages = {"BATTERY_STATUS": battery}
     master.recv_match.return_value = None
@@ -3317,7 +3327,7 @@ def test_mavlink_one_battery_status_without_extension_cells_still_reports_pack_v
     """
     master, connection = mock_connected_master
     master.recv_match.side_effect = [
-        mavlink1.MAVLink_battery_status_message(0, 0, 0, 32767, [12400] + [65535] * 9, 210, -1, -1, -1),
+        _from_autopilot(mavlink1.MAVLink_battery_status_message(0, 0, 0, 32767, [12400] + [65535] * 9, 210, -1, -1, -1)),
         None,
     ]
     master.messages = {}
@@ -3426,7 +3436,7 @@ def test_missing_primary_instance_does_not_hide_cached_secondary_battery(
     THEN: The available secondary voltage and current are returned.
     """
     master, connection = mock_connected_master
-    battery = mavlink2.MAVLink_battery_status_message(1, 0, 0, 32767, [24800] + [65535] * 9, 210, -1, -1, -1)
+    battery = _from_autopilot(mavlink2.MAVLink_battery_status_message(1, 0, 0, 32767, [24800] + [65535] * 9, 210, -1, -1, -1))
     battery._timestamp = 1.0  # pylint: disable=protected-access
     master.messages = {"BATTERY_STATUS[1]": battery}
     master.recv_match.return_value = None
@@ -3435,6 +3445,30 @@ def test_missing_primary_instance_does_not_hide_cached_secondary_battery(
     )
     with patch("ardupilot_methodic_configurator.backend_flightcontroller_commands.time_time", return_value=1.0):
         assert commands.get_battery_statuses() == ({1: (24.8, 2.1)}, "")
+
+
+@pytest.mark.parametrize("source", [(2, 1), (1, 154)])
+def test_battery_status_from_another_system_or_component_is_ignored(
+    mock_connected_master: tuple[MagicMock, Mock], source: tuple[int, int]
+) -> None:
+    """
+    Use only the selected flight controller's battery telemetry.
+
+    GIVEN: Another vehicle or a companion component on the link sends BATTERY_STATUS for the same battery ID
+    WHEN: Battery readings are requested
+    THEN: Its packet is ignored and the flight controller's own reading is returned
+    """
+    master, connection = mock_connected_master
+    connection.info.system_id = "1"
+    connection.info.component_id = "1"
+    foreign = _from_autopilot(
+        mavlink2.MAVLink_battery_status_message(0, 0, 0, 32767, [9900] + [65535] * 9, 100, -1, -1, -1), source
+    )
+    own = _from_autopilot(mavlink2.MAVLink_battery_status_message(0, 0, 0, 32767, [12400] + [65535] * 9, 210, -1, -1, -1))
+    master.recv_match.side_effect = [own, foreign, None]
+    master.messages = {}
+    commands = FlightControllerCommands(params_manager=Mock(fc_parameters={"BATT_MONITOR": 4}), connection_manager=connection)
+    assert commands.get_battery_statuses() == ({0: (12.4, 2.1)}, "")
 
 
 def test_calibration_failure_waits_for_complete_chunked_firmware_guidance(
