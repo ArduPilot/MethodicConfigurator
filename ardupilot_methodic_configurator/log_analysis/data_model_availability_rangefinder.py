@@ -87,6 +87,12 @@ def _status_name(status: int) -> str:
     return RFND_STATUS_NAMES.get(status, str(status))
 
 
+def _seconds_per_armed_reading(times: np.ndarray, periods: np.ndarray, armed: np.ndarray) -> float:
+    """Estimate sampling spacing from consecutive armed readings within the same armed period."""
+    within_period_diffs = np.diff(times[armed])[np.diff(periods[armed]) == 0]
+    return float(np.median(within_period_diffs)) if len(within_period_diffs) > 0 else 0.0
+
+
 @dataclass(frozen=True)
 class _GroundClearance:
     """The ground clearance parameter of one rangefinder, in the units of the firmware that logged it."""
@@ -292,8 +298,9 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
             message = _("Rangefinder {label} has no readings while armed").format(label=label)
             return [LogAnalysis(message=message, related_step=step, severity="informational", instance=instance)]
 
-        # readings times their usual spacing, so that gaps in the log do not count as time in a status
-        seconds_per_reading = float(np.median(np.diff(times))) if len(times) > 1 else 0.0
+        # Use only intervals between consecutive armed readings in the same armed period so
+        # disarmed logging rates and inter-flight gaps do not distort armed status durations.
+        seconds_per_reading = _seconds_per_armed_reading(times, periods, armed)
         counts = {
             status: int(np.count_nonzero(armed & (statuses == status))) for status in sorted(set(statuses[armed].tolist()))
         }

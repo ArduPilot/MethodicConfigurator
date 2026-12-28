@@ -815,6 +815,38 @@ def test_the_temperature_field_of_newer_firmware_does_not_change_the_analysis() 
     assert RangefinderLogAnalysis(log, _context()).analyse().available
 
 
+def test_mixed_disarmed_and_armed_rates_use_the_armed_sampling_interval() -> None:
+    """
+    Estimate armed fault duration from armed readings only.
+
+    GIVEN a rangefinder logged at 20 Hz while disarmed and at 1 Hz with NotConnected while armed,
+    WHEN the rangefinder analysis runs,
+    THEN the reported fault duration is 3.0 s rather than being pulled down by the 20 Hz disarmed rate.
+    """
+    times = [0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 10.0, 11.0, 12.0]
+    statuses = [GOOD] * 7 + [NOT_CONNECTED] * 3
+
+    outcomes = _analyse(_log(statuses, TimeUS=times, arm=((5.0, 1.0), (15.0, 0.0))))
+
+    (warning,) = _warnings(outcomes)
+    assert "NotConnected while armed for about 3.0 s in 1 interval(s), 3 of its 3 armed readings" in warning.message
+
+
+def test_single_reading_per_armed_period_does_not_count_the_gap_between_flights() -> None:
+    """
+    Avoid turning an inter-flight gap into the sampling interval when each flight has one reading.
+
+    GIVEN two flights 59 s apart with one armed RFND reading in each flight,
+    WHEN the rangefinder analysis runs,
+    THEN the reported duration is 0.0 s rather than counting the 59 s gap.
+    """
+    log = _log([GOOD, GOOD], TimeUS=[1.0, 60.0], arm=((0.5, 1.0), (1.5, 0.0), (59.5, 1.0)))
+
+    outcomes = _analyse(log)
+
+    assert outcomes[0].message == "Rangefinder 1 time in each status while armed: Good 0.0 s (100.0 %)"
+
+
 # ---------------------------------------------------------------------------
 # Registration and configuration step lookup
 # ---------------------------------------------------------------------------
