@@ -850,7 +850,7 @@
             "old_filenames": []
         },
         "18_gnss.param": {
-            "why": "GNSS positioning is required to compensate for the IMU drift. This is required by the configuration and tuning steps. After configuration and tuning are complete the GNSS can be replaced by other positioning system",
+            "why": "GNSS supports the navigation solution required by navigation-dependent Plane flight modes. Configure and verify the positioning sources needed for the intended modes; not every configuration or tuning step requires GNSS.",
             "why_now": "Needs to be done before compass calibration",
             "blog_text": "Configure the GNSS (Global Navigation Satellite System) connection and settings, including antenna phase center location and constellation selection for optimal update rates",
             "blog_url": "https://ardupilot.github.io/MethodicConfigurator/TUNING_GUIDE_ArduPlane#66-configure-the-gnss-receivers",
@@ -939,10 +939,10 @@
         },
         "22_flight_modes.param": {
             "plugin": {"name": "flight_modes", "placement": "top"},
-            "why": "Flight modes determine how the aircraft responds to pilot and ground-control inputs.",
+            "why": "Flight modes determine how the aircraft responds to pilot and ground-control inputs. Before relying on navigation modes, verify the navigation solution and home position. Review aircraft-specific RTL altitude, loiter and recovery configuration; RTL does not by itself guarantee an automatic landing.",
             "why_now": "The radio and flight controller inputs have been configured in the preceding steps.",
-            "blog_text": "Configure the aircraft flight modes.",
-            "blog_url": "https://ardupilot.org/plane/docs/flight-modes.html",
+            "blog_text": "Configure Plane flight modes and review navigation and recovery prerequisites.",
+            "blog_url": "https://ardupilot.github.io/MethodicConfigurator/TUNING_GUIDE_ArduPlane#681-flight-modes-22_flight_modesparam",
             "wiki_text": "Flight Modes",
             "wiki_url": "https://ardupilot.org/plane/docs/flight-modes.html",
             "external_tool_text": "",
