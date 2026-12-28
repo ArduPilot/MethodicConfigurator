@@ -66,6 +66,27 @@ def test_build_imu_info_handles_missing_health_fields_without_crashing() -> None
     assert info.gyro_healthy is None
 
 
+@pytest.mark.parametrize(("enable", "calibrated"), [(1.0, True), (0.0, False), (2.0, False), (None, None)])
+def test_temperature_calibration_state_is_known_without_parameter_metadata(
+    enable: float | None, calibrated: bool | None
+) -> None:
+    """
+    The overview and the log analysis agree when apm.pdef.xml is not available.
+
+    GIVEN: A log with an IMU and no parameter metadata
+    WHEN: The hardware overview is built
+    THEN: The temperature calibration is shown as on only for the enable code of the firmware
+    """
+    params = {"INS_ACC_ID": 1.0, "INS_GYR_ID": 1.0}
+    if enable is not None:
+        params["INS_TCAL1_ENABLE"] = enable
+
+    info = build_imu_info(apm_doc=None, log_data=LogData(), params=params, instance=1)
+
+    assert info.accel_temp_calibrated is calibrated
+    assert info.gyro_temp_calibrated is calibrated
+
+
 @pytest.mark.parametrize("instance", [4, 5])
 def test_extract_hardware_report_reads_auxiliary_imu_parameters(instance: int) -> None:
     """Use the auxiliary IMU's parameter names and the corresponding log health fields."""

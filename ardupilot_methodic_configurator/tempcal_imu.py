@@ -19,6 +19,7 @@ import os
 import sys
 import traceback
 from argparse import ArgumentParser
+from collections import defaultdict, deque
 from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from functools import partial
@@ -80,6 +81,7 @@ class CalibrationResult:
 
 
 _AXIS_NAMES = frozenset(AXES)
+_IMU_SENSORS: tuple[ImuSensor, ...] = ("ACC", "GYR")
 
 
 def _report_progress(callback: Callable[[int], None] | None, pct: int) -> None:
@@ -107,6 +109,29 @@ def _make_progress_reporter(total_msgs: int, callback: Callable[[int], None] | N
 # Recognize malformed IMU 0 records so the interpreter can report them instead of storing them.
 _LOGGED_IMU_PARAMETERS = (ImuCalibrationParameters(0), *IMU_CALIBRATION_PARAMETERS)
 _ENABLE_IMU_INDEX = {names.tcal("ENABLE"): names.instance - 1 for names in _LOGGED_IMU_PARAMETERS}
+
+
+def _onboard_calibration_names(imu: int) -> tuple[str, ...]:
+    """Parameters the firmware uses to correct the samples of an IMU with an enabled calibration."""
+    names = IMU_CALIBRATION_PARAMETERS[imu]
+    return (
+        names.tcal("TMIN"),
+        names.tcal("TMAX"),
+        *(
+            names.tcal(f"{sensor}{order}_{axis}")
+            for sensor in _IMU_SENSORS
+            for order in range(1, POLY_ORDER + 1)
+            for axis in AXES
+        ),
+    )
+
+
+def _startup_calibration_parameters(imu: int) -> dict[str, bool]:
+    """Track unlogged parameters and whether each is mandatory for undoing the correction."""
+    names = IMU_CALIBRATION_PARAMETERS[imu]
+    return dict.fromkeys(_onboard_calibration_names(imu), True) | dict.fromkeys(
+        (names.calibration_temperature(sensor) for sensor in _IMU_SENSORS), False
+    )
 
 
 def _store_scaled_coefficient(store: Callable[[float], None], value: float) -> None:
@@ -151,7 +176,18 @@ class _LogContents:
     warnings: tuple[str, ...] = ()
 
 
-class _LogInterpreter:  # pylint: disable=too-few-public-methods
+@dataclass(frozen=True, slots=True)
+class _ImuSample:
+    """Unrotated samples and the orientation known when they were recorded."""
+
+    temp: float
+    time: float
+    acc: Vector3
+    gyr: Vector3
+    orientation: int | None
+
+
+class _LogInterpreter:  # pylint: disable=too-few-public-methods, too-many-instance-attributes
     """
     Turn the messages of a log into IMU samples and onboard calibration parameters.
 
@@ -164,9 +200,16 @@ class _LogInterpreter:  # pylint: disable=too-few-public-methods
         self.data = IMUData()
         self.coefficients = Coefficients()
         self._parameter_stores = _logged_parameter_stores(self.coefficients)
-        self._orientation = 0
+        self._orientation: int | None = None
+        self._initial_orientation = 0
+        self._logged_enable = [0.0] * SUPPORTED_IMUS
+        self._seen_enable: set[int] = set()
         self._stop_capture = [False] * SUPPORTED_IMUS
         self._ignored_imus: set[int] = set()
+        self._startup_parameters = [_startup_calibration_parameters(imu) for imu in range(SUPPORTED_IMUS)]
+        self._tclr_samples: list[tuple[int, int, float, float, Vector3]] = []
+        # A buffered IMU keeps samples and later parameter changes in log order.
+        self._pending: defaultdict[int, deque[_ImuSample | Callable[[], None]]] = defaultdict(deque)
 
     def read(self, messages: Iterable[Any]) -> _LogContents:
         """Interpret all messages. Raises CalibrationError if a message makes the calibration impossible."""
@@ -178,7 +221,30 @@ class _LogInterpreter:  # pylint: disable=too-few-public-methods
                 self._read_tclr_sample(msg)
             elif msg_type == "IMU" and not self._tclr:
                 self._read_imu_sample(msg)
+        if self._tclr:
+            self._replay_tclr_samples()
+        for imu in tuple(self._pending):
+            param = next((name for name, required in self._startup_parameters[imu].items() if required), None)
+            if param is not None:
+                msg_text = _("The log needs {param} to undo the enabled onboard temperature calibration")
+                raise CalibrationError(msg_text.format(param=param))
+            self._replay_imu(imu)
         return _LogContents(self.data, self.coefficients, self._warnings())
+
+    def _replay_imu(self, imu: int) -> None:
+        pending = self._pending.pop(imu, None)
+        while pending:
+            entry = pending.popleft()
+            if isinstance(entry, _ImuSample):
+                self._add_imu_sample(imu, entry)
+            else:
+                entry()
+
+    def _store_parameter(self, imu: int, store: Callable[[float], None], value: float) -> None:
+        if pending := self._pending.get(imu):
+            pending.append(partial(store, value))
+        else:
+            store(value)
 
     def _warnings(self) -> tuple[str, ...]:
         if not self._ignored_imus:
@@ -194,74 +260,123 @@ class _LogInterpreter:  # pylint: disable=too-few-public-methods
         self._ignored_imus.add(imu)
         return False
 
-    def _read_parameter(self, name: object, value: float) -> None:
+    def _read_parameter(self, name: object, value: object) -> None:
         if not isinstance(name, str):
             raise CalibrationError(_("The PARM message has an invalid Name field"))
-        if name == "AHRS_ORIENTATION":
-            if value < 0 or value != int(value):
-                raise CalibrationError(_("Invalid AHRS_ORIENTATION: {}").format(value))
-            self._orientation = int(value)
-            logging.info("Using orientation %d", self._orientation)
+        is_orientation = name == "AHRS_ORIENTATION"
+        if not is_orientation and name not in _ENABLE_IMU_INDEX and name not in self._parameter_stores:
+            return
+        if not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise CalibrationError(_("The log has an invalid value for the {param} parameter").format(param=name))
+
+        if is_orientation:
+            self._read_orientation(value)
             return
 
         # build up the old coefficients so we can remove the impact of existing coefficients from the data
         if (imu := _ENABLE_IMU_INDEX.get(name)) is not None:
+            if value not in (0, 1, 2):
+                raise CalibrationError(_("The log has an invalid value for the {param} parameter").format(param=name))
             if self._is_supported(imu) and not self._stop_capture[imu]:
+                self._seen_enable.add(imu)
                 self._read_enable(imu, value)
             return
 
-        if entry := self._parameter_stores.get(name):
-            imu, store = entry
-            if self._is_supported(imu) and not self._stop_capture[imu]:
-                store(value)
+        imu, store = self._parameter_stores[name]
+        if not self._is_supported(imu):
+            return
+        startup = self._startup_parameters[imu]
+        if name in startup and not self._stop_capture[imu]:
+            store(value)
+            del startup[name]
+            if not startup and self._orientation is not None:
+                self._replay_imu(imu)
+        elif not self._stop_capture[imu]:
+            self._store_parameter(imu, store, value)
+
+    def _read_orientation(self, value: float) -> None:
+        if value < 0 or value != int(value):
+            raise CalibrationError(_("Invalid AHRS_ORIENTATION: {}").format(value))
+        first_orientation = self._orientation is None
+        self._orientation = int(value)
+        logging.info("Using orientation %d", self._orientation)
+        if first_orientation:
+            self._initial_orientation = self._orientation
+            for imu in tuple(self._pending):
+                if not self._startup_parameters[imu]:
+                    self._replay_imu(imu)
 
     def _read_enable(self, imu: int, value: float) -> None:
-        """Track INS_TCALx_ENABLE and stop capturing an IMU when its onboard calibration changes state."""
-        if value == 1 and self.coefficients.enable[imu] == 2:
+        """Keep capturing through a switch to learning, where the firmware supplies raw samples."""
+        if value == 1 and self._logged_enable[imu] == 2:
             logging.info("TCAL[%d] enabled", imu)
             self._stop_capture[imu] = True
-        elif value == 0 and self.coefficients.enable[imu] == 1:
+        elif value == 0 and self._logged_enable[imu] == 1:
             logging.info("TCAL[%d] disabled", imu)
             self._stop_capture[imu] = True
         else:
-            self.coefficients.set_enable(imu, value)
+            self._logged_enable[imu] = value
+            self._store_parameter(imu, partial(self.coefficients.set_enable, imu), value)
 
     def _read_tclr_sample(self, msg: Any) -> None:  # noqa: ANN401
         imu = _sample_instance(msg.I)
-        if not self._is_supported(imu):
-            return
-        temp = _sample_temperature(msg.Temp, "Temp")
-        time = msg.TimeUS * 1.0e-6
-        if msg.SType == 0:
-            self.data.add_accel(imu, temp, time, Vector3(msg.X, msg.Y, msg.Z))
-        elif msg.SType == 1:
-            self.data.add_gyro(imu, temp, time, Vector3(msg.X, msg.Y, msg.Z))
+        temp = _sample_number(msg.Temp, "Temp")
+        time = _sample_number(msg.TimeUS, "TimeUS") * 1.0e-6
+        if msg.SType in (0, 1):
+            self._tclr_samples.append((imu, msg.SType, temp, time, Vector3(msg.X, msg.Y, msg.Z)))
+
+    def _replay_tclr_samples(self) -> None:
+        """Map ArduPilot's auxiliary TCLR IDs back to their INS4/INS5 parameter instances."""
+        auxiliary_ids = sorted({imu for imu, *_ in self._tclr_samples if 4 <= imu <= 6})
+        auxiliary_parameters = sorted(imu for imu in self._seen_enable if imu >= 3)
+        if len(auxiliary_parameters) == len(auxiliary_ids):
+            auxiliary_indices = dict(zip(auxiliary_ids, auxiliary_parameters, strict=True))
+        else:
+            auxiliary_indices = {imu: index for index, imu in enumerate(auxiliary_ids, start=3)}
+        for logged_imu, sensor_type, temp, time, value in self._tclr_samples:
+            imu = auxiliary_indices.get(logged_imu, logged_imu)
+            if not self._is_supported(imu):
+                continue
+            if sensor_type == 0:
+                self.data.add_accel(imu, temp, time, value)
+            else:
+                self.data.add_gyro(imu, temp, time, value)
 
     def _read_imu_sample(self, msg: Any) -> None:  # noqa: ANN401
         imu = _sample_instance(msg.I)
         if not self._is_supported(imu) or self._stop_capture[imu]:
             return
 
-        temp = _sample_temperature(msg.T, "T")
+        temp = _sample_number(msg.T, "T")
+        time = _sample_number(msg.TimeUS, "TimeUS") * 1.0e-6
         acc = Vector3(msg.AccX, msg.AccY, msg.AccZ)
         gyr = Vector3(msg.GyrX, msg.GyrY, msg.GyrZ)
+        sample = _ImuSample(temp, time, acc, gyr, self._orientation)
+        if imu in self._pending or (
+            self._logged_enable[imu] == 1 and (self._startup_parameters[imu] or self._orientation is None)
+        ):
+            self._pending[imu].append(sample)
+            return
+        self._add_imu_sample(imu, sample)
 
+    def _add_imu_sample(self, imu: int, sample: _ImuSample) -> None:
+        temp, time, acc, gyr = sample.temp, sample.time, sample.acc, sample.gyr
+        orientation = self._initial_orientation if sample.orientation is None else sample.orientation
         # invert the board orientation rotation. Corrections are in sensor frame
-        if self._orientation != 0:
-            acc = acc.rotate_by_inverse_id(self._orientation)
-            gyr = gyr.rotate_by_inverse_id(self._orientation)
+        if orientation != 0:
+            acc = acc.rotate_by_inverse_id(orientation)
+            gyr = gyr.rotate_by_inverse_id(orientation)
         if acc is None or gyr is None:
-            raise CalibrationError(_("Invalid AHRS_ORIENTATION: {}").format(self._orientation))
+            raise CalibrationError(_("Invalid AHRS_ORIENTATION: {}").format(orientation))
 
         if self.coefficients.enable[imu] == 1:
-            for name, value in (("TMIN", self.coefficients.tmin[imu]), ("TMAX", self.coefficients.tmax[imu])):
-                if not math.isfinite(value):
-                    msg_text = _("The log needs {param} to undo the enabled onboard temperature calibration")
-                    raise CalibrationError(msg_text.format(param=IMU_CALIBRATION_PARAMETERS[imu].tcal(name)))
+            if self.coefficients.tmin[imu] > self.coefficients.tmax[imu]:
+                names = IMU_CALIBRATION_PARAMETERS[imu]
+                msg = _("The log has {tmin} greater than {tmax}")
+                raise CalibrationError(msg.format(tmin=names.tcal("TMIN"), tmax=names.tcal("TMAX")))
             acc -= self.coefficients.correction_accel(imu, temp)
             gyr -= self.coefficients.correction_gyro(imu, temp)
 
-        time = msg.TimeUS * 1.0e-6
         self.data.add_accel(imu, temp, time, acc)
         self.data.add_gyro(imu, temp, time, gyr)
 
@@ -272,7 +387,7 @@ def _sample_instance(value: object) -> int:
     return value
 
 
-def _sample_temperature(value: object, field: str) -> float:
+def _sample_number(value: object, field: str) -> float:
     if not isinstance(value, (int, float)):
         raise CalibrationError(_("The IMU message has an invalid {field} field").format(field=field))
     return value
@@ -432,14 +547,14 @@ def _calibrate(  # pylint: disable=too-many-arguments, too-many-positional-argum
 
     _report_progress(progress_callback, 210)
     fit = fit_temperature_calibration(data, c, tclr=options.tclr, online=options.online, progress_callback=progress_callback)
-    _write_calibration_parameters(outfile, fit.parameter_blocks)
+    warnings = contents.warnings + _write_calibration_parameters(outfile, fit.parameter_blocks, data.IMUs())
 
     if no_graph:
-        return CalibrationResult(warnings=contents.warnings)
+        return CalibrationResult(warnings=warnings)
     figure_warnings = _draw_and_show_figures(
         data, fit.coefficients, c, figpath, options.log_parm, progress_callback, show_figures
     )
-    return CalibrationResult(warnings=contents.warnings + figure_warnings)
+    return CalibrationResult(warnings=warnings + figure_warnings)
 
 
 def IMUfit(  # noqa: N802 # pylint: disable=invalid-name,too-many-arguments
@@ -476,6 +591,27 @@ def IMUfit(  # noqa: N802 # pylint: disable=invalid-name,too-many-arguments
         raise CalibrationError(_("A file of the calibration could not be used: {error}").format(error=error)) from error
 
 
+def _offset_parameter_names(imu: int) -> set[str]:
+    """Sensor offsets of an IMU and the temperatures they belong to. The accelerometer calibration sets them, not this fit."""
+    names = IMU_CALIBRATION_PARAMETERS[imu]
+    return {
+        name
+        for sensor in _IMU_SENSORS
+        for name in (names.calibration_temperature(sensor), *(names.offset(sensor, axis) for axis in AXES))
+    }
+
+
+def _previous_rows(outfile: str) -> list[str]:
+    """Read the rows of an earlier results file, if there is one."""
+    try:
+        return list(read_param_file_lines(outfile))
+    except FileNotFoundError:
+        return []
+    except UnicodeError as error:
+        msg = _("The previous results file {file} could not be read: {error}")
+        raise CalibrationError(msg.format(file=outfile, error=error)) from error
+
+
 def _validated_kept_rows(outfile: str, rows: Iterable[str], replaced_names: set[str]) -> tuple[list[str], set[str]]:
     """Keep the original text and validate it with its original line numbers."""
     kept_rows = []
@@ -495,14 +631,27 @@ def _validated_kept_rows(outfile: str, rows: Iterable[str], replaced_names: set[
     return [row for _, row in kept_rows], kept_names
 
 
-def _write_calibration_parameters(outfile: str, parameter_blocks: tuple[str, ...]) -> None:
-    """Update the generated rows while preserving the original text of all other parameters."""
-    replaced_names = {line.split(maxsplit=1)[0] for params in parameter_blocks for line in params.splitlines()}
+def _write_calibration_parameters(outfile: str, parameter_blocks: tuple[str, ...], fitted_imus: list[int]) -> tuple[str, ...]:
+    """
+    Replace the rows of the fitted IMUs while preserving the original text of all other parameters.
 
-    try:
-        kept_rows, _kept_names = _validated_kept_rows(outfile, read_param_file_lines(outfile), replaced_names)
-    except FileNotFoundError:
-        kept_rows = []
+    Earlier offsets and calibration temperatures of the fitted IMUs, for example from a vehicle template, are removed:
+    uploading them would overwrite the ones that the flight controller measured.
+
+    Returns a warning if calibration rows of IMUs that are not in the log are kept.
+    """
+    replaced_names = {line.split(maxsplit=1)[0] for params in parameter_blocks for line in params.splitlines()}
+    for imu in fitted_imus:
+        replaced_names |= _offset_parameter_names(imu)
+    absent_imu_by_name = {
+        name: imu + 1
+        for imu, names in enumerate(IMU_CALIBRATION_PARAMETERS)
+        if imu not in fitted_imus
+        for name in (names.tcal("ENABLE"), *_onboard_calibration_names(imu), *_offset_parameter_names(imu))
+    }
+
+    kept_rows, kept_names = _validated_kept_rows(outfile, _previous_rows(outfile), replaced_names)
+    kept_imus = {number for name, number in absent_imu_by_name.items() if name in kept_names}
 
     def write_parameters(calfile: IO[str]) -> None:
         calfile.writelines(kept_rows)
@@ -513,6 +662,11 @@ def _write_calibration_parameters(outfile: str, parameter_blocks: tuple[str, ...
     safe_write(outfile, write_parameters)
 
     logging.info("Calibration written to %s", outfile)
+
+    if not kept_imus:
+        return ()
+    warning = _("The log has no data from IMU {numbers}. The results file keeps the earlier calibration parameters.")
+    return (warning.format(numbers=", ".join(str(number) for number in sorted(kept_imus))),)
 
 
 def _overlay_problem(clog: Coefficients, imu: int, *, gyro: bool) -> str:
