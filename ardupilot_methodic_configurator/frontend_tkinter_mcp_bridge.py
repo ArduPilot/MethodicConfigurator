@@ -28,6 +28,7 @@ from uuid import uuid4
 
 from ardupilot_methodic_configurator import _, __version__
 from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
+from ardupilot_methodic_configurator.backend_internet import webbrowser_open_url
 from ardupilot_methodic_configurator.backend_mcp_server import AmcMcpServer
 from ardupilot_methodic_configurator.backend_mcp_session import read_token
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
@@ -41,7 +42,7 @@ from ardupilot_methodic_configurator.data_model_mcp_operations import (
     WindowContext,
 )
 from ardupilot_methodic_configurator.data_model_mcp_tool_policy import FileTarget, Tool, ToolKind
-from ardupilot_methodic_configurator.frontend_tkinter_base_window import ask_yesno_popup
+from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow, ask_yesno_popup
 from ardupilot_methodic_configurator.frontend_tkinter_file_browser_tasks import run_tk_worker
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisInputs
@@ -52,7 +53,6 @@ if TYPE_CHECKING:
 
     from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
     from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
-    from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
     from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorWindow
     from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 
@@ -217,8 +217,10 @@ class TkMcpBridge:
         dialog = tk.Toplevel(window.root)
         dialog.title(_("MCP server"))
         dialog.transient(window.root)
+        dialog.rowconfigure(0, weight=1)
+        dialog.columnconfigure(1, weight=1)
         text = tk.Text(dialog, width=82, height=22, wrap="word")
-        text.pack(fill="both", expand=True)
+        text.grid(row=0, column=0, columnspan=5, sticky="nsew")
 
         def refresh() -> None:
             frozen = getattr(sys, "frozen", False)
@@ -258,8 +260,17 @@ class TkMcpBridge:
             dialog.destroy()
 
         refresh()
-        for label, action in ((_("Copy token"), copy), (_("Regenerate token"), rotate), (_("Stop MCP server"), stop)):
-            ttk.Button(dialog, text=label, command=action).pack(side="left")
+        help_button = ttk.Button(
+            dialog,
+            text=_("Help"),
+            command=partial(webbrowser_open_url, "https://ardupilot.github.io/MethodicConfigurator/USERMANUAL_mcp.html"),
+        )
+        help_button.grid(row=1, column=0, sticky="w", padx=4, pady=4)
+        show_tooltip(help_button, _("Open the MCP user manual"))
+        actions = ((_("Copy token"), copy), (_("Regenerate token"), rotate), (_("Stop MCP server"), stop))
+        for column, (label, action) in enumerate(actions, start=2):
+            ttk.Button(dialog, text=label, command=action).grid(row=1, column=column, padx=4, pady=4)
+        BaseWindow.center_window_on_screen(dialog)
 
     @contextmanager
     def bind(
