@@ -785,8 +785,14 @@ def test_log_without_the_first_imu_is_calibrated(tmp_path) -> None:
     assert "INS_TCAL2_ENABLE" in outfile.read_text(encoding="utf-8")
 
 
-def _parm(name: str, value: float) -> SimpleNamespace:
+def _parm(name: str, value: float | str) -> SimpleNamespace:
     return SimpleNamespace(get_type=lambda: "PARM", Name=name, Value=value)
+
+
+def _onboard_coefficients(group: str, **values: float) -> list[SimpleNamespace]:
+    """All the coefficients that the firmware logs for an enabled calibration, zero unless given."""
+    names = [f"{sensor}{order}_{axis}" for sensor in ("ACC", "GYR") for order in range(1, POLY_ORDER + 1) for axis in AXES]
+    return [_parm(f"{group}_{name}", values.get(name, 0)) for name in names]
 
 
 def _imu(imu: int, temperature: float, time_s: float, acc: tuple[float, float, float] = (0.0, 0.0, 9.8)) -> SimpleNamespace:
@@ -875,8 +881,7 @@ def test_interpreter_removes_the_onboard_correction_only_while_it_is_enabled() -
     """
     # the polynomial of the onboard correction, valid from 0 to 60 C
     parameters = [
-        _parm("INS_TCAL1_ACC1_X", 1.0e6),
-        _parm("INS_TCAL1_GYR1_X", 0.0),
+        *_onboard_coefficients("INS_TCAL1", ACC1_X=1.0e6),
         _parm("INS_TCAL1_TMIN", 0),
         _parm("INS_TCAL1_TMAX", 60),
     ]
@@ -888,6 +893,128 @@ def test_interpreter_removes_the_onboard_correction_only_while_it_is_enabled() -
 
     assert without_correction.data.accel[0]["X"][0] == pytest.approx(1.0)
     assert with_correction.data.accel[0]["X"][0] != pytest.approx(1.0)
+
+
+def test_interpreter_keeps_samples_interleaved_with_onboard_parameters() -> None:
+    """
+    Early samples can be recovered as soon as the onboard parameters are available.
+
+    GIVEN: An enabled IMU with samples between its parameter rows and another IMU sampling alongside it
+    WHEN: The log is interpreted
+    THEN: Both sensors of each IMU retain their samples in time order, with the enabled correction undone
+    """
+    messages = [
+        _parm("INS_TCAL1_ENABLE", 1),
+        _imu(0, 35, 1),
+        _imu(1, 21, 1),
+        _parm("INS_TCAL1_TMIN", 20),
+        _parm("INS_TCAL1_TMAX", 50),
+        *_onboard_coefficients("INS_TCAL1", ACC1_X=1e6, GYR1_X=2e6)[:-1],
+        _imu(0, 36, 2),
+        _parm("INS_TCAL1_GYR3_Z", 0),
+        _imu(0, 37, 3),
+        _imu(1, 22, 3),
+    ]
+
+    contents = _LogInterpreter(tclr=False).read(messages)
+
+    assert list(contents.data.accel[0]["time"]) == [1, 2, 3]
+    assert list(contents.data.gyro[0]["time"]) == [1, 2, 3]
+    assert contents.data.accel[0]["X"] == pytest.approx([0, 1, 2])
+    assert contents.data.gyro[0]["X"] == pytest.approx([0, 2, 4])
+    assert list(contents.data.accel[1]["T"]) == [21, 22]
+
+
+def test_interpreter_waits_until_end_of_log_to_report_missing_onboard_parameters() -> None:
+    """
+    The missing parameter error accounts for parameter rows after the first sample.
+
+    GIVEN: An enabled IMU whose TMIN arrives after a sample and whose TMAX never arrives
+    WHEN: The log is interpreted
+    THEN: The error identifies TMAX
+    """
+    messages = [_parm("INS_TCAL1_ENABLE", 1), _imu(0, 35, 1), _parm("INS_TCAL1_TMIN", 20)]
+
+    with pytest.raises(CalibrationError, match="The log needs INS_TCAL1_TMAX"):
+        _LogInterpreter(tclr=False).read(messages)
+
+
+@pytest.mark.parametrize("last_parameter", ["AHRS_ORIENTATION", "INS_ACC1_CALTEMP", "INS_GYR1_CALTEMP"])
+def test_held_imu_samples_use_late_orientation_and_calibration_temperatures(last_parameter: str) -> None:
+    """
+    Early and later samples from the same corrected IMU are restored consistently.
+
+    GIVEN: A corrected IMU sample before the startup dump supplies orientation and one or both sensor baselines
+    WHEN: The log is interpreted
+    THEN: Both sensors of the early sample are rotated and corrected the same way as subsequent samples
+    """
+    context = {
+        "AHRS_ORIENTATION": 4,
+        "INS_ACC1_CALTEMP": 30,
+        "INS_GYR1_CALTEMP": 32,
+    }
+    samples = [_imu(0, 40, time, (-1, -2, 3)) for time in (1, 2)]
+    for sample in samples:
+        sample.GyrX = -2
+        sample.GyrY = -3
+    messages = [
+        _parm("INS_TCAL1_ENABLE", 1),
+        _parm("INS_TCAL1_TMIN", 20),
+        _parm("INS_TCAL1_TMAX", 50),
+        *_onboard_coefficients("INS_TCAL1", ACC1_X=1e6, GYR1_X=2e6),
+        *(_parm(name, value) for name, value in context.items() if name != last_parameter),
+        samples[0],
+        _parm(last_parameter, context[last_parameter]),
+        samples[1],
+    ]
+
+    contents = _LogInterpreter(tclr=False).read(messages)
+
+    assert contents.data.accel[0]["X"] == pytest.approx([11, 11])
+    assert contents.data.accel[0]["Y"] == pytest.approx([2, 2])
+    assert contents.data.gyro[0]["X"] == pytest.approx([18, 18])
+    assert contents.data.gyro[0]["Y"] == pytest.approx([3, 3])
+
+
+def test_interpreter_uses_the_correction_in_effect_before_switching_to_learning() -> None:
+    """
+    Pending samples retain their correction when subsequent samples are already raw.
+
+    GIVEN: Corrected samples await a missing startup baseline and the IMU switches to learning during the log
+    WHEN: Samples on both sides of the transition are interpreted
+    THEN: The enabled sample is corrected back to raw, and the learning sample is retained as recorded
+    """
+    messages = [
+        _parm("INS_TCAL1_ENABLE", 1),
+        _parm("INS_TCAL1_TMIN", 20),
+        _parm("INS_TCAL1_TMAX", 50),
+        *_onboard_coefficients("INS_TCAL1", ACC1_X=1e6, GYR1_X=2e6),
+        _imu(0, 40, 1),
+        _parm("INS_TCAL1_ENABLE", 2),
+        _parm("INS_TCAL1_ACC1_X", 10e6),
+        _imu(0, 42, 2),
+        _parm("INS_ACC1_CALTEMP", 30),
+    ]
+
+    contents = _LogInterpreter(tclr=False).read(messages)
+
+    assert contents.data.accel[0]["X"] == pytest.approx([10, 0])
+    assert list(contents.data.gyro[0]["time"]) == [1, 2]
+
+
+def test_interpreter_rejects_missing_startup_calibration_after_capture_stops() -> None:
+    """A post-transition row cannot stand in for a missing startup calibration value."""
+    messages = [
+        _parm("INS_TCAL1_ENABLE", 1),
+        _parm("INS_TCAL1_TMIN", 20),
+        # INS_TCAL1_TMAX is missing from the startup parameter dump.
+        _imu(0, 40, 1),
+        _parm("INS_TCAL1_ENABLE", 0),
+        _parm("INS_TCAL1_TMAX", 50),
+    ]
+
+    with pytest.raises(CalibrationError, match="INS_TCAL1_TMAX"):
+        _LogInterpreter(tclr=False).read(messages)
 
 
 def test_interpreter_stops_capturing_an_imu_when_its_onboard_calibration_changes_state() -> None:
@@ -941,21 +1068,6 @@ def test_interpreter_refuses_an_orientation_that_does_not_exist(orientation: flo
         _LogInterpreter(tclr=False).read([_parm("AHRS_ORIENTATION", orientation), _imu(0, 20.0, 0.0)])
 
 
-def test_interpreter_reports_a_non_text_parameter_name() -> None:
-    """
-    Malformed parameter names produce a calibration error.
-
-    GIVEN: A decoded PARM message whose Name field is an array
-    WHEN: The log is interpreted
-    THEN: The error identifies the Name field
-    """
-    message = SimpleNamespace(get_type=lambda: "PARM", Name=array("h", [1, 2]), Value=0)
-
-    with pytest.raises(CalibrationError, match="PARM message has an invalid Name field"):
-        _LogInterpreter(tclr=False).read([message])
-
-
-
 def test_interpreter_reads_the_calibration_messages_only_in_tclr_mode() -> None:
     """
     The two kinds of log give samples in different messages.
@@ -973,6 +1085,43 @@ def test_interpreter_reads_the_calibration_messages_only_in_tclr_mode() -> None:
     assert list(tclr.data.accel[0]["T"]) == [20.0]
     assert list(tclr.data.gyro[0]["T"]) == [21.0]
     assert normal.data.IMUs() == [1]
+
+
+@pytest.mark.parametrize(
+    ("logged_instances", "expected_instances"),
+    [((4,), (3,)), ((5, 6), (3, 4))],
+)
+def test_tclr_auxiliary_instances_match_their_ins_parameter_groups(
+    logged_instances: tuple[int, ...], expected_instances: tuple[int, ...]
+) -> None:
+    """ArduPilot TCLR IDs for auxiliary IMUs are offset from INS4/INS5 parameter instances."""
+    messages = [_tclr(instance, sensor, 20.0 + sensor, sensor) for instance in logged_instances for sensor in (0, 1)]
+
+    contents = _LogInterpreter(tclr=True).read(messages)
+
+    assert contents.data.IMUs() == list(expected_instances)
+
+
+def test_tclr_auxiliary_calibration_writes_the_matching_parameter_group(tmp_path: Path) -> None:
+    """The first auxiliary TCLR stream is calibrated using and saved to INS4 parameters."""
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    params = [
+        _parm("INS4_TCAL_ENABLE", 1),
+        _parm("INS4_TCAL_TMIN", 0),
+        _parm("INS4_TCAL_TMAX", 65),
+        *_onboard_coefficients("INS4_TCAL"),
+    ]
+    samples = [
+        _tclr(4, sensor, temperature, i * 2.0 + sensor) for i, temperature in enumerate(range(20, 36, 3)) for sensor in (0, 1)
+    ]
+    _write_tempcal_log(logfile, [*params, *samples])
+
+    IMUfit(str(logfile), str(outfile), no_graph=True, options=FitOptions(tclr=True))
+
+    output = ParDict.from_file(str(outfile))
+    assert output["INS4_TCAL_ENABLE"].value == 1
+    assert "INS5_TCAL_ENABLE" not in output
 
 
 @pytest.mark.parametrize("no_graph", [True, False])
@@ -1050,6 +1199,68 @@ def _write_tempcal_log(path: Path, messages: list[SimpleNamespace]) -> None:
 _PREVIOUS_RESULTS = "INS_TCAL1_ENABLE 1\n"
 
 
+def test_interleaved_startup_parameters_preserve_the_minimum_temperature_span(tmp_path: Path) -> None:
+    """
+    Early IMU samples can supply the cold end of a valid calibration.
+
+    GIVEN: An enabled calibration log spanning exactly 10 C, with the coldest sample before the last coefficient
+    WHEN: The user calibrates the log
+    THEN: The entire temperature range is written to the results file
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    coefficients = _onboard_coefficients("INS_TCAL1")
+    samples = [_imu(0, temp, i * 2.0) for i, temp in enumerate(range(20, 31, 2))]
+    messages = [
+        _parm("INS_TCAL1_ENABLE", 1),
+        _parm("INS_TCAL1_TMIN", 20),
+        _parm("INS_TCAL1_TMAX", 50),
+        *coefficients[:-1],
+        samples[0],
+        coefficients[-1],
+        *samples[1:],
+    ]
+    _write_tempcal_log(logfile, messages)
+
+    IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    params = ParDict.from_file(str(outfile))
+    assert params["INS_TCAL1_TMIN"].value == 20
+    assert params["INS_TCAL1_TMAX"].value == 30
+
+
+def test_calibration_keeps_the_temperature_range_after_switching_to_learning(tmp_path: Path) -> None:
+    """
+    Switching to learning does not shorten a valid log.
+
+    GIVEN: A binary log where onboard correction switches to learning before the log reaches a 10 C span
+    WHEN: The user calibrates the log
+    THEN: The calibration includes the hot end recorded in learning mode
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    samples = [_imu(0, temp, i * 2.0) for i, temp in enumerate(range(5, 46, 5))]
+    messages = [
+        _parm("AHRS_ORIENTATION", 0),
+        _parm("INS_ACC1_CALTEMP", 35),
+        _parm("INS_GYR1_CALTEMP", 35),
+        _parm("INS_TCAL1_ENABLE", 1),
+        _parm("INS_TCAL1_TMIN", 5),
+        _parm("INS_TCAL1_TMAX", 45),
+        *_onboard_coefficients("INS_TCAL1"),
+        *samples[:2],
+        _parm("INS_TCAL1_ENABLE", 2),
+        *samples[2:],
+    ]
+    _write_tempcal_log(logfile, messages)
+
+    IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    params = ParDict.from_file(str(outfile))
+    assert params["INS_TCAL1_TMIN"].value == 5
+    assert params["INS_TCAL1_TMAX"].value == 45
+
+
 def test_clustered_imu_temperatures_leave_the_previous_calibration_intact(tmp_path: Path) -> None:
     """
     Widely separated endpoints do not make a cubic fit reliable.
@@ -1109,13 +1320,65 @@ def test_calibrating_one_imu_preserves_existing_rows_for_the_other_imus(tmp_path
     samples = [_imu(1, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
     _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
 
-    IMUfit(str(logfile), str(outfile), no_graph=True)
+    result = IMUfit(str(logfile), str(outfile), no_graph=True)
 
     params = ParDict.from_file(str(outfile))
+    assert len(result.warnings) == 1
+    assert "no data from IMU 1." in result.warnings[0]
     assert previous_coefficient in outfile.read_text(encoding="utf-8").splitlines()
     assert params["INS_TCAL1_ENABLE"].value == 1
     assert params["INS_TCAL2_ENABLE"].value == 1
     assert params["INS_TCAL2_TMIN"].value == 20
+
+
+@pytest.mark.parametrize("separator", [",", " ", "\t", "\N{NO-BREAK SPACE},"])
+def test_calibration_does_not_keep_offsets_measured_on_another_vehicle(tmp_path: Path, separator: str) -> None:
+    """
+    Uploading the results must not overwrite what the flight controller measured.
+
+    GIVEN: A results file created from a vehicle template, with calibration temperatures and offsets for IMU 1 and IMU 2
+    WHEN: The user calibrates from a log that contains only IMU 1
+    THEN: The offsets and calibration temperatures of IMU 1 are gone and the rows of IMU 2 are kept
+    AND: The user is warned that IMU 2's rows remain
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    fitted = ["INS_ACC1_CALTEMP", "INS_GYR1_CALTEMP", "INS_ACCOFFS_X", "INS_GYROFFS_Z"]
+    kept = ["INS_ACC2_CALTEMP", "INS_ACC2OFFS_X", "INS_TCAL2_ENABLE"]
+    outfile.write_text("".join(f"{name}{separator}0\n" for name in (*fitted, *kept)), encoding="utf-8")
+    samples = [_imu(0, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+
+    result = IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    params = ParDict.from_file(str(outfile))
+    assert not set(fitted) & params.keys()
+    assert set(kept) <= params.keys()
+    assert params["INS_TCAL1_ENABLE"].value == 1
+    assert len(result.warnings) == 1
+    assert "no data from IMU 2." in result.warnings[0]
+
+
+def test_calibration_warns_about_each_absent_imu_with_kept_rows(tmp_path: Path) -> None:
+    """
+    Any retained calibration row for an absent IMU is relevant to the next upload.
+
+    GIVEN: Absent IMUs with only a disabled enable flag, an offset, a calibration temperature or a coefficient
+    WHEN: The user calibrates the IMU present in the log
+    THEN: The results retain those rows and warn about each absent IMU
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    kept_rows = ["INS_TCAL2_ENABLE,0", "INS_GYR3OFFS_Z,0.1", "INS4_ACC_CALTEMP,25", "INS5_TCAL_ACC1_X,0.2"]
+    outfile.write_text("\n".join(kept_rows) + "\n", encoding="utf-8")
+    samples = [_imu(0, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+
+    result = IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    assert set(kept_rows) <= set(outfile.read_text(encoding="utf-8").splitlines())
+    assert len(result.warnings) == 1
+    assert "no data from IMU 2, 3, 4, 5." in result.warnings[0]
 
 
 @pytest.mark.parametrize(
@@ -1169,6 +1432,27 @@ def test_calibration_replaces_malformed_rows_for_the_imu_it_fits(tmp_path: Path)
     assert params["INS_TCAL1_TMIN"].value == 20
 
 
+def test_unreadable_previous_results_file_is_named_in_the_error(tmp_path: Path) -> None:
+    """
+    The user is pointed to the file that has the problem.
+
+    GIVEN: A log that can be calibrated and a previous results file that is not valid text
+    WHEN: The user calibrates the IMU
+    THEN: The error names the results file instead of blaming the log, and the file is untouched
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    content = b"INS_TCAL1_ENABLE 1\n" + b"# \xff\xfe\xfa\n"
+    outfile.write_bytes(content)
+    samples = [_imu(0, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+
+    with pytest.raises(CalibrationError, match=r"results\.param could not be read"):
+        IMUfit(str(logfile), str(outfile), no_graph=True)
+
+    assert outfile.read_bytes() == content
+
+
 def test_calibration_reads_and_writes_the_firmware_parameter_names_for_auxiliary_imus(tmp_path: Path) -> None:
     """
     Auxiliary IMUs can be calibrated when the firmware exposes their parameter groups.
@@ -1184,8 +1468,7 @@ def test_calibration_reads_and_writes_the_firmware_parameter_names_for_auxiliary
         _parm("INS4_TCAL_TMIN", 0),
         _parm("INS4_TCAL_TMAX", 65),
         _parm("INS4_GYR_CALTEMP", 40),
-        _parm("INS4_TCAL_ACC1_X", 0),
-        _parm("INS4_TCAL_GYR1_X", 10_000),
+        *_onboard_coefficients("INS4_TCAL", GYR1_X=10_000),
         _parm("INS5_TCAL_ENABLE", 2),
     ]
     samples = [_imu(imu, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3)) for imu in (3, 4)]
@@ -1235,6 +1518,29 @@ def test_tclr_calibration_requires_ten_degrees_where_both_sensors_have_data(
         IMUfit(str(logfile), str(outfile), no_graph=True, options=FitOptions(tclr=True))
         params = ParDict.from_file(str(outfile))
         assert (params["INS_TCAL1_TMIN"].value, params["INS_TCAL1_TMAX"].value) == expected_bounds
+
+
+def test_tclr_accepts_an_exact_ten_degree_overlap_logged_as_float32(tmp_path: Path) -> None:
+    """
+    The binary representation of a temperature must not cost a tenth of a degree.
+
+    GIVEN: A log whose float32 temperatures go from 20.1 C to 30.1 C, which float32 stores slightly above both values
+    WHEN: The user runs the TCLR calibration
+    THEN: The calibration is accepted and states the logged limits
+    """
+    logfile = tmp_path / "bench.bin"
+    outfile = tmp_path / "results.param"
+    samples = [
+        _tclr(0, sensor, temp, i * 2.0 + sensor)
+        for i, temp in enumerate(np.linspace(20.1, 30.1, 6).tolist())
+        for sensor in (0, 1)
+    ]
+    _write_tempcal_log(logfile, [_parm("AHRS_ORIENTATION", 0), *samples])
+
+    IMUfit(str(logfile), str(outfile), no_graph=True, options=FitOptions(tclr=True))
+
+    params = ParDict.from_file(str(outfile))
+    assert (params["INS_TCAL1_TMIN"].value, params["INS_TCAL1_TMAX"].value) == (20.1, 30.1)
 
 
 def test_tclr_plots_the_new_correction_within_the_saved_limits(tmp_path: Path) -> None:
@@ -1352,7 +1658,7 @@ def test_log_is_closed_when_pymavlink_fails_to_open_it(
         gc.collect()  # Allow pytest to clean up on Windows even if the regression returns.
 
 
-@pytest.mark.parametrize(("field", "value"), [("I", 0.0), ("T", "35")])
+@pytest.mark.parametrize(("field", "value"), [("I", 0.0), ("T", "35"), ("TimeUS", "0")])
 def test_interpreter_reports_malformed_sample_fields(field: str, value: float | str) -> None:
     """
     Bad IMU field types produce a calibration error with the field name.
@@ -1365,6 +1671,66 @@ def test_interpreter_reports_malformed_sample_fields(field: str, value: float | 
     setattr(sample, field, value)
     with pytest.raises(CalibrationError, match=f"IMU message has an invalid {field} field"):
         _LogInterpreter(tclr=False).read([sample])
+
+
+@pytest.mark.parametrize("name", ["AHRS_ORIENTATION", "INS_TCAL1_ENABLE", "INS_TCAL1_TMIN"])
+def test_interpreter_reports_malformed_parameter_values(name: str) -> None:
+    """
+    A parameter whose value is not a number is reported by name.
+
+    GIVEN: A log whose parameter format is damaged, so a value is text
+    WHEN: The log is interpreted
+    THEN: The error identifies the parameter, and parameters that the calibration does not use are ignored
+    """
+    interpreter = _LogInterpreter(tclr=False)
+    interpreter.read([_parm("SCHED_LOOP_RATE", "text")])
+    with pytest.raises(CalibrationError, match=f"invalid value for the {name} parameter"):
+        interpreter.read([_parm(name, "text")])
+
+
+def test_interpreter_reports_a_non_text_parameter_name() -> None:
+    """
+    Malformed parameter names produce a calibration error.
+
+    GIVEN: A decoded PARM message whose Name field is an array
+    WHEN: The log is interpreted
+    THEN: The error identifies the Name field
+    """
+    message = SimpleNamespace(get_type=lambda: "PARM", Name=array("h", [1, 2]), Value=0)
+
+    with pytest.raises(CalibrationError, match="PARM message has an invalid Name field"):
+        _LogInterpreter(tclr=False).read([message])
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "error"),
+    [
+        ("INS_TCAL1_ENABLE", float("nan"), "INS_TCAL1_ENABLE"),
+        ("INS_TCAL1_ENABLE", 0.5, "INS_TCAL1_ENABLE"),
+        ("INS_TCAL1_TMIN", float("nan"), "INS_TCAL1_TMIN"),
+        ("INS_TCAL1_TMIN", float("inf"), "INS_TCAL1_TMIN"),
+        ("INS_TCAL1_TMIN", 65, "INS_TCAL1_TMIN.*INS_TCAL1_TMAX"),
+    ],
+)
+def test_interpreter_rejects_invalid_values_after_a_valid_onboard_calibration(name: str, value: float, error: str) -> None:
+    """
+    A damaged parameter update cannot turn a valid onboard calibration into an invalid correction.
+
+    GIVEN: Complete valid onboard parameters followed by a bad parameter row
+    WHEN: A sample is interpreted
+    THEN: The calibration error identifies the invalid parameter or temperature limits
+    """
+    messages = [
+        _parm("INS_TCAL1_ENABLE", 1),
+        _parm("INS_TCAL1_TMIN", 20),
+        _parm("INS_TCAL1_TMAX", 60),
+        *_onboard_coefficients("INS_TCAL1"),
+        _parm(name, value),
+        _imu(0, 35, 1),
+    ]
+
+    with pytest.raises(CalibrationError, match=error):
+        _LogInterpreter(tclr=False).read(messages)
 
 
 def test_two_logged_temperatures_cannot_gain_coverage_from_smoothing(tmp_path: Path) -> None:
@@ -1390,6 +1756,7 @@ def test_two_logged_temperatures_cannot_gain_coverage_from_smoothing(tmp_path: P
     [
         ("undo", [("INS_TCAL1_TMIN", 0)], "INS_TCAL1_TMAX"),
         ("undo", [("INS_TCAL1_TMAX", 65)], "INS_TCAL1_TMIN"),
+        ("undo", [("INS_TCAL1_TMIN", 0), ("INS_TCAL1_TMAX", 65)], "INS_TCAL1_ACC2_X"),
         ("online", [], "INS_ACC1_CALTEMP"),
     ],
 )
@@ -1408,8 +1775,7 @@ def test_calibration_identifies_missing_required_log_parameters(
     outfile.write_text(_PREVIOUS_RESULTS, encoding="utf-8")
     params = [
         _parm("INS_TCAL1_ENABLE", int(mode == "undo")),
-        _parm("INS_TCAL1_ACC1_X", 0),
-        _parm("INS_TCAL1_GYR1_X", 500),
+        *(row for row in _onboard_coefficients("INS_TCAL1", GYR1_X=500) if row.Name != "INS_TCAL1_ACC2_X"),
         *(_parm(name, value) for name, value in parameters),
     ]
     samples = [_imu(0, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
@@ -1436,7 +1802,7 @@ def test_missing_logged_gyro_offsets_skip_only_the_overlay(tmp_path: Path) -> No
         _parm("INS_TCAL1_TMAX", 65),
         _parm("INS_GYR1_CALTEMP", 25),
         _parm("INS_ACC1_CALTEMP", 25),
-        *(_parm(f"INS_TCAL1_{sensor}1_{axis}", 0) for sensor in ("ACC", "GYR") for axis in AXES),
+        *_onboard_coefficients("INS_TCAL1"),
     ]
     samples = [_imu(0, temperature, i * 2.0) for i, temperature in enumerate(range(20, 36, 3))]
     _write_tempcal_log(logfile, [*params, *samples])

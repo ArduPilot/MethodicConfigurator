@@ -13,10 +13,9 @@ from ardupilot_methodic_configurator.log_analysis.utils import APMDoc, find_matc
 
 
 def tcal_enabled_codes(apm_doc: APMDoc | None, imu: ImuCalibrationParameters) -> set[str]:
-    """Return temperature calibration enable codes that map to enabled states in apm.pdef.xml."""
-    if apm_doc is None:
-        return set()
-    return find_matching_param_values(apm_doc, imu.tcal("ENABLE"), "Enabled")
+    """Return the enable codes that apm.pdef.xml maps to enabled states, or the firmware's code 1 without metadata."""
+    codes = find_matching_param_values(apm_doc, imu.tcal("ENABLE"), "Enabled") if apm_doc is not None else set()
+    return codes or {"1"}
 
 
 def enum_value_name(apm_doc: APMDoc | None, param_name: str, value: float | None) -> str | None:

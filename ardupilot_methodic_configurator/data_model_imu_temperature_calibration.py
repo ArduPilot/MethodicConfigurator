@@ -320,6 +320,15 @@ def _written_temperature(temperature: float) -> float:
     return float(format(temperature, _TEMPERATURE_FORMAT))
 
 
+def _rounded_inward(temperature: float, rounding: Callable[[float], int]) -> float:
+    """Round to the written precision without leaving the measured range, unless that is only float32 noise."""
+    nearest = _written_temperature(temperature)
+    if np.float32(nearest) == np.float32(temperature):
+        return nearest
+    scale = 10.0**_TEMPERATURE_DECIMALS
+    return rounding(temperature * scale) / scale
+
+
 def _check_distinct_temperatures(temperatures: np.ndarray) -> None:
     if len(np.unique(temperatures)) <= POLY_ORDER:
         raise CalibrationError(_("The log file does not have enough different temperatures to calibrate the IMU"))
@@ -334,9 +343,8 @@ def _calibration_bounds(data: IMUData, imu: int, *, tclr: bool) -> tuple[float, 
 
     # Firmware uses one range for both sensors. Round inward so it does not extrapolate either fit.
     gyro = data.gyro[imu]["T"]
-    scale = 10**_TEMPERATURE_DECIMALS
-    low = math.ceil(max(tmin, np.amin(gyro)) * scale) / scale
-    high = math.floor(min(tmax, np.amax(gyro)) * scale) / scale
+    low = _rounded_inward(max(tmin, np.amin(gyro)), math.ceil)
+    high = _rounded_inward(min(tmax, np.amax(gyro)), math.floor)
     return low, high
 
 

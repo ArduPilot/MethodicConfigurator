@@ -215,10 +215,7 @@ class ImuLogAnalysis(BaseLogAnalysisModel):
                 )
                 continue
 
-            enabled_codes = tcal_enabled_codes(self.apm_doc, imu)
-            if not enabled_codes:
-                enabled_codes = {"1"}
-            if str(int(enable)) not in enabled_codes:
+            if str(int(enable)) not in tcal_enabled_codes(self.apm_doc, imu):
                 outcomes.append(
                     LogAnalysis(
                         message=_(
