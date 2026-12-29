@@ -472,44 +472,26 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         # Numeric presets can also label shorthand codes (e.g. SERIAL7_BAUD 921 means 921600).
         numeric = str(value)
         try:
-            float(numeric)
+            number = float(numeric)
         except ValueError:
             matches = [str(k) for k, label in p.choices_dict.items() if label.casefold() == numeric.casefold()]
             if len(matches) != 1:
                 raise McpRequestError(McpErrorCode.INVALID_VALUE, "Unknown or ambiguous choice. Use a numeric code.") from None
-            numeric = matches[0]
-        try:
-            number = float(numeric)
-            if not isfinite(number):
-                raise ValueError
-        except ValueError as exc:
-            raise McpRequestError(McpErrorCode.INVALID_VALUE, "A finite number or documented choice is required.") from exc
+            return matches[0]
         return str(int(number)) if p.is_bitmask and number.is_integer() else numeric
 
     def _apply_value_change(self, p: ArduPilotParameter, change: ValueChange) -> str:
-        def confirm_range(message: str) -> None:
-            self.confirm("out_of_range", f"{p.name} = {numeric}: {message}")
-            if self.editor.current_step_parameters.get(p.name) is not p:
-                raise McpRequestError(McpErrorCode.PARAMETER_NOT_IN_STEP, "The parameter changed during confirmation.")
-
         self._editable(p)
         numeric = self._parse_value(p, change.value)
-        # The GUI choice widget only generates documented options. A client may supply any number.
-        if p.is_multiple_choice:
-            value = float(numeric)
-            range_error = p.is_above_limit(value) or p.is_below_limit(value)
-            if range_error:
-                if not change.allow_out_of_range:
-                    raise McpRequestError(McpErrorCode.OUT_OF_RANGE, range_error)
-                confirm_range(range_error)
-            elif all(value != float(choice) for choice in p.choices_dict):
-                raise McpRequestError(McpErrorCode.INVALID_VALUE, "Select a documented choice for this parameter.")
         reason = " ".join(change.change_reason.splitlines()) if change.change_reason is not None else None
         update = self.editor.update_parameter_object(p, numeric, change_reason=reason)
         if update.status is ParameterValueUpdateStatus.CONFIRM_OUT_OF_RANGE:
+            message = update.message or "Outside documented limits."
             if not change.allow_out_of_range:
-                raise McpRequestError(McpErrorCode.OUT_OF_RANGE, update.message or "Outside documented limits.")
-            confirm_range(update.message or "Outside documented limits.")
+                raise McpRequestError(McpErrorCode.OUT_OF_RANGE, message)
+            self.confirm("out_of_range", f"{p.name} = {numeric}: {message}")
+            if self.editor.current_step_parameters.get(p.name) is not p:
+                raise McpRequestError(McpErrorCode.PARAMETER_NOT_IN_STEP, "The parameter changed during confirmation.")
             update = self.editor.update_parameter_object(p, numeric, include_range_check=False, change_reason=reason)
         if update.status is ParameterValueUpdateStatus.ERROR:
             raise McpRequestError(McpErrorCode.INVALID_VALUE, update.message or "Invalid value.")

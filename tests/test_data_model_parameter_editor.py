@@ -375,12 +375,17 @@ def test_conditionally_declared_parameters_can_be_discovered_before_their_rows_e
     assert parameter_editor.get_fc_parameter_presence_candidates() == {"NEW_GAIN", "NEW_LIMIT"}
 
 
+@pytest.mark.parametrize("choices", [{}, {"1": "One", "2": "Two"}], ids=["numeric", "undocumented-controller-code"])
 def test_copied_fc_values_remain_dirty_after_presence_results_rebuild_the_step(
-    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    mock_flight_controller: MagicMock,
+    choices: dict[str, str],
 ) -> None:
     """GIVEN YES to copying FC values, WHEN a probe rebuilds the step, THEN retain the copied value for save and upload."""
     filename = "test_file.param"
     mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.doc_dict["PARAM1"] = {"values": choices}
     mock_local_filesystem.file_parameters[filename] = ParDict({"PARAM1": Par(1.0), "ABSENT": Par(2.0)})
     mock_local_filesystem.auto_changed_by.return_value = "Autotune"
     mock_flight_controller.fc_parameters = {"PARAM1": 9.0}

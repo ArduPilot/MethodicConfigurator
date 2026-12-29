@@ -8,7 +8,7 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from math import inf, isfinite, isnan, nan
+from math import inf, isfinite, nan
 from re import fullmatch
 from typing import Any
 
@@ -364,6 +364,16 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         """Discard an in-memory value edit and restore the value originally loaded from the file."""
         self._new_value = self._value_on_file
 
+    def _is_documented_choice(self, value: float) -> bool:
+        """Match numeric codes exactly, ignoring malformed keys in the firmware metadata."""
+        for code in self.choices_dict:
+            try:
+                if float(code) == value:
+                    return True
+            except ValueError:
+                continue
+        return False
+
     def get_selected_value_from_dict(self) -> str | None:
         """Return the string representation from the values dictionary for the new value."""
         if self.is_in_values_dict:
@@ -372,7 +382,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
 
     def is_invalid_number(self, new_value: float) -> str:
         """Return an error message if the new value is an invalid number."""
-        if not isfinite(new_value) or isnan(new_value):
+        if not isfinite(new_value):
             return _("The value for {param_name} must be a finite number.").format(param_name=self._name)
         return ""
 
@@ -445,8 +455,9 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         ``TypeError`` with a user-friendly, translatable message.
 
         Args:
-            value: The new value as a string (e.g. "1.23", "0x10", or a choice label).
-            ignore_out_of_range: If True accept values outside min/max limits.
+            value: Numeric text, a choice code, or a bitmask such as "0x10".
+            ignore_out_of_range: Skip metadata limits for confirmed edits, controller copies and restored
+                values. These may contain undocumented codes or bits but must still be finite.
 
         Returns:
             The new value as a float (or int for bitmask values).
@@ -473,20 +484,9 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         if s == "":
             raise ValueError(_("Empty value is not allowed for {param_name}").format(param_name=self._name))
 
-        # Multiple-choice parameters: accept either the choice label or the numeric key
-        if self.is_multiple_choice:
-            new_value = float(s)
-            # No change
-            if new_value == self._new_value:
-                raise ParameterUnchangedError(
-                    _("The provided value for {param_name} would not change the parameter.").format(param_name=self._name)
-                )
-
-            self._new_value = new_value
-            return self._new_value
-
-        # Bitmask parameters: require integer value; allow 0x / 0b prefixes
-        if self.is_bitmask:
+        multiple_choice = self.is_multiple_choice
+        # A choice widget takes precedence when the metadata also lists bits.
+        if self.is_bitmask and not multiple_choice:
             try:
                 int_value = int(s, 0)
             except ValueError as exc:
@@ -514,23 +514,27 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         except ValueError as exc:
             raise ValueError(_("The value for {param_name} must be a number.").format(param_name=self._name)) from exc
 
-        if not isfinite(f) or isnan(f):
-            raise ValueError(self.is_invalid_number(f))
+        if invalid := self.is_invalid_number(f):
+            raise ValueError(invalid)
 
-        if is_within_tolerance(self._new_value, f):
+        if multiple_choice:
+            if f == self._new_value:
+                raise ParameterUnchangedError(
+                    _("The provided value for {param_name} would not change the parameter.").format(param_name=self._name)
+                )
+        elif is_within_tolerance(self._new_value, f):
             raise ParameterUnchangedError(
                 _(
                     "The provided numeric value for {param_name} is within tolerance and would not change the parameter."
                 ).format(param_name=self._name)
             )
 
-        msg = self.is_above_limit(f)
-        if msg and not ignore_out_of_range:
-            raise ParameterOutOfRangeError(msg)
-
-        msg = self.is_below_limit(f)
-        if msg and not ignore_out_of_range:
-            raise ParameterOutOfRangeError(msg)
+        if not ignore_out_of_range:
+            # Offer confirmation for values beyond the limits before checking the documented codes.
+            if msg := self.is_above_limit(f) or self.is_below_limit(f):
+                raise ParameterOutOfRangeError(msg)
+            if multiple_choice and not self._is_documented_choice(f):
+                raise ValueError(_("Select a documented choice for {param_name}.").format(param_name=self._name))
 
         self._new_value = f
         return self._new_value

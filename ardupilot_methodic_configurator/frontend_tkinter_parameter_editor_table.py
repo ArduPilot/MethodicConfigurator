@@ -751,7 +751,10 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
             new_value_entry.delete(0, tk.END)
             new_value_entry.insert(0, param.fc_value_as_string)
             self._last_return_values[new_value_entry] = new_value_entry.get()
-        if self._handle_parameter_value_update(param, param.fc_value_as_string, include_range_check=True):
+        # A controller can report a choice code newer than the local metadata.
+        if self._handle_parameter_value_update(
+            param, param.fc_value_as_string, include_range_check=not param.is_multiple_choice
+        ):
             if change_reason_widget is not None:
                 show_tooltip(change_reason_widget, param.tooltip_change_reason)
             value_is_different_label.config(text=NEW_VALUE_DIFFERENT_STR if param.is_different_from_fc else " ")

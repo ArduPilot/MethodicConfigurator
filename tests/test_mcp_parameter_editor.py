@@ -360,8 +360,9 @@ def test_out_of_range_value_requires_explicit_flag_and_user_confirmation(service
     assert services.editor.current_step_parameters["EXAMPLE"].get_new_value() == 7
 
 
-def test_undocumented_choice_within_numeric_bounds_is_rejected(services: EditorOperations) -> None:
-    change = ValueChange(name="EXAMPLE", value=1.5)
+@pytest.mark.parametrize("value", [1.5, "nan", "inf", "-inf"])
+def test_invalid_choice_cannot_be_confirmed_as_a_range_exception(services: EditorOperations, value: str | float) -> None:
+    change = ValueChange(name="EXAMPLE", value=value, change_reason="Rejected edit", allow_out_of_range=True)
     confirm = services.confirm
     assert isinstance(confirm, MagicMock)
 
@@ -369,6 +370,7 @@ def test_undocumented_choice_within_numeric_bounds_is_rejected(services: EditorO
 
     assert result["results"][0]["code"] == "INVALID_VALUE"
     assert services.editor.current_step_parameters["EXAMPLE"].get_new_value() == 1
+    assert not services.editor.current_step_parameters["EXAMPLE"].change_reason
     confirm.assert_not_called()
 
 
@@ -399,7 +401,7 @@ def test_cancelled_save_retry_prompts_again(services: EditorOperations, monkeypa
     assert editor.handle_write_changes_workflow(
         annotate_params_into_files=False, ask_user_confirmation=MagicMock(return_value=True)
     )
-    editor.update_parameter_value("EXAMPLE", "3")
+    editor.update_parameter_value("EXAMPLE", "1")
     with pytest.raises(TimeoutError):
         editor.handle_write_changes_workflow(
             annotate_params_into_files=False, ask_user_confirmation=MagicMock(side_effect=TimeoutError)
@@ -1844,8 +1846,8 @@ def test_numeric_baud_preset_keeps_literal_rate(services: EditorOperations, valu
 
 
 def test_unknown_enum_current_value_allows_numeric_entry(services: EditorOperations) -> None:
-    row = services.editor.current_step_parameters["EXAMPLE"]
-    row.set_new_value("3")
+    row = ArduPilotParameter("EXAMPLE", Par(3), services.editor.get_parameter_metadata("EXAMPLE"))
+    services.editor.current_step_parameters["EXAMPLE"] = row
     assert not row.is_multiple_choice
     services.amc_set_parameter_values(STEP, [ValueChange(name="EXAMPLE", value=4)])
     assert row.get_new_value() == 4

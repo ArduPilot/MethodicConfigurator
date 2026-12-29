@@ -2873,6 +2873,29 @@ class TestHandlerEdgeCases:
             editor.set_change_reason.assert_called_once_with(param.name, "Updated")
 
 
+@pytest.mark.parametrize("invalid", ["1.5", "nan", "inf", "-inf", "invalid"])
+def test_numeric_entry_validates_choices_after_returning_to_a_documented_code(
+    parameter_editor_table: ParameterEditorTable, table_dialogs: ParameterEditorTableDialogs, invalid: str
+) -> None:
+    """A numeric entry opened for an unknown code must respect the choices once the user selects a known code."""
+    table = parameter_editor_table
+    table.parameter_editor = ParameterEditor("01_test.param", MagicMock(), MagicMock())
+    param = ArduPilotParameter("MODE", Par(3, "Original"), {"values": {"1": "One", "2": "Two"}})
+    table.parameter_editor.current_step_parameters = {"MODE": param}
+    entry = table._create_new_value_entry(param, None, ttk.Label(table.view_port))
+    assert isinstance(entry, ttk.Entry)
+    for value in ("1", invalid):
+        entry.delete(0, tk.END)
+        entry.insert(0, value)
+        entry.event_generate("<FocusOut>")
+
+    assert entry.get() == "1"
+    assert param.get_new_value() == 1
+    assert param.change_reason == "Original"
+    cast("MagicMock", table_dialogs.show_error).assert_called_once()
+    cast("MagicMock", table_dialogs.ask_yes_no).assert_not_called()
+
+
 class TestCopyFcValueShortcut:
     """Ctrl-R in a new value field copies the flight controller value into it."""
 
@@ -2939,6 +2962,24 @@ class TestCopyFcValueShortcut:
 
         assert isinstance(entry, PairTupleCombobox)
         assert entry.get_selected_key() == "1"
+
+    def test_ctrl_r_preserves_a_controller_choice_missing_from_local_metadata(
+        self, parameter_editor_table: ParameterEditorTable, table_dialogs: ParameterEditorTableDialogs
+    ) -> None:
+        """A newer controller can supply a finite code missing from the local list."""
+        table = parameter_editor_table
+        table.parameter_editor = ParameterEditor("01_test.param", MagicMock(), MagicMock())
+        param = ArduPilotParameter("MODE", Par(1), {"values": {"1": "One", "2": "Two"}}, fc_value=3)
+        table.parameter_editor.current_step_parameters = {"MODE": param}
+        entry = table._create_new_value_entry(param, None, ttk.Label(table.view_port))
+        self._show_and_focus(entry)
+
+        entry.event_generate("<Control-r>")
+        entry.update()
+
+        assert param.get_new_value() == 3
+        assert entry.get() == "3"
+        cast("MagicMock", table_dialogs.show_error).assert_not_called()
 
     def test_ctrl_r_does_nothing_when_flight_controller_value_is_unknown(
         self, parameter_editor_table: ParameterEditorTable

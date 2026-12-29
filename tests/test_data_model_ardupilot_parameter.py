@@ -535,7 +535,7 @@ def test_is_dirty(param_fixture) -> None:
     )
 
     # Act: User changes the value
-    changed_value_param.set_new_value(str(param_fixture["fc_value"]))
+    changed_value_param.set_new_value("20")
 
     # Assert: Parameter with user-changed value is dirty
     assert changed_value_param.is_dirty
@@ -647,6 +647,42 @@ def test_fc_value_equals_default_value_for_bitmask_parameter(param_fixture) -> N
         5.0,  # fc_value = 5 — different
     )
     assert not param_different.fc_value_equals_default_value
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e999"])
+@pytest.mark.parametrize("ignore_limits", [False, True])
+def test_choice_edits_always_require_a_finite_number(value: str, *, ignore_limits: bool) -> None:
+    """Even when restoring a choice, reject nonfinite values without changing the saved row."""
+    param = ArduPilotParameter("MODE", Par(1, "Original"), {"values": {"1": "One", "2": "Two"}})
+
+    with pytest.raises(ValueError, match="MODE must be a finite number"):
+        param.set_new_value(value, ignore_out_of_range=ignore_limits)
+
+    assert param.get_new_value() == 1
+    assert param.change_reason == "Original"
+    assert not param.is_dirty
+
+
+def test_choice_edits_compare_numeric_codes_exactly_and_check_limits_before_membership() -> None:
+    """Only documented numeric equivalents pass directly. Out-of-range values require confirmation."""
+    param = ArduPilotParameter("MODE", Par(1), {"values": {"1": "One", "2": "Two"}, "min": 0, "max": 5})
+
+    with pytest.raises(ValueError, match="documented choice"):
+        param.set_new_value("1.00001")
+    with pytest.raises(ParameterOutOfRangeError):
+        param.set_new_value("7")
+
+    assert param.get_new_value() == 1
+    assert param.set_new_value("2.0") == 2
+
+
+def test_malformed_choice_metadata_does_not_hide_valid_codes_or_expose_conversion_errors() -> None:
+    """The user can still select valid codes when a metadata key is not numeric."""
+    param = ArduPilotParameter("MODE", Par(1), {"values": {"1": "One", "invalid": "Bad key", "2": "Two"}})
+
+    assert param.set_new_value("2") == 2
+    with pytest.raises(ValueError, match="documented choice for MODE"):
+        param.set_new_value("3")
 
 
 def test_set_new_value_multiple_choice_unchanged_raises() -> None:
@@ -1087,7 +1123,7 @@ def test_copy_new_value_to_file_resets_dirty_state(param_fixture) -> None:
     THEN: is_dirty should return False afterwards
     """
     # Change value to make it dirty
-    param_fixture["full_param"].set_new_value("18.0")
+    param_fixture["full_param"].set_new_value("20.0")
     assert param_fixture["full_param"].is_dirty
 
     # Copy to file
