@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, nullcontext
 from functools import partial
 from pathlib import Path
@@ -55,6 +55,7 @@ from ardupilot_methodic_configurator.data_model_parameter_editor import (
 from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import EditorSession, Request, TkMcpBridge, editor_context
 from ardupilot_methodic_configurator.frontend_tkinter_navigation_lock import NavigationLock
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorWindow
+from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table import ParameterEditorTable, ParameterTableOptions
 from ardupilot_methodic_configurator.frontend_tkinter_step_navigation import StepChange, StepNavigation
 from ardupilot_methodic_configurator.log_analysis import backend_log_analysis
 
@@ -418,6 +419,80 @@ def test_override_reason_is_saved_with_one_marker(services: EditorOperations, tm
     assert ed.handle_write_changes_workflow(annotate_params_into_files=False, ask_user_confirmation=lambda *_: True)
     assert (tmp_path / STEP).read_text().count("@manual_override") == 1
     assert "Bench measurement" in (tmp_path / STEP).read_text()
+
+
+@pytest.fixture
+def filtered_editor_session(
+    services: EditorOperations, tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[EditorSession, ParameterEditorTable]]:
+    """Bind MCP to a real table showing only differences from the controller."""
+    editor = services.editor
+    window = MagicMock(
+        root=tk_root,
+        parameter_editor=editor,
+        gui_complexity="normal",
+        editor_workflow_active=False,
+        controller_reader_busy=False,
+    )
+    window.navigation_lock.locked = False
+    table = ParameterEditorTable(tk_root, editor, window, options=ParameterTableOptions(skip_when_no_differences=False))
+    window.configure_mock(
+        parameter_editor_table=table,
+        refresh_current_step_table=partial(table.repopulate_table, show_only_differences=True, gui_complexity="normal"),
+    )
+    monkeypatch.setattr(ProgramSettings, "get_setting", lambda _key: False)
+    session = EditorSession(window)
+    try:
+        table.repopulate_table(show_only_differences=True, gui_complexity="normal")
+        yield session, table
+    finally:
+        table.destroy()
+
+
+def test_edit_and_next_upload_agree_when_the_differences_filter_hides_or_reveals_a_row(
+    filtered_editor_session: tuple[EditorSession, ParameterEditorTable],
+) -> None:
+    """An MCP edit reports the selection the user sees after the table refreshes."""
+    session, table = filtered_editor_session
+    arguments = {"expected_step": STEP, "editor_session_id": session.session_id}
+
+    def edit(value: int) -> bool:
+        changes = [ValueChange(name="EXAMPLE", value=value)]
+        result = session.dispatch(_request("amc_set_parameter_values", {**arguments, "changes": changes}))
+        return bool(result.data["results"][0]["parameter"]["upload_selected"])
+
+    for value, selected in ((2, True), (1, False), (2, True)):
+        assert edit(value) is selected
+        read = session.dispatch(_request("amc_get_step_parameters", {}))
+        assert read.data["parameters"][0]["upload_selected"] is selected
+        assert ("EXAMPLE" in table.get_upload_selected_params("normal")) is selected
+        preview = session.dispatch(_request("amc_get_upload_preview", {}))
+        assert bool(preview.data["parameters"]) is selected
+
+    # A remembered exclusion must also survive being hidden and revealed.
+    table.upload_checkbutton_var["EXAMPLE"].set(False)
+    assert not edit(1)
+    flags = session.dispatch(_request("amc_set_upload_flags", arguments)).data["flags"]
+    assert flags == {"EXAMPLE": False}
+    assert not edit(2)
+    assert not table.get_upload_selected_params("normal")
+    assert not session.dispatch(_request("amc_get_upload_preview", {})).data["parameters"]
+    issues = session.dispatch(_request("amc_validate_current_step", {})).data["issues"]
+    assert "NOT_SELECTED_FOR_UPLOAD" in {issue["code"] for issue in issues}
+
+
+def test_new_rows_report_effective_upload_selection_before_checkboxes_exist(
+    filtered_editor_session: tuple[EditorSession, ParameterEditorTable],
+) -> None:
+    """A newly added row matching the controller stays hidden while a difference appears checked."""
+    session, table = filtered_editor_session
+    table.parameter_editor.fc_parameters.update(NEW_MATCH=1, NEW_DIFF=1)
+    additions = {"NEW_MATCH": 1, "NEW_DIFF": 2}
+    arguments = {"expected_step": STEP, "editor_session_id": session.session_id, "names": list(additions), "values": additions}
+    rows = session.dispatch(_request("amc_add_parameters", arguments)).data["results"]
+
+    assert {row["name"]: row["parameter"]["upload_selected"] for row in rows} == {"NEW_MATCH": False, "NEW_DIFF": True}
+    assert list(table.get_upload_selected_params("normal")) == ["NEW_DIFF"]
 
 
 def test_upload_flags_persist_until_deleted_and_require_a_connection(services: EditorOperations) -> None:

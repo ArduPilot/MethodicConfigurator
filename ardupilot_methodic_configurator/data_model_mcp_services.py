@@ -10,7 +10,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import asdict
 from fnmatch import fnmatchcase
 from itertools import groupby, islice
@@ -130,7 +130,7 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         self.gui_complexity = gui_complexity
         self._check_request = check_request
         self.presence_check_pending: Callable[[], bool] = lambda: False
-        self.upload_names: Callable[[], Iterable[str]] = self._selected_names
+        self.visible_upload_names: Callable[[], Collection[str] | None] = lambda: None
         self.apply_components = apply_components
 
     def check_step(self, expected_step: str) -> None:
@@ -282,12 +282,7 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
     def _info(self, p: ArduPilotParameter, docs: bool, *, upload_names: set[str] | None = None) -> Result:
         ed = self.editor
         choices = p.choices_dict or {}
-        # Mutation responses precede the table refresh, so newly added rows have no widgets yet.
-        selected = (
-            p.name in upload_names
-            if upload_names is not None
-            else (self.gui_complexity == "simple" or ed.upload_selection.get(p.name, p, ed.is_fc_connected))
-        )
+        selected = p.name in (self._selected_names() if upload_names is None else upload_names)
         reboot = ed.parameter_requires_reboot(p.name)
         result = {
             key: getattr(p, key)
@@ -343,7 +338,7 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         """Read staged values, reasons and selection. Compare to cached FC values, which may be stale."""
         params = self.editor.current_step_parameters
         selected = expand(names, params, 200) if names is not None else params
-        upload_names = set(self.upload_names())
+        upload_names = set(self._selected_names())
         return {
             "ok": True,
             "parameters": [
@@ -601,22 +596,14 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         flags: dict[str, bool] | None = None,
         select: Literal["all", "none", "different_from_fc"] | None = None,
     ) -> Result:
-        """Choose parameters for the user's next upload in AMC."""
+        """Set remembered upload flags. The effective selection also depends on the table filter and simple mode."""
         self.check_step(expected_step)
         ed = self.editor
         if not ed.is_fc_connected:
             raise McpRequestError(McpErrorCode.FC_NOT_CONNECTED, "Download controller parameters first.")
         flags = {normalized(k): v for k, v in bounded((flags or {}).items(), 50)}
         if select:
-            # Keep the next Upload header click in sync with the bulk choice.
-            selected = {
-                name
-                for name, p in ed.current_step_parameters.items()
-                if not p.is_readonly and (select == "all" or (select == "different_from_fc" and p.is_different_from_fc))
-            }
-            ed.upload_selection.set_all(ed.current_step_parameters, selected=bool(selected))
-            for name in ed.current_step_parameters.keys() - selected:
-                ed.upload_selection.set(name, selected=False)
+            ed.upload_selection.select_writable(ed.current_step_parameters, select)
 
         def edit(name: str, _item: str) -> Result:
             p = self._row(name)
@@ -685,7 +672,7 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
 
     def _step_issues(self, step: str, params: dict[str, ArduPilotParameter]) -> list[dict[str, str]]:
         ed = self.editor
-        selected_names = set(self.upload_names()) if step == ed.current_file else params.keys()
+        selected_names = set(self._selected_names()) if step == ed.current_file else params.keys()
         issues = [
             issue
             for n, p in params.items()
@@ -853,11 +840,14 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         )
         return self._page(rows, offset, limit)
 
-    def _selected_names(self) -> Iterable[str]:
+    def _selected_names(self) -> list[str]:
         ed = self.editor
-        if self.gui_complexity == "simple":
-            return ed.current_step_parameters
-        return ed.upload_selection.selected_names(ed.current_step_parameters, ed.is_fc_connected)
+        return ed.upload_selection.selected_names(
+            ed.current_step_parameters,
+            ed.is_fc_connected,
+            visible_names=self.visible_upload_names(),
+            simple=self.gui_complexity == "simple",
+        )
 
     def amc_get_upload_preview(self, offset: int = 0, limit: PageLimit = 50) -> Result:
         """Preview selected changes against cached FC values without writing. Null differences lack a known FC value."""
@@ -870,7 +860,7 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
                 "readonly": param.is_readonly,
                 "reboot_required": ed.parameter_requires_reboot(param.name),
             }
-            for param in (ed.current_step_parameters[name] for name in self.upload_names())
+            for param in (ed.current_step_parameters[name] for name in self._selected_names())
             if param.is_different_from_fc or not param.has_fc_value
         )
         return {"step": ed.current_file, **self._page(rows, offset, limit)}

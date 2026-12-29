@@ -176,7 +176,7 @@ class EditorSession:
             check_request=check,
         )
         services.presence_check_pending = window.parameter_presence_check_is_pending_for_current_file
-        services.upload_names = lambda: window.parameter_editor_table.get_upload_selected_params(window.gui_complexity)
+        services.visible_upload_names = lambda: window.parameter_editor_table.visible_upload_names(after_refresh=editing)
         services.navigate = lambda filename: window.navigate_to_step(filename, before_switch=check_step, allow_auto_skip=False)
         if tool.method is EditorOperations.amc_get_status:
             return tool.invoke(

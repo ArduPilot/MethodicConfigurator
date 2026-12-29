@@ -9,7 +9,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from logging import critical as logging_critical
 from logging import debug as logging_debug
@@ -1089,8 +1089,7 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         if not self.parameter_editor.is_fc_connected:
             return
         parameters = self.parameters if self.parameters is not None else self.parameter_editor.current_step_parameters
-        selected = self.upload_selection.bulk_selected is False
-        self.upload_selection.set_all(parameters, selected=selected)
+        self.upload_selection.toggle_all(parameters)
         for name, variable in self.upload_checkbutton_var.items():
             variable.set(self.upload_selection.get(name, parameters.get(name), True, external=self.parameters is not None))
 
@@ -1470,19 +1469,25 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
             return False
         return False
 
+    def visible_upload_names(self, *, after_refresh: bool = False) -> Collection[str] | None:
+        """Return rendered names, or the filter result for an edit that will repaint the step."""
+        if after_refresh:
+            return self.parameter_editor.get_different_parameters().keys() if self._show_only_differences else None
+        return self.upload_checkbutton_var.keys()
+
+    def _selected_upload_names(self, *, simple: bool = False) -> list[str]:
+        parameters = self.parameters if self.parameters is not None else self.parameter_editor.current_step_parameters
+        return self.upload_selection.selected_names(
+            parameters,
+            self.parameter_editor.is_fc_connected,
+            visible_names=self.visible_upload_names(),
+            simple=simple,
+            external=self.parameters is not None,
+        )
+
     def get_upload_selected_params(self, gui_complexity: str) -> ParDict:
         """Get the parameters selected for upload."""
-        # Check if we should show upload column based on GUI complexity
-        if not self._should_show_upload_column(gui_complexity):
-            # All parameters are selected for upload in simple mode
-            return self.parameter_editor.get_parameters_as_par_dict()
-
-        # The user reviews visible rows before uploading. Keep hidden choices for when the filter changes.
-        parameters = self.parameters if self.parameters is not None else self.parameter_editor.current_step_parameters
-        selected_names = self.upload_selection.selected_names(
-            parameters, self.parameter_editor.is_fc_connected, external=self.parameters is not None
-        )
-        selected_names = [name for name in selected_names if name in self.upload_checkbutton_var]
+        selected_names = self._selected_upload_names(simple=not self._should_show_upload_column(gui_complexity))
         if self.parameters is not None:
             return self.parameter_editor.parameters_as_par_dict(selected_external_parameters(self.parameters, selected_names))
         return self.parameter_editor.get_parameters_as_par_dict(selected_names)
@@ -1491,11 +1496,8 @@ class ParameterEditorTable(ScrollFrame):  # pylint: disable=too-many-ancestors,t
         """Return temporary manual edits that differ from the FC but are not selected for upload."""
         if self.parameters is None:
             return []
-        selected_names = set(
-            self.upload_selection.selected_names(self.parameters, self.parameter_editor.is_fc_connected, external=True)
-        )
         return unselected_manual_edits(
             self.parameters,
             self.options.manually_editable_parameters,
-            selected_names.intersection(self.upload_checkbutton_var),
+            self._selected_upload_names(),
         )

@@ -2549,9 +2549,12 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         for source in previous_renames.keys() | self._connection_renames.keys():
             old = previous_renames.get(source, source)
             new = self._connection_renames.get(source, source)
-            if old != new and new not in self._retired_serial_protocols:
+            if old == new or new in self._retired_serial_protocols:
+                continue
+            # _rebuild_step_for_connection moves the active serial choice independently of file renames.
+            if not (old.startswith("SERIAL") and old == f"{self._step_connection}_PROTOCOL"):
                 self.upload_selection.follow_rename(old, new)
-                self._staged_edits.rename_deletion(old, new)
+            self._staged_edits.rename_deletion(old, new)
 
         # Add forced parameters not yet in the file to both the GUI and the saved-changes tracker.
         # This runs unconditionally because forced_parameters are pre-computed before this method is called.
@@ -2767,6 +2770,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             file_port = self._serial_detour.file_port
             self._serial_detour = SerialDetour(file_port, file_port, None)
         self._staged_edits.replace_membership(param_name, None, self._connection_rename_origin(param_name))
+        self.upload_selection.forget(param_name)
         self._remove_parameter_from_current_step(param_name)
 
     def _remove_parameter_from_current_step(self, param_name: str) -> None:
@@ -2776,8 +2780,6 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # If it was previously added in this session, remove from added set
         self._added_parameters.discard(param_name)
-
-        self.upload_selection.forget(param_name)
 
         # Remove from runtime state
         if param_name in self.current_step_parameters:
@@ -3681,19 +3683,24 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         restore_protocol = self._will_restore_serial_protocol(self._step_connection, new_connection) or (
             new_connection == self._step_connection and self._has_unsaved_serial_protocol(new_connection)
         )
-        if not ConfigurationStepProcessor.is_serial_port(new_connection) and ConfigurationStepProcessor.is_serial_port(
-            self._step_connection
-        ):
+        was_serial = ConfigurationStepProcessor.is_serial_port(self._step_connection)
+        is_serial = ConfigurationStepProcessor.is_serial_port(new_connection)
+        if was_serial and not is_serial:
             file_port = self._file_serial_source()
             port = self._step_connection if active_protocol is not None else file_port
             self._serial_detour = SerialDetour(port, file_port, active_protocol)
         elif self._serial_detour is not None:
             active_protocol = self._serial_detour.protocol
+        if active_protocol is not None and new_connection != self._step_connection:
+            self.upload_selection.follow_rename(
+                f"{self._step_connection}_PROTOCOL" if was_serial else None,
+                f"{new_connection}_PROTOCOL" if is_serial else None,
+            )
         messages = self._repopulate_configuration_step_parameters()
         self._step_connection = new_connection
         self._active_serial_protocol_restored = False
         self._restore_unsaved_parameter_membership()
-        if ConfigurationStepProcessor.is_serial_port(new_connection):
+        if is_serial:
             self._reactivate_selected_serial_protocol(active_protocol, restore_protocol=restore_protocol)
             self._serial_detour = None
         return messages

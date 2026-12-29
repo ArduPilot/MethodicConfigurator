@@ -964,16 +964,18 @@ def test_upload_asks_to_reset_for_absent_script_parameters_when_scripting_is_alr
 
 
 def test_absent_row_recovers_pending_edit(step_with_absent_candidate: ParameterEditor) -> None:
-    """GIVEN an edited row, WHEN it disappears and returns, THEN its value and reason survive."""
+    """GIVEN an excluded edit, WHEN it disappears and returns, THEN its value, reason and exclusion survive."""
     editor = step_with_absent_candidate
     editor.update_parameter_value("ABSENT", "5")
     editor.set_change_reason("ABSENT", "Measured")
+    editor.upload_selection.set("ABSENT", selected=False)
     editor.rebuild_current_step_parameters({"ABSENT"})
     assert "ABSENT" not in editor.current_step_parameters
     editor.rebuild_current_step_parameters()
     editor.fc_parameters["ABSENT"] = 6.0
     editor.reconcile_fc_parameter_snapshot()
     assert editor.get_parameters_as_par_dict()["ABSENT"] == Par(5, "Measured")
+    assert "ABSENT" not in editor.upload_selection.selected_names(editor.current_step_parameters, fc_connected=True)
 
 
 def test_absent_parameters_stay_removed_across_later_rebuilds(step_with_absent_candidate: ParameterEditor) -> None:

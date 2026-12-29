@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-
 """
 Serial-port detour and deleted-derived-row scenarios for the inline component editor.
 
@@ -974,6 +973,18 @@ def test_a_deleted_derived_row_is_not_resurrected_by_rebuilds_or_selection_chang
     assert session.editor.add_parameter_to_current_file("SERIAL2_PROTOCOL")
     session.editor.rebuild_current_step_parameters()
     assert "SERIAL2_PROTOCOL" in session.rows
+
+
+@pytest.mark.parametrize("ports", [("SERIAL2", "SERIAL1"), ("SERIAL2", "None", "SERIAL1")])
+def test_upload_exclusion_follows_the_active_protocol_across_port_changes(session: Session, ports: tuple[str, ...]) -> None:
+    """GIVEN an excluded protocol, WHEN moving away and back, THEN only the old port's disable is selected."""
+    session.editor.upload_selection.set("SERIAL1_PROTOCOL", selected=False)
+    for port in ports:
+        assert session.select(port)
+    selected = session.editor.upload_selection.selected_names(session.rows, fc_connected=True)
+    assert "SERIAL1_PROTOCOL" not in selected
+    assert session.value("SERIAL2_PROTOCOL") == -1
+    assert "SERIAL2_PROTOCOL" in selected
 
 
 def test_retained_upload_choice_survives_deselection(session: Session) -> None:
