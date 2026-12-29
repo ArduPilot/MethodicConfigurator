@@ -532,7 +532,8 @@ Or simply copy only the settings that you require, EdgeTX companion is very flex
 
 Repeat the steps from [Section 6.1.1](#611-use-ardupilot-methodic-configurator-to-edit-the-parameter-file-and-upload-it-to-the-flight-controller) to edit and upload the `06_remote_controller_controller.param` file to configure RC controller-specific options, including the arming method and RC channel option assignments (e.g. arming via RC5 for ExpressLRS systems).
 
-After that test the [RC failsafe](https://ardupilot.org/copter/docs/radio-failsafe.html)
+Use the existing receiver plugin for live input checks during setup. Perform the armed, propeller-removed
+[controlled RC failsafe ground check](#616-controlled-rc-failsafe-ground-check-before-maiden-flight) only after aircraft configuration and normal pre-arm readiness.
 
 ## 6.3 Configure telemetry
 
@@ -880,6 +881,16 @@ For conventional Plane, review initial controller settings using the setup prere
 Use `27_optional_pid_adjustment.param` if an initial correction is needed for safe, stable flight, recording the reason for each change as described in [Section 6.1.1](#611-use-ardupilot-methodic-configurator-to-edit-the-parameter-file-and-upload-it-to-the-flight-controller). Initial AUTOTUNE is covered in [Section 7.1.1](#711-conventional-plane).
 
 QuadPlane VTOL tuning is outside the scope of this conventional Plane guidance. Refer to the [official QuadPlane VTOL tuning overview](https://ardupilot.org/plane/docs/quadplane-vtol-tuning.html) and the aircraft-specific guidance linked there.
+
+## 6.16 Controlled RC failsafe ground check before maiden flight
+
+After aircraft configuration and normal pre-arm readiness, a prepared propeller-removed ground check may be reviewed with Plane RC Failsafe Analysis.
+This armed check does not belong in early receiver Step 05; its live plugin already provides receiver feedback.
+Secure the aircraft, remove the propeller and safely isolate deployment devices. Establish RC input and satisfy pre-arm checks before arming.
+Switch the transmitter off, allow the applicable configured response, restore the transmitter, verify input and current mode, then disarm.
+Analyse the DataFlash log. Do not bypass checks or change safety parameters to satisfy an analyser.
+Stationary testing cannot demonstrate every action or airborne RTL performance; recovery need not restore the previous mode.
+See the [official Plane bench guidance](https://ardupilot.org/plane/docs/apms-failsafe-function.html#bench-testing-rc-failsafe).
 
 # 7. Assemble propellers and perform the first flight
 

@@ -43,6 +43,10 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_plane_
     PlaneLandingAnalysis,
     PlaneLandingAvailabilityModel,
 )
+from ardupilot_methodic_configurator.log_analysis.data_model_availability_plane_rc_failsafe import (
+    PlaneRCFailsafeAnalysis,
+    PlaneRCFailsafeAvailabilityModel,
+)
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_pm import PmLogAvailabilityModel
 from ardupilot_methodic_configurator.log_analysis.data_model_availability_power import (
     PowerLogAnalysis,
@@ -109,6 +113,7 @@ LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
         AutoDynamicNotchLogAnalysis,
         ("Flight Controller", "ESC", "Motors"),
     ),
+    LogAnalysisModelSpec("plane_rc_failsafe", PlaneRCFailsafeAvailabilityModel, PlaneRCFailsafeAnalysis),
     LogAnalysisModelSpec("err", ErrLogAvailabilityModel, ErrLogAnalysis),
     LogAnalysisModelSpec("pm", PmLogAvailabilityModel),
     LogAnalysisModelSpec("arm", ArmLogAvailabilityModel, ArmLogAnalysis),

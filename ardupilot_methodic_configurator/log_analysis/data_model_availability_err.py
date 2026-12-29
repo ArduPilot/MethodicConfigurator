@@ -204,9 +204,7 @@ class ErrLogAnalysis(BaseLogAnalysisModel):
         name = _("Error and Failsafe Analysis")
         records = self.log_data.get_message_columns("ERR")
         if records is None or len(records) == 0:
-            return LogAnalysisResult(
-                available=True, outcomes=[], name=name, reason=_("No errors or failsafes logged during this flight")
-            )
+            return LogAnalysisResult(available=True, outcomes=[], name=name, reason=_("No ERR events recorded in this log"))
 
         if not all(self.field_available("ERR", field_name) for field_name in ("TimeUS", "Subsys", "ECode")):
             return LogAnalysisResult(

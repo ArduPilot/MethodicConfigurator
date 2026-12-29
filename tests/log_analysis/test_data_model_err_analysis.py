@@ -77,7 +77,7 @@ def test_user_sees_a_clean_result_when_no_errors_were_logged() -> None:
 
     assert result.available
     assert not result.outcomes
-    assert result.reason == "No errors or failsafes logged during this flight"
+    assert result.reason == "No ERR events recorded in this log"
 
 
 def test_user_sees_how_long_a_failsafe_lasted_and_which_parameter_to_review() -> None:
