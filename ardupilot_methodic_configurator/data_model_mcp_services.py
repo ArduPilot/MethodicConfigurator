@@ -122,6 +122,7 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         confirm: Callable[[str, str], None],
         gui_complexity: str,
         *,
+        apply_components: Callable[[dict], bool | None],
         check_request: Callable[[], None] | None = None,
     ) -> None:
         self.editor = editor
@@ -130,14 +131,7 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         self._check_request = check_request
         self.presence_check_pending: Callable[[], bool] = lambda: False
         self.upload_names: Callable[[], Iterable[str]] = self._selected_names
-        self.apply_components: Callable[[dict], bool | None] = self._apply_components
-
-    def _apply_components(self, components: dict) -> bool | None:
-        """Apply validated data and recalculate the step, retaining pending edits."""
-        changed = self.editor.update_vehicle_components(components)
-        if changed:
-            self.editor.rebuild_current_step_parameters()
-        return changed
+        self.apply_components = apply_components
 
     def check_step(self, expected_step: str) -> None:
         if self._check_request is not None:
@@ -977,6 +971,8 @@ class AmcMcpServices:  # pylint: disable=too-many-public-methods
         before = {n: p.get_new_value() for n, p in self.editor.current_step_parameters.items() if p.is_derived}
         if self.apply_components(proposal.components) is None:
             raise McpRequestError(McpErrorCode.USER_DECLINED, "The connection change was cancelled in AMC.")
+        # Post-apply rename notices can dispatch events while the request is waiting.
+        self.check_step(expected_step)
         result = {
             "ok": True,
             "changes": changed,

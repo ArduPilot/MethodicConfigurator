@@ -29,7 +29,7 @@ from logging import info as logging_info
 from logging import warning as logging_warning
 from pathlib import Path
 from time import perf_counter, time
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from packaging.version import InvalidVersion, Version
 
@@ -108,6 +108,15 @@ class PreviousSerialPort:
 
     protocol: Par
     can_disable: bool
+
+
+class ConnectionChangeDialogs(Protocol):  # pylint: disable=too-few-public-methods
+    """Prompts and messages used while applying a proposed connection change."""
+
+    ask_yesno: Callable[[str, str], bool]
+    show_warning: Callable[[str, str], None]
+    show_error: Callable[[str, str], None]
+    show_info: Callable[[str, str], None]
 
 
 @dataclass(frozen=True)
@@ -3719,6 +3728,88 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
     def _can_reactivate_retired_serial_protocol(self, name: str) -> bool:
         return name in self._retired_serial_protocols and name not in self._staged_edits.changed_membership()
+
+    def apply_component_changes(
+        self,
+        components: dict,
+        dialogs: ConnectionChangeDialogs,
+        *,
+        before_apply: Callable[[], None] | None = None,
+    ) -> bool | None:
+        """Apply one proposal to the current step. Return None if blocked or declined, False if unchanged."""
+        change = self.preview_connection_change(components)
+        if change is not None and not self._confirm_connection_change(change, dialogs):
+            return None
+        # The snapshot in the preview belongs to the old port, before the rebuild renames its rows.
+        disable = self._confirm_old_serial_protocol(change, dialogs)
+        if before_apply is not None:
+            before_apply()
+        if not self.update_vehicle_components(components):
+            return False
+
+        errors, infos = self.rebuild_current_step_parameters()
+        for title, message in errors:
+            dialogs.show_error(title, message)
+        for title, message in infos:
+            dialogs.show_info(title, message)
+        if (
+            change is not None
+            and change.previous_serial is not None
+            and disable is not None
+            and not self.retire_serial_protocol(change.old, change.previous_serial.protocol, disable=disable)
+        ):
+            dialogs.show_warning(_("Serial port unchanged"), _("Could not change {port}_PROTOCOL.").format(port=change.old))
+        for title, message in self.new_final_row_infos():
+            dialogs.show_info(title, message)
+        return True
+
+    @staticmethod
+    def _confirm_connection_change(change: ConnectionChange, dialogs: ConnectionChangeDialogs) -> bool:
+        """Ask before a connection change renames parameters; False cancels the change."""
+        if not change.old and change.will_rename:
+            dialogs.show_warning(
+                _("Connection change unavailable"),
+                _("The previous connection is not configured. Set it before changing the connection."),
+            )
+            return False
+        if change.conflicts:
+            details = "\n".join(f"{source} → {target}" for source, target in change.conflicts)
+            message = _(
+                "Destination parameters already exist. Resolve them before changing the connection:\n\n{details}"
+            ).format(details=details)
+            if change.has_pending_deletion_conflict:
+                message += "\n\n" + _("Save the pending parameter deletions before changing the connection.")
+            dialogs.show_warning(
+                _("Connection parameter conflict"),
+                message,
+            )
+            return False
+        return not change.will_rename or dialogs.ask_yesno(
+            _("Change connection?"),
+            _("Change connection from {old} to {new} and rename its parameters?\n\nNo cancels the connection change.").format(
+                old=change.old, new=change.new
+            ),
+        )
+
+    @staticmethod
+    def _confirm_old_serial_protocol(change: ConnectionChange | None, dialogs: ConnectionChangeDialogs) -> bool | None:
+        """Ask whether to disable the old serial port when its protocol can be changed."""
+        if change is None or change.previous_serial is None:
+            return None
+        port = change.old
+        previous = change.previous_serial
+        if not previous.can_disable:
+            dialogs.show_warning(
+                _("Serial port unchanged"),
+                _("Cannot disable {port}_PROTOCOL: it is unavailable, read-only, or not verified.").format(port=port),
+            )
+            return None
+        return dialogs.ask_yesno(
+            _("Disable previous serial port?"),
+            _(
+                "Set {port}_PROTOCOL to -1 (disabled)?\n\nYes stages the change for upload. No keeps the existing assignment."
+            ).format(port=port),
+        )
 
     def preview_connection_change(self, components: dict) -> ConnectionChange | None:
         """Describe the effects of changing this step's connection before asking the user."""

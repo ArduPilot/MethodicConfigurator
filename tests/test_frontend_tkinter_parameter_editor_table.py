@@ -557,7 +557,7 @@ def test_upload_header_reverses_mcp_bulk_choice(
     editor = table.parameter_editor
     editor.current_step_parameters = {"GAIN": create_mock_data_model_ardupilot_parameter(name="GAIN", fc_value=fc_value)}
     editor.upload_selection.set_all(editor.current_step_parameters, selected=not selected)
-    services = AmcMcpServices(editor, MagicMock(), "normal")
+    services = AmcMcpServices(editor, MagicMock(), "normal", apply_components=MagicMock())
     services.amc_set_upload_flags(editor.current_file, select=select)
     table._create_upload_checkbutton("GAIN")
     assert table.upload_checkbutton_var["GAIN"].get() is selected

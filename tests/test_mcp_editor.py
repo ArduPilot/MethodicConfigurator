@@ -134,7 +134,9 @@ def test_public_tool_names_are_unique_and_cover_the_operations() -> None:
     assert {tool.method for tool in TOOLS} == operations
     for tool in TOOLS:
         receiver = (
-            EditorOperations(Mock(), Mock(), "normal") if tool.policy.kind is ToolKind.EDITOR else AmcMcpOperations(Mock())
+            EditorOperations(Mock(), Mock(), "normal", apply_components=Mock())
+            if tool.policy.kind is ToolKind.EDITOR
+            else AmcMcpOperations(Mock())
         )
         bound = getattr(receiver, tool.method.__name__)
         assert tool.public_signature() == inspect.signature(bound)

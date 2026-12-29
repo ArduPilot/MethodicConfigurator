@@ -30,7 +30,7 @@ from pathlib import Path
 from sys import exit as sys_exit
 from sys import platform as sys_platform
 from tkinter import filedialog, simpledialog, ttk
-from typing import TYPE_CHECKING, Concatenate, NamedTuple, Optional, ParamSpec, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Concatenate, Optional, ParamSpec, Protocol, TypeVar, cast
 
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk  # pyright: ignore[reportPrivateImportUsage]
 
@@ -107,22 +107,14 @@ if TYPE_CHECKING:
 
     from ardupilot_methodic_configurator.backend_flightcontroller_protocols import FileUploadResult
     from ardupilot_methodic_configurator.data_model_file_upload import ProgressCallback, UploadTask
-    from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
-    from ardupilot_methodic_configurator.data_model_parameter_editor import AskConfirmationCallback, ConnectionChange
+    from ardupilot_methodic_configurator.data_model_par_dict import ParDict
+    from ardupilot_methodic_configurator.data_model_parameter_editor import AskConfirmationCallback
     from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
     from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
     from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
     from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginView
 
 # pylint: disable=too-many-lines
-
-
-class _OldSerialProtocol(NamedTuple):
-    """The previous serial port's protocol row, captured before a connection change removes it."""
-
-    port: str
-    previous: Par
-    disable: bool
 
 
 class _PaneConfigurable(Protocol):  # pylint: disable=too-few-public-methods
@@ -2397,84 +2389,23 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
 
     def apply_component_changes(self, components: dict, before_apply: Callable[[], None] | None = None) -> bool | None:
         """Apply component changes through the editor workflow. Return None if the user declined."""
-        change = self.parameter_editor.preview_connection_change(components)
-        # Native dialogs can dispatch MCP requests without holding a Tk grab.
         was_prompting = self._connection_change_prompt_active
+
+        def recheck_request() -> None:
+            if before_apply is not None:
+                # Check other active workflows without blocking this request on its own prompts.
+                self._connection_change_prompt_active = was_prompting
+                try:
+                    before_apply()
+                finally:
+                    self._connection_change_prompt_active = True
+
+        # Native dialogs can dispatch MCP requests without holding a Tk grab.
         self._connection_change_prompt_active = True
         try:
-            if change is not None and not self._confirm_connection_change(change):
-                return None
-            # The rebuild renames the old port's rows, so capture its protocol before mutating the model.
-            old_serial = self._confirm_old_serial_protocol(change)
-            if before_apply is not None:
-                # The request must check for other active workflows without blocking itself.
-                self._connection_change_prompt_active = was_prompting
-                before_apply()
-                self._connection_change_prompt_active = True
-            if not self.parameter_editor.update_vehicle_components(components):
-                return False
-            self._rebuild_step_and_report_new_messages()
-            self._restore_old_serial_protocol(old_serial)
-            self._report_final_row_messages()
-            return True
+            return self.parameter_editor.apply_component_changes(components, self.ui, before_apply=recheck_request)
         finally:
             self._connection_change_prompt_active = was_prompting
-
-    def _confirm_connection_change(self, change: ConnectionChange) -> bool:
-        """Ask before a connection change renames parameters; False cancels the change."""
-        if not change.old and change.will_rename:
-            self.ui.show_warning(
-                _("Connection change unavailable"),
-                _("The previous connection is not configured. Set it before changing the connection."),
-            )
-            return False
-        if change.conflicts:
-            details = "\n".join(f"{source} → {target}" for source, target in change.conflicts)
-            message = _(
-                "Destination parameters already exist. Resolve them before changing the connection:\n\n{details}"
-            ).format(details=details)
-            if change.has_pending_deletion_conflict:
-                message += "\n\n" + _("Save the pending parameter deletions before changing the connection.")
-            self.ui.show_warning(
-                _("Connection parameter conflict"),
-                message,
-            )
-            return False
-        return not change.will_rename or self.ui.ask_yesno(
-            _("Change connection?"),
-            _("Change connection from {old} to {new} and rename its parameters?\n\nNo cancels the connection change.").format(
-                old=change.old, new=change.new
-            ),
-        )
-
-    def _confirm_old_serial_protocol(self, change: ConnectionChange | None) -> _OldSerialProtocol | None:
-        """Ask whether to disable the old serial port when its protocol can be changed."""
-        if change is None or change.previous_serial is None:
-            return None
-        port = change.old
-        previous = change.previous_serial
-        if not previous.can_disable:
-            self.ui.show_warning(
-                _("Serial port unchanged"),
-                _("Cannot disable {port}_PROTOCOL: it is unavailable, read-only, or not verified.").format(port=port),
-            )
-            return None
-        disable = self.ui.ask_yesno(
-            _("Disable previous serial port?"),
-            _(
-                "Set {port}_PROTOCOL to -1 (disabled)?\n\nYes stages the change for upload. No keeps the existing assignment."
-            ).format(port=port),
-        )
-        return _OldSerialProtocol(port, previous.protocol, disable)
-
-    def _restore_old_serial_protocol(self, old_serial: _OldSerialProtocol | None) -> None:
-        """Keep or disable the old port's protocol row, which follows the rest of its settings only in the new port."""
-        if old_serial is None:
-            return
-        if not self.parameter_editor.retire_serial_protocol(old_serial.port, old_serial.previous, disable=old_serial.disable):
-            self.ui.show_warning(
-                _("Serial port unchanged"), _("Could not change {port}_PROTOCOL.").format(port=old_serial.port)
-            )
 
     def _schedule_inline_component_rebuild(self) -> None:
         """Restore the inline editor from the model after the widget event that was cancelled has finished."""

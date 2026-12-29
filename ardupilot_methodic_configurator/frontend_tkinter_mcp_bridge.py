@@ -119,6 +119,15 @@ class EditorSession:
     session_id: str = field(default_factory=lambda: uuid4().hex)
     activity: ttk.Button | None = None
 
+    def _apply_components(self, components: dict, *, before_apply: Callable[[], None]) -> bool | None:
+        """Keep staged edits visible even if the request expires before saving."""
+        step = self.window.parameter_editor.current_file
+        changed = self.window.apply_component_changes(components, before_apply=before_apply)
+        if changed and self.window.parameter_editor.current_file == step:
+            self.window.reload_inline_component_editor()
+            self.window.refresh_current_step_table()
+        return changed
+
     def dispatch(self, request: Request) -> WireResult:
         window = self.window
         tool = request.tool
@@ -159,11 +168,16 @@ class EditorSession:
             if not accepted:
                 raise McpRequestError(McpErrorCode.USER_DECLINED, "The user declined in AMC.")
 
-        services = EditorOperations(window.parameter_editor, confirm, window.gui_complexity, check_request=check)
+        services = EditorOperations(
+            window.parameter_editor,
+            confirm,
+            window.gui_complexity,
+            apply_components=partial(self._apply_components, before_apply=check),
+            check_request=check,
+        )
         services.presence_check_pending = window.parameter_presence_check_is_pending_for_current_file
         services.upload_names = lambda: window.parameter_editor_table.get_upload_selected_params(window.gui_complexity)
         services.navigate = lambda filename: window.navigate_to_step(filename, before_switch=check_step, allow_auto_skip=False)
-        services.apply_components = lambda components: window.apply_component_changes(components, before_apply=check)
         if tool.method is EditorOperations.amc_get_status:
             return tool.invoke(
                 services,
@@ -190,9 +204,11 @@ class EditorSession:
                 window.refresh_live_parameters, check_cancelled=request.check_deadline, progress=request.progress
             )
         result = tool.invoke(services, arguments, editor_session_id=self.session_id)
-        if tool.method is EditorOperations.amc_set_vehicle_component_values:
-            window.reload_inline_component_editor()
-        if editing and (not result.is_error or window.parameter_editor.current_file == expected):
+        if (
+            editing
+            and tool.method is not EditorOperations.amc_set_vehicle_component_values
+            and (not result.is_error or window.parameter_editor.current_file == expected)
+        ):
             window.refresh_current_step_table()
         return result
 

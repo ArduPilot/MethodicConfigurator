@@ -456,8 +456,7 @@ def parameter_editor() -> MagicMock:
     manager.handle_param_file_change_workflow.return_value = ("01_initial.param", True)
     manager.get_plugin.return_value = None
     manager.get_current_component.return_value = None
-    manager.update_vehicle_components.return_value = True
-    manager.preview_connection_change.return_value = None
+    manager.apply_component_changes.return_value = True
     manager.rebuild_current_step_parameters.return_value = ([], [])
     manager.reconcile_fc_parameter_snapshot.return_value = None
     manager.handle_copy_fc_values_workflow = MagicMock(return_value="close")
@@ -4444,8 +4443,8 @@ class TestPluginLayoutLifecycle:
                 assert parameter_editor.current_file == "01_initial.param"
                 assert not editor._configured_upload_active
                 editor._on_component_data_changed()
-                parameter_editor.update_vehicle_components.assert_called_once_with(components)
-                parameter_editor.rebuild_current_step_parameters.assert_called_once_with(())
+                parameter_editor.apply_component_changes.assert_called_once()
+                assert parameter_editor.apply_component_changes.call_args.args[0] == components
                 load_plugin.assert_not_called()
                 assert editor.current_plugin_view is None
                 if fail:
@@ -6644,7 +6643,9 @@ class TestInlineComponentEditorCallbacks:
             "LocalFilesystem", SimpleNamespace(vehicle_components_fs=SimpleNamespace(data=stored))
         )
         synchronizer._config_step_processor = SimpleNamespace(variables={"vehicle_components": stored["Components"]})
-        parameter_editor.update_vehicle_components.side_effect = synchronizer.update_vehicle_components
+        parameter_editor.apply_component_changes.side_effect = lambda components, *_args, **_kwargs: (
+            synchronizer.update_vehicle_components(components)
+        )
         editor = _create_editor(parameter_editor)
         editor.repopulate_parameter_table = MagicMock()
         editor._update_plugin_layout = MagicMock()
@@ -6730,18 +6731,17 @@ class TestInlineComponentEditorCallbacks:
             assert parent.winfo_children() == [placeholder]
             assert editor.current_plugin_view is None
             assert sum("Plugin requires flight controller connection" in record.message for record in caplog.records) == 1
-            assert parameter_editor.update_vehicle_components.call_count == 5
+            assert parameter_editor.apply_component_changes.call_count == 5
         finally:
             parent.destroy()
 
     def test_component_data_change_calls_update_and_refresh(self, parameter_editor: MagicMock) -> None:
         """
-        Callback delegates sync to update_vehicle_components() and triggers a refresh.
+        Callback delegates sync to apply_component_changes() and triggers a refresh.
 
         GIVEN: An inline component editor whose data_model contains updated component data
         WHEN: _on_component_data_changed() is called
-        THEN: update_vehicle_components() is called with the editor's component dict
-        AND: rebuild_current_step_parameters() is called on the data model
+        THEN: apply_component_changes() is called with the editor's component dict
         AND: The parameter table is repopulated
         """
         editor = _create_editor(parameter_editor)
@@ -6757,8 +6757,8 @@ class TestInlineComponentEditorCallbacks:
 
         editor._on_component_data_changed()
 
-        parameter_editor.update_vehicle_components.assert_called_once_with(updated_components)
-        parameter_editor.rebuild_current_step_parameters.assert_called_once()
+        parameter_editor.apply_component_changes.assert_called_once()
+        assert parameter_editor.apply_component_changes.call_args.args[0] == updated_components
         parameter_editor.get_plugin.assert_called_once_with("09_esc_telemetry.param")
         editor._update_plugin_layout.assert_called_once_with({"name": "esc_rpm_scale", "placement": "left"})
         editor.repopulate_parameter_table.assert_called_once()
@@ -6770,7 +6770,7 @@ class TestInlineComponentEditorCallbacks:
         GIVEN: inline_component_editor is None (no inline editor active for this step)
         WHEN: _on_component_data_changed() is called
         THEN: No AttributeError is raised
-        AND: rebuild_current_step_parameters() is NOT called (no data to sync)
+        AND: apply_component_changes() is NOT called (no data to sync)
         AND: The parameter table is NOT repopulated
         """
         editor = _create_editor(parameter_editor)
@@ -6779,7 +6779,7 @@ class TestInlineComponentEditorCallbacks:
 
         editor._on_component_data_changed()
 
-        parameter_editor.rebuild_current_step_parameters.assert_not_called()
+        parameter_editor.apply_component_changes.assert_not_called()
         editor.repopulate_parameter_table.assert_not_called()
 
     def test_component_data_change_skips_refresh_when_sync_cannot_update(self, parameter_editor: MagicMock) -> None:
@@ -6789,12 +6789,12 @@ class TestInlineComponentEditorCallbacks:
         GIVEN: vehicle_components_fs.data is None (file was never loaded)
         WHEN: _on_component_data_changed() is called
         THEN: No AttributeError is raised
-        AND: update_vehicle_components() is called (it handles None internally)
-        AND: rebuild_current_step_parameters() is not called
+        AND: apply_component_changes() is called (it handles None internally)
+        AND: The table is not refreshed
         """
         editor = _create_editor(parameter_editor)
         editor.repopulate_parameter_table = MagicMock()
-        parameter_editor.update_vehicle_components.return_value = False
+        parameter_editor.apply_component_changes.return_value = False
 
         mock_inline_editor = MagicMock()
         mock_inline_editor.get_component_data.return_value = {"Components": {"Battery": {}}}
@@ -6802,8 +6802,7 @@ class TestInlineComponentEditorCallbacks:
 
         editor._on_component_data_changed()
 
-        parameter_editor.update_vehicle_components.assert_called_once()
-        parameter_editor.rebuild_current_step_parameters.assert_not_called()
+        parameter_editor.apply_component_changes.assert_called_once()
         editor.repopulate_parameter_table.assert_not_called()
 
     def test_component_data_change_is_skipped_when_already_updating(self, parameter_editor: MagicMock) -> None:
@@ -6812,8 +6811,7 @@ class TestInlineComponentEditorCallbacks:
 
         GIVEN: _updating_inline_editor is True (callback is already executing)
         WHEN: _on_component_data_changed() is called again
-        THEN: update_vehicle_components() is NOT called a second time
-        AND: rebuild_current_step_parameters() is NOT called a second time
+        THEN: apply_component_changes() is NOT called a second time
         """
         editor = _create_editor(parameter_editor)
         editor.repopulate_parameter_table = MagicMock()
@@ -6825,8 +6823,7 @@ class TestInlineComponentEditorCallbacks:
 
         editor._on_component_data_changed()
 
-        parameter_editor.update_vehicle_components.assert_not_called()
-        parameter_editor.rebuild_current_step_parameters.assert_not_called()
+        parameter_editor.apply_component_changes.assert_not_called()
         editor.repopulate_parameter_table.assert_not_called()
 
 

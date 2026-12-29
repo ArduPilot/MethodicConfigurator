@@ -12,7 +12,6 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 from logging import WARNING
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
@@ -21,12 +20,11 @@ import pytest
 from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import ConfigurationSteps
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
-from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import ParameterEditorWindow
 
 if TYPE_CHECKING:
     from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 
-# pylint: disable=protected-access, too-many-lines
+# pylint: disable=protected-access
 
 STEP = "10_telemetry.param"
 
@@ -62,7 +60,6 @@ class Session:
         self.editor._config_step_processor.variables = {"vehicle_components": self.components}
         self.editor.rebuild_current_step_parameters()
         self.ui = MagicMock()
-        self.window = cast("ParameterEditorWindow", SimpleNamespace(parameter_editor=self.editor, ui=self.ui))
 
     @property
     def rows(self) -> dict[str, "ArduPilotParameter"]:
@@ -71,25 +68,14 @@ class Session:
     def value(self, name: str) -> float:
         return self.rows[name].get_new_value()
 
-    def confirm(self, port: str) -> bool:
-        """Ask the window to confirm the proposed connection."""
-        change = self.editor.preview_connection_change({**self.components, "port": port})
-        assert change is not None
-        return ParameterEditorWindow._confirm_connection_change(self.window, change)
-
     def conflicts(self, port: str) -> tuple[tuple[str, str], ...]:
         change = self.editor.preview_connection_change({**self.components, "port": port})
         return () if change is None else change.conflicts
 
-    def select(self, port: str, *, disable_previous: bool = True) -> None:
-        """Apply a port selection with the requested previous-port setting."""
-        proposed = {**self.components, "port": port}
-        change = self.editor.preview_connection_change(proposed)
-        self.ui.ask_yesno.return_value = disable_previous
-        old_serial = ParameterEditorWindow._confirm_old_serial_protocol(self.window, change)
-        self.editor.update_vehicle_components(proposed)
-        self.editor.rebuild_current_step_parameters()
-        ParameterEditorWindow._restore_old_serial_protocol(self.window, old_serial)
+    def select(self, port: str, *, disable_previous: bool = True) -> bool | None:
+        """Accept a rename and choose whether to disable the previous port."""
+        self.ui.ask_yesno.side_effect = lambda title, _message: title == "Change connection?" or disable_previous
+        return self.editor.apply_component_changes({**self.components, "port": port}, self.ui)
 
     def save(self) -> ParDict:
         self.editor._export_current_file(annotate_doc=False)
@@ -105,7 +91,6 @@ class Session:
     def load_step(self) -> None:
         """Open a fresh editor on the current step data."""
         self.editor = ParameterEditor(STEP, self.fc, self.fs)
-        self.window.parameter_editor = self.editor
         self.editor._config_step_processor.variables = {"vehicle_components": self.components}
         self.editor.rebuild_current_step_parameters()
 
@@ -145,8 +130,7 @@ def test_gnss_can_test_a_serial_port_used_by_the_rc_receiver(session: Session) -
     session.derive_selected_port_protocol(SERIAL2=5.0)
     session.load_step()
 
-    assert session.confirm("SERIAL2")
-    session.select("SERIAL2")
+    assert session.select("SERIAL2")
 
     session.ui.show_warning.assert_not_called()
     assert session.value("SERIAL2_PROTOCOL") == 5.0
@@ -178,8 +162,7 @@ def test_telemetry_can_select_a_serial_port_shared_with_the_rc_receiver(session:
         session.fs.compute_forced_and_derived_parameters.side_effect = rules.compute_forced_and_derived_parameters
     session.load_step()
 
-    assert session.confirm("SERIAL2")
-    session.select("SERIAL2")
+    assert session.select("SERIAL2")
 
     session.ui.show_warning.assert_not_called()
     assert "SERIAL2_PROTOCOL" not in session.rows
@@ -206,8 +189,7 @@ def test_telemetry_can_stage_a_protocol_on_the_rc_receiver_port(session: Session
         }
     session.load_step()
 
-    assert session.confirm("SERIAL2")
-    session.select("SERIAL2")
+    assert session.select("SERIAL2")
 
     session.ui.show_warning.assert_not_called()
     assert session.value("SERIAL2_PROTOCOL") == 2.0
@@ -229,9 +211,8 @@ def test_hidden_saved_baud_blocks_the_whole_serial_move(session: Session) -> Non
     session.fs.compute_deletions.side_effect = rules.compute_deletions
     session.load_step()
     assert "SERIAL2_BAUD" not in session.rows
-    session.ui.ask_yesno.return_value = True
 
-    allowed = session.confirm("SERIAL2")
+    allowed = session.select("SERIAL2")
 
     assert not allowed
     assert "SERIAL1_BAUD → SERIAL2_BAUD" in session.ui.show_warning.call_args.args[1]
@@ -253,14 +234,12 @@ def test_confirming_disable_applies_to_a_manually_added_protocol(session: Sessio
     session.load_step()
     assert session.editor.add_parameter_to_current_file("SERIAL1_PROTOCOL")
 
-    assert session.confirm("SERIAL2")
-    session.select("SERIAL2")
+    assert session.select("SERIAL2")
 
     assert "Set SERIAL1_PROTOCOL to -1" in session.ui.ask_yesno.call_args.args[1]
     assert session.value("SERIAL1_PROTOCOL") == -1.0
     if return_to_old_port:
-        assert session.confirm("SERIAL1")
-        session.select("SERIAL1")
+        assert session.select("SERIAL1")
     assert session.save()["SERIAL1_PROTOCOL"].value == (2.0 if return_to_old_port else -1.0)
 
 
@@ -278,14 +257,12 @@ def test_port_change_via_none_preserves_unrelated_serial_rows(session: Session, 
     files["SERIAL2_PROTOCOL"] = Par(23.0, "RCIN")
     session.load_step()
 
-    assert session.confirm("None")
-    session.select("None")
+    assert session.select("None")
     if reopen:
         session.reopen(tmp_path)
         assert not session.editor.has_unsaved_changes()
         assert session.rows["BRD_SER1_RTSCTS"].change_reason == "saved flow control"
-    assert session.confirm("SERIAL3")
-    session.select("SERIAL3")
+    assert session.select("SERIAL3")
 
     saved = session.save()
     assert saved["SERIAL3_BAUD"].value == 57.0
@@ -463,16 +440,14 @@ def test_saving_a_pending_destination_deletion_allows_the_whole_connection_to_mo
     session.fs.file_parameters[STEP]["SERIAL2_BAUD"] = Par(9.0, "independent")
     session.editor.rebuild_current_step_parameters()
     session.editor.delete_parameter_from_current_file("SERIAL2_BAUD")
-    session.ui.ask_yesno.return_value = True
 
-    assert not session.confirm("SERIAL2")
+    assert not session.select("SERIAL2")
     session.ui.ask_yesno.assert_not_called()
     assert "Save the pending parameter deletions" in session.ui.show_warning.call_args.args[1]
     assert session.value("SERIAL1_BAUD") == 57.0
     assert "SERIAL2_BAUD" not in session.save()
 
-    assert session.confirm("SERIAL2")
-    session.select("SERIAL2")
+    assert session.select("SERIAL2")
 
     assert session.value("SERIAL2_BAUD") == 57.0
     assert session.value("BRD_SER2_RTSCTS") == 1.0
@@ -504,10 +479,8 @@ def test_returning_to_the_previous_port_carries_the_active_protocol_edit(
     if save_intermediate:
         session.save()
     session.editor.update_parameter_value("SERIAL2_PROTOCOL", "5")
-    session.ui.ask_yesno.return_value = True
 
-    assert session.confirm("SERIAL1")
-    session.select("SERIAL1", disable_previous=False)
+    assert session.select("SERIAL1", disable_previous=False)
 
     assert session.value("SERIAL1_PROTOCOL") == 5.0
     assert session.value("SERIAL2_PROTOCOL") == 5.0
@@ -556,9 +529,8 @@ def test_returning_to_a_saved_disabled_port_after_reopen_restores_the_protocol(
     session.reopen(tmp_path)
     session.ui.ask_yesno.reset_mock()
 
-    assert session.confirm("SERIAL1")
-    assert session.ui.ask_yesno.call_args.args[0] == "Change connection?"
-    session.select("SERIAL1")
+    assert session.select("SERIAL1")
+    assert session.ui.ask_yesno.call_args_list[0].args[0] == "Change connection?"
     session.reopen(tmp_path)
 
     session.ui.show_warning.assert_not_called()
@@ -582,15 +554,13 @@ def test_edited_protocol_from_a_reactivated_port_survives_another_move(
     session.editor.update_parameter_value("SERIAL2_PROTOCOL", "1")
     session.rows["SERIAL2_PROTOCOL"].set_change_reason("Use MAVLink 1")
     session.reopen(tmp_path)
-    assert session.confirm("SERIAL1")
-    session.select("SERIAL1")
+    assert session.select("SERIAL1")
     assert session.value("SERIAL1_PROTOCOL") == 1.0
     session.editor.update_parameter_value("SERIAL1_PROTOCOL", "2")
     session.rows["SERIAL1_PROTOCOL"].set_change_reason("Switch to MAVLink 2")
     session.editor.rebuild_current_step_parameters()
 
-    assert session.confirm("SERIAL3")
-    session.select("SERIAL3")
+    assert session.select("SERIAL3")
     session.editor.rebuild_current_step_parameters()
 
     saved = session.save()
@@ -614,10 +584,8 @@ def test_reopening_preserves_port_reactivation_after_editing_the_disable_reason(
     assert session.editor.set_change_reason("SERIAL1_PROTOCOL", "Free this port while testing")
     session.reopen(tmp_path)
     assert session.rows["SERIAL1_PROTOCOL"].change_reason == "Free this port while testing"
-    session.ui.ask_yesno.return_value = True
 
-    assert session.confirm("SERIAL1")
-    session.select("SERIAL1")
+    assert session.select("SERIAL1")
 
     assert session.value("SERIAL1_PROTOCOL") == 2.0
     assert session.value("SERIAL2_PROTOCOL") == -1.0
@@ -642,8 +610,7 @@ def test_returning_to_a_disabled_port_preserves_the_receiver_step(session: Sessi
     session.fs.file_parameters[receiver_step] = ParDict({"SERIAL1_PROTOCOL": Par(23.0, "RCIN")})
     if reopen:
         session.reopen(tmp_path)
-    assert session.confirm("SERIAL1")
-    session.select("SERIAL1")
+    assert session.select("SERIAL1")
 
     session.ui.show_warning.assert_not_called()
     assert session.save()["SERIAL1_PROTOCOL"].value == 2.0
@@ -657,8 +624,7 @@ def test_returning_to_the_same_port_after_saving_and_reopening_a_none_detour(ses
     session.select("None")
     session.reopen(tmp_path)
 
-    assert session.confirm("SERIAL1")
-    session.select("SERIAL1")
+    assert session.select("SERIAL1")
     session.reopen(tmp_path)
 
     assert session.save()["SERIAL1_PROTOCOL"] == Par(1.0, "Use MAVLink 1")
@@ -740,8 +706,7 @@ def test_returning_to_an_earlier_disabled_port_from_a_saved_detour(session: Sess
     session.select("None")
     session.reopen(tmp_path)
 
-    assert session.confirm("SERIAL1")
-    session.select("SERIAL1")
+    assert session.select("SERIAL1")
 
     saved = session.save()
     assert saved["SERIAL1_PROTOCOL"] == Par(1.0, "Use MAVLink 1")
@@ -804,7 +769,10 @@ def test_serial_round_trip_leaves_another_components_protocol_alone(
     session.ui.ask_yesno.reset_mock()
     session.select("SERIAL1")
 
-    session.ui.ask_yesno.assert_called_once()
+    assert [call.args[0] for call in session.ui.ask_yesno.call_args_list] == [
+        "Change connection?",
+        "Disable previous serial port?",
+    ]
     session.ui.show_warning.assert_not_called()
     saved = session.save()
     assert saved["SERIAL2_PROTOCOL"].value == -1.0

@@ -110,7 +110,9 @@ def services(project_files: LocalFilesystem, monkeypatch: pytest.MonkeyPatch) ->
     ed.current_step_parameters = {
         "EXAMPLE": ArduPilotParameter("EXAMPLE", Par(1), project_files.doc_dict["EXAMPLE"], fc_value=1)
     }
-    api = EditorOperations(ed, MagicMock(), "normal")
+    api = EditorOperations(
+        ed, MagicMock(), "normal", apply_components=partial(ed.apply_component_changes, dialogs=MagicMock())
+    )
     api.refresh_live_parameters = _bind_live_refresh(ed)
     monkeypatch.setattr(
         "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor.run_tk_worker", lambda _, work: work()
@@ -866,6 +868,67 @@ def test_parameter_editor_can_set_a_port_already_assigned_to_another_component(s
     assert services.editor.get_vehicle_components()["GNSS Receiver"]["FC Connection"]["Type"] == "SERIAL1"
 
 
+@pytest.mark.parametrize("outcome", ["occupied", "cancelled", "cancelled_during_notice", "keep", "disable"])
+def test_mcp_connection_change_protects_rows_and_honors_the_previous_port_choice(
+    services: EditorOperations, project_files: LocalFilesystem, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """Apply a telemetry move through the bound editor, including its prompts and final request check."""
+    editor = services.editor
+    editor.fc_parameters.update(SERIAL1_PROTOCOL=2, SERIAL1_BAUD=57, SERIAL2_PROTOCOL=0, SERIAL2_BAUD=115)
+    if outcome == "occupied":
+        project_files.file_parameters[STEP]["SERIAL2_BAUD"] = Par(115, "Independent setting")
+    editor.rebuild_current_step_parameters()
+    editor.set_change_reason("SERIAL1_BAUD", "Bench measurement")
+    window = MagicMock(
+        parameter_editor=editor, gui_complexity="normal", editor_workflow_active=False, controller_reader_busy=False
+    )
+    window.navigation_lock.locked = False
+    window._connection_change_prompt_active = False  # pylint: disable=protected-access
+    window.apply_component_changes.side_effect = MethodType(ParameterEditorWindow.apply_component_changes, window)
+    monkeypatch.setattr(ProgramSettings, "get_setting", lambda _key: True)
+    session = EditorSession(window)
+    request = _request(
+        "amc_set_vehicle_component_values",
+        {
+            "expected_step": STEP,
+            "editor_session_id": session.session_id,
+            "changes": [ComponentChange(path=["Telemetry", "FC Connection", "Type"], value="SERIAL2")],
+            "save": outcome == "cancelled_during_notice",
+        },
+    )
+
+    def answer(title: str, _message: str) -> bool:
+        if title == _("Disable previous serial port?"):
+            if outcome == "cancelled":
+                request.cancelled.set()
+            return outcome == "disable"
+        return True
+
+    window.ui.ask_yesno.side_effect = answer
+    if outcome == "cancelled_during_notice":
+        window.ui.show_info.side_effect = lambda *_args: request.cancelled.set()
+        with pytest.raises(McpRequestError) as error:
+            session.dispatch(request)
+        assert error.value.code == "TIMEOUT"
+        assert editor.get_vehicle_components()["Telemetry"]["FC Connection"]["Type"] == "SERIAL2"
+        assert not (Path(project_files.vehicle_dir) / "vehicle_components.json").exists()
+        window.refresh_current_step_table.assert_called_once()
+    elif outcome in {"occupied", "cancelled"}:
+        with pytest.raises(McpRequestError) as error:
+            session.dispatch(request)
+        assert error.value.code == ("USER_DECLINED" if outcome == "occupied" else "TIMEOUT")
+        assert editor.get_vehicle_components()["Telemetry"]["FC Connection"]["Type"] == "SERIAL1"
+        assert editor.current_step_parameters["SERIAL1_BAUD"].change_reason == "Bench measurement"
+        if outcome == "occupied":
+            assert editor.current_step_parameters["SERIAL2_BAUD"].get_new_value() == 115
+            assert "SERIAL2_BAUD" in window.ui.show_warning.call_args.args[1]
+    else:
+        assert session.dispatch(request).data["ok"]
+        assert editor.current_step_parameters["SERIAL2_BAUD"].change_reason == "Bench measurement"
+        assert editor.current_step_parameters["SERIAL1_PROTOCOL"].get_new_value() == (-1 if outcome == "disable" else 2)
+    assert not window._connection_change_prompt_active  # pylint: disable=protected-access
+
+
 def test_component_batch_with_an_unknown_field_preserves_previous_values(services: EditorOperations) -> None:
     original = services.editor.get_vehicle_components()
     changes = [
@@ -905,7 +968,9 @@ def test_controller_parameter_and_file_round_trip_with_sitl(
     tk_root: tk.Tk,
 ) -> None:
     editor = ParameterEditor(STEP, sitl_flight_controller, project_files)
-    services = EditorOperations(editor, MagicMock(), "normal")
+    services = EditorOperations(
+        editor, MagicMock(), "normal", apply_components=partial(editor.apply_component_changes, dialogs=MagicMock())
+    )
     window = MagicMock(root=tk_root, parameter_editor=editor)
     window.reserve_operation.return_value = nullcontext(enter_result=True)
     services.refresh_live_parameters = partial(ParameterEditorWindow.refresh_live_parameters, window)
@@ -1343,8 +1408,6 @@ def test_mcp_cannot_edit_during_gui_connection_confirmation(
         "_connection_change_prompt_active",
     ):
         setattr(window, flag, False)
-    for method in ("_confirm_connection_change", "_confirm_old_serial_protocol"):
-        monkeypatch.setattr(window, method, MethodType(getattr(ParameterEditorWindow, method), window))
     window.root.grab_current.return_value = None
     change = ConnectionChange("SERIAL1", "SERIAL2", True, (), PreviousSerialPort(Par(1), True))  # noqa: FBT003
     monkeypatch.setattr(services.editor, "preview_connection_change", lambda _components: change)
@@ -1373,7 +1436,9 @@ def test_mcp_cannot_edit_during_gui_connection_confirmation(
         return True
 
     window.ui.ask_yesno.side_effect = confirm
-    window._rebuild_step_and_report_new_messages.side_effect = confirm  # pylint: disable=protected-access
+    monkeypatch.setattr(services.editor, "rebuild_current_step_parameters", lambda: ([], [("Step", "Updated")]))
+    monkeypatch.setattr(services.editor, "retire_serial_protocol", MagicMock(return_value=True))
+    window.ui.show_info.side_effect = confirm
     ParameterEditorWindow.apply_component_changes(window, {})
 
     assert count == 3
@@ -1663,8 +1728,8 @@ def test_component_capacity_change_rebuilds_battery_step_and_preserves_pending_r
 ) -> None:
     step = "10_battery.param"
     project_files.file_parameters[step] = ParDict({"BATT_CAPACITY": Par(5000), "EXAMPLE": Par(1)})
-    editor = ParameterEditor(step, services.editor.flight_controller, project_files)
-    services.editor = editor
+    editor = services.editor
+    editor.current_file = step
     editor.rebuild_current_step_parameters()
     editor.set_change_reason("EXAMPLE", "Bench measurement")
     change = ComponentChange(path=["Battery", "Specifications", "Capacity mAh"], value=6000)
@@ -2197,7 +2262,7 @@ def test_derived_rows_follow_controller_download_status(project_files: LocalFile
     assert "RC5_OPTION" in editor.current_step_parameters
     connection.master = MagicMock()
     editor.reconcile_live_parameter_replies({"EXAMPLE": 2.0})
-    operations = EditorOperations(editor, MagicMock(), "normal")
+    operations = EditorOperations(editor, MagicMock(), "normal", apply_components=MagicMock())
     assert not operations.amc_get_status()["fc"]["parameters_downloaded"]
     assert "RC5_OPTION" in editor.current_step_parameters
     if reopen:
