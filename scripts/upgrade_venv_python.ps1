@@ -15,7 +15,7 @@ if ($env:OS -ne 'Windows_NT') {
 
 # When Renovate updates the Python pin, verify that the minimum uv release can install it.
 $PythonVersion = '3.15.3'
-$MinimumUvVersion = [version]'0.13.15'
+$MinimumUvVersion = [version]'0.14.0'
 
 $RepositoryRoot = Split-Path -Parent $PSScriptRoot
 $VenvPath = Join-Path $RepositoryRoot '.venv'
