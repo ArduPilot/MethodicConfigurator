@@ -21,7 +21,6 @@ from ardupilot_methodic_configurator.data_model_parameter_upgrade import (
     PARAM_UPGRADE_DICT_46,
     PARAM_UPGRADE_DICT_47,
     _process_sr_parameter,
-    build_sr_to_mav_mapping,
     upgrade_file_parameters_46,
     upgrade_file_parameters_47,
     upgrade_parameters_for_firmware_version,
@@ -189,40 +188,26 @@ def test_upgrade_reports_the_migration_being_applied(
     assert parameters["tuning.param"] == ParDict({"UNRELATED": Par(1)})
 
 
-def test_mavlink_ports_are_deduplicated_and_sorted_numerically_across_files() -> None:
-    """
-    MAV stream names follow numeric port order regardless of file order.
-
-    GIVEN: Unordered ports including a duplicate MAVLink port in another file
-    WHEN: Stream prefixes are mapped for migration
-    THEN: Each MAVLink port receives one index and non-MAVLink ports are excluded.
-    """
-    parameters = {
-        "radio.param": ParDict({"SERIAL10_PROTOCOL": Par(2), "SERIAL2_PROTOCOL": Par(1)}),
-        "defaults.param": ParDict({"SERIAL2_PROTOCOL": Par(1), "SERIAL0_PROTOCOL": Par(2), "SERIAL1_PROTOCOL": Par(3)}),
-    }
-
-    mapping, ports = build_sr_to_mav_mapping(parameters)
-
-    assert mapping == {"SR0_": "MAV1_", "SR2_": "MAV2_", "SR10_": "MAV3_"}
-    assert ports == {0, 2, 10}
-
-
 @pytest.mark.parametrize(
-    ("name", "mapping", "ports", "expected_is_sr_param"),
+    ("name", "expected_is_sr_param", "expected_new_name"),
     [
-        ("NOT_A_STREAM_RATE", {}, set(), False),
-        ("SR3_RAW_SENS", {}, set(), True),
+        ("NOT_A_STREAM_RATE", False, ""),
+        ("SR0_RAW_SENS", True, "MAV1_RAW_SENS"),
+        ("SR1_EXTRA1", True, "MAV2_EXTRA1"),
+        ("SR3_RAW_SENS", True, "MAV4_RAW_SENS"),
+        ("SR15_EXT_STAT", True, "MAV16_EXT_STAT"),
     ],
 )
-def test_stream_rate_processing_returns_no_target_when_not_remapped(
-    name: str, mapping: dict[str, str], ports: set[int], expected_is_sr_param: bool
+def test_stream_rate_processing_maps_channel_index_directly(
+    name: str, expected_is_sr_param: bool, expected_new_name: str
 ) -> None:
-    """Given an unrelated or disabled SR parameter, report that no target parameter exists."""
-    is_sr_param, _, new_par = _process_sr_parameter(name, Par(1), mapping, ports)
+    """Given an SR or non-SR parameter, map SRn_ directly to MAV(n+1)_."""
+    par = Par(1.0, "rate")
+    is_sr_param, new_name, new_par = _process_sr_parameter(name, par)
 
     assert is_sr_param is expected_is_sr_param
-    assert new_par is None
+    assert new_name == expected_new_name
+    assert new_par is par
 
 
 @pytest.fixture
@@ -677,14 +662,14 @@ class TestParameterUpgrade47:
         # Assert: Only the 4.7.3 name remains, with the same value and comment
         assert params["64_position_controller.param"] == ParDict({new_name: Par(25.0, "tuned for this vehicle")})
 
-    def test_sr0_sr1_mapped_to_mav1_mav2_when_serial0_serial1_use_mavlink(self, sample_parameters_46_with_scaling) -> None:
+    def test_sr0_sr1_mapped_to_mav1_mav2_regardless_of_serial_ports(self, sample_parameters_46_with_scaling) -> None:
         """
-        SR0 and SR1 are mapped to MAV1 and MAV2 when SERIAL0 and SERIAL1 use MAVLink.
+        SRn parameters always map to MAV(n+1) because n is the MAVLink channel index.
 
-        GIVEN: SR0_*, SR1_* parameters and SERIAL0_PROTOCOL=MAVLink2, SERIAL1_PROTOCOL=MAVLink
+        GIVEN: SR0_*, SR1_*, and SR4_* parameters regardless of SERIAL*_PROTOCOL values
         WHEN: upgrade_file_parameters_47 is called
-        THEN: SR0 → MAV1, SR1 → MAV2 (dynamic mapping based on protocol configuration)
-        AND: SR suffix is preserved unchanged (e.g., RAW_SENS stays RAW_SENS)
+        THEN: SR0 → MAV1, SR1 → MAV2, SR4 → MAV5
+        AND: SR suffix and values are preserved unchanged
         """
         # Arrange
         params = sample_parameters_46_with_scaling.copy()
@@ -692,25 +677,23 @@ class TestParameterUpgrade47:
         # Act
         upgrade_file_parameters_47(params)
 
-        # Assert: Dynamic mapping applied correctly with suffixes and values preserved
-        assert "MAV1_RAW_SENS" in params["00_default.param"]
-        assert "MAV2_EXTRA1" in params["00_default.param"]
+        # Assert: Direct channel mapping applied with suffixes and values preserved
         assert params["00_default.param"]["MAV1_RAW_SENS"].value == pytest.approx(2.0)
         assert params["00_default.param"]["MAV2_EXTRA1"].value == pytest.approx(2.0)
+        assert params["00_default.param"]["MAV5_EXTRA1"].value == pytest.approx(2.0)
         assert "SR0_RAW_SENS" not in params["00_default.param"]
         assert "SR1_EXTRA1" not in params["00_default.param"]
+        assert "SR4_EXTRA1" not in params["00_default.param"]
 
-    def test_sr2_mapped_to_mav1_when_serial2_is_first_mavlink_port(
+    def test_sr_mapped_by_channel_even_when_only_serial2_and_4_use_mavlink(
         self, sample_parameters_46_with_mavlink_on_serial2_and_4
     ) -> None:
         """
-        SR2 is mapped to MAV1 when SERIAL2 is the first port with MAVLink protocol.
+        SR parameters map by MAVLink channel index, not by which SERIAL ports run MAVLink.
 
         GIVEN: SERIAL0=Disabled, SERIAL1=GPS, SERIAL2=MAVLink2, SERIAL3=GPS, SERIAL4=MAVLink1
         WHEN: upgrade_file_parameters_47 is called
-        THEN: SR2 → MAV1 (first MAVLink port), SR4 → MAV2 (second MAVLink port)
-        AND: SR suffix is preserved unchanged (e.g., RAW_SENS stays RAW_SENS)
-        AND: SR3 parameters are dropped (SERIAL3 is not MAVLink)
+        THEN: SR2 → MAV3, SR3 → MAV4, SR4 → MAV5 (values and suffixes preserved)
         """
         # Arrange
         params = sample_parameters_46_with_mavlink_on_serial2_and_4.copy()
@@ -718,37 +701,39 @@ class TestParameterUpgrade47:
         # Act
         upgrade_file_parameters_47(params)
 
-        # Assert: Dynamic mapping based on SERIAL*_PROTOCOL with suffixes and values preserved
-        assert "MAV1_EXT_STAT" in params["00_default.param"]
-        assert "MAV2_RAW_SENS" in params["00_default.param"]
-        assert params["00_default.param"]["MAV1_EXT_STAT"].value == pytest.approx(2.0)
-        assert params["00_default.param"]["MAV2_RAW_SENS"].value == pytest.approx(4.0)
+        # Assert: Channel index n always maps to MAV(n+1)
+        assert params["00_default.param"]["MAV3_EXT_STAT"].value == pytest.approx(2.0)
+        assert params["00_default.param"]["MAV4_EXTRA1"].value == pytest.approx(2.0)
+        assert params["00_default.param"]["MAV5_RAW_SENS"].value == pytest.approx(4.0)
         assert "SR2_EXT_STAT" not in params["00_default.param"]
-        # SR3 is not a MAVLink port (SERIAL3_PROTOCOL=GPS), so SR3 params should be dropped
         assert "SR3_EXTRA1" not in params["00_default.param"]
         assert "SR4_RAW_SENS" not in params["00_default.param"]
 
-    def test_sr_parameters_dropped_when_port_is_not_mavlink(self, sample_parameters_46_with_scaling) -> None:
+    def test_sr0_and_sr1_preserved_when_only_serial1_and_serial4_are_mavlink(self) -> None:
         """
-        SR parameters are dropped when their port is not configured as MAVLink.
+        SR0 and SR1 keep their channels even when SERIAL0 is omitted from step files.
 
-        GIVEN: SR4_EXTRA1 but SERIAL4_PROTOCOL is absent (defaults to non-MAVLink)
-              while SERIAL0 (MAVLink2) and SERIAL1 (MAVLink1) map to MAV1 and MAV2 respectively
+        GIVEN: Step files containing SR0_* and SR1_* with only SERIAL1 and SERIAL4 set to MAVLink
         WHEN: upgrade_file_parameters_47 is called
-        THEN: SR4_EXTRA1 is dropped (port 4 is not a MAVLink port in this fixture)
-        AND: SR0/SR1 are remapped to MAV1/MAV2 (their ports are MAVLink)
+        THEN: SR0_* maps to MAV1_* and SR1_* maps to MAV2_* with values intact
         """
-        # Arrange
-        params = sample_parameters_46_with_scaling.copy()
+        params = {
+            "10_telemetry.param": ParDict(
+                {
+                    "SERIAL1_PROTOCOL": Par(2.0, "MAVLink 2"),
+                    "SR0_EXTRA1": Par(4.0, "stream 0"),
+                    "SR1_EXTRA1": Par(5.0, "stream 1"),
+                }
+            ),
+            "19_general_configuration.param": ParDict({"SERIAL4_PROTOCOL": Par(2.0, "MAVLink 2")}),
+        }
 
-        # Act
         upgrade_file_parameters_47(params)
 
-        # Assert: SR4 dropped (SERIAL4_PROTOCOL not present → port 4 not MAVLink)
-        assert "SR4_EXTRA1" not in params["00_default.param"]
-        # Sanity: SR0/SR1 were remapped (their ports ARE MAVLink)
-        assert "MAV1_RAW_SENS" in params["00_default.param"]
-        assert "MAV2_EXTRA1" in params["00_default.param"]
+        assert params["10_telemetry.param"]["MAV1_EXTRA1"].value == pytest.approx(4.0)
+        assert params["10_telemetry.param"]["MAV2_EXTRA1"].value == pytest.approx(5.0)
+        assert "SR0_EXTRA1" not in params["10_telemetry.param"]
+        assert "SR1_EXTRA1" not in params["10_telemetry.param"]
 
     def test_non_upgraded_parameters_unchanged_during_4_7_upgrade(self, sample_parameters_46_with_scaling) -> None:
         """
@@ -1127,85 +1112,15 @@ class TestFloatingPointPrecision:
 
 
 class TestEdgeCasesForSerialPortMapping:
-    """Test edge cases for SR to MAV parameter mapping with various port configurations."""
+    """Test edge cases for direct SRn_ to MAV(n+1)_ parameter mapping."""
 
-    def test_mavlink_on_single_high_port_number(self) -> None:
+    def test_sr_parameters_preserved_when_no_serial_protocols_use_mavlink(self) -> None:
         """
-        MAVLink on port 15 (high port number) maps to MAV1.
+        SR parameters still map to MAV(n+1) when step files have no MAVLink SERIAL*_PROTOCOL.
 
-        GIVEN: SERIAL15_PROTOCOL=MAVLink2 (only MAVLink port)
-        WHEN: build_sr_to_mav_mapping is called
-        THEN: SR15 maps to MAV1 (first MAVLink port)
-        """
-        params = {
-            "00_default.param": ParDict(
-                {
-                    "SERIAL0_PROTOCOL": Par(0.0, "Disabled"),
-                    "SERIAL1_PROTOCOL": Par(3.0, "GPS"),
-                    "SERIAL15_PROTOCOL": Par(2.0, "MAVLink2"),
-                }
-            ),
-        }
-
-        sr_to_mav, mavlink_ports = build_sr_to_mav_mapping(params)
-
-        assert sr_to_mav == {"SR15_": "MAV1_"}
-        assert mavlink_ports == {15}
-
-    def test_mavlink_on_multiple_non_sequential_ports(self) -> None:
-        """
-        MAVLink on multiple non-sequential ports (1, 5, 10) maps correctly.
-
-        GIVEN: SERIAL1, SERIAL5, SERIAL10 with MAVLink protocols
-        WHEN: build_sr_to_mav_mapping is called
-        THEN: First port → MAV1, second → MAV2, third → MAV3
-        """
-        params = {
-            "00_default.param": ParDict(
-                {
-                    "SERIAL0_PROTOCOL": Par(3.0, "GPS"),
-                    "SERIAL1_PROTOCOL": Par(2.0, "MAVLink2"),
-                    "SERIAL5_PROTOCOL": Par(1.0, "MAVLink1"),
-                    "SERIAL10_PROTOCOL": Par(2.0, "MAVLink2"),
-                }
-            ),
-        }
-
-        sr_to_mav, mavlink_ports = build_sr_to_mav_mapping(params)
-
-        assert sr_to_mav == {"SR1_": "MAV1_", "SR5_": "MAV2_", "SR10_": "MAV3_"}
-        assert mavlink_ports == {1, 5, 10}
-
-    def test_all_ports_non_mavlink_no_sr_mapping(self) -> None:
-        """
-        When no ports use MAVLink, SR parameters have no mapping.
-
-        GIVEN: All SERIAL*_PROTOCOL are non-MAVLink (GPS, disabled, etc.)
-        WHEN: build_sr_to_mav_mapping is called
-        THEN: Empty SR-to-MAV mapping dict returned, mavlink_ports set is empty
-        """
-        params = {
-            "00_default.param": ParDict(
-                {
-                    "SERIAL0_PROTOCOL": Par(3.0, "GPS"),
-                    "SERIAL1_PROTOCOL": Par(0.0, "Disabled"),
-                    "SERIAL2_PROTOCOL": Par(3.0, "GPS"),
-                }
-            ),
-        }
-
-        sr_to_mav, mavlink_ports = build_sr_to_mav_mapping(params)
-
-        assert sr_to_mav == {}
-        assert mavlink_ports == set()
-
-    def test_sr_parameters_dropped_when_no_mavlink_ports(self) -> None:
-        """
-        All SR parameters are dropped when no ports use MAVLink.
-
-        GIVEN: SR0_*, SR1_*, SR2_* but no SERIAL*_PROTOCOL uses MAVLink
+        GIVEN: SR0_*, SR1_*, SR2_* and only non-MAVLink SERIAL*_PROTOCOL entries
         WHEN: upgrade_file_parameters_47 is called
-        THEN: All SR parameters removed
+        THEN: SR0_* → MAV1_*, SR1_* → MAV2_*, SR2_* → MAV3_* with values preserved
         """
         params = {
             "00_default.param": ParDict(
@@ -1213,17 +1128,62 @@ class TestEdgeCasesForSerialPortMapping:
                     "SERIAL0_PROTOCOL": Par(3.0, "GPS"),
                     "SERIAL1_PROTOCOL": Par(0.0, "Disabled"),
                     "SR0_RAW_SENS": Par(2.0, "Raw sensors"),
-                    "SR1_EXTRA1": Par(2.0, "Extra 1"),
-                    "SR2_EXTRA3": Par(2.0, "Extra 3"),
+                    "SR1_EXTRA1": Par(3.0, "Extra 1"),
+                    "SR2_EXTRA3": Par(4.0, "Extra 3"),
                 }
             ),
         }
 
         upgrade_file_parameters_47(params)
 
+        assert params["00_default.param"]["MAV1_RAW_SENS"].value == pytest.approx(2.0)
+        assert params["00_default.param"]["MAV2_EXTRA1"].value == pytest.approx(3.0)
+        assert params["00_default.param"]["MAV3_EXTRA3"].value == pytest.approx(4.0)
         assert "SR0_RAW_SENS" not in params["00_default.param"]
         assert "SR1_EXTRA1" not in params["00_default.param"]
         assert "SR2_EXTRA3" not in params["00_default.param"]
+
+    @pytest.mark.parametrize(
+        ("template_name", "expected_files"),
+        [
+            ("AION_R1", {"10_telemetry.param": ("SR0_", "SR1_"), "19_general_configuration.param": ()}),
+            ("Carisma_SCA-1E", {"10_telemetry.param": ("SR0_",), "19_general_configuration.param": ("SR1_",)}),
+        ],
+    )
+    def test_rover_templates_keep_all_sr0_and_sr1_stream_rates_on_4_7_upgrade(
+        self, template_name: str, expected_files: dict[str, tuple[str, ...]]
+    ) -> None:
+        """
+        Shipped Rover templates preserve SR0 and SR1 stream rates as MAV1 and MAV2 on 4.7 upgrade.
+
+        GIVEN: Rover/AION_R1 or Rover/Carisma_SCA-1E step files (without 00_default.param)
+        WHEN: upgrade_file_parameters_47 is called
+        THEN: All SR0_* rates map to MAV1_* and all SR1_* rates map to MAV2_* with exact values
+        """
+        template_dir = (
+            Path(__file__).resolve().parent.parent
+            / "ardupilot_methodic_configurator"
+            / "vehicle_templates"
+            / "Rover"
+            / template_name
+        )
+        step_params: dict[str, ParDict] = {
+            filename: ParDict.from_file(str(template_dir / filename)) for filename in expected_files
+        }
+        original_sr: dict[str, dict[str, float]] = {}
+        for filename, expected_prefixes in expected_files.items():
+            original_sr[filename] = {k: v.value for k, v in step_params[filename].items() if k.startswith(("SR0_", "SR1_"))}
+            for prefix in expected_prefixes:
+                assert any(k.startswith(prefix) for k in original_sr[filename])
+
+        upgrade_file_parameters_47(step_params)
+
+        for filename, expected_map in original_sr.items():
+            upgraded = step_params[filename]
+            assert not [k for k in upgraded if k.startswith(("SR0_", "SR1_"))]
+            for old_name, old_val in expected_map.items():
+                mav_prefix = "MAV1_" if old_name.startswith("SR0_") else "MAV2_"
+                assert upgraded[mav_prefix + old_name[4:]].value == pytest.approx(old_val)
 
 
 class TestCollisionHandling:

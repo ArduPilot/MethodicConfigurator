@@ -15,7 +15,6 @@ from packaging.version import InvalidVersion, Version
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
-from ardupilot_methodic_configurator.data_model_vehicle_components_validation import SERIAL_PROTOCOLS_DICT
 
 # Upgrade parameter names for ArduPilot 4.6 firmware (name-only renames, same units)
 PARAM_UPGRADE_DICT_46: dict[str, str] = {
@@ -148,101 +147,35 @@ PARAM_UPGRADE_DICT_47: dict[str, tuple[str, float]] = {
     "PSC_ACCZ_IMAX": ("PSC_D_ACC_IMAX", 0.001),
 }
 
-# Protocol values for SERIAL*_PROTOCOL parameters that use MAVLink (derived from SERIAL_PROTOCOLS_DICT)
-# These determine which ports will have SR parameters mapped to MAV parameters
-MAVLINK_SERIAL_PROTOCOLS: frozenset[int] = frozenset(
-    int(k) for k, v in SERIAL_PROTOCOLS_DICT.items() if str(v["protocol"]).startswith("MAVLink")
-)
-
-
-def build_sr_to_mav_mapping(file_parameters: dict[str, ParDict]) -> tuple[dict[str, str], set[int]]:
-    """
-    Build the SR to MAV parameter prefix mapping based on SERIAL*_PROTOCOL configuration.
-
-    See https://ardupilot.org/copter/docs/common-mavlink-configuration.html
-    Scans all SERIAL*_PROTOCOL parameters to determine which ports use MAVLink 1 or 2,
-    then creates the mapping from SRx_ to MAVy_ where:
-    - MAV1_ corresponds to the first port with MAVLink protocol
-    - MAV2_ corresponds to the second port with MAVLink protocol
-    - MAV3_ corresponds to the third port with MAVLink protocol
-    - ...
-    - MAV32_ corresponds to the thirty-second port with MAVLink protocol
-
-    Args:
-        file_parameters: All parameter files containing SERIAL*_PROTOCOL definitions
-
-    Returns:
-        Tuple of (SR-to-MAV mapping dict, set of MAVLink port indices)
-        Example: ({"SR0_": "MAV1_", "SR2_": "MAV2_"}, {0, 2})
-
-    """
-    # Scan all parameters to find SERIAL*_PROTOCOL settings
-    # Use a set to deduplicate: the same SERIAL*_PROTOCOL may appear in multiple .param files
-    mavlink_port_index_set: set[int] = set()
-    for params in file_parameters.values():
-        for param_name, par in params.items():
-            # Match SERIAL{port}_PROTOCOL pattern
-            match = re.match(r"^SERIAL(\d+)_PROTOCOL$", param_name)
-            if match:
-                port_index = int(match.group(1))
-                protocol_value = par.value
-
-                # Check if this port uses a MAVLink protocol
-                if int(protocol_value) in MAVLINK_SERIAL_PROTOCOLS:
-                    mavlink_port_index_set.add(port_index)
-
-    # Sort unique indices for consistent ordering (1st port → MAV1, 2nd port → MAV2, etc.)
-    mavlink_port_indices = sorted(mavlink_port_index_set)
-
-    # Build the mapping from SR prefix to MAV prefix
-    sr_to_mav_map = {f"SR{sr_index}_": f"MAV{mav_index}_" for mav_index, sr_index in enumerate(mavlink_port_indices, start=1)}
-
-    return sr_to_mav_map, set(mavlink_port_indices)
-
 
 def _process_sr_parameter(
     name: str,
     par: Par,
-    sr_to_mav_map: dict[str, str],
-    mavlink_port_indices: set[int],
-) -> tuple[bool, str, Par | None]:
+) -> tuple[bool, str, Par]:
     """
     Process a single SR parameter for 4.7 upgrade.
 
-    Handles remapping to MAV parameters or dropping based on SERIAL*_PROTOCOL config.
-    Stream rate (SR) parameters are remapped from SRx_ prefix to MAVy_ prefix based on
-    which ports use MAVLink. The suffix is preserved unchanged (no renaming).
-    See https://ardupilot.org/copter/docs/common-mavlink-configuration.html
+    In ArduPilot 4.6 and earlier, the index n in SRn_ identifies the MAVLink
+    channel (_gcs.chan_parameters[n] in Copter-4.6.3 Parameters.cpp:504-511),
+    not the SERIALn port number. In ArduPilot 4.7, _chan[n] is exposed as
+    MAV(n+1)_ (GCS.cpp:82-87), so SRn_ maps directly to MAV(n+1)_.
 
     Args:
         name: Parameter name (e.g., "SR0_RAW_SENS")
         par: Parameter object
-        sr_to_mav_map: Mapping from SR prefix to MAV prefix
-        mavlink_port_indices: Set of port indices using MAVLink
 
     Returns:
         Tuple of (is_sr_param, new_name, new_par)
-        is_sr_param: True if this was an SR parameter that was processed
-        new_name: The new parameter name (empty if dropped)
-        new_par: The new parameter object (None if dropped)
 
     """
-    # Match SR{port}_{suffix} pattern
+    # Match SR{channel}_{suffix} pattern
     match = re.match(r"^SR(\d+)_(.+)$", name)
     if not match:
-        return False, "", None
+        return False, "", par
 
-    sr_port = int(match.group(1))
+    mav_index = int(match.group(1)) + 1
     sr_suffix = match.group(2)
-
-    # SR parameter on non-MAVLink port - drop it
-    if sr_port not in mavlink_port_indices:
-        return True, "", None
-
-    # Remap to MAV parameter, preserving the suffix unchanged
-    sr_prefix = f"SR{sr_port}_"
-    mav_prefix = sr_to_mav_map[sr_prefix]
-    return True, mav_prefix + sr_suffix, par
+    return True, f"MAV{mav_index}_{sr_suffix}", par
 
 
 def upgrade_file_parameters_46(file_parameters: dict[str, ParDict]) -> None:
@@ -284,19 +217,16 @@ def upgrade_file_parameters_47(file_parameters: dict[str, ParDict]) -> None:
 
     Renames parameters according to PARAM_UPGRADE_DICT_47, applying the
     associated scale factor to each value. Stream rate parameters with the
-    SR prefix are remapped to MAV parameters based on SERIAL*_PROTOCOL configuration.
-    SR parameters from non-MAVLink ports are dropped.
-    Comments are preserved unchanged.
+    SRn_ prefix are remapped directly to MAV(n+1)_ regardless of
+    SERIAL*_PROTOCOL configuration. Comments are preserved unchanged.
 
     Args:
         file_parameters: Mapping of filename to ParDict, modified in-place.
 
     """
     logging_warning("Upgrading parameter names and values for ArduPilot 4.7 firmware...")
-    # Build SR to MAV mapping based on SERIAL*_PROTOCOL configuration
-    sr_to_mav_map, mavlink_port_indices = build_sr_to_mav_mapping(file_parameters)
 
-    for filename, params in file_parameters.items():  # pylint: disable=too-many-nested-blocks
+    for filename, params in file_parameters.items():
         upgraded: dict[str, Par] = {}
         for name, par in params.items():
             if name in PARAM_UPGRADE_DICT_47:
@@ -321,24 +251,22 @@ def upgrade_file_parameters_47(file_parameters: dict[str, ParDict]) -> None:
                 upgraded[name] = par
             else:
                 # Check if this is an SR parameter and process accordingly
-                is_sr_param, new_name, new_par = _process_sr_parameter(name, par, sr_to_mav_map, mavlink_port_indices)
+                is_sr_param, new_name, new_par = _process_sr_parameter(name, par)
 
                 if is_sr_param:
-                    if new_par is not None:
-                        if new_name in params:
-                            # The already-upgraded MAV param already exists in the original file; skip the SR rename
-                            logging_warning(
-                                _(
-                                    "Parameter collision in '%s': both SR param '%s' and already-present '%s'. "
-                                    "Keeping the already-upgraded entry."
-                                ),
-                                filename,
-                                name,
-                                new_name,
-                            )
-                        else:
-                            upgraded[new_name] = new_par
-                    # else: parameter was dropped
+                    if new_name in params:
+                        # The already-upgraded MAV param already exists in the original file; skip the SR rename
+                        logging_warning(
+                            _(
+                                "Parameter collision in '%s': both SR param '%s' and already-present '%s'. "
+                                "Keeping the already-upgraded entry."
+                            ),
+                            filename,
+                            name,
+                            new_name,
+                        )
+                    else:
+                        upgraded[new_name] = new_par
                 else:
                     # Non-SR, non-upgrade parameters - keep unchanged
                     upgraded[name] = par
