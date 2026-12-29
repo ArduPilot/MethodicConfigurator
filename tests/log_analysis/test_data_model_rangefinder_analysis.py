@@ -815,6 +815,41 @@ def test_the_temperature_field_of_newer_firmware_does_not_change_the_analysis() 
     assert RangefinderLogAnalysis(log, _context()).analyse().available
 
 
+def test_variable_rfnd_intervals_preserve_elapsed_armed_durations() -> None:
+    """
+    Measure armed status durations from actual elapsed intervals rather than count times median spacing.
+
+    GIVEN armed RFND rows with the variable 0.05/0.15/0.20 s cadence observed in real multi-rangefinder
+    logs (discuss.ardupilot.org/t/142428, t142428_1.bin), where 6 of 10 intervals are 0.05 s (median 0.05 s)
+    but the 5 NoData readings span 0.70 s out of 1.00 s total,
+    WHEN the rangefinder analysis runs,
+    THEN the summary and warning report the elapsed durations and time-weighted shares (0.7 s / 70.0 %, 0.3 s / 30.0 %).
+    """
+    times = [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.45, 0.65, 0.80, 0.95]
+    statuses = [GOOD] * 6 + [NO_DATA] * 5
+
+    outcomes = _analyse(_log(statuses, TimeUS=times, arm=((0.0, 1.0),)))
+
+    assert outcomes[0].message == ("Rangefinder 1 time in each status while armed: NoData 0.7 s (70.0 %), Good 0.3 s (30.0 %)")
+    (warning,) = _warnings(outcomes)
+    assert "NoData while armed for about 0.7 s in 1 interval(s), 5 of its 11 armed readings" in warning.message
+
+
+def test_single_reading_per_armed_period_does_not_count_the_gap_between_flights() -> None:
+    """
+    Avoid turning an inter-flight gap into an armed duration when each flight has one reading.
+
+    GIVEN two flights 59 s apart with one armed RFND reading in each flight,
+    WHEN the rangefinder analysis runs,
+    THEN the reported duration is 0.0 s rather than counting the 59 s gap.
+    """
+    log = _log([GOOD, GOOD], TimeUS=[1.0, 60.0], arm=((0.5, 1.0), (1.5, 0.0), (59.5, 1.0)))
+
+    outcomes = _analyse(log)
+
+    assert outcomes[0].message == "Rangefinder 1 time in each status while armed: Good 0.0 s (100.0 %)"
+
+
 # ---------------------------------------------------------------------------
 # Registration and configuration step lookup
 # ---------------------------------------------------------------------------

@@ -77,6 +77,10 @@ _RFND_LOG_BIT_NAMES: dict[str, str] = {
 # specification, meant to report only a clearly wrong parameter.
 _GROUND_CLEARANCE_TOLERANCE_M = 0.10
 
+# Maximum multiple of the usual armed spacing treated as variable logging cadence rather than a log gap.
+# Observed on real multi-rangefinder ArduPilot 4.5.6 logs where RFND intervals range from 0.05 s to 0.5 s.
+_MAX_INTERVAL_GAP_FACTOR = 10.0
+
 
 def _instance_label(instance: int) -> str:
     """Return the rangefinder number ArduPilot uses in its parameter names and messages, 1 to 9 then A."""
@@ -85,6 +89,42 @@ def _instance_label(instance: int) -> str:
 
 def _status_name(status: int) -> str:
     return RFND_STATUS_NAMES.get(status, str(status))
+
+
+def _armed_sample_durations(times: np.ndarray, periods: np.ndarray, armed: np.ndarray) -> np.ndarray:
+    """Return elapsed seconds attributed to each reading, excluding disarmed rows and capping large gaps."""
+    durations = np.zeros(len(times), dtype=float)
+    armed_indices = np.flatnonzero(armed)
+    if len(armed_indices) < 2:
+        return durations
+    raw_diffs = np.diff(times[armed_indices])
+    same_period = np.diff(periods[armed_indices]) == 0
+    within_period_diffs = raw_diffs[same_period & (raw_diffs >= 0)]
+    if len(within_period_diffs) == 0:
+        return durations
+    usual_spacing = float(np.median(within_period_diffs))
+    max_interval = usual_spacing * _MAX_INTERVAL_GAP_FACTOR
+    durations[armed_indices] = usual_spacing
+    step_durations = np.where(
+        same_period & (raw_diffs >= 0) & (raw_diffs <= max_interval),
+        raw_diffs,
+        usual_spacing,
+    )
+    durations[armed_indices[:-1]] = step_durations
+    return durations
+
+
+def _format_status_durations(armed_statuses: np.ndarray, armed_durations: np.ndarray) -> str:
+    """Format each armed status's elapsed duration and share of armed time."""
+    total = len(armed_statuses)
+    total_seconds = float(np.sum(armed_durations))
+    parts: list[str] = []
+    for status in sorted(set(armed_statuses.tolist())):
+        mask = armed_statuses == status
+        seconds = float(np.sum(armed_durations[mask]))
+        share = 100.0 * seconds / total_seconds if total_seconds > 0 else 100.0 * int(np.count_nonzero(mask)) / total
+        parts.append(f"{_status_name(status)} {seconds:.1f} s ({share:.1f} %)")
+    return ", ".join(parts)
 
 
 @dataclass(frozen=True)
@@ -292,20 +332,15 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
             message = _("Rangefinder {label} has no readings while armed").format(label=label)
             return [LogAnalysis(message=message, related_step=step, severity="informational", instance=instance)]
 
-        # readings times their usual spacing, so that gaps in the log do not count as time in a status
-        seconds_per_reading = float(np.median(np.diff(times))) if len(times) > 1 else 0.0
-        counts = {
-            status: int(np.count_nonzero(armed & (statuses == status))) for status in sorted(set(statuses[armed].tolist()))
-        }
-        durations = ", ".join(
-            f"{_status_name(status)} {count * seconds_per_reading:.1f} s ({100.0 * count / total:.1f} %)"
-            for status, count in counts.items()
-        )
+        # Use actual per-reading armed intervals (capped at _MAX_INTERVAL_GAP_FACTOR * median)
+        # so variable RFND spacing is preserved without letting long logging gaps distort durations.
+        sample_durations = _armed_sample_durations(times, periods, armed)
+        durations = _format_status_durations(statuses[armed], sample_durations[armed])
         summary = _("Rangefinder {label} time in each status while armed: {durations}").format(
             label=label, durations=durations
         )
         outcomes = [LogAnalysis(message=summary, related_step=step, severity="informational", instance=instance)]
-        return outcomes + self._fault_outcomes(instance, times, statuses, periods, seconds_per_reading, step)
+        return outcomes + self._fault_outcomes(instance, times, statuses, periods, sample_durations, step)
 
     def _fault_statuses(self, label: str) -> tuple[int, ...]:
         """Return the statuses the pre-arm check would refuse for the type of this rangefinder."""
@@ -319,7 +354,7 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
         times: np.ndarray,
         statuses: np.ndarray,
         periods: np.ndarray,
-        seconds_per_reading: float,
+        sample_durations: np.ndarray,
         step: str,
     ) -> list[LogAnalysis]:
         """Warn about each status the pre-arm check would refuse, when it happened while armed."""
@@ -339,7 +374,7 @@ class RangefinderLogAnalysis(_RangefinderStepMixin, BaseLogAnalysisModel):
             ).format(
                 label=label,
                 status=_status_name(status),
-                seconds=len(faulty) * seconds_per_reading,
+                seconds=float(np.sum(sample_durations[faulty])),
                 intervals=intervals,
                 samples=len(faulty),
                 total=total,
