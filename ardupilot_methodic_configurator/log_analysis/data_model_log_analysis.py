@@ -86,6 +86,7 @@ class LogAnalysisModelSpec:
     availability_model: type[BaseLogAvailabilityModel]
     analysis_model: type[BaseLogAnalysisModel] | None = None
     component_keys: tuple[str, ...] = ()
+    vehicle_types: tuple[str, ...] = ()
 
 
 LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
@@ -101,6 +102,7 @@ LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
         AttitudeSaturationLogAvailabilityModel,
         AttitudeSaturationLogAnalysis,
         ("Flight Controller",),
+        vehicle_types=("ArduCopter", "Heli"),
     ),
     LogAnalysisModelSpec("fft", FftLogAvailabilityModel),
     LogAnalysisModelSpec(
@@ -113,7 +115,12 @@ LOG_ANALYSIS_SUBSYSTEMS: tuple[LogAnalysisModelSpec, ...] = (
     LogAnalysisModelSpec("pm", PmLogAvailabilityModel),
     LogAnalysisModelSpec("arm", ArmLogAvailabilityModel, ArmLogAnalysis),
     LogAnalysisModelSpec("mode", ModeLogAvailabilityModel),
-    LogAnalysisModelSpec("plane_landing", PlaneLandingAvailabilityModel, PlaneLandingAnalysis),
+    LogAnalysisModelSpec(
+        "plane_landing",
+        PlaneLandingAvailabilityModel,
+        PlaneLandingAnalysis,
+        vehicle_types=("ArduPlane",),
+    ),
     LogAnalysisModelSpec("rangefinder", RangefinderLogAvailabilityModel, RangefinderLogAnalysis, ("Rangefinder",)),
 )
 
@@ -155,12 +162,14 @@ def _pm_validation_as_availability_result(validation: MessageValidation | None) 
 
 def _resolve_models(
     availability_and_analysis_models: list[tuple[type[BaseLogAvailabilityModel], type[BaseLogAnalysisModel] | None]] | None,
+    vehicle_type: str | None = None,
 ) -> tuple[list[ResolvedModel], dict[str, tuple[str, ...]]]:
     """Resolve the default registry or caller-provided model pairs."""
     if availability_and_analysis_models is None:
+        specs = [spec for spec in LOG_ANALYSIS_SUBSYSTEMS if not spec.vehicle_types or vehicle_type in spec.vehicle_types]
         return (
-            [(spec.availability_model, spec.analysis_model, spec.key) for spec in LOG_ANALYSIS_SUBSYSTEMS],
-            {spec.key: spec.component_keys for spec in LOG_ANALYSIS_SUBSYSTEMS},
+            [(spec.availability_model, spec.analysis_model, spec.key) for spec in specs],
+            {spec.key: spec.component_keys for spec in specs},
         )
     return (
         [
@@ -311,7 +320,7 @@ def analyze_log(  # pylint: disable=too-many-locals
     parameters = context.parameters
     pm_status = stages.run(get_pm_status, log_data)
     pm_validation = stages.run(check_cpu_performance_message, log_data)
-    resolved_models, subsystem_component_keys = _resolve_models(availability_and_analysis_models)
+    resolved_models, subsystem_component_keys = _resolve_models(availability_and_analysis_models, log_data.vehicle_type)
 
     availability_results: list[LogAvailabilityResult] = []
     pm_availability_result = _pm_validation_as_availability_result(pm_validation)
