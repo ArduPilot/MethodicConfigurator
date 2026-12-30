@@ -48,7 +48,9 @@ def _diagnostics(evidence: PlaneAutotuneEvidence, *, no_observations: bool = Fal
         "UNVERIFIED_PRERELEASE_OR_CUSTOM_BUILD": _(
             "This prerelease or custom build has not been source-verified for this analysis."
         ),
-        "FUTURE_47_PATCH_COMPATIBILITY_ASSUMED": _("Compatibility of this later 4.7 patch is assumed, not source-verified."),
+        "FUTURE_47_PATCH_COMPATIBILITY_ASSUMED": _(
+            "AUTOTUNE analysis has not yet been verified against this firmware version."
+        ),
         "MSG_REQUIRED_FIELDS_UNAVAILABLE": _(
             "Session messages are unavailable; session boundaries and completion may be missing."
         ),
@@ -118,14 +120,18 @@ def _availability(
     elif not evidence.sessions and not evidence.unassigned:
         reason = _("No AUTOTUNE records or session evidence observed in this log.")
     else:
-        reason = _("AUTOTUNE session and axis records available.")
+        reason = (
+            _("AUTOTUNE session and axis records available.")
+            if records_present
+            else _("AUTOTUNE session evidence available; no axis records observed.")
+        )
     return LogAvailabilityResult(
         available=usable,
         state=LogAvailabilityState.WARNING
         if not usable or (messages and not no_tuning_observed)
         else LogAvailabilityState.INFO,
         reason=reason,
-        issues=[AvailabilityIssue(message) for message in messages],
+        issues=[] if no_tuning_observed else [AvailabilityIssue(message) for message in messages],
         name=_("Plane AUTOTUNE Analysis"),
     ), evidence
 
@@ -210,6 +216,8 @@ class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
             )
         elif evidence.unassigned:
             reason = _("AUTOTUNE observations found, but no session boundaries could be established.")
+        elif evidence.message_state is not EvidenceState.VALID:
+            reason = _("AUTOTUNE session evidence could not be evaluated.")
         elif self.log_data.msg_count.get("ATRP", 0) > 0:
             reason = _("AUTOTUNE records are present but could not be interpreted.")
         else:
@@ -240,13 +248,20 @@ class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
             for axis in PlaneAutotuneAxis
             if any(event.source == "ATRP" and event.axis is axis for event in evidence.unassigned)
         )
+        availability_messages = {issue.message for issue in availability.issues}
         outcomes.extend(
             LogAnalysis(
-                message=issue.message,
-                severity="informational" if availability.state is LogAvailabilityState.INFO else "warning",
+                message=message,
+                severity="informational",
                 group=_("Evidence limits"),
             )
-            for issue in availability.issues
+            for message in _diagnostics(
+                evidence,
+                no_observations=availability.state is LogAvailabilityState.INFO
+                and not evidence.sessions
+                and not evidence.unassigned,
+            )
+            if message not in availability_messages
         )
         outcomes.append(
             LogAnalysis(

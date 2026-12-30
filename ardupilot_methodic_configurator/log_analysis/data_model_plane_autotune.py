@@ -141,6 +141,7 @@ def _firmware_conflicts(log_data: LogData, version: tuple[int, int, int]) -> boo
                 and tuple(values) != version
             ):
                 return True
+    explicit_versions: list[tuple[str, ...]] = []
     if _fields(log_data, "MSG", ("Message",)):
         for text in log_data.get_field("MSG", "Message"):
             active, separator, original = str(text).strip().partition(" [")
@@ -153,13 +154,23 @@ def _firmware_conflicts(log_data: LogData, version: tuple[int, int, int]) -> boo
                 if original_identity is None:
                     continue
                 identities.append(original_identity)
+            explicit_versions.extend(tuple(value for value in item.group(2, 3, 4) if value is not None) for item in identities)
+            compare_patch = _fields(log_data, "VER", ("Maj", "Min", "Pat")) or bool(
+                explicit_versions and len(explicit_versions[0]) == 3
+            )
             if any(
                 item[1] != "ArduPlane"
-                or any(int(value) != version[index] for index, value in enumerate(item.group(2, 3, 4)) if value is not None)
+                or any(
+                    int(value) != version[index]
+                    for index, value in enumerate(item.group(2, 3, 4))
+                    if value is not None and (index < 2 or compare_patch)
+                )
                 for item in identities
             ):
                 return True
-    return False
+    return any(
+        any(a != b for a, b in zip(left, right, strict=False)) for left in explicit_versions for right in explicit_versions
+    )
 
 
 def _firmware(log_data: LogData, result: PlaneAutotuneEvidence) -> None:

@@ -28,6 +28,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_contex
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysisResult
 from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import LogAvailabilityResult
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData, MessageSchema
+from ardupilot_methodic_configurator.log_analysis.data_model_log_report import build_report_status
 from ardupilot_methodic_configurator.log_analysis.data_model_plane_autotune import (
     EvidenceState,
 )
@@ -76,7 +77,9 @@ def test_completion_and_activity_are_independent_without_mode_or_gps() -> None:
     assert session.axes[Axis.ROLL].milestones == []
     assert session.axes[Axis.PITCH].milestones[0].time_s == 3
     assert session.axes[Axis.YAW].activity_count == 0
-    np.testing.assert_array_equal(data.get_message_columns("ATRP"), original)
+    after = data.get_message_columns("ATRP")
+    assert after is not None
+    np.testing.assert_array_equal(after, original)
 
 
 @pytest.mark.parametrize(("activity", "count", "state"), [(None, None, EvidenceState.MISSING), ([], 0, EvidenceState.VALID)])
@@ -318,7 +321,9 @@ def test_registry_returns_flat_chronological_events_without_recommendations() ->
     assert any("Yaw selected; no AUTOTUNE records assigned" in row.message for row in analysis.outcomes)
     assert all(row.suggested_value is None and row.param_name is None for row in analysis.outcomes)
     assert all("success" not in row.message.lower() and "failed" not in row.message.lower() for row in analysis.outcomes)
-    np.testing.assert_array_equal(data.get_message_columns("MSG"), original)
+    after = data.get_message_columns("MSG")
+    assert after is not None
+    np.testing.assert_array_equal(after, original)
 
 
 @pytest.mark.parametrize("activity", [None, []])
@@ -362,7 +367,8 @@ def test_repeated_diagnostics_are_aggregated_and_never_severe() -> None:
     )
     assert analysis is not None
     assert sum("session boundaries cannot" in issue.message for issue in availability.issues) == 1
-    assert sum("session boundaries cannot" in row.message for row in analysis.outcomes) == 1
+    assert not any("session boundaries cannot" in row.message for row in analysis.outcomes)
+    assert any("Completion milestones do not establish" in row.message for row in analysis.outcomes)
     assert all(row.severity in ("warning", "informational") for row in analysis.outcomes)
 
 
@@ -422,7 +428,8 @@ def test_no_tuning_messages_without_activity_telemetry_is_normal() -> None:
     assert analysis is not None
     assert availability.available
     assert availability.state == "info"
-    assert any("Axis AUTOTUNE records are unavailable" in issue.message for issue in availability.issues)
+    assert not availability.issues
+    assert any("Axis AUTOTUNE records are unavailable" in row.message for row in analysis.outcomes)
     assert "No AUTOTUNE records" in availability.reason
     assert "No AUTOTUNE records" in analysis.reason
     assert all(row.severity == "informational" for row in analysis.outcomes)
@@ -568,14 +575,15 @@ def test_invalid_stream_retains_all_known_axes_in_concise_unassigned_summaries()
 def test_unassigned_msg_keeps_encounter_order_with_original_times(times: tuple[float, float, float]) -> None:
     # A backward clock invalidates ownership; monotonic orphan observations need no repair either.
     data = log([(times[0], "Yaw: Finished"), (times[1], "Roll: Finished"), (times[2], "Stopped autotune")], [])
-    _, analysis = integrated(data)
+    availability, analysis = integrated(data)
     assert analysis is not None
     rows = [row for row in analysis.outcomes if row.source == "MSG"]
     assert [row.timestamp_us for row in rows] == [t * 1e6 for t in times]
     assert "Yaw completion" in rows[0].message
     assert "Roll completion" in rows[1].message
     if times[1] < times[0]:
-        assert any("invalid or backward times" in row.message for row in analysis.outcomes)
+        assert any("invalid or backward times" in issue.message for issue in availability.issues)
+        assert not any("invalid or backward times" in row.message for row in analysis.outcomes)
 
 
 @pytest.mark.parametrize("numeric", [(4, 6, 3), (4, 8, 0), (5, 7, 2)])
@@ -697,7 +705,8 @@ def test_missing_field_diagnostic_survives_info_result_without_atrp_records(empt
     availability, analysis = integrated(data)
     assert analysis is not None
     assert availability.state == "info"
-    assert any("Axis AUTOTUNE records are unavailable" in item.message for item in availability.issues)
+    assert not availability.issues
+    assert any("Axis AUTOTUNE records are unavailable" in row.message for row in analysis.outcomes)
     assert all(row.severity == "informational" for row in analysis.outcomes)
     assert "No AUTOTUNE records" in analysis.reason
 
@@ -733,3 +742,51 @@ def test_patchless_ver_labels_do_not_invent_a_missing_patch_conflict(label: str,
     data = log([(1, "Started autotune")], [])
     data.add_message_columns("VER", np.array([(label,)], dtype=[("FWS", "U100")]))
     assert Detector.detect(data).firmware_supported is not conflict
+
+
+@pytest.mark.parametrize("patch", [4, 5])
+def test_report_counts_each_availability_limitation_once(patch: int) -> None:
+
+    data = log([(1, "Started autotune"), (3, "Stopped autotune")], [(2, 0)])
+    data.firmware_version = (4, 7, patch)
+    data.add_message_columns("VER", np.array([(f"ArduPlane V4.7.{patch}",)], dtype=[("FWS", "U100")]))
+    summary = analyze_log(
+        data,
+        LogAnalysisContext(parameters={}, configuration_steps={}),
+        [(PlaneAutotuneAvailabilityModel, PlaneAutotuneAnalysis)],
+    )
+    assert summary.availability_results[-1].issues
+    assert build_report_status(summary).problem_count == sum(len(item.issues) for item in summary.availability_results)
+    assert all(row.severity == "informational" for row in summary.analysis_results[0].outcomes)
+    firmware_limit = "AUTOTUNE analysis has not yet been verified against this firmware version."
+    assert [issue.message for issue in summary.availability_results[-1].issues] == [firmware_limit]
+    assert not any(firmware_limit == row.message for row in summary.analysis_results[0].outcomes)
+    assert any("Completion milestones do not establish" in row.message for row in summary.analysis_results[0].outcomes)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_mixed_precision_msg_banners_do_not_treat_parser_patch_zero_as_evidence(reverse: bool) -> None:
+    banners = ["ArduPlane V4.7", "ArduPlane V4.7.2"]
+    if reverse:
+        banners.reverse()
+    data = log([(0, banners[0]), (1, banners[1]), (2, "Started autotune")], [])
+    data.firmware_version = (4, 7, 2 if reverse else 0)
+    assert Detector.detect(data).firmware_supported
+    data.add_message_columns(
+        "MSG", np.array([(0, "ArduPlane V4.7.1"), (1, "ArduPlane V4.7.2")], dtype=[("TimeUS", "f8"), ("Message", "U100")])
+    )
+    assert not Detector.detect(data).firmware_supported
+
+
+def test_empty_atrp_does_not_claim_axis_records_available() -> None:
+    availability, analysis = integrated(log([(1, "Started autotune"), (2, "Stopped autotune")], []))
+    assert analysis is not None
+    assert "no axis records observed" in availability.reason
+
+
+def test_msg_without_time_is_unevaluable_instead_of_absent() -> None:
+    data = log([], [])
+    data.add_message_columns("MSG", np.array([("Started autotune",)], dtype=[("Message", "U100")]))
+    _, analysis = integrated(data)
+    assert analysis is not None
+    assert analysis.reason == "AUTOTUNE session evidence could not be evaluated."
