@@ -441,11 +441,6 @@ def _select_messages(tclr: bool) -> list[str]:
     return ["PARM", "TCLR"] if tclr else ["PARM", "IMU"]
 
 
-def _select_figure_factory(show_figures: Callable[[list[Figure]], None] | None) -> Callable[[], Figure]:
-    # figures created without pyplot do not open windows of their own
-    return Figure if show_figures else plt.figure
-
-
 class _BinLogWithoutClock(DFReader.DFReader_binary):  # type: ignore[misc]  # pymavlink has no types
     """
     Binary log reader that does not work out the wall-clock time of the log.
@@ -550,18 +545,19 @@ def _draw_and_show_figures(  # pylint: disable=too-many-arguments, too-many-posi
         imus = data.IMUs()
         if log_parm:
             warnings.extend(filter(None, (_overlay_problem(clog, imu, gyro=gyro) for imu in imus for gyro in (True, False))))
-        new_figure = _select_figure_factory(show_figures)
-        figures = [generate_tempcal_gyro_figures(None, data, c, clog, len(imus), log_parm, new_figure)]
+        figures = [generate_tempcal_gyro_figures(None, data, c, clog, len(imus), log_parm)]
         _report_progress(progress_callback, 290)
-        figures.append(generate_tempcal_accel_figures(None, data, c, clog, len(imus), log_parm, new_figure))
+        figures.append(generate_tempcal_accel_figures(None, data, c, clog, len(imus), log_parm))
         if figpath:
             _publish_tempcal_graphs(figpath, figures)
         published = True
         _report_progress(progress_callback, 300)
 
-        if show_figures:
+        if show_figures is not None:
             show_figures(figures)
         else:
+            for figure in figures:
+                plt.figure(figure)
             plt.show()
     except Exception as error:  # pylint: disable=broad-exception-caught
         # whatever fails here, for example a window the GUI cannot open, never invalidates the results
@@ -782,13 +778,11 @@ def _draw_figure(  # pylint: disable=too-many-arguments, too-many-positional-arg
     filepath: str | None,
 ) -> Figure:
     """Draw one subplot per IMU with its lines and temperature, and save the figure if filepath is given."""
-    figure = (new_figure or plt.figure)()
-    axs = figure.subplots(num_imus, 1, sharex=True)
-    if num_imus == 1:
-        axs = [axs]
+    figure = (new_figure or Figure)()
+    axs = figure.subplots(num_imus, 1, sharex=True, squeeze=False)
 
     # one subplot per IMU, by position: the IMU numbers of a log can have gaps
-    for ax, (imu, imu_samples) in zip(axs, samples.items(), strict=True):
+    for ax, (imu, imu_samples) in zip(axs.flat, samples.items(), strict=True):
         for label, values, style in lines(imu):
             ax.plot(imu_samples["time"], values, label=label, linestyle=style)
         ax2 = ax.twinx()

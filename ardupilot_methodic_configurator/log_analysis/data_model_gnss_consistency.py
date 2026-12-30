@@ -450,7 +450,7 @@ class GnssConsistencyChecks:
         lags = np.array([delay / 1000]) if delay is not None and 0 < delay <= 500 else np.linspace(0, 0.5, 6)
         delta_velocity = samples.velocity[index] - samples.velocity[index - 1]
         if samples.vertical is not None and np.all(samples.auxiliary["VV"][pair] == 1):
-            delta_velocity = np.append(delta_velocity, np.diff(samples.vertical.fields["VZ"][pair])[0])
+            delta_velocity = np.concatenate((delta_velocity, np.diff(samples.vertical.fields["VZ"][pair])))
         residuals = np.array([_prediction_residual(tracks, times - lag, delta_velocity) for lag in lags])
         uncertainty = samples.auxiliary["SAcc"][pair]
         tolerance = 3.0 + (3 * float(uncertainty.sum()) if np.isfinite(uncertainty).all() and np.all(uncertainty > 0) else 0.0)
@@ -510,7 +510,6 @@ class GnssConsistencyChecks:
         return outcomes
 
     def _ekf_source(self, series: SensorSeries, message: str, suffix: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        eligible = np.zeros(series.times.shape, dtype=bool)
         source_sets = np.full(series.times.shape, np.nan)
         receiver = np.full(series.times.shape, np.nan)
         if message == "NKF4":
@@ -520,9 +519,11 @@ class GnssConsistencyChecks:
                     if np.isfinite(time)
                     else False
                     for time in series.times
-                ]
+                ],
+                dtype=bool,
             )
             return eligible, source_sets, receiver
+        eligible = np.zeros(len(series.times), dtype=bool)
         for selection in sensor_series(self.log_data, "XKFS", ("SS",)):
             if selection.instance == series.instance:
                 source_sets = aligned_values(selection, series.times, "SS", 2.0)

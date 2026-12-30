@@ -330,13 +330,13 @@ def test_offline_fit_produces_validated_parameter_rows() -> None:
         assert values[f"INS_TCAL1_GYR1_{axis}"] == pytest.approx(slope * 1e5)
 
 
-def test_figures_for_a_gui_do_not_create_pyplot_windows(tmp_path) -> None:
+def test_figures_for_a_gui_do_not_create_pyplot_windows(tmp_path: Path) -> None:
     """
     A GUI gets figures that it can show in its own windows.
 
-    GIVEN: Calibration data and a figure factory that does not use pyplot
+    GIVEN: Calibration data and a directory for the exported plots
     WHEN: The figures are generated
-    THEN: Both are returned and saved, and pyplot manages no window
+    THEN: Both are returned and saved without opening any pyplot windows
     """
     data = IMUData()
     for t in range(20, 41):
@@ -344,14 +344,14 @@ def test_figures_for_a_gui_do_not_create_pyplot_windows(tmp_path) -> None:
         data.add_gyro(0, t, t - 19, Vector3(t * 0.01, t * 0.02, t * 0.03))
     clog = Coefficients()
     c = fit_temperature_calibration(data, clog).coefficients
-    plt.close("all")
+    existing_figures = plt.get_fignums()
 
-    gyro = generate_tempcal_gyro_figures(str(tmp_path), data, c, clog, 1, log_parm=False, new_figure=Figure)
-    accel = generate_tempcal_accel_figures(str(tmp_path), data, c, clog, 1, log_parm=False, new_figure=Figure)
+    gyro = generate_tempcal_gyro_figures(str(tmp_path), data, c, clog, 1, log_parm=False)
+    accel = generate_tempcal_accel_figures(str(tmp_path), data, c, clog, 1, log_parm=False)
 
     assert isinstance(gyro, Figure)
     assert isinstance(accel, Figure)
-    assert not plt.get_fignums()
+    assert plt.get_fignums() == existing_figures
     assert (tmp_path / "tempcal_gyro.png").exists()
     assert (tmp_path / "tempcal_acc.png").exists()
 
@@ -422,8 +422,7 @@ def test_failed_calibration_keeps_previous_results_file(tmp_path) -> None:
     assert list(tmp_path.iterdir()) == [outfile]
 
 
-@patch("matplotlib.pyplot.show")
-def test_generate_tempcal_figures_without_figpath(mock_show) -> None:  # noqa: ARG001 # pylint: disable=unused-argument
+def test_generate_tempcal_figures_without_figpath() -> None:
     """Test generating temperature calibration figures without figpath parameter."""
     # Create test data
     data = IMUData()
@@ -442,13 +441,11 @@ def test_generate_tempcal_figures_without_figpath(mock_show) -> None:  # noqa: A
         c.set_accel_poly(0, axis, [0.001, 0.01, 0.1, 1.0])
         c.set_gyro_poly(0, axis, [0.0001, 0.001, 0.01, 0.1])
 
-    # Test generating figures without figpath (should not call savefig)
-    with patch("matplotlib.pyplot.savefig") as mock_savefig:
+    with patch.object(Figure, "savefig") as mock_savefig:
         generate_tempcal_gyro_figures(None, data, c, c, 1, log_parm=False)
         generate_tempcal_accel_figures(None, data, c, c, 1, log_parm=False)
 
-        # Check savefig was not called
-        assert mock_savefig.call_count == 0
+    mock_savefig.assert_not_called()
 
 
 def test_generate_tempcal_figures_with_log_parm() -> None:
@@ -485,11 +482,10 @@ def test_generate_tempcal_figures_with_log_parm() -> None:
         clog.set_aoffset(0, axis, 1.0)
         clog.set_goffset(0, axis, 0.1)
 
-    # Test generating figures with log_parm=True
-    with patch("matplotlib.pyplot.savefig"), patch("matplotlib.pyplot.show"):
-        generate_tempcal_gyro_figures(None, data, c, clog, 1, log_parm=True)
-        generate_tempcal_accel_figures(None, data, c, clog, 1, log_parm=True)
-        # No assertions needed - just verifying it doesn't crash
+    gyro = generate_tempcal_gyro_figures(None, data, c, clog, 1, log_parm=True)
+    accel = generate_tempcal_accel_figures(None, data, c, clog, 1, log_parm=True)
+    for figure in (gyro, accel):
+        assert len(figure.axes[0].lines) == 3 * len(AXES)  # Raw, offline and onboard for each axis.
 
 
 def _imu_learning_log(learning_result: str) -> SimpleNamespace:
@@ -626,11 +622,10 @@ def test_generate_tempcal_figures_multiple_imus() -> None:
             c.set_accel_poly(imu, axis, [0.001, 0.01, 0.1, 1.0])
             c.set_gyro_poly(imu, axis, [0.0001, 0.001, 0.01, 0.1])
 
-    # Test generating figures with multiple IMUs
-    with patch("matplotlib.pyplot.savefig"), patch("matplotlib.pyplot.show"):
-        generate_tempcal_gyro_figures(None, data, c, c, 2, log_parm=False)
-        generate_tempcal_accel_figures(None, data, c, c, 2, log_parm=False)
-        # No assertions needed - just verifying it doesn't crash
+    gyro = generate_tempcal_gyro_figures(None, data, c, c, 2, log_parm=False)
+    accel = generate_tempcal_accel_figures(None, data, c, c, 2, log_parm=False)
+    for figure in (gyro, accel):
+        assert len(figure.axes) == 4  # One sensor axis and one temperature axis per IMU.
 
 
 @pytest.mark.parametrize(
@@ -1994,6 +1989,22 @@ def test_figure_problems_are_warnings_because_the_results_are_already_written(tm
     assert "INS_TCAL1_ENABLE" in outfile.read_text(encoding="utf-8")
     assert len(result.warnings) == 1
     assert "could not be drawn, saved or shown" in result.warnings[0]
+
+
+def test_command_line_shows_both_calibration_plots(tmp_path: Path) -> None:
+    """Given a valid log, a calibration without a GUI displays both completed plots through pyplot."""
+    with (
+        _reading(_imu_messages(lambda t: 20.0 + 0.1 * t)),
+        patch.object(plt, "figure") as register,
+        patch.object(plt, "show") as show,
+    ):
+        result = IMUfit(str(tmp_path / "log.bin"), str(tmp_path / "results.param"))
+
+    assert result == CalibrationResult()
+    gyro, accel = (call.args[0] for call in register.call_args_list)
+    assert gyro.axes[0].get_title().endswith("Gyro (deg/s)")
+    assert accel.axes[0].get_title().endswith("Accel (m/s^2)")
+    show.assert_called_once_with()
 
 
 def test_successful_calibration_shows_the_figures_and_has_no_warnings(tmp_path) -> None:

@@ -13,6 +13,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, ClassVar
 
+import numpy as np
 import pytest
 
 from ardupilot_methodic_configurator.data_model_stages import cancellable_stages
@@ -89,6 +90,18 @@ class RecordingParameterDeriver:
         del inputs
         self.matching_pattern = pattern
         return {"TEST_PARAM": "01_test.param"}
+
+
+def test_log_messages_decode_ascii_and_skip_invalid_bytes() -> None:
+    """Given fixed-width message fields, reading them preserves empty rows and skips invalid ASCII bytes."""
+    log_data = LogData()
+    messages = np.array([(b"Arm\xffed",), (b"",), (b"OK",)], dtype=[("Message", "S64")])
+    log_data.add_message_columns("MSG", messages)
+
+    decoded = log_data.get_field("MSG", "Message")
+
+    assert decoded.tolist() == ["Armed", "", "OK"]
+    assert messages["Message"][0] == b"Arm\xffed"
 
 
 def test_log_analysis_optional_group_is_serializable_and_declared_in_schema() -> None:

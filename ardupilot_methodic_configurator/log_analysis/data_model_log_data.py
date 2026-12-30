@@ -104,7 +104,7 @@ class LogData:  # pylint: disable=too-many-instance-attributes
 
         values = array[field_name]
         if values.dtype.kind == "S":
-            return np.char.decode(values, "ascii", errors="ignore")
+            return np.strings.decode(values, "ascii", errors="ignore")
 
         if not scaled:
             return values

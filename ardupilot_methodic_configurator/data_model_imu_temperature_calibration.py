@@ -344,22 +344,31 @@ def _rounded_inward(temperature: float, rounding: Callable[[float], int]) -> flo
 
 
 def _check_distinct_temperatures(temperatures: np.ndarray) -> None:
-    if len(np.unique(temperatures)) <= POLY_ORDER:
+    if len(np.unique(temperatures, sorted=False)) <= POLY_ORDER:
         raise CalibrationError(_("The log file does not have enough different temperatures to calibrate the IMU"))
 
 
-def _calibration_bounds(data: IMUData, imu: int, *, tclr: bool) -> tuple[float, float]:
-    """Return the bounds to serialize for both sensors."""
-    accel = data.accel[imu]["T"]
-    tmin, tmax = np.amin(accel), np.amax(accel)
-    if not tclr:
-        return _written_temperature(tmin), _written_temperature(tmax)
+def _validated_sensor_bounds(temperatures: np.ndarray, imu: int) -> tuple[float, float]:
+    """Validate one sensor's samples and return its measured temperature range."""
+    _check_distinct_temperatures(temperatures)
+    # NumPy 2.6 can find both limits in one pass. Python 3.11 uses NumPy 2.4.
+    if hasattr(np, "minmax"):
+        tmin, tmax = np.minmax(temperatures)
+    else:
+        tmin, tmax = temperatures.min(), temperatures.max()
+    # Rounded again, because the difference of two rounded temperatures can be 9.999999999999998.
+    span = round(_written_temperature(tmax) - _written_temperature(tmin), _TEMPERATURE_DECIMALS)
+    if temperature_span_below_minimum(span):
+        msg = _("The log file covers only {span:.1f} C of temperature, the IMU calibration needs at least {minimum:.0f} C")
+        raise CalibrationError(msg.format(span=span, minimum=MIN_TEMPERATURE_SPAN))
 
-    # Firmware uses one range for both sensors. Round inward so it does not extrapolate either fit.
-    gyro = data.gyro[imu]["T"]
-    low = _rounded_inward(max(tmin, np.amin(gyro)), math.ceil)
-    high = _rounded_inward(min(tmax, np.amax(gyro)), math.floor)
-    return low, high
+    # Test the cubic design on [-1, 1] so the condition reflects sample coverage, not temperature units.
+    scaled = 2.0 * ((temperatures - tmin) / (tmax - tmin)) - 1.0
+    condition = np.linalg.cond(np.vander(scaled, POLY_ORDER + 1))
+    if not math.isfinite(condition) or condition > _MAX_FIT_CONDITION:
+        msg = _("IMU {imu} temperatures are too clustered for a reliable polynomial fit")
+        raise CalibrationError(msg.format(imu=imu + 1))
+    return tmin, tmax
 
 
 def _validated_calibration_bounds(data: IMUData, *, tclr: bool) -> dict[int, tuple[float, float]]:
@@ -371,27 +380,12 @@ def _validated_calibration_bounds(data: IMUData, *, tclr: bool) -> dict[int, tup
     """
     bounds = {}
     for imu in data.IMUs():
-        for sensor in (data.accel, data.gyro):
-            temperatures = sensor[imu]["T"]
-            _check_distinct_temperatures(temperatures)
-            tmin, tmax = np.amin(temperatures), np.amax(temperatures)
-            # rounded again, because the difference of two rounded temperatures can be 9.999999999999998
-            span = round(_written_temperature(tmax) - _written_temperature(tmin), _TEMPERATURE_DECIMALS)
-            if temperature_span_below_minimum(span):
-                msg = _(
-                    "The log file covers only {span:.1f} C of temperature, the IMU calibration needs at least {minimum:.0f} C"
-                )
-                raise CalibrationError(msg.format(span=span, minimum=MIN_TEMPERATURE_SPAN))
-
-            # Test the cubic design on [-1, 1] so the condition reflects sample coverage, not temperature units.
-            scaled = 2.0 * ((temperatures - tmin) / (tmax - tmin)) - 1.0
-            condition = np.linalg.cond(np.vander(scaled, POLY_ORDER + 1))
-            if not math.isfinite(condition) or condition > _MAX_FIT_CONDITION:
-                msg = _("IMU {imu} temperatures are too clustered for a reliable polynomial fit")
-                raise CalibrationError(msg.format(imu=imu + 1))
-
-        low, high = _calibration_bounds(data, imu, tclr=tclr)
+        accel_min, accel_max = _validated_sensor_bounds(data.accel[imu]["T"], imu)
+        gyro_min, gyro_max = _validated_sensor_bounds(data.gyro[imu]["T"], imu)
         if tclr:
+            # Firmware uses one range for both sensors. Round inward so it does not extrapolate either fit.
+            low = _rounded_inward(max(accel_min, gyro_min), math.ceil)
+            high = _rounded_inward(min(accel_max, gyro_max), math.floor)
             overlap = max(0.0, round(high - low, _TEMPERATURE_DECIMALS))
             if temperature_span_below_minimum(overlap):
                 msg = _(
@@ -399,6 +393,8 @@ def _validated_calibration_bounds(data: IMUData, *, tclr: bool) -> dict[int, tup
                     "Calibration needs at least {minimum:.0f} C of overlap"
                 )
                 raise CalibrationError(msg.format(imu=imu + 1, span=overlap, minimum=MIN_TEMPERATURE_SPAN))
+        else:
+            low, high = _written_temperature(accel_min), _written_temperature(accel_max)
         bounds[imu] = low, high
     return bounds
 
@@ -434,13 +430,19 @@ def _fit_imu(  # pylint: disable=too-many-arguments, too-many-positional-argumen
     data: IMUData, c: Coefficients, clog: Coefficients, imu: int, online: bool, report_fit: Callable[[], None]
 ) -> None:
     """Fit the temperature polynomials of one IMU into c."""
+
+    def fit(temperatures: np.ndarray, values: np.ndarray) -> np.ndarray:
+        x = temperatures - TEMP_REF
+        if online:
+            return OnlineIMUfit().polyfit(x, values, POLY_ORDER)
+        return np.polyfit(x, values, POLY_ORDER)
+
     for axis in AXES:
-        polyfit = OnlineIMUfit().polyfit if online else np.polyfit
         offset = _accel_offset(data, clog, imu, axis, online)
         # Firmware applies TCAL before scaling. Validate and export the fit in sensor units.
         accel = (data.accel[imu][axis] - offset) / clog.accel_scale(imu, axis)
-        c.set_accel_poly(imu, axis, polyfit(data.accel[imu]["T"] - TEMP_REF, accel, POLY_ORDER))
-        c.set_gyro_poly(imu, axis, polyfit(data.gyro[imu]["T"] - TEMP_REF, data.gyro[imu][axis], POLY_ORDER))
+        c.set_accel_poly(imu, axis, fit(data.accel[imu]["T"], accel))
+        c.set_gyro_poly(imu, axis, fit(data.gyro[imu]["T"], data.gyro[imu][axis]))
         report_fit()
 
 
