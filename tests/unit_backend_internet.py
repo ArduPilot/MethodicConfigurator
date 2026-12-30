@@ -93,13 +93,49 @@ def test_download_file_empty_response(mock_get) -> None:
     assert not download_file_from_url("http://test.com", "test.txt")
 
 
+@patch("ardupilot_methodic_configurator.backend_internet.time.sleep")
 @patch("ardupilot_methodic_configurator.backend_internet.httpx2_stream")
-def test_download_file_http_error(mock_get) -> None:
+def test_download_file_http_error(mock_get, mock_sleep) -> None:
     # Test HTTP error handling
     mock_response = Mock()
-    mock_response.raise_for_status.side_effect = httpx2_HTTPStatusError("404 Not Found", request=Mock(), response=Mock())
+    mock_error_response = Mock(status_code=404)
+    mock_response.raise_for_status.side_effect = httpx2_HTTPStatusError(
+        "404 Not Found", request=Mock(), response=mock_error_response
+    )
     mock_get.return_value.__enter__.return_value = mock_response
     assert not download_file_from_url("http://test.com", "test.txt")
+    assert mock_get.call_count == 1
+    mock_sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("status_code", [400, 403, 404, 410])
+@patch("ardupilot_methodic_configurator.backend_internet.time.sleep")
+@patch("ardupilot_methodic_configurator.backend_internet.httpx2_stream")
+def test_download_file_does_not_retry_on_client_http_errors(mock_get, mock_sleep, status_code, tmp_path) -> None:
+    """Non-retryable HTTP 4xx errors fail immediately without sleeping or retrying."""
+    mock_response = Mock()
+    mock_response.raise_for_status.side_effect = httpx2_HTTPStatusError(
+        f"HTTP {status_code}", request=Mock(), response=Mock(status_code=status_code)
+    )
+    mock_get.return_value.__enter__.return_value = mock_response
+    assert not download_file_from_url("http://test.com", str(tmp_path / "test.txt"), retries=3, backoff_factor=0.01)
+    assert mock_get.call_count == 1
+    mock_sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("status_code", [408, 429, 500, 503])
+@patch("ardupilot_methodic_configurator.backend_internet.time.sleep")
+@patch("ardupilot_methodic_configurator.backend_internet.httpx2_stream")
+def test_download_file_retries_on_retryable_http_errors(mock_get, mock_sleep, status_code, tmp_path) -> None:
+    """Transient HTTP status errors (408, 429, 5xx) are retried up to the configured limit."""
+    mock_response = Mock()
+    mock_response.raise_for_status.side_effect = httpx2_HTTPStatusError(
+        f"HTTP {status_code}", request=Mock(), response=Mock(status_code=status_code)
+    )
+    mock_get.return_value.__enter__.return_value = mock_response
+    assert not download_file_from_url("http://test.com", str(tmp_path / "test.txt"), retries=3, backoff_factor=0.01)
+    assert mock_get.call_count == 4
+    assert mock_sleep.call_count == 3
 
 
 @patch("ardupilot_methodic_configurator.backend_internet.httpx2_stream")
