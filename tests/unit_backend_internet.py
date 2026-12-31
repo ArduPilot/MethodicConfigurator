@@ -118,9 +118,12 @@ def test_download_file_does_not_retry_on_client_http_errors(mock_get, mock_sleep
         f"HTTP {status_code}", request=Mock(), response=Mock(status_code=status_code)
     )
     mock_get.return_value.__enter__.return_value = mock_response
-    assert not download_file_from_url("http://test.com", str(tmp_path / "test.txt"), retries=3, backoff_factor=0.01)
+    target = tmp_path / "test.txt"
+    target.write_bytes(b"partial")
+    assert not download_file_from_url("http://test.com", str(target), retries=3, backoff_factor=0.01)
     assert mock_get.call_count == 1
     mock_sleep.assert_not_called()
+    assert not target.exists()
 
 
 @pytest.mark.parametrize("status_code", [408, 429, 500, 503])
