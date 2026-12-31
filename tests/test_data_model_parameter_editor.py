@@ -5908,6 +5908,70 @@ class TestParameterUploadNavigation:
         assert result is True
         mock_write.assert_called_once()
 
+    def test_upload_completes_when_tuning_report_is_locked(
+        self,
+        parameter_editor: ParameterEditor,
+        mock_flight_controller: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        """
+        Finish verifying and recording an upload even if tuning_report.csv cannot be written.
+
+        GIVEN: A selected parameter upload and a tuning_report.csv that raises PermissionError on open
+        WHEN: upload_selected_params_workflow runs
+        THEN: A warning is logged, FC verification completes, and the step is marked uploaded
+        """
+        report_path = tmp_path / "tuning_report.csv"
+        lock_error = PermissionError(13, "Permission denied", str(report_path))
+        real_open = open
+
+        def failing_open(file, *args, **kwargs) -> object:
+            if isinstance(file, (str, Path)) and Path(file) == report_path:
+                raise lock_error
+            return real_open(file, *args, **kwargs)
+
+        parameter_editor.current_file = "13_initial_atc.param"
+        parameter_editor._local_filesystem.vehicle_dir = str(tmp_path)
+        parameter_editor._local_filesystem.vehicle_type = "ArduCopter"
+        parameter_editor._local_filesystem.fw_version = "4.6.3"
+        parameter_editor._local_filesystem.doc_dict = {"PARAM1": {"RebootRequired": False}}
+        mock_flight_controller.fc_parameters = {"PARAM1": 1.0}
+
+        def accept_parameter(name: str, value: float) -> tuple[bool, str]:
+            mock_flight_controller.fc_parameters[name] = value
+            return True, ""
+
+        mock_flight_controller.set_param.side_effect = accept_parameter
+        mock_flight_controller.download_params.side_effect = lambda *_args, **_kwargs: (
+            dict(mock_flight_controller.fc_parameters),
+            ParDict(),
+        )
+        ask_retry = MagicMock(return_value=False)
+        show_error = MagicMock()
+
+        with (
+            patch("builtins.open", side_effect=failing_open),
+            patch("ardupilot_methodic_configurator.data_model_parameter_editor.logging_warning") as mock_warning,
+        ):
+            result = parameter_editor.upload_selected_params_workflow(
+                {"PARAM1": Par(2.0)},
+                ask_confirmation=MagicMock(return_value=True),
+                ask_retry_cancel=ask_retry,
+                show_error=show_error,
+            )
+
+        assert result is True
+        assert mock_flight_controller.fc_parameters["PARAM1"] == 2.0
+        mock_flight_controller.download_params.assert_called_once()
+        ask_retry.assert_not_called()
+        show_error.assert_not_called()
+        parameter_editor._local_filesystem.write_last_uploaded_filename.assert_called_once_with("13_initial_atc.param")
+        mock_warning.assert_called_once()
+        warning_args = mock_warning.call_args.args
+        warning_message = warning_args[0] % warning_args[1:] if len(warning_args) > 1 else warning_args[0]
+        assert str(report_path) in warning_message
+        assert "Permission denied" in warning_message
+
     def test_system_logs_upload_and_verification_duration(self, parameter_editor) -> None:
         """Log the elapsed time after uploaded parameters have been verified."""
         parameter_editor._flight_controller.fc_parameters = {"P1": 1.0}

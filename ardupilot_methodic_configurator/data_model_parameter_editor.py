@@ -1523,24 +1523,30 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         report_file_path = Path(getattr(self._local_filesystem, "vehicle_dir", ".")) / "tuning_report.csv"
 
-        # Write a CSV with a header ("param", <list of files>) and one row per parameter.
-        with open(report_file_path, "w", newline="\n", encoding="utf-8") as file:
-            writer = csv_writer(file)
-            writer.writerow(["param", *report_files])
+        # Build CSV rows before opening the file so only filesystem I/O is guarded below.
+        report_rows: list[list[str]] = []
+        for param_name in report_params:
+            row = [param_name]
+            for param_file in report_files:
+                try:
+                    if param_file == "00_default.param":
+                        value = str(self._local_filesystem.param_default_dict[param_name].value)
+                    else:
+                        value = str(self._local_filesystem.file_parameters[param_file][param_name].value)
+                except (KeyError, ValueError):
+                    # On any unexpected structure, leave the value empty (don't crash)
+                    value = ""
+                row.append(value)
+            report_rows.append(row)
 
-            for param_name in report_params:
-                row = [param_name]
-                for param_file in report_files:
-                    try:
-                        if param_file == "00_default.param":
-                            value = str(self._local_filesystem.param_default_dict[param_name].value)
-                        else:
-                            value = str(self._local_filesystem.file_parameters[param_file][param_name].value)
-                    except (KeyError, ValueError):
-                        # On any unexpected structure, leave the value empty (don't crash)
-                        value = ""
-                    row.append(value)
-                writer.writerow(row)
+        # Write a CSV with a header ("param", <list of files>) and one row per parameter.
+        try:
+            with open(report_file_path, "w", newline="\n", encoding="utf-8") as file:
+                writer = csv_writer(file)
+                writer.writerow(["param", *report_files])
+                writer.writerows(report_rows)
+        except OSError as exc:
+            logging_warning("Could not update tuning report %s: %s", report_file_path, exc)
 
     def upload_selected_params_workflow(  # pylint: disable=too-many-arguments, too-many-positional-arguments, too-many-locals
         self,
