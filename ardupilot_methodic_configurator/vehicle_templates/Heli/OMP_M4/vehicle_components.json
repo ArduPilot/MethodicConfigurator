@@ -194,10 +194,10 @@
                 "Version": ""
             },
             "FC Connection": {
-                "Type": "SERIAL7",
+                "Type": "SERIAL2",
                 "Protocol": "MAVLink2"
             },
-            "Notes": "No telemetry installed."
+            "Notes": ""
         }
     },
     "Program version": "5.2.4"
