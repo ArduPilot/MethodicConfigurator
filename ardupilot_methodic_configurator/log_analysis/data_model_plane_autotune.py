@@ -121,85 +121,52 @@ _VERSION_PREFIX = r"(ArduPlane|ArduCopter|ArduRover|ArduSub|AntennaTracker|Blimp
 _MSG_IDENTITY = re.compile(_VERSION_PREFIX + r"(?:-(?:dev|alpha|beta|rc)\d*)?(?: \([0-9a-fA-F]+\))?")
 
 
-def _firmware_conflicts(log_data: LogData, version: tuple[int, int, int]) -> bool:
-    """Compare recognized log identities without guessing missing/custom provenance."""
-    if _fields(log_data, "VER", ("FWS",)):
-        for label in log_data.get_field("VER", "FWS"):
-            identity = re.match(_VERSION_PREFIX, str(label).strip())
-            if identity and (
-                identity[1] != "ArduPlane"
-                or any(
-                    int(value) != version[index] for index, value in enumerate(identity.group(2, 3, 4)) if value is not None
-                )
-            ):
-                return True
-    if _fields(log_data, "VER", ("Maj", "Min", "Pat")):
-        for row in zip(*(log_data.get_field("VER", field_name) for field_name in ("Maj", "Min", "Pat")), strict=True):
-            values = [_number(value) for value in row]
-            if (
-                all(value is not None and value.is_integer() and 0 <= value <= 255 for value in values)
-                and tuple(values) != version
-            ):
-                return True
-    explicit_versions: list[tuple[str, ...]] = []
-    if _fields(log_data, "MSG", ("Message",)):
-        for text in log_data.get_field("MSG", "Message"):
-            active, separator, original = str(text).strip().partition(" [")
-            identity = _MSG_IDENTITY.fullmatch(active)
-            if identity is None:
-                continue
-            identities = [identity]
-            if separator:
-                original_identity = _MSG_IDENTITY.fullmatch(original[:-1]) if original.endswith("]") else None
-                if original_identity is None:
-                    continue
-                identities.append(original_identity)
-            explicit_versions.extend(tuple(value for value in item.group(2, 3, 4) if value is not None) for item in identities)
-            compare_patch = _fields(log_data, "VER", ("Maj", "Min", "Pat")) or bool(
-                explicit_versions and len(explicit_versions[0]) == 3
-            )
-            if any(
-                item[1] != "ArduPlane"
-                or any(
-                    int(value) != version[index]
-                    for index, value in enumerate(item.group(2, 3, 4))
-                    if value is not None and (index < 2 or compare_patch)
-                )
-                for item in identities
-            ):
-                return True
-    return any(
-        any(a != b for a, b in zip(left, right, strict=False)) for left in explicit_versions for right in explicit_versions
-    )
-
-
 def _firmware(log_data: LogData, result: PlaneAutotuneEvidence) -> None:
-    """Family support is distinct from source-verified patch/build identity."""
-    version = log_data.firmware_version
-    result.firmware_supported = log_data.vehicle_type == "ArduPlane" and version is not None and version[:2] == (4, 7)
-    if not result.firmware_supported:
-        _add_diagnostic(result.issues, "UNSUPPORTED_OR_UNIDENTIFIED_FIRMWARE")
-        return
-    if version is not None and version[2] not in (0, 1, 2, 3):
-        _add_diagnostic(result.qualifications, "FUTURE_47_PATCH_COMPATIBILITY_ASSUMED")
-    if version is not None and _firmware_conflicts(log_data, version):
-        result.firmware_supported = False
+    """Reconcile observed identity fields once; absent patches remain unknown."""
+    # Keep raw identity reconciliation local behind the detector interface.
+    # pylint: disable=too-many-locals,too-many-branches
+    identities: list[tuple[str, int, int, int | None]] = []
+    build_labels: list[str] = []
+    for source, field_name in (("VER", "FWS"), ("MSG", "Message")):
+        if not _fields(log_data, source, (field_name,)):
+            continue
+        for text in log_data.get_field(source, field_name):
+            label = str(text).strip()
+            parts = [label]
+            if source == "MSG":
+                active, separator, original = label.partition(" [")
+                parts = [active, original[:-1]] if separator and original.endswith("]") else [active]
+                if any(_MSG_IDENTITY.fullmatch(part) is None for part in parts):
+                    continue
+            for part in parts:
+                match = re.match(_VERSION_PREFIX, part)
+                if match:
+                    identities.append((match[1], int(match[2]), int(match[3]), int(match[4]) if match[4] else None))
+                if source == "VER":
+                    build_labels.append(part)
+    if _fields(log_data, "VER", ("Maj", "Min", "Pat")):
+        for row in zip(*(log_data.get_field("VER", name) for name in ("Maj", "Min", "Pat")), strict=True):
+            values = [_number(value) for value in row]
+            if all(value is not None and value.is_integer() and 0 <= value <= 255 for value in values):
+                identities.append((log_data.vehicle_type or "unknown", int(row[0]), int(row[1]), int(row[2])))
+    if not identities and log_data.vehicle_type is not None and log_data.firmware_version is not None:
+        identities.append((log_data.vehicle_type, *log_data.firmware_version))
+    conflict = any(len({row[index] for row in identities if row[index] is not None}) > 1 for index in range(4))
+    if conflict:
         _add_diagnostic(result.issues, "CONFLICTING_FIRMWARE_IDENTITY")
-    if not _fields(log_data, "VER", ("FWS",)):
+    result.firmware_supported = not conflict and bool(identities) and identities[0][:3] == ("ArduPlane", 4, 7)
+    if not result.firmware_supported and not conflict:
+        _add_diagnostic(result.issues, "UNSUPPORTED_OR_UNIDENTIFIED_FIRMWARE")
+    patch = next((row[3] for row in identities if row[3] is not None), None)
+    if result.firmware_supported and patch is not None and patch not in (0, 1, 2, 3):
+        _add_diagnostic(result.qualifications, "FUTURE_47_PATCH_COMPATIBILITY_ASSUMED")
+    if not any(build_labels) or patch is None:
         _add_diagnostic(result.qualifications, "BUILD_IDENTITY_UNAVAILABLE")
-        return
-    texts = log_data.get_field("VER", "FWS")
-    for text in texts:
-        label = str(text).strip()
-        # Numeric identity deliberately does not certify prerelease/custom semantics.
-        if version is not None:
-            expected = "ArduPlane V" + ".".join(map(str, version))
-            if label == "ArduPlane V4.7.0-beta7 (97775f82)":
-                _add_diagnostic(result.qualifications, "AUDITED_PRERELEASE_97775F82")
-            elif re.fullmatch(re.escape(expected) + r"(?: \([0-9a-fA-F]+\))?", label) is None:
-                _add_diagnostic(result.qualifications, "UNVERIFIED_PRERELEASE_OR_CUSTOM_BUILD")
-    if len(texts) == 0:
-        _add_diagnostic(result.qualifications, "BUILD_IDENTITY_UNAVAILABLE")
+    for label in build_labels:
+        if label == "ArduPlane V4.7.0-beta7 (97775f82)":
+            _add_diagnostic(result.qualifications, "AUDITED_PRERELEASE_97775F82")
+        elif re.fullmatch(_VERSION_PREFIX + r"(?: \([0-9a-fA-F]+\))?", label) is None or not result.firmware_supported:
+            _add_diagnostic(result.qualifications, "UNVERIFIED_PRERELEASE_OR_CUSTOM_BUILD")
 
 
 def _message(text: str, time_s: float, ordinal: int) -> PlaneAutotuneEvent | None:

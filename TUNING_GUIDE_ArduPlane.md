@@ -698,6 +698,8 @@ Complete the applicable preflight and control-direction checks before flight.
 Provide deliberate access to [Plane AUTOTUNE](https://ardupilot.org/plane/docs/automatic-tuning-with-autotune.html),
 either as a selected flight mode or through supported auxiliary activation (`RCx_OPTION=107`) in an applicable mode.
 Following the official Plane procedure, you may take off in AUTOTUNE or activate AUTOTUNE after reaching a suitable altitude in stable flight.
+If AUTOTUNE is entered before arming and `LOG_DISARMED=0`, its start message may precede logging.
+Both official entry options remain valid; the later log analysis may lack session boundaries when the start was not recorded.
 AUTOTUNE mode provides stabilized attitude control, as in FBWA, while retaining pilot throttle control.
 After flight, [Plane AUTOTUNE Analysis](GUIDE_log_analysis.md#plane-autotune-analysis) can review recorded session and per-axis completion evidence.
 This preparation does not prescribe a switch layout or replace aircraft-specific first-flight checks and subsequent flight-log review.

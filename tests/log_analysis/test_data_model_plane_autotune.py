@@ -43,6 +43,50 @@ from ardupilot_methodic_configurator.log_analysis.data_model_plane_autotune impo
 )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("empty_ver", [False, True])
+@pytest.mark.parametrize("patch", [2, 4])
+def test_raw_identity_reconciliation_is_independent_of_order_and_empty_format(
+    reverse: bool, empty_ver: bool, patch: int
+) -> None:
+    banners = ["ArduPlane V04.07", f"ArduPlane V4.7.0{patch}"]
+    if reverse:
+        banners.reverse()
+    data = log([(0, banners[0]), (0, banners[1]), (1, "Started autotune")], [])
+    data.firmware_version = (4, 7, 0)
+    if empty_ver:
+        data.add_message_columns("VER", np.array([], dtype=[("FWS", "U100"), ("Maj", "u1"), ("Min", "u1"), ("Pat", "u1")]))
+    evidence = Detector.detect(data)
+    assert evidence.firmware_supported
+    assert len(evidence.sessions) == 1
+    assert ("FUTURE_47_PATCH_COMPATIBILITY_ASSUMED" in evidence.qualifications) is (patch == 4)
+
+
+@pytest.mark.parametrize("case", ["orphan", "boundary", "invalid"])
+def test_real_report_counts_unassigned_limitation_once(case: str) -> None:
+    messages: list[tuple[float, str]] = (
+        [(1, "Started autotune"), (3, "Stopped autotune")] if case != "orphan" else [(3, "Roll: Finished")]
+    )
+    cases: dict[str, list[tuple[float, float]]] = {
+        "orphan": [(2, 0), (2, 1)],
+        "boundary": [(3, 0), (3, 1)],
+        "invalid": [(2, 99)],
+    }
+    activity = cases[case]
+    data = log(messages, activity)
+    summary = analyze_log(
+        data,
+        LogAnalysisContext(parameters={}, configuration_steps={}),
+        [(PlaneAutotuneAvailabilityModel, PlaneAutotuneAnalysis)],
+    )
+    assert len(summary.availability_results[-1].issues) == 2  # Build detail and one ownership limitation.
+    assert build_report_status(summary).problem_count == sum(len(item.issues) for item in summary.availability_results)
+    if case == "orphan":
+        assert not Detector.detect(data).sessions
+        assert "may have occurred before logging began" in summary.analysis_results[0].reason
+    assert all(row.severity == "informational" for row in summary.analysis_results[0].outcomes)
+
+
 def log(
     messages: list[tuple[float, str]] | None = None,
     activity: list[tuple[float, float]] | None = None,
@@ -554,7 +598,7 @@ def test_boundary_records_retain_axis_without_claiming_session_ownership(axis: i
     assert analysis is not None
     unassigned = [row for row in analysis.outcomes if row.source == "ATRP"]
     assert len(unassigned) == 1
-    assert unassigned[0].message == f"{name} AUTOTUNE records observed outside assignable session intervals."
+    assert unassigned[0].message == f"{name} AUTOTUNE records observed without reliable session assignment."
     assert unassigned[0].group == "Unassigned evidence"
     assert unassigned[0].timestamp_us is None
     assert any(row.message == f"{name} selected; no AUTOTUNE records assigned to this session." for row in analysis.outcomes)
@@ -568,7 +612,7 @@ def test_invalid_stream_retains_all_known_axes_in_concise_unassigned_summaries()
     assert analysis is not None
     rows = [row for row in analysis.outcomes if row.source == "ATRP"]
     assert [row.message.split()[0] for row in rows] == ["Roll", "Pitch", "Yaw"]
-    assert all(row.severity == "warning" and row.group == "Unassigned evidence" for row in rows)
+    assert all(row.severity == "informational" and row.group == "Unassigned evidence" for row in rows)
 
 
 @pytest.mark.parametrize("times", [(10, 1, 2), (1, 1, 1), (1, 2, 3)])
@@ -742,6 +786,36 @@ def test_patchless_ver_labels_do_not_invent_a_missing_patch_conflict(label: str,
     data = log([(1, "Started autotune")], [])
     data.add_message_columns("VER", np.array([(label,)], dtype=[("FWS", "U100")]))
     assert Detector.detect(data).firmware_supported is not conflict
+
+
+def test_patchless_ver_without_independent_patch_preserves_build_qualification() -> None:
+    data = log([(1, "Started autotune")], [])
+    data.add_message_columns("VER", np.array([("ArduPlane V4.7",)], dtype=[("FWS", "U100")]))
+    evidence = Detector.detect(data)
+    assert evidence.firmware_supported
+    assert evidence.qualifications == ["BUILD_IDENTITY_UNAVAILABLE"]
+    assert len(evidence.sessions) == 1
+
+
+@pytest.mark.parametrize(
+    ("vehicle", "version", "label"),
+    [
+        ("ArduCopter", (4, 7, 4), "ArduCopter V4.7.4"),
+        ("ArduPlane", (4, 8, 4), "ArduPlane V4.8.4"),
+    ],
+)
+def test_unsupported_firmware_does_not_receive_future_plane_patch_qualification(
+    vehicle: str, version: tuple[int, int, int], label: str
+) -> None:
+    data = log([(1, "Started autotune")], [])
+    data.vehicle_type = vehicle
+    data.firmware_version = version
+    data.add_message_columns("VER", np.array([(label,)], dtype=[("FWS", "U100")]))
+    evidence = Detector.detect(data)
+    assert not evidence.firmware_supported
+    assert "UNSUPPORTED_OR_UNIDENTIFIED_FIRMWARE" in evidence.issues
+    assert "FUTURE_47_PATCH_COMPATIBILITY_ASSUMED" not in evidence.qualifications
+    assert not evidence.sessions
 
 
 @pytest.mark.parametrize("patch", [4, 5])

@@ -75,7 +75,17 @@ def _diagnostics(evidence: PlaneAutotuneEvidence, *, no_observations: bool = Fal
         else [*evidence.qualifications, *evidence.issues]
     )
     findings = list(dict.fromkeys(messages[code] for code in codes if code in messages))
-    if evidence.unassigned:
+    boundaries = {session.start.time_s for session in evidence.sessions}
+    boundaries.update(session.end.time_s for session in evidence.sessions if session.end is not None)
+    unexplained = any(
+        not (
+            (event.source == "ATRP" and event.axis is None and "ATRP_INVALID_AXIS" in evidence.issues)
+            or (event.source == "ATRP" and event.time_s in boundaries and "ATRP_BOUNDARY_ORDER_AMBIGUOUS" in evidence.issues)
+            or f"{event.source}_INVALID_OR_DECREASING_TIME" in evidence.issues
+        )
+        for event in evidence.unassigned
+    )
+    if unexplained:
         findings.append(_("Some AUTOTUNE observations lack reliable session boundaries."))
     return findings
 
@@ -215,7 +225,10 @@ class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
                 else _("{count} AUTOTUNE sessions identified.").format(count=len(evidence.sessions))
             )
         elif evidence.unassigned:
-            reason = _("AUTOTUNE observations found, but no session boundaries could be established.")
+            reason = _(
+                "AUTOTUNE observations found, but no session boundaries could be established. "
+                "The AUTOTUNE start event may have occurred before logging began."
+            )
         elif evidence.message_state is not EvidenceState.VALID:
             reason = _("AUTOTUNE session evidence could not be evaluated.")
         elif self.log_data.msg_count.get("ATRP", 0) > 0:
@@ -238,10 +251,10 @@ class PlaneAutotuneAnalysis(BaseLogAnalysisModel):
         )
         outcomes.extend(
             LogAnalysis(
-                message=_("{axis} AUTOTUNE records observed outside assignable session intervals.").format(
+                message=_("{axis} AUTOTUNE records observed without reliable session assignment.").format(
                     axis=_axis_name(axis)
                 ),
-                severity="warning",
+                severity="informational",
                 source="ATRP",
                 group=_("Unassigned evidence"),
             )

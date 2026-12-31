@@ -542,6 +542,8 @@ Continue reviewing flight behavior, logs, filtering and controller settings as a
 Needs attention identifies missing or ambiguous evidence, such as AUTOTUNE records at a session boundary or an unobserved stop.
 It is not a severe tuning-failure rating. A log with no observed AUTOTUNE evidence is a normal result, not a failed tune.
 Unassigned ATRP summaries retain the known axis without assigning records to a session.
+The AUTOTUNE start event may have occurred before logging began, particularly when AUTOTUNE was entered before arming with `LOG_DISARMED=0`.
+Missing start evidence does not establish when AUTOTUNE was entered; orphan records or completion milestones do not reconstruct a session or prove successful completion.
 Build qualifications identify unverified prereleases/custom builds or assumed compatibility of later 4.7 patches.
 The source contract was checked at releases 4.7.0–4.7.3 and separately at beta7 `97775f82`.
 Unavailable evidence stays unavailable; the analysis does not recommend or write gain values.
