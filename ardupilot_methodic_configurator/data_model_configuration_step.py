@@ -410,6 +410,7 @@ class ConfigurationStepProcessor:
         auto_importable_parameters = get_auto_importable_parameter_names(
             step_dict, fc_parameters, self.local_filesystem.param_default_dict
         )
+        additions = self.local_filesystem.add_parameters.get(selected_file, ParDict())
         imported_parameters: set[str] = set()
         for live_key, live_value in fc_parameters.items():
             if (
@@ -419,8 +420,11 @@ class ConfigurationStepProcessor:
             ):
                 continue
 
-            # Create the parameter with a blank reason and inject it into the UI domain model
-            param = Par(float(live_value), "")
+            # After an upload a rule-added value can become a non-default auto-import.
+            reason = ""
+            if live_key in additions and is_within_tolerance(live_value, additions[live_key].value):
+                reason = additions[live_key].comment or ""
+            param = Par(float(live_value), reason)
             current_step_parameters[live_key] = self.create_ardupilot_parameter(live_key, param, selected_file, fc_parameters)
             imported_parameters.add(live_key)
 

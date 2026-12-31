@@ -253,8 +253,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             self._flight_controller.upload_file_if_needed,
         )
 
-        # self.current_step_parameters is rebuilt on every repopulate(...) call and only contains the ArduPilotParameter
-        # objects needed for the current table view.
+        # Calibration callbacks use the dictionary identity to detect navigation during a download.
         self.current_step_parameters: dict[str, ArduPilotParameter] = {}
 
         # Track parameters added by user (not in original file) or renamed by the system in the current configuration step
@@ -942,6 +941,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
         self._step_connection = ""
         self._active_serial_protocol_restored = False
         self._load_serial_detour()
+        self.current_step_parameters = {}
         (ui_errors, ui_infos) = self._repopulate_configuration_step_parameters()
         ui_infos = [*ui_infos, *self._final_row_infos()]
         self._remember_step_connection()
@@ -2502,7 +2502,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
 
         # Process configuration step and get operations to apply
         (
-            self.current_step_parameters,
+            rebuilt_parameters,
             ui_errors,
             ui_infos,
             duplicates_to_remove,
@@ -2517,6 +2517,8 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             reserved_destinations=self._explicitly_added_parameter_names(),
             fc_download_complete=self._flight_controller.parameter_download_complete,
         )
+        self.current_step_parameters.clear()
+        self.current_step_parameters.update(rebuilt_parameters)
         previous_renames = self._connection_renames
         self._connection_renames = {}
         self._autoimported_parameters = autoimported_parameters

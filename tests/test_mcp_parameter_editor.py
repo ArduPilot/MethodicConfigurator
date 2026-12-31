@@ -58,6 +58,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import Pa
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table import ParameterEditorTable, ParameterTableOptions
 from ardupilot_methodic_configurator.frontend_tkinter_step_navigation import StepChange, StepNavigation
 from ardupilot_methodic_configurator.log_analysis import backend_log_analysis
+from ardupilot_methodic_configurator.plugins.data_model_control_surface_setup import ControlSurfaceSetupDataModel
 
 STEP = "07_telemetry.param"
 
@@ -2101,6 +2102,72 @@ def test_readded_forced_row_becomes_editable_when_the_rule_stops(
     assert editor.current_step_parameters[name].get_new_value() == 1
 
 
+def test_upload_preview_uses_successful_control_surface_reads_after_timeout(
+    services: EditorOperations, project_files: LocalFilesystem
+) -> None:
+    """GIVEN a changed endpoint, WHEN the next read times out, THEN the preview compares the staged value to the reply."""
+    editor = services.editor
+    controller = editor.flight_controller
+    assert isinstance(controller, MagicMock)
+    editor.fc_parameters["SERVO1_MIN"] = 1100
+    project_files.configuration_steps[STEP] = {}
+    project_files.file_parameters[STEP] = ParDict({"SERVO1_MIN": Par(1100)})
+    editor.rebuild_current_step_parameters()
+    model = ControlSurfaceSetupDataModel(controller, project_files, editor)
+
+    def fetch(name: str) -> float:
+        if name == "SERVO1_TRIM":
+            raise TimeoutError
+        editor.fc_parameters[name] = 1050
+        return 1050
+
+    controller.fetch_param.side_effect = fetch
+    result = model.read_and_stage_parameters(["SERVO1_MIN", "SERVO1_TRIM"], "Checked endpoints")
+
+    assert result.unread == ["SERVO1_TRIM"]
+    assert not result.staged
+    preview = {p["name"]: p for p in services.amc_get_upload_preview()["parameters"]}
+    assert preview["SERVO1_MIN"]["value"] == 1100
+    assert preview["SERVO1_MIN"]["fc_value"] == 1050
+
+
+@pytest.mark.parametrize("readback", [0, 3], ids=["matches-rule", "different-value"])
+def test_save_keeps_added_parameter_reason_after_upload_readback(
+    services: EditorOperations, project_files: LocalFilesystem, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readback: int
+) -> None:
+    """GIVEN an unsaved rule addition, WHEN readback auto-imports it, THEN keep the reason only for a matching value."""
+    step = "04_imu_temperature_calibration_finish.param"
+    name = "BRD_HEAT_LOWMGN"
+    editor = services.editor
+    editor.current_file = step
+    project_files.file_parameters[step] = ParDict()
+    project_files.param_default_dict[name] = Par(5)
+    editor.fc_parameters[name] = 5
+    editor.rebuild_current_step_parameters()
+    reason = editor.current_step_parameters[name].change_reason
+    assert reason
+    clock = MagicMock(return_value=10)
+    monkeypatch.setattr("ardupilot_methodic_configurator.data_model_parameter_editor.time", clock)
+    assert not editor.handle_write_changes_workflow(
+        annotate_params_into_files=False, ask_user_confirmation=MagicMock(return_value=False)
+    )
+
+    controller = editor.flight_controller
+    assert isinstance(controller, MagicMock)
+    controller.parameter_download_complete = True
+    editor.fc_parameters[name] = readback
+    controller.download_params.return_value = (editor.fc_parameters, {})
+    editor.download_flight_controller_parameters()
+    clock.return_value = 20
+    assert editor.handle_write_changes_workflow(
+        annotate_params_into_files=False, ask_user_confirmation=MagicMock(return_value=True)
+    )
+
+    saved = ParDict.from_file(str(tmp_path / step))[name]
+    assert saved.value == readback
+    assert saved.comment == (reason if readback == 0 else None)
+
+
 def test_edited_auto_import_survives_when_controller_returns_to_default(
     services: EditorOperations, project_files: LocalFilesystem
 ) -> None:
@@ -2253,18 +2320,22 @@ def test_saved_override_during_rule_release(
         editor.set_manual_override(name, enabled=False)
     editor.reconcile_live_parameter_replies({"MOT_THST_HOVER": 0.1})
     assert not editor.current_step_parameters[name].is_forced
-    if not disable:
-        editor.update_parameter_value(name, "0")
-        editor.set_change_reason(name, "Updated")
+    editor.update_parameter_value(name, "0")
+    editor.set_change_reason(name, "Updated")
     editor.reconcile_live_parameter_replies({"MOT_THST_HOVER": 0.1})
     editor.reconcile_live_parameter_replies({"MOT_THST_HOVER": 0.2})
 
     row = editor.current_step_parameters[name]
     assert row.is_forced
     assert row.is_manual_override != disable
+    assert row.get_new_value() == (2 if disable else 0)
     if not disable:
-        assert row.get_new_value() == 0
         assert row.change_reason_for_file == "@manual_override Updated"
+
+    editor.reconcile_live_parameter_replies({"MOT_THST_HOVER": 0.1})
+    row = editor.current_step_parameters[name]
+    assert row.get_new_value() == 0
+    assert row.change_reason_for_file == ("Updated" if disable else "@manual_override Updated")
 
 
 @pytest.mark.parametrize("disable", [False, True])

@@ -32,12 +32,17 @@ class _ParameterEdit:
             value = row.value_as_string if row.is_bitmask else str(row.get_new_value())
         return cls(value, row.change_reason, row.manual_override_for_file)
 
-    def apply_to(self, row: ArduPilotParameter) -> None:
+    def apply_to(self, row: ArduPilotParameter) -> bool:
+        """Restore the override first and report whether the row accepted the whole edit."""
         row.restore_manual_override(self.manual_override)
-        if self.value is not None and row.is_editable:
-            with suppress(ParameterUnchangedError):
-                row.set_new_value(self.value, ignore_out_of_range=True)
-            row.set_change_reason(self.reason)
+        if self.value is None:
+            return True
+        if not row.is_editable:
+            return False
+        with suppress(ParameterUnchangedError):
+            row.set_new_value(self.value, ignore_out_of_range=True)
+        row.set_change_reason(self.reason)
+        return True
 
 
 class StagedParameterEdits:
@@ -169,15 +174,10 @@ class StagedParameterEdits:
     ) -> None:
         """Apply edits to rebuilt rows or defer them while a rule prevents editing."""
         self._deferred.clear()
-        restorable: dict[str, _ParameterEdit] = {}
         for saved_name, edit in edits.items():
             name = renames.get(saved_name, saved_name)
             if name in retained_protocols:
                 continue
             row = rows.get(name)
-            if row is None or (edit.value is not None and not row.is_editable and not edit.manual_override):
+            if row is None or not edit.apply_to(row):
                 self._deferred[saved_name] = edit
-            else:
-                restorable[name] = edit
-        for name, edit in restorable.items():
-            edit.apply_to(rows[name])
