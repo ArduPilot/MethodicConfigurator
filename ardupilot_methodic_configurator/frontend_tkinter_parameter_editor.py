@@ -99,6 +99,7 @@ from ardupilot_methodic_configurator.macos_utilities import is_macos_sequoia_or_
 from ardupilot_methodic_configurator.plugins.plugin_constants import PLUGIN_CONTROL_SURFACE_SETUP, PLUGIN_MOTOR_TEST
 from ardupilot_methodic_configurator.plugins.plugin_factory import plugin_factory
 from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginPauseReason, resolve_plugin_lifecycle
+from ardupilot_methodic_configurator.tempcal_imu import PROGRESS_DONE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable
@@ -110,6 +111,7 @@ if TYPE_CHECKING:
     from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
     from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
     from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginView
+    from ardupilot_methodic_configurator.tempcal_imu import CalibrationResult
 
 # pylint: disable=too-many-lines
 
@@ -1749,6 +1751,9 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
         if self.navigation_lock.locked:
             return
 
+        # The calibration runs in a background task, these callbacks bring its GUI work back to this thread
+        callbacks = TkThreadCallbacks()
+
         def select_file(title: str, filetypes: list[str]) -> Optional[str]:  # noqa: UP045
             """GUI callback for file selection dialog."""
             return self.ui.askopenfilename(title=title, filetypes=[(_("ArduPilot binary log files"), filetypes)])
@@ -1767,18 +1772,33 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
             )
             # Closed by hide_progress_window_when_complete() and the finally clause below instead
             tempcal_imu_progress_window.auto_close_on_complete = False
+            # The calibration can not be cancelled: closing its progress window would only hide
+            # that it is still running
+            tempcal_imu_progress_window.progress_window.protocol("WM_DELETE_WINDOW", lambda: None)
             # Store reference for cleanup
             progress_window = tempcal_imu_progress_window
 
             def hide_progress_window_when_complete(percent: int) -> None:
                 tempcal_imu_progress_window.update_progress_bar_300_pct(percent)
-                if percent >= 300:
+                if percent >= PROGRESS_DONE:
                     # Only hide it: it must not stay on screen while the result graphs are open
                     with contextlib.suppress(tk.TclError):  # the user may have closed it
                         tempcal_imu_progress_window.progress_window.withdraw()
 
-            return hide_progress_window_when_complete
+            report = callbacks.progress(lambda percent, _total: hide_progress_window_when_complete(percent))
+            return lambda percent: report(percent, PROGRESS_DONE)
 
+        def show_figures(figures: list) -> None:
+            # The graphs must not open before the progress window is out of the way
+            if progress_window is not None:
+                with contextlib.suppress(tk.TclError):  # the user may have closed it
+                    progress_window.progress_window.withdraw()
+            self._show_tempcal_figures(figures)
+
+        def run_in_background(task: Callable[[], CalibrationResult]) -> CalibrationResult:
+            return callbacks.run(self.root, task)
+
+        # Other windows, like the log report, can ask to change step while the calibration runs
         owner = object()
         self.navigation_lock.acquire(owner)
         try:
@@ -1790,7 +1810,8 @@ class ParameterEditorWindow(BaseWindow):  # pylint: disable=too-many-instance-at
                 show_warning=self.ui.show_warning,
                 show_error=self.ui.show_error,
                 get_progress_callback=get_progress_callback,
-                show_figures=self._show_tempcal_figures,
+                show_figures=callbacks.wrap(show_figures),
+                run_in_background=run_in_background,
             )
 
         finally:

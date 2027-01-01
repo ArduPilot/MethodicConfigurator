@@ -43,6 +43,10 @@ from ardupilot_methodic_configurator.data_model_imu_calibration_parameters impor
 )
 from ardupilot_methodic_configurator.data_model_imu_temperature_calibration import (
     POLY_ORDER,
+    PROGRESS_DATA_READ,
+    PROGRESS_DONE,
+    PROGRESS_GYRO_FIGURES,
+    PROGRESS_READING,
     SCALE_FACTOR,
     SUPPORTED_IMUS,
     TEMP_REF,
@@ -58,7 +62,7 @@ from ardupilot_methodic_configurator.data_model_par_dict import (
     split_param_file_row,
 )
 
-__all__ = ["CalibrationError", "CalibrationResult", "FitOptions", "IMUfit"]
+__all__ = ["PROGRESS_DONE", "CalibrationError", "CalibrationResult", "FitOptions", "IMUfit"]
 
 _GYRO_GRAPH = "tempcal_gyro.png"
 _ACCEL_GRAPH = "tempcal_acc.png"
@@ -100,7 +104,7 @@ def _make_progress_reporter(total_msgs: int, callback: Callable[[int], None] | N
         state["msgcnt"] += 1
         new_pct = (100 * state["msgcnt"]) // total_msgs
         if new_pct != state["pct"]:
-            callback(100 + new_pct)
+            callback(PROGRESS_READING + new_pct)
             state["pct"] = new_pct
 
     return report
@@ -505,12 +509,12 @@ def _draw_and_show_figures(  # pylint: disable=too-many-arguments, too-many-posi
             warnings.extend(filter(None, (_overlay_problem(clog, imu, gyro=gyro) for imu in imus for gyro in (True, False))))
         new_figure = _select_figure_factory(show_figures)
         figures = [generate_tempcal_gyro_figures(None, data, c, clog, len(imus), log_parm, new_figure)]
-        _report_progress(progress_callback, 290)
+        _report_progress(progress_callback, PROGRESS_GYRO_FIGURES)
         figures.append(generate_tempcal_accel_figures(None, data, c, clog, len(imus), log_parm, new_figure))
         if figpath:
             _publish_tempcal_graphs(figpath, figures)
         published = True
-        _report_progress(progress_callback, 300)
+        _report_progress(progress_callback, PROGRESS_DONE)
 
         if show_figures:
             show_figures(figures)
@@ -545,7 +549,7 @@ def _calibrate(  # pylint: disable=too-many-arguments, too-many-positional-argum
         sum(len(data.gyro[imu]["T"]) for imu in data.IMUs()),
     )
 
-    _report_progress(progress_callback, 210)
+    _report_progress(progress_callback, PROGRESS_DATA_READ)
     fit = fit_temperature_calibration(data, c, tclr=options.tclr, online=options.online, progress_callback=progress_callback)
     warnings = contents.warnings + _write_calibration_parameters(outfile, fit.parameter_blocks, data.IMUs())
 

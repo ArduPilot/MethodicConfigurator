@@ -38,6 +38,15 @@ TEMP_REF = 35.0
 SCALE_FACTOR = 1.0e6
 AXEST = (*AXES, "T", "time")
 
+# The progress reported to the callback goes from 0 to PROGRESS_DONE. The three thirds are: opening the log (the reader
+# reports 0 to 100), reading it (100 to 200) and the fit (210 to 280); the figures are the last steps.
+PROGRESS_READING = 100
+PROGRESS_DATA_READ = 210
+PROGRESS_FIT = 220
+PROGRESS_FIT_SPAN = 60
+PROGRESS_GYRO_FIGURES = 290
+PROGRESS_DONE = 300
+
 
 class CalibrationError(ValueError):
     """
@@ -390,12 +399,12 @@ def _validated_calibration_bounds(data: IMUData, *, tclr: bool) -> dict[int, tup
 
 
 def _make_fit_reporter(callback: Callable[[int], None] | None, num_fits: int) -> Callable[[], None]:
-    """Report the start of the fit as 220 and return a callable to be called after each of the num_fits fits."""
+    """Report the start of the fit and return a callable to be called after each of the num_fits fits."""
     if callback is None:
         return lambda: None
 
-    progress = 220
-    step = int(60 / num_fits)
+    progress = PROGRESS_FIT
+    step = int(PROGRESS_FIT_SPAN / num_fits)
     callback(progress)
 
     def report() -> None:
