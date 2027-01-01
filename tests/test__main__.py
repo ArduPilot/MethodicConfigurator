@@ -51,7 +51,7 @@ from ardupilot_methodic_configurator.__main__ import (
     vehicle_directory_selection,
     write_parameter_defaults,
 )
-from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
+from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem, publish_parameter_snapshots
 from ardupilot_methodic_configurator.backend_flightcontroller import DEVICE_FC_PARAM_FROM_FILE
 from ardupilot_methodic_configurator.data_model_par_dict import ParamFileError
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
@@ -2375,22 +2375,22 @@ class TestConnectionAndFilesystemBranches:
                 assert not state.local_filesystem.file_parameters
                 show_error.assert_not_called()
 
-    def test_vehicle_directory_selection_resets_fc_when_flag_is_set(self) -> None:
+    def test_vehicle_directory_selection_resets_fc_when_flag_is_set(self, tmp_path: Path) -> None:
         """
         vehicle_directory_selection resets FC parameters when the user requests it.
 
         GIVEN: vehicle_project_manager.reset_fc_parameters_to_their_defaults is True
         AND: reset_all_parameters_to_default_and_reconnect returns success
         WHEN: vehicle_directory_selection is called
-        THEN: flight_controller resets and reconnects once
+        THEN: flight_controller resets and reconnects once and downloads to the selected project
         """
         # Arrange
         state = ApplicationState(argparse.Namespace(vehicle_dir="/some/dir", device=None))
         state.flight_controller = MagicMock()
         state.flight_controller.reset_all_parameters_to_default_and_reconnect.return_value = (True, "")
         state.flight_controller.fc_parameters = {MagicMock(): MagicMock()}
-        state.flight_controller.master = None
         state.local_filesystem = MagicMock()
+        state.local_filesystem.vehicle_dir = str(tmp_path)
         state.vehicle_type = MagicMock()
         state.param_default_values = {}
 
@@ -2420,6 +2420,7 @@ class TestConnectionAndFilesystemBranches:
 
         # Assert
         state.flight_controller.reset_all_parameters_to_default_and_reconnect.assert_called_once_with()
+        mock_fciw.assert_called_once_with(state.flight_controller, tmp_path)
 
     def test_vehicle_directory_selection_logs_error_when_fc_reset_fails(self) -> None:
         """
@@ -2467,6 +2468,103 @@ class TestConnectionAndFilesystemBranches:
         # Assert
         mock_log_err.assert_called()
         mock_fciw.assert_not_called()
+
+
+@pytest.mark.parametrize("project", ["ArduPlane", "ArduCopter", "Rover"])
+def test_quadplane_download_only_updates_compatible_project(tmp_path: Path, project: str) -> None:
+    """GIVEN a non-Plane heartbeat, WHEN downloaded parameters identify Plane, THEN only Plane gets new snapshots."""
+    (tmp_path / "vehicle_components.json").write_text(
+        '{"Components":{"Flight Controller":{"Firmware":{"Type":"' + project + '"}}}}', encoding="utf-8"
+    )
+    snapshots = ("complete.param", "00_default.param")
+    for filename in snapshots:
+        (tmp_path / filename).write_bytes(b"old")
+    controller = MagicMock()
+    controller.info.vehicle_type = "Rover" if project == "Rover" else "ArduCopter"
+    controller.fc_parameters = {}
+
+    def download(_controller: object, directory: Path) -> MagicMock:
+        controller.fc_parameters["Q_MAV_TYPE"] = 1.0
+        for filename in snapshots:
+            (directory / filename).write_bytes(b"new")
+        return MagicMock()
+
+    state = ApplicationState(argparse.Namespace(vehicle_dir=str(tmp_path)))
+    with (
+        patch.object(amc_main, "connect_to_fc_and_set_vehicle_type", return_value=(controller, controller.info.vehicle_type)),
+        patch.object(amc_main, "FlightControllerInfoWindow", side_effect=download),
+    ):
+        initialize_flight_controller(state)
+
+    for filename in snapshots:
+        assert (tmp_path / filename).read_bytes() == (b"new" if project == "ArduPlane" else b"old")
+
+
+@pytest.mark.parametrize("explicit_path", [False, True], ids=["working-directory", "specified-path"])
+def test_mismatched_startup_project_keeps_files_and_reports_the_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, explicit_path: bool
+) -> None:
+    """
+    Use a compatible project when starting with MCP enabled.
+
+    GIVEN: The working directory holds Copter metadata and the connected controller runs Plane
+    WHEN: AMC starts with MCP enabled using the default or an explicit project path
+    THEN: It preserves the snapshot files and offers the chooser or exits with a reported error
+    """
+    monkeypatch.chdir(tmp_path)
+    argv = ["amc", "--mcp-server"]
+    if explicit_path:
+        argv.extend(("--vehicle-dir", str(tmp_path)))
+    monkeypatch.setattr(sys, "argv", argv)
+    (tmp_path / "vehicle_components.json").write_text(
+        '{"Components":{"Flight Controller":{"Firmware":{"Type":"ArduCopter"}}}}', encoding="utf-8"
+    )
+    snapshots = ("complete.param", "00_default.param")
+    for filename in snapshots:
+        (tmp_path / filename).write_text("COPTER_PARAM,1\n", encoding="utf-8")
+
+    controller = MagicMock()
+    controller.info.vehicle_type = "ArduPlane"
+    controller.info.flight_sw_version = "4.7.0"
+    controller.fc_parameters = {}
+
+    def download_parameters(_controller: object, directory: Path) -> MagicMock:
+        for filename in snapshots:
+            (directory / filename).write_text("PLANE_PARAM,2\n", encoding="utf-8")
+        window = MagicMock()
+        window.get_param_default_values.return_value = {}
+        return window
+
+    monkeypatch.setattr(amc_main, "register_plugins", MagicMock())
+    monkeypatch.setattr(amc_main.FreeDesktop, "create_desktop_icon_if_needed", MagicMock())
+    monkeypatch.setattr(amc_main, "setup_logging", MagicMock())
+    monkeypatch.setattr(amc_main.ProgramSettings, "migrate_settings_to_latest_version", MagicMock())
+    monkeypatch.setattr(amc_main.ProgramSettings, "get_setting", lambda _key: False)
+    monkeypatch.setattr(amc_main, "check_updates", lambda _state: False)
+    monkeypatch.setattr(PopupWindow, "should_display", lambda _popup: False)
+    monkeypatch.setattr(amc_main, "connect_to_fc_and_set_vehicle_type", lambda _args: (controller, "ArduPlane"))
+    with (
+        patch("ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge.AmcMcpServer") as server,
+        patch.object(amc_main, "FlightControllerInfoWindow", side_effect=download_parameters) as download,
+        patch.object(amc_main, "show_error_message") as show_error,
+        patch.object(amc_main, "vehicle_directory_selection", side_effect=SystemExit(0)) as chooser,
+        patch.object(amc_main, "parameter_editor_and_uploader") as editor,
+        pytest.raises(SystemExit) as stopped,
+    ):
+        main()
+
+    assert stopped.value.code == int(explicit_path)
+    show_error.assert_called_once_with(
+        "Incompatible vehicle project",
+        "Project vehicle type ArduCopter does not match connected flight controller type ArduPlane.",
+    )
+    assert chooser.call_count == int(not explicit_path)
+    assert controller.disconnect.call_count == int(explicit_path)
+    editor.assert_not_called()
+    server.return_value.stop.assert_called_once_with()
+    assert download.call_args.args[1] != tmp_path
+    for filename in snapshots:
+        assert (tmp_path / filename).read_text(encoding="utf-8") == "COPTER_PARAM,1\n"
 
 
 @pytest.mark.parametrize("refresh_failed", [True, False], ids=["fallback", "no-fallback"])
@@ -2816,3 +2914,59 @@ class TestEditorBackupAndMainOrchestration:
         assert events == ["backup", "upgrade", "parameter_editor"]
         mock_component_editor.assert_not_called()
         mock_process_component_results.assert_called_once_with(fc_mock, local_filesystem)
+
+
+@pytest.mark.parametrize("locked", ["complete.param", "00_default.param"])
+def test_readonly_snapshot_keeps_previous_download(tmp_path: Path, locked: str) -> None:
+    """GIVEN a read-only snapshot, WHEN starting, THEN keep both old files and use the new values in memory."""
+    snapshots = ("complete.param", "00_default.param")
+    for filename in snapshots:
+        (tmp_path / filename).write_bytes(b"old")
+    controller = MagicMock()
+    controller.info.vehicle_type = "ArduCopter"
+
+    def download(_controller: object, directory: Path) -> MagicMock:
+        for filename in snapshots:
+            (directory / filename).write_bytes(b"new")
+        window = MagicMock()
+        window.get_param_default_values.return_value = {"EXAMPLE": 2}
+        return window
+
+    state = ApplicationState(argparse.Namespace(vehicle_dir=str(tmp_path)))
+    (tmp_path / locked).chmod(0o444)
+    try:
+        with (
+            patch.object(amc_main, "connect_to_fc_and_set_vehicle_type", return_value=(controller, "ArduCopter")),
+            patch.object(amc_main, "FlightControllerInfoWindow", side_effect=download),
+            patch.object(amc_main, "logging_warning") as warning,
+        ):
+            initialize_flight_controller(state)
+    finally:
+        (tmp_path / locked).chmod(0o600)
+
+    warning.assert_called_once()
+    assert state.param_default_values == {"EXAMPLE": 2}
+    for filename in snapshots:
+        assert (tmp_path / filename).read_bytes() == b"old"
+
+
+def test_second_snapshot_failure_restores_first_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GIVEN staged replacements, WHEN publishing defaults fails, THEN the old pair remains intact."""
+    source = tmp_path / "source"
+    source.mkdir()
+    snapshots = ("complete.param", "00_default.param")
+    for filename in snapshots:
+        (tmp_path / filename).write_bytes(b"old")
+        (source / filename).write_bytes(b"new")
+    replace = Path.replace
+
+    def fail_defaults(path: Path, target: Path) -> Path:
+        if target == tmp_path / "00_default.param":
+            raise PermissionError(target)
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_defaults)
+    with pytest.raises(PermissionError):
+        publish_parameter_snapshots(source, tmp_path)
+    for filename in snapshots:
+        assert (tmp_path / filename).read_bytes() == b"old"

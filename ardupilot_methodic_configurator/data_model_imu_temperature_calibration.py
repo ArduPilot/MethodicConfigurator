@@ -421,7 +421,9 @@ def _fit_imu(  # pylint: disable=too-many-arguments, too-many-positional-argumen
 ) -> None:
     """Fit the temperature polynomials of one IMU into c."""
     for axis in AXES:
-        polyfit = OnlineIMUfit().polyfit if online else np.polyfit
+        polyfit: Callable[[np.ndarray, np.ndarray, int], np.ndarray] = np.polyfit
+        if online:
+            polyfit = OnlineIMUfit().polyfit
         offset = _accel_offset(data, clog, imu, axis, online)
         c.set_accel_poly(imu, axis, polyfit(data.accel[imu]["T"] - TEMP_REF, data.accel[imu][axis] - offset, POLY_ORDER))
         c.set_gyro_poly(imu, axis, polyfit(data.gyro[imu]["T"] - TEMP_REF, data.gyro[imu][axis], POLY_ORDER))

@@ -8,7 +8,8 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from math import inf, isfinite, isnan, nan
+from math import inf, isfinite, nan
+from re import fullmatch
 from typing import Any
 
 from ardupilot_methodic_configurator import _
@@ -26,6 +27,11 @@ MULTIPLE_CHOICE_BLACKLIST = frozenset(
         "ACRO_Y_RATE_TC",
         "PILOT_Y_EXPO",
         "PILOT_Y_RATE_TC",
+        "Q_PLT_Y_EXPO",
+        "Q_PLT_Y_RATE_TC",
+        "ATC_ACC_P_MAX",
+        "ATC_ACC_R_MAX",
+        "ATC_ACC_Y_MAX",
         "ATC_ACCEL_P_MAX",
         "ATC_ACCEL_R_MAX",
         "ATC_ACCEL_Y_MAX",
@@ -87,6 +93,8 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         fc_value: float | None = None,
         forced_par: Par | None = None,
         derived_par: Par | None = None,
+        *,
+        has_override_rule: bool = False,
     ) -> None:
         """
         Initialize the parameter with all its attributes.
@@ -99,6 +107,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
             fc_value: Value from the flight controller, if connected
             forced_par: Parameter object containing forced value and change reason
             derived_par: Parameter object containing derived value and change reason
+            has_override_rule: Whether the step declares a rule even if its condition is currently false
 
         """
         self._name = name
@@ -122,12 +131,12 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         # these are the values read from file, not the new values
         self._value_on_file = par_obj.value
         raw_comment = par_obj.comment if par_obj.comment is not None else ""
-        # Only forced/derived params can have a meaningful manual override. A regular
-        # param whose comment happens to start with the prefix is NOT treated as
-        # overridden; its comment is preserved verbatim.
-        self._is_manual_override = (self._is_forced or self._is_derived) and raw_comment.startswith(MANUAL_OVERRIDE_PREFIX)
-        self._manual_override_on_file = self._is_manual_override
-        if self._is_manual_override:
+        # A conditional rule can be inactive at load time. Preserve literal comments on unrelated rows.
+        self._manual_override = (has_override_rule or self._is_forced or self._is_derived) and raw_comment.startswith(
+            MANUAL_OVERRIDE_PREFIX
+        )
+        self._manual_override_on_file = self._manual_override
+        if self._manual_override:
             # Strip the "@manual_override " prefix so the user sees only their typed reason
             stripped = raw_comment[len(MANUAL_OVERRIDE_PREFIX) :]
             self._change_reason_on_file = stripped.lstrip(" ")
@@ -135,7 +144,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
             self._change_reason_on_file = raw_comment
 
         # new value and change reason to be sent to the flight controller and/or saved to file
-        if self._is_manual_override:
+        if self._manual_override:
             # Manual override active: use the file value regardless of forced/derived definition
             self._new_value = par_obj.value
             self._change_reason = self._change_reason_on_file
@@ -148,6 +157,10 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         else:
             self._new_value = par_obj.value
             self._change_reason = self._change_reason_on_file
+
+    @property
+    def value_on_file(self) -> float:
+        return self._value_on_file
 
     @property
     def name(self) -> str:
@@ -180,26 +193,34 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         return self._is_derived
 
     @property
-    def is_multiple_choice(self) -> bool:
-        """Return True if this parameter uses a multiple choice representation."""
-        # these parameters do have choices defined in their metadata, the handful of discrete choices
-        #  is limitative and most usecases require the use of a continuous range instead
+    def has_discrete_choices(self) -> bool:
+        """Distinguish enumerations from continuous presets and board pin examples."""
         return (
-            self.choices_dict is not None
-            and len(self.choices_dict) > 0
-            and self.is_in_values_dict
+            bool(self._metadata.get("values"))
             and self._name not in MULTIPLE_CHOICE_BLACKLIST
+            and fullmatch(r"SERIAL\d+_BAUD", self._name) is None
+            and fullmatch(r"BATT\d*_(VOLT|CURR)_PIN", self._name) is None
         )
+
+    @property
+    def is_multiple_choice(self) -> bool:
+        """Return True if the current value can be represented in the choice widget."""
+        return self.has_discrete_choices and self.is_in_values_dict
 
     @property
     def is_manual_override(self) -> bool:
         """Return True if this forced/derived parameter has manual override active."""
-        return self._is_manual_override
+        return (self._is_forced or self._is_derived) and self._manual_override
+
+    @property
+    def manual_override_for_file(self) -> bool:
+        """Return the override choice even while its rule is inactive."""
+        return self._manual_override
 
     @property
     def is_editable(self) -> bool:
         """Return True if the parameter can be edited, False otherwise."""
-        return not self.is_readonly and (not (self._is_forced or self._is_derived) or self._is_manual_override)
+        return not self.is_readonly and (not (self._is_forced or self._is_derived) or self._manual_override)
 
     @property
     def has_fc_value(self) -> bool:
@@ -248,7 +269,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         return (
             value_dirty
             or self._change_reason != self._change_reason_on_file
-            or self._is_manual_override != self._manual_override_on_file
+            or self._manual_override != self._manual_override_on_file
         )
 
     @property
@@ -330,7 +351,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         ``@manual_override`` placeholder so the backend can detect and
         respect the override on the next load.
         """
-        if self._is_manual_override:
+        if self._manual_override:
             reason = self._change_reason
             return f"{MANUAL_OVERRIDE_PREFIX} {reason}" if reason else MANUAL_OVERRIDE_PREFIX
         return self._change_reason
@@ -343,6 +364,16 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         """Discard an in-memory value edit and restore the value originally loaded from the file."""
         self._new_value = self._value_on_file
 
+    def _is_documented_choice(self, value: float) -> bool:
+        """Match numeric codes exactly, ignoring malformed keys in the firmware metadata."""
+        for code in self.choices_dict:
+            try:
+                if float(code) == value:
+                    return True
+            except ValueError:
+                continue
+        return False
+
     def get_selected_value_from_dict(self) -> str | None:
         """Return the string representation from the values dictionary for the new value."""
         if self.is_in_values_dict:
@@ -351,7 +382,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
 
     def is_invalid_number(self, new_value: float) -> str:
         """Return an error message if the new value is an invalid number."""
-        if not isfinite(new_value) or isnan(new_value):
+        if not isfinite(new_value):
             return _("The value for {param_name} must be a finite number.").format(param_name=self._name)
         return ""
 
@@ -395,7 +426,9 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
 
     def fc_value_has_unknown_bits_set(self) -> str:
         """Return an error message if the FC value has unknown bits set."""
-        return self.has_unknown_bits_set(int(self._fc_value)) if self._fc_value is not None else ""
+        if not self.is_bitmask or self._fc_value is None or not isfinite(self._fc_value):
+            return ""
+        return self.has_unknown_bits_set(int(self._fc_value))
 
     def set_fc_value(self, new_fc_value: float | None) -> None:
         """
@@ -422,8 +455,9 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         ``TypeError`` with a user-friendly, translatable message.
 
         Args:
-            value: The new value as a string (e.g. "1.23", "0x10", or a choice label).
-            ignore_out_of_range: If True accept values outside min/max limits.
+            value: Numeric text, a choice code, or a bitmask such as "0x10".
+            ignore_out_of_range: Skip metadata limits for confirmed edits, controller copies and restored
+                values. These may contain undocumented codes or bits but must still be finite.
 
         Returns:
             The new value as a float (or int for bitmask values).
@@ -440,7 +474,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
                 change the currently stored value.
 
         """
-        if (self._is_forced or self._is_derived) and not self._is_manual_override:
+        if (self._is_forced or self._is_derived) and not self._manual_override:
             raise ParameterForcedOrDerivedError(_("This parameter is forced or derived and cannot be changed."))
 
         if not isinstance(value, str):
@@ -450,20 +484,9 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         if s == "":
             raise ValueError(_("Empty value is not allowed for {param_name}").format(param_name=self._name))
 
-        # Multiple-choice parameters: accept either the choice label or the numeric key
-        if self.is_multiple_choice:
-            new_value = float(s)
-            # No change
-            if new_value == self._new_value:
-                raise ParameterUnchangedError(
-                    _("The provided value for {param_name} would not change the parameter.").format(param_name=self._name)
-                )
-
-            self._new_value = new_value
-            return self._new_value
-
-        # Bitmask parameters: require integer value; allow 0x / 0b prefixes
-        if self.is_bitmask:
+        multiple_choice = self.is_multiple_choice
+        # A choice widget takes precedence when the metadata also lists bits.
+        if self.is_bitmask and not multiple_choice:
             try:
                 int_value = int(s, 0)
             except ValueError as exc:
@@ -491,23 +514,27 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         except ValueError as exc:
             raise ValueError(_("The value for {param_name} must be a number.").format(param_name=self._name)) from exc
 
-        if not isfinite(f) or isnan(f):
-            raise ValueError(self.is_invalid_number(f))
+        if invalid := self.is_invalid_number(f):
+            raise ValueError(invalid)
 
-        if is_within_tolerance(self._new_value, f):
+        if multiple_choice:
+            if f == self._new_value:
+                raise ParameterUnchangedError(
+                    _("The provided value for {param_name} would not change the parameter.").format(param_name=self._name)
+                )
+        elif is_within_tolerance(self._new_value, f):
             raise ParameterUnchangedError(
                 _(
                     "The provided numeric value for {param_name} is within tolerance and would not change the parameter."
                 ).format(param_name=self._name)
             )
 
-        msg = self.is_above_limit(f)
-        if msg and not ignore_out_of_range:
-            raise ParameterOutOfRangeError(msg)
-
-        msg = self.is_below_limit(f)
-        if msg and not ignore_out_of_range:
-            raise ParameterOutOfRangeError(msg)
+        if not ignore_out_of_range:
+            # Offer confirmation for values beyond the limits before checking the documented codes.
+            if msg := self.is_above_limit(f) or self.is_below_limit(f):
+                raise ParameterOutOfRangeError(msg)
+            if multiple_choice and not self._is_documented_choice(f):
+                raise ValueError(_("Select a documented choice for {param_name}.").format(param_name=self._name))
 
         self._new_value = f
         return self._new_value
@@ -523,7 +550,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
             True if the change_reason was changed, False otherwise
 
         """
-        if (self._is_forced or self._is_derived) and not self._is_manual_override:
+        if (self._is_forced or self._is_derived) and not self._manual_override:
             return False
 
         if change_reason == self._change_reason or (change_reason == "" and self._change_reason is None):
@@ -576,6 +603,13 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
 
         self._change_reason = change_reason
 
+    def restore_manual_override(self, enabled: bool) -> None:
+        """Restore a staged choice without changing an inactive rule's editable value or reason."""
+        if self._is_forced or self._is_derived:
+            self.set_manual_override(enabled)
+        else:
+            self._manual_override = enabled
+
     def set_manual_override(self, enabled: bool) -> None:
         """
         Enable or disable manual override for a forced or derived parameter.
@@ -595,11 +629,11 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         if not (self._is_forced or self._is_derived):
             raise ValueError(_("Manual override is only applicable to forced or derived parameters."))
 
-        if enabled == self._is_manual_override:
+        if enabled == self._manual_override:
             return
 
         if enabled:
-            self._is_manual_override = True
+            self._manual_override = True
             if self._manual_override_on_file:
                 # The file already had @manual_override: restore the persisted value and reason
                 # so re-enabling the checkbox does not overwrite the user's previous manual values.
@@ -615,7 +649,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
                 self._new_value = self._value_on_file
                 self._change_reason = self._change_reason_on_file
         else:
-            self._is_manual_override = False
+            self._manual_override = False
             if self._is_forced and self._forced_value is not None:
                 self._new_value = self._forced_value
                 self._change_reason = self._forced_reason or ""
@@ -627,7 +661,7 @@ class ArduPilotParameter:  # pylint: disable=too-many-instance-attributes, too-m
         """Copy the new value to the value on file, marking it as saved, resetting the is_dirty property."""
         self._value_on_file = self._new_value
         self._change_reason_on_file = self._change_reason
-        self._manual_override_on_file = self._is_manual_override
+        self._manual_override_on_file = self._manual_override
 
 
 class BitmaskHelper:

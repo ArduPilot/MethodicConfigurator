@@ -510,7 +510,7 @@ class GnssConsistencyChecks:
         return outcomes
 
     def _ekf_source(self, series: SensorSeries, message: str, suffix: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        eligible = np.zeros(series.times.shape, dtype=bool)
+        eligible = np.zeros(len(series.times), dtype=bool)
         source_sets = np.full(series.times.shape, np.nan)
         receiver = np.full(series.times.shape, np.nan)
         if message == "NKF4":

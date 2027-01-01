@@ -460,8 +460,14 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
 
     @fc_parameters.setter
     def fc_parameters(self, value: dict[str, float]) -> None:
-        """Set flight controller parameters - delegates to params manager."""
+        """Replace the cache with an imported parameter snapshot."""
         self._params_manager.fc_parameters = value
+        self._params_manager.download_complete = bool(value)
+
+    @property
+    def parameter_download_complete(self) -> bool:
+        """Whether the cache contains a full snapshot, including after a reconnect."""
+        return self._params_manager.download_complete
 
     def reset_and_reconnect(
         self,
@@ -657,7 +663,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         if not has_stable_bootloader_device_identity(device, device_identity):
             msg = _("firmware upload requires a stable USB serial number or USB location")
             raise FirmwareConnectionError(msg)
-        previous_parameters = self.fc_parameters.copy()
+        previous_parameters = self.fc_parameters.copy(), self.parameter_download_complete
         report_progress_safely(progress_callback, UploadStage.ENTERING_BOOTLOADER, 0, 1)
         try:
             info = backend.upload(
@@ -722,7 +728,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
         bootloader_rebooted: bool,
         reconnect: Callable[[], str],
         connected_board_id: int,
-        previous_parameters: dict[str, float],
+        previous_parameters: tuple[dict[str, float], bool],
     ) -> None:
         """Recover only a safely rebooted board; restore cached parameters only after safe cancellation."""
         if isinstance(error, FirmwareBootloaderRecoveryError):
@@ -749,7 +755,9 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             return
         self._remember_successful_connection()
         if isinstance(error, FirmwareUploadCancelledError):
-            self.fc_parameters.update(previous_parameters)
+            parameters, complete = previous_parameters
+            self.fc_parameters.update(parameters)
+            self._params_manager.download_complete = complete
 
     @property
     def banner_text_buffer(self) -> list[str]:

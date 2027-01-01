@@ -22,6 +22,7 @@ import weakref
 from argparse import ArgumentParser, Namespace
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from shutil import copyfile
 from threading import get_ident
@@ -40,6 +41,7 @@ from ardupilot_methodic_configurator import (
     __main__,
     backend_mcp_files,
     frontend_tkinter_file_browser,
+    frontend_tkinter_file_browser_tasks,
     frontend_tkinter_log_analysis,
     frontend_tkinter_mcp_bridge,
 )
@@ -54,7 +56,7 @@ from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, Mcp
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_log_report
 from ardupilot_methodic_configurator.data_model_mcp_operations import (
     AmcMcpOperations,
-    LogAnalysisPipeline,
+    EditorOperations,
     OperationContext,
     WindowContext,
 )
@@ -69,6 +71,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import (
     editor_context,
     report_context,
 )
+from ardupilot_methodic_configurator.log_analysis import backend_log_analysis
 from ardupilot_methodic_configurator.log_analysis.backend_data_sources import load_apm_pdef
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_file
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
@@ -99,14 +102,43 @@ def test_entry_points_accept_mcp_flag(parser_factory: "Callable[[], ArgumentPars
     assert defaults.mcp_port == proxy_parser().parse_args([]).mcp_port == 8735
 
 
+def test_server_and_proxy_share_configured_port_and_allow_cli_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A custom listener port is also the default for the local assistant."""
+    monkeypatch.setattr(ProgramSettings, "get_setting", lambda key: 8844 if key == "mcp_server_port" else None)
+    for parser in (__main__.create_argument_parser(), proxy_parser()):
+        assert parser.parse_args([]).mcp_port == 8844
+        assert parser.parse_args(["--mcp-port", "8736"]).mcp_port == 8736
+
+
+def test_window_enforces_configured_log_size_before_extraction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    log = tmp_path / "flight.bin"
+    log.write_bytes(b"0123456789")
+    monkeypatch.setattr(ProgramSettings, "get_setting", lambda key: 8 if key == "mcp_max_log_size_bytes" else None)
+    window = window_for_tools((ToolKind.LOG_ANALYSIS,), log)
+    worker = Mock()
+    operations = AmcMcpOperations(OperationContext(window, worker, Mock(), Mock()))
+    with pytest.raises(McpRequestError) as failed:
+        operations.amc_analyze_bin_log(log.name)
+    assert failed.value.code == McpErrorCode.PATH_NOT_ALLOWED
+    worker.assert_not_called()
+
+
 def test_public_tool_names_are_unique_and_cover_the_operations() -> None:
     assert len({tool.name for tool in TOOLS}) == len(TOOLS)
     operations = {
-        method for name, method in inspect.getmembers(AmcMcpOperations, inspect.isfunction) if name.startswith("amc_")
+        method
+        for cls in (AmcMcpOperations, EditorOperations)
+        for name, method in inspect.getmembers(cls, inspect.isfunction)
+        if name.startswith("amc_")
     }
     assert {tool.method for tool in TOOLS} == operations
     for tool in TOOLS:
-        bound = getattr(AmcMcpOperations(Mock()), tool.method.__name__)
+        receiver = (
+            EditorOperations(Mock(), Mock(), "normal", apply_components=Mock())
+            if tool.policy.kind is ToolKind.EDITOR
+            else AmcMcpOperations(Mock())
+        )
+        bound = getattr(receiver, tool.method.__name__)
         assert tool.public_signature() == inspect.signature(bound)
 
 
@@ -252,6 +284,8 @@ async def use_tools(url: str, token: str, kinds: tuple[ToolKind, ...], log: Path
         if ToolKind.LOG_ANALYSIS in kinds:
             expected.update({"amc_analyze_bin_log", "amc_get_log_analysis_details"})
             await check_log_report(session, log)
+        if ToolKind.EDITOR in kinds:
+            expected.update(tool.name for tool in TOOLS if tool.policy.kind is ToolKind.EDITOR)
         assert available == expected
 
 
@@ -312,7 +346,7 @@ def test_authenticated_client_can_use_the_tools_offered_by_its_window(
     copyfile(Path(__file__).parent / "fixtures" / "backend_log_80k.bin", log)
     monkeypatch.setattr(ProgramSettings, "_user_config_dir", lambda: str(tmp_path))
     monkeypatch.setattr(ProgramSettings, "mcp_allowed_log_dirs", list)
-    window = Mock(root=tk_root)
+    window = Mock(root=tk_root, main_frame=tk_root)
     window.reserve_operation.return_value = nullcontext(enter_result=True)
 
     with caplog.at_level(logging.INFO), profile.session(Namespace(mcp_server=True, mcp_port=0)) as bind:
@@ -404,12 +438,11 @@ def test_invalid_local_paths_are_rejected_before_filesystem_access(
 
 
 @pytest.mark.parametrize("cancel_at", ["progress", "extraction", "metadata", "analysis", "publication"])
-def test_cancelled_log_analysis_stops_before_next_stage(cancel_at: str, tmp_path: Path) -> None:
+def test_cancelled_log_analysis_stops_before_next_stage(
+    cancel_at: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = tmp_path / "flight.bin"
     log.touch()
-    editor = create_autospec(ParameterEditor, instance=True)
-    editor.get_vehicle_directory.return_value = str(tmp_path)
-    editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs("ArduPlane", "4.5.0", {}, {}, None)
     check = Mock()
     expired = McpRequestError(McpErrorCode.TIMEOUT, "Cancelled")
 
@@ -422,14 +455,10 @@ def test_cancelled_log_analysis_stops_before_next_stage(cancel_at: str, tmp_path
             check.side_effect = expired
         return Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0))
 
-    def download_metadata(_directory: str, _vehicle: str, _version: str) -> None:
-        if cancel_at == "metadata":
+    def finish_stage(stage: str, result: LogSummary | None, *_args: object, **_kwargs: object) -> LogSummary | None:
+        if cancel_at == stage:
             check.side_effect = expired
-
-    def analyze(*_args: object, **_kwargs: object) -> LogSummary:
-        if cancel_at == "analysis":
-            check.side_effect = expired
-        return log_summary(0, "")
+        return result
 
     def run_worker(work: "Callable[[], object]") -> object:
         result = work()
@@ -437,26 +466,29 @@ def test_cancelled_log_analysis_stops_before_next_stage(cancel_at: str, tmp_path
             check.side_effect = expired
         return result
 
-    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
-    pipeline.extract.side_effect = extract
-    pipeline.load_metadata.side_effect = download_metadata
-    pipeline.analyze.side_effect = analyze
+    load_metadata = Mock(side_effect=partial(finish_stage, "metadata", None))
+    analyze_data = Mock(side_effect=partial(finish_stage, "analysis", log_summary(0, "")))
+    monkeypatch.setattr(backend_log_analysis, "extract_log", extract)
+    monkeypatch.setattr(backend_log_analysis, "load_apm_pdef", load_metadata)
+    monkeypatch.setattr(backend_log_analysis, "analyze_log_data", analyze_data)
     show = Mock()
     window = WindowContext(
-        editor.get_vehicle_directory, editor.get_log_analysis_context_inputs, editor, analysis=pipeline, show_report=show
+        lambda: str(tmp_path), lambda: LogAnalysisInputs("ArduPlane", "4.5.0", {}, {}, None), show_report=show
     )
     services = AmcMcpOperations(OperationContext(window, Mock(side_effect=run_worker), check, Mock(), notify_progress=Mock()))
     with pytest.raises(McpRequestError) as failed:
         services.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True, show_report_in_gui=True)
     assert failed.value is expired
-    assert pipeline.analyze.call_count == int(cancel_at in {"analysis", "publication"})
-    assert pipeline.load_metadata.call_count == int(cancel_at not in {"progress", "extraction"})
+    assert analyze_data.call_count == int(cancel_at in {"analysis", "publication"})
+    assert load_metadata.call_count == int(cancel_at not in {"progress", "extraction"})
     show.assert_not_called()
     assert not window.log_cache
 
 
 @pytest.mark.parametrize("log_vehicle_type", ["ArduCopter", "ArduPlane"])
-def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(tmp_path: Path, log_vehicle_type: str) -> None:
+def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(
+    tmp_path: Path, log_vehicle_type: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """
     Use project inputs only for matching vehicle types.
 
@@ -469,25 +501,37 @@ def test_log_mismatch_only_reuses_project_inputs_for_the_same_vehicle_type(tmp_p
     components = {"Flight Controller": {"Firmware": {"Type": "ArduPlane"}}}
     steps = {"01_setup.param": {"Description": "Plane setup"}}
     project = LogAnalysisInputs("ArduPlane", "4.5.0", components, steps, None)
-    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
-    pipeline.extract.return_value = Mock(vehicle_type=log_vehicle_type, firmware_version=(4, 6, 0))
-    pipeline.load_metadata.return_value = {}
-    pipeline.analyze.return_value = log_summary(0, "")
-    window = WindowContext(lambda: str(tmp_path), lambda: project, analysis=pipeline)
+    extract = Mock(return_value=Mock(vehicle_type=log_vehicle_type, firmware_version=(4, 6, 0)))
+    load_metadata = Mock(return_value={})
+    analyze = Mock(return_value=log_summary(0, ""))
+    monkeypatch.setattr(backend_log_analysis, "extract_log", extract)
+    monkeypatch.setattr(backend_log_analysis, "load_apm_pdef", load_metadata)
+    monkeypatch.setattr(backend_log_analysis, "analyze_log_data", analyze)
+    window = WindowContext(lambda: str(tmp_path), lambda: project)
     operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
+
+    with pytest.raises(McpRequestError) as rejected:
+        operations.amc_analyze_bin_log(log.name)
+    assert rejected.value.code == McpErrorCode.LOG_MISMATCH
+    load_metadata.assert_not_called()
+    analyze.assert_not_called()
+    assert not window.log_cache
+    extract.assert_called_once()
+    extract.reset_mock()
 
     result = operations.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=True)
 
     assert not result.is_error
     assert result.data["log"]["vehicle_type"] == log_vehicle_type
-    assert pipeline.load_metadata.call_args.args[1:] == (log_vehicle_type, "4.6.0")
-    analysis_inputs = pipeline.analyze.call_args.kwargs
+    assert load_metadata.call_args.args[1:] == (log_vehicle_type, "4.6.0")
+    extract.assert_called_once()
+    analysis_inputs = analyze.call_args.kwargs
     assert analysis_inputs["vehicle_components"] == (components if log_vehicle_type == "ArduPlane" else {})
     assert analysis_inputs["configuration_steps"] == (steps if log_vehicle_type == "ArduPlane" else {})
 
 
 @pytest.mark.parametrize("allow_mismatch", [False, True])
-def test_rover_log_uses_rover_project_inputs(tmp_path: Path, *, allow_mismatch: bool) -> None:
+def test_rover_log_uses_rover_project_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, allow_mismatch: bool) -> None:
     """
     Use a Rover project's inputs for its ArduRover log.
 
@@ -499,17 +543,20 @@ def test_rover_log_uses_rover_project_inputs(tmp_path: Path, *, allow_mismatch: 
     log.touch()
     steps = {"01_setup.param": {"Description": "Rover setup"}}
     project = LogAnalysisInputs("Rover", "4.6.0" if allow_mismatch else "4.5.0", {}, steps, None)
-    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
-    pipeline.extract.return_value = Mock(vehicle_type="ArduRover", firmware_version=(4, 5, 0))
-    pipeline.analyze.return_value = log_summary(0, "")
-    window = WindowContext(lambda: str(tmp_path), lambda: project, analysis=pipeline)
+    extract = Mock(return_value=Mock(vehicle_type="ArduRover", firmware_version=(4, 5, 0)))
+    analyze = Mock(return_value=log_summary(0, ""))
+    load_metadata = Mock(return_value=None)
+    monkeypatch.setattr(backend_log_analysis, "extract_log", extract)
+    monkeypatch.setattr(backend_log_analysis, "analyze_log_data", analyze)
+    monkeypatch.setattr(backend_log_analysis, "load_apm_pdef", load_metadata)
+    window = WindowContext(lambda: str(tmp_path), lambda: project)
     operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
 
     result = operations.amc_analyze_bin_log(log.name, allow_vehicle_mismatch=allow_mismatch)
 
     assert not result.is_error
-    assert pipeline.analyze.call_args.kwargs["configuration_steps"] == steps
-    assert pipeline.load_metadata.call_count == int(allow_mismatch)
+    assert analyze.call_args.kwargs["configuration_steps"] == steps
+    assert load_metadata.call_count == int(allow_mismatch)
 
 
 def test_rover_log_metadata_uses_rover_parameter_names(tmp_path: Path) -> None:
@@ -815,7 +862,7 @@ def test_replaced_log_invalidates_details_even_with_matching_metadata(tmp_path: 
     assert failed.value.code == McpErrorCode.LOG_ANALYSIS_FAILED
 
 
-def test_reanalysis_of_same_path_rejects_an_older_continuation(tmp_path: Path) -> None:
+def test_reanalysis_of_same_path_rejects_an_older_continuation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     Keep a paginated report tied to the analysis that produced it.
 
@@ -825,10 +872,11 @@ def test_reanalysis_of_same_path_rejects_an_older_continuation(tmp_path: Path) -
     """
     log = tmp_path / "flight.bin"
     log.touch()
-    pipeline = create_autospec(LogAnalysisPipeline, instance=True)
-    pipeline.extract.return_value = Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0))
-    pipeline.analyze.side_effect = [log_summary(190, "x" * 3000), log_summary(190, "y" * 3000)]
-    window = WindowContext(lambda: str(tmp_path), lambda: LogAnalysisInputs("", "", {}, {}, None), analysis=pipeline)
+    extract = Mock(return_value=Mock(vehicle_type="ArduCopter", firmware_version=(4, 5, 0)))
+    analyze = Mock(side_effect=[log_summary(190, "x" * 3000), log_summary(190, "y" * 3000)])
+    monkeypatch.setattr(backend_log_analysis, "extract_log", extract)
+    monkeypatch.setattr(backend_log_analysis, "analyze_log_data", analyze)
+    window = WindowContext(lambda: str(tmp_path), lambda: LogAnalysisInputs("", "", {}, {}, None))
     operations = AmcMcpOperations(OperationContext(window, lambda work: work(), Mock(), Mock()))
 
     original = operations.amc_analyze_bin_log(log.name)
@@ -962,6 +1010,54 @@ def test_bridge_reports_busy_without_starting_a_controller_operation(tk_root: "t
     editor.get_remote_files.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("tool_name", "opt_in", "expected_code"),
+    [
+        ("amc_analyze_bin_log", None, McpErrorCode.FILE_NOT_FOUND),
+        ("amc_analyze_bin_log", False, McpErrorCode.FILE_NOT_FOUND),
+        ("amc_analyze_bin_log", True, McpErrorCode.USER_DECLINED),
+        ("amc_analyze_bin_log", True, McpErrorCode.FILE_NOT_FOUND),
+        ("amc_get_log_analysis_details", True, McpErrorCode.FILE_NOT_FOUND),
+    ],
+    ids=["unset", "disabled", "declined", "accepted", "details"],
+)
+def test_log_tools_prompt_only_for_opted_in_analysis(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    opt_in: bool | None,
+    expected_code: McpErrorCode,
+) -> None:
+    """
+    Use the log-analysis setting when dispatching a tool.
+
+    GIVEN: A report window with no analysis yet and a request for a missing log or cached details
+    WHEN: The request arrives with or without the analysis confirmation enabled
+    THEN: Only an opted-in analysis prompts, and a decline stops it before checking the file
+    """
+    monkeypatch.setattr(ProgramSettings, "get_setting", {"mcp_confirmations/log_analysis": opt_in}.get)
+    ask = Mock(return_value=expected_code != McpErrorCode.USER_DECLINED)
+    monkeypatch.setattr(frontend_tkinter_mcp_bridge, "ask_yesno_popup", ask)
+    root = Mock()
+    bridge = TkMcpBridge()
+    window = WindowContext(lambda: str(tmp_path), Mock())
+    tool = next(entry for entry in TOOLS if entry.name == tool_name)
+    analysis = tool_name == "amc_analyze_bin_log"
+    arguments = {"path": "missing.bin"} if analysis else {"analysis_key": "test", "analysis_id": "test"}
+
+    async def dispatch() -> WireResult:
+        pending = asyncio.create_task(bridge.call(tool, arguments, Mock()))
+        await asyncio.sleep(0)
+        root.after.call_args.args[1]()
+        return await asyncio.wait_for(pending, timeout=2)
+
+    with bridge.bind(root, window, {ToolKind.LOG_ANALYSIS: lambda: nullcontext(enter_result=True)}):
+        result = asyncio.run(dispatch())
+
+    assert result.data["code"] == expected_code
+    assert ask.call_count == int(analysis and opt_in is True)
+
+
 def test_failed_worker_releases_tk_variable_while_error_is_retained(tk_root: "tk.Tk") -> None:
     bridge = TkMcpBridge()
     editor = create_autospec(ParameterEditor, instance=True)
@@ -1007,9 +1103,9 @@ def test_failed_worker_releases_future_even_while_traceback_is_retained(
         message = "background operation failed"
         raise RuntimeError(message)
 
-    monkeypatch.setattr(frontend_tkinter_mcp_bridge, "Future", TrackedFuture)
+    monkeypatch.setattr(frontend_tkinter_file_browser_tasks, "Future", TrackedFuture)
     with pytest.raises(RuntimeError, match="background operation failed") as failed:
-        TkMcpBridge._run_worker(tk_root, fail)  # pylint: disable=protected-access
+        frontend_tkinter_file_browser_tasks.run_tk_worker(tk_root, fail)
 
     assert failed.value.__traceback__ is not None
     assert futures[0]() is None

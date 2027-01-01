@@ -551,7 +551,7 @@ class AttitudeSaturationLogAnalysis(BaseLogAnalysisModel):
             return None
         order = np.argsort(mode_time, kind="stable")
         index = np.searchsorted(mode_time[order], time_s, side="right") - 1
-        numbers = mode_number[order][np.clip(index, 0, None)]
+        numbers: np.ndarray = mode_number[order][np.clip(index, 0, None)]
         numbers[index < 0] = -1  # before the first logged mode
         return numbers
 

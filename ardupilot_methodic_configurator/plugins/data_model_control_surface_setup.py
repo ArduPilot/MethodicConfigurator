@@ -396,12 +396,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         result = SaveResult()
         values: dict[str, float] = {}
         for name in names:
-            try:
-                actual = self.flight_controller.fetch_param(name) if self.flight_controller.master is not None else None
-            except (TimeoutError, OSError) as error:
-                logging_warning(_("Could not read %(param)s: %(error)s"), {"param": name, "error": error})
-                actual = None
-            if actual is None or isnan(actual):
+            actual = self._read_from_fc(name)
+            if actual is None:
                 result.unread.append(name)
                 continue
             written = self._live_values.get(name)
@@ -436,12 +432,8 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         if update.status not in (ParameterValueUpdateStatus.UPDATED, ParameterValueUpdateStatus.UNCHANGED):
             return False
         parameter = editor.current_step_parameters.get(name)
-        if parameter is not None:
-            # The value was just read back from the FC. An existing table entry keeps
-            # the FC value from the last download unless it is refreshed here.
-            parameter.set_fc_value(float(value))
-            if not parameter.change_reason:
-                parameter.set_change_reason(change_reason)
+        if parameter is not None and not parameter.change_reason:
+            parameter.set_change_reason(change_reason)
         return True
 
     # ------------------------------------------------------------------ channel discovery
@@ -821,7 +813,14 @@ class ControlSurfaceSetupDataModel:  # pylint: disable=too-many-instance-attribu
         except (TimeoutError, OSError) as error:
             logging_warning(_("Could not read %(param)s: %(error)s"), {"param": param_name, "error": error})
             return None
-        return None if value is None or isnan(value) else value
+        if value is None or isnan(value):
+            return None
+        # Keep the comparison current even if another read prevents staging the batch.
+        if self.parameter_editor is not None:
+            row = self.parameter_editor.current_step_parameters.get(param_name)
+            if row is not None:
+                row.set_fc_value(value)
+        return value
 
     def _accept_tilt_type(self, value: int) -> None:
         """Take a Q_TILT_TYPE read from the FC as current, and as the boot type after an unread reboot."""

@@ -389,6 +389,29 @@ pytest tests/ -k "test_user" -v
 pytest tests/ --durations=10
 ```
 
+### Windows Tkinter tests cannot find init.tcl or tk.tcl
+
+If `tk.Tk()` fails with `_tkinter.TclError: Cannot find a usable init.tcl` or a missing `tk.tcl`,
+point `TCL_LIBRARY` and `TK_LIBRARY` at the directories containing those files.
+Run the following from the repository root in PowerShell, then rerun the affected tests in the same session.
+
+This example uses local Tcl/Tk 9.0.4 libraries. These directories are optional and may be absent from a fresh `.venv`.
+If your paths differ, use libraries that match the Tcl/Tk version linked to your virtual environment's Python.
+
+```powershell
+$libraries = "$PWD\.venv\tcl-tk-review-libraries"
+$tcl = "$libraries\tcl-core-9-0-4\library"
+$tk = "$libraries\tk-core-9-0-4\library"
+if (!(Test-Path -LiteralPath "$tcl\init.tcl") -or !(Test-Path -LiteralPath "$tk\tk.tcl")) {
+    throw "Update the paths to the matching Tcl and Tk library directories first."
+}
+$env:TCL_LIBRARY = $tcl
+$env:TK_LIBRARY = $tk
+.\.venv\Scripts\python.exe -m pytest -q tests/test_frontend_tkinter_parameter_editor.py -k analysis_menu_toggles
+```
+
+Keep these overrides local to the PowerShell session. When Tkinter already starts successfully, use its default library paths.
+
 ### Debugging Failed Tests
 
 ```bash

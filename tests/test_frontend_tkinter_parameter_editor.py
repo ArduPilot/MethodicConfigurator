@@ -22,6 +22,7 @@ from copy import deepcopy
 from functools import partial
 from sys import platform as sys_platform
 from threading import Event, get_ident
+from time import monotonic
 from tkinter import font as tkfont
 from tkinter import ttk
 from types import SimpleNamespace
@@ -35,6 +36,9 @@ import ardupilot_methodic_configurator.frontend_tkinter_parameter_editor as para
 from ardupilot_methodic_configurator.backend_filesystem import Par
 from ardupilot_methodic_configurator.backend_flightcontroller_reconnect import FlightControllerReconnect
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpRequestError
+from ardupilot_methodic_configurator.data_model_mcp_services import AmcMcpServices, ValueChange
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS
 from ardupilot_methodic_configurator.data_model_par_dict import ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import (
     LogAnalysisInputs,
@@ -52,6 +56,7 @@ from ardupilot_methodic_configurator.frontend_tkinter_connection_recovery import
     RecoveryCallbacks,
     RecoveryState,
 )
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import EditorSession, Request
 from ardupilot_methodic_configurator.frontend_tkinter_navigation_lock import NavigationLock
 from ardupilot_methodic_configurator.frontend_tkinter_parameter_editor import (
     ParameterEditorAction,
@@ -331,8 +336,12 @@ def _create_editor(parameter_editor: MagicMock) -> ParameterEditorWindow:  # noq
     editor = ParameterEditorWindow.__new__(ParameterEditorWindow)
     editor.navigation_lock = NavigationLock()
     editor._connection_recovery = None
+    editor._file_browser_window = None
+    editor._log_analysis_running = False
+    editor._external_operation_active = False
     editor.parameter_editor = parameter_editor
     editor.root = MagicMock()
+    editor.root.tk.call.return_value = ""
     _configure_root_stubs(editor.root)
     editor.dpi_scaling_factor = 1.0
     editor.gui_complexity = "normal"
@@ -378,10 +387,15 @@ def _create_editor(parameter_editor: MagicMock) -> ParameterEditorWindow:  # noq
     )
     editor.current_plugin = None
     editor.current_plugin_view = None
-    editor.file_selection_combobox = MagicMock()
-    editor.file_selection_combobox.get.return_value = "01_initial.param"
-    editor.file_selection_combobox.set = MagicMock()
-    editor.file_selection_combobox.__getitem__.return_value = ("01_initial.param",)
+    combo = MagicMock()
+    combo.get.return_value = "01_initial.param"
+
+    def select_file(filename: str) -> None:
+        combo.get.return_value = filename
+
+    combo.set.side_effect = select_file
+    combo.__getitem__.return_value = ("01_initial.param",)
+    editor.file_selection_combobox = combo
     editor.show_only_differences = MagicMock()
     editor.show_only_differences.get.return_value = False
     editor.annotate_params_into_files = MagicMock()
@@ -392,6 +406,7 @@ def _create_editor(parameter_editor: MagicMock) -> ParameterEditorWindow:  # noq
     editor._reset_progress_window = None
     editor.file_upload_progress_window = None
     editor._configured_upload_active = False
+    editor._connection_status = MagicMock()
     editor._param_file_change_active = False
     editor._close_after_configured_upload = False
     editor._close_pending = False
@@ -422,6 +437,16 @@ def _log_data(vehicle_type: str = "ArduPlane", firmware_version: tuple[int, int,
     return log_data
 
 
+def _simulate_step_switch(model: MagicMock) -> None:
+    """Update the active file when a GUI test switches steps through the model double."""
+
+    def switch_step(filename: str, *_args: object, **_kwargs: object) -> tuple[str, bool]:
+        model.current_file = filename
+        return filename, True
+
+    model.handle_param_file_change_workflow.side_effect = switch_step
+
+
 @pytest.fixture
 def parameter_editor() -> MagicMock:
     """Provide a realistic parameter editor data model double."""
@@ -431,9 +456,9 @@ def parameter_editor() -> MagicMock:
     manager.handle_param_file_change_workflow.return_value = ("01_initial.param", True)
     manager.get_plugin.return_value = None
     manager.get_current_component.return_value = None
-    manager.update_vehicle_components.return_value = True
-    manager.preview_connection_change.return_value = None
+    manager.apply_component_changes.return_value = True
     manager.rebuild_current_step_parameters.return_value = ([], [])
+    manager.reconcile_fc_parameter_snapshot.return_value = None
     manager.handle_copy_fc_values_workflow = MagicMock(return_value="close")
     manager.open_documentation_in_browser = MagicMock()
 
@@ -447,8 +472,8 @@ def parameter_editor() -> MagicMock:
                 callback(50, 100)
 
     manager.download_flight_controller_parameters = MagicMock(side_effect=_download_fc_parameters)
-    manager.upload_selected_params_workflow = MagicMock()
     manager.upload_selection = UploadSelection()
+    manager.upload_selected_params_workflow = MagicMock()
     manager.write_summary_files_workflow = MagicMock()
     manager.last_upload_progress_callback = None
     manager.get_log_analysis_context_inputs = MagicMock(
@@ -587,6 +612,19 @@ def test_motor_test_keeps_emergency_keys_and_rejects_external_operations(
         pause.assert_not_called()
 
 
+def test_motor_test_keeps_emergency_keys_during_editor_requests(parameter_editor_window: ParameterEditorWindow) -> None:
+    """An assistant cannot navigate away from active motor controls."""
+    window = parameter_editor_window
+    window.current_plugin = {"name": "motor_test", "placement": "left"}
+    session = EditorSession(window)
+    tool = next(entry for entry in TOOLS if entry.name == "amc_navigate")
+    args = {"editor_session_id": session.session_id, "expected_step": window.parameter_editor.current_file, "target": "next"}
+    with pytest.raises(McpRequestError) as error:
+        session.dispatch(Request(tool, args, monotonic() + 10, MagicMock()))
+    assert error.value.code == "BUSY"
+    assert not window.navigation_lock.locked
+
+
 @pytest.mark.parametrize("uses_controller", [False, True])
 def test_control_surface_setup_keeps_pending_edits_during_external_operations(
     parameter_editor_window: ParameterEditorWindow, *, uses_controller: bool
@@ -642,6 +680,210 @@ def test_external_reservation_releases_navigation_and_plugins_after_failure(
     assert not window._log_analysis_running
     assert not window._external_operation_active
     assert resume.call_count == unlock.call_count == int(uses_controller)
+
+
+@pytest.mark.parametrize("upload_button", ["on_upload_selected_click", "on_upload_selected_and_stay_click"])
+def test_mcp_cannot_change_upload_flags_during_save_prompt(
+    parameter_editor_window: ParameterEditorWindow, upload_button: str
+) -> None:
+    """A queued edit during the upload prompt must leave the user's selection intact."""
+    window = parameter_editor_window
+    session = EditorSession(window, "session")
+    model, _controller, _filesystem = _install_real_step_model(window, {"GAIN": 2.0}, {"GAIN": 1.0})
+    arguments = {"expected_step": model.current_file, "editor_session_id": "session", "flags": {"GAIN": False}}
+
+    def try_edit() -> None:
+        request = Request(
+            next(tool for tool in TOOLS if tool.name == "amc_set_upload_flags"), arguments, monotonic() + 10, MagicMock()
+        )
+        with pytest.raises(McpRequestError) as error:
+            session.dispatch(request)
+        assert error.value.result.data["code"] == "BUSY"
+
+    with (
+        patch.object(window, "write_changes_to_intermediate_parameter_file", side_effect=try_edit) as save,
+        patch.object(model, "ensure_upload_preconditions", return_value=True),
+        patch.object(window, "upload_selected_params", return_value=False),
+    ):
+        getattr(window, upload_button)()
+    save.assert_called_once()
+    assert model.upload_selection.get("GAIN", model.current_step_parameters["GAIN"], fc_connected=True)
+    assert not window.editor_workflow_active
+
+
+@pytest.mark.parametrize("dialog", ["bitmask", "native"])
+def test_mcp_rejects_value_edits_while_dialog_is_open(parameter_editor_window: ParameterEditorWindow, dialog: str) -> None:
+    """A dialog protects the displayed value until the user finishes editing."""
+    window = parameter_editor_window
+    session = EditorSession(window, "session")
+    model, _controller, _filesystem = _install_real_step_model(window, {"GAIN": 2.0}, {"GAIN": 1.0})
+    arguments = {
+        "expected_step": model.current_file,
+        "editor_session_id": "session",
+        "changes": [ValueChange(name="GAIN", value=4.0)],
+    }
+    table = cast("MagicMock", window.parameter_editor_table)
+    table.canvas.yview.return_value = (0, 1)
+    table.bitmask_editor_open = dialog == "bitmask"
+    tk_call = cast("MagicMock", window.root.tk.call)
+    tk_call.return_value = ".__tk__messagebox" if dialog == "native" else ""
+    with pytest.raises(McpRequestError) as error:
+        session.dispatch(
+            Request(
+                next(tool for tool in TOOLS if tool.name == "amc_set_parameter_values"),
+                arguments,
+                monotonic() + 10,
+                MagicMock(),
+            )
+        )
+    assert error.value.result.data["code"] == "BUSY"
+    assert model.current_step_parameters["GAIN"].get_new_value() == 2.0
+
+    table.bitmask_editor_open = False
+    tk_call.return_value = ""
+    session.dispatch(
+        Request(
+            next(tool for tool in TOOLS if tool.name == "amc_set_parameter_values"), arguments, monotonic() + 10, MagicMock()
+        )
+    )
+    assert model.current_step_parameters["GAIN"].get_new_value() == 4.0
+
+
+@pytest.mark.parametrize("action", ["on_previous_click", "on_skip_click", "close_connection_and_quit"])
+def test_mcp_cannot_edit_values_during_save_prompt(parameter_editor_window: ParameterEditorWindow, action: str) -> None:
+    """Only the value reviewed before the save prompt may be written."""
+    window = parameter_editor_window
+    session = EditorSession(window, "session")
+    model, _controller, _filesystem = _install_real_step_model(window, {"GAIN": 2.0}, {"GAIN": 1.0})
+    model.update_parameter_value("GAIN", "3")
+
+    def try_edit(_title: str, _message: str) -> bool:
+        arguments = {
+            "expected_step": model.current_file,
+            "editor_session_id": "session",
+            "changes": [ValueChange(name="GAIN", value=4.0)],
+        }
+        with pytest.raises(McpRequestError) as error:
+            session.dispatch(
+                Request(
+                    next(tool for tool in TOOLS if tool.name == "amc_set_parameter_values"),
+                    arguments,
+                    monotonic() + 10,
+                    MagicMock(),
+                )
+            )
+        assert error.value.result.data["code"] == "BUSY"
+        return True
+
+    with (
+        patch.object(window.ui, "ask_yesno", side_effect=try_edit) as prompt,
+        patch.object(model, "get_previous_non_optional_file", return_value="00_previous.param"),
+        patch.object(model, "get_next_non_optional_file", return_value="02_next.param"),
+        patch.object(model, "handle_param_file_change_workflow", return_value=(model.current_file, True)),
+        patch.object(window, "_present_step_change"),
+        patch.object(model, "_has_component_unsaved_changes", return_value=False),
+        patch.object(model, "_export_current_file") as save,
+    ):
+        getattr(window, action)()
+    prompt.assert_called_once()
+    save.assert_called_once()
+    assert model.current_step_parameters["GAIN"].get_new_value() == 3.0
+    assert not window.editor_workflow_active
+
+
+def test_close_reports_wait_for_mcp_log_analysis(parameter_editor_window: ParameterEditorWindow) -> None:
+    """Closing explains the delay and finishes once the log worker releases the editor."""
+    window = parameter_editor_window
+    with patch.object(window, "_commit_focused_edit_and_offer_save") as save:
+        with window.reserve_operation(uses_controller=False) as acquired:
+            assert acquired
+            window.close_connection_and_quit()
+            status = cast("MagicMock", window._connection_status)
+            status.configure.assert_called_once_with(text="Closing… Waiting for the MCP operation to finish.")
+            status.pack.assert_called_once()
+            window.root.quit.assert_not_called()
+            save.assert_not_called()
+        window.root.after.call_args.args[1]()
+        save.assert_called_once()
+        window.root.quit.assert_called_once()
+
+
+@pytest.mark.parametrize("deferred", [False, True], ids=["immediate", "after-presence-check"])
+def test_mcp_navigation_keeps_the_last_step_open_when_no_differences_remain(
+    parameter_editor_window: ParameterEditorWindow, parameter_editor: MagicMock, deferred: bool
+) -> None:
+    """Navigating to an all-equal final step must not trigger the summary and close workflow."""
+    window = parameter_editor_window
+    session = EditorSession(window, "session")
+    destination = "01_initial.param"
+    arguments = {"expected_step": parameter_editor.current_file, "editor_session_id": "session", "target": "next"}
+    request = Request(next(tool for tool in TOOLS if tool.name == "amc_navigate"), arguments, monotonic() + 10, MagicMock())
+    parameter_editor.get_next_non_optional_file.return_value = destination
+    parameter_editor.get_fc_parameter_presence_candidates.side_effect = None
+    parameter_editor.get_fc_parameter_presence_candidates.return_value = {"ABSENT"} if deferred else set()
+    parameter_editor.get_instructions_popup.return_value = None
+    cast("MagicMock", window.show_only_differences).get.return_value = True
+    table = cast("MagicMock", window.parameter_editor_table)
+    table.options.skip_when_no_differences = True
+
+    def render(show_only_differences: bool, _complexity: str) -> None:
+        assert show_only_differences
+        assert not table.options.skip_when_no_differences
+
+    table.repopulate_table.side_effect = render
+    _simulate_step_switch(parameter_editor)
+    with (
+        patch.object(AmcMcpServices, "amc_get_current_step", return_value={}),
+        patch.object(window, "_update_plugin_layout"),
+        patch.object(window, "_update_inline_component_editor"),
+        patch.object(window, "_update_skip_button_state"),
+        patch.object(window, "_update_previous_button_state"),
+    ):
+        assert session.dispatch(request).data["current_step"] == destination
+        if deferred:
+            table.repopulate_table.assert_not_called()
+            _complete_presence_probe(window)
+
+    table.repopulate_table.assert_called()
+    assert table.options.skip_when_no_differences
+    parameter_editor.handle_write_changes_workflow.assert_called_once()
+    parameter_editor.write_summary_files_workflow.assert_not_called()
+
+
+def test_closing_waits_for_mcp_to_release_the_controller(parameter_editor_window: ParameterEditorWindow) -> None:
+    """
+    Keep the plugin active while an MCP worker owns the controller.
+
+    GIVEN: An MCP operation has paused the plugin and is using the controller.
+    WHEN: The user closes the editor during the operation's Tk wait loop.
+    THEN: Saving, plugin deactivation and quitting happen once, after the operation ends.
+    """
+    window = parameter_editor_window
+    plugin = MagicMock()
+    window.current_plugin_view = plugin
+
+    with patch.object(window, "_commit_focused_edit_and_offer_save") as save:
+        with window.reserve_operation(uses_controller=True) as acquired:
+            assert acquired
+            window.close_connection_and_quit()
+            window.close_connection_and_quit()
+
+            save.assert_not_called()
+            plugin.on_deactivate.assert_not_called()
+            window.root.quit.assert_not_called()
+            window.root.after.assert_called_once()
+
+            # Tk can also run a scheduled shutdown retry inside the worker's wait loop.
+            window.root.after.call_args.args[1]()
+            plugin.on_deactivate.assert_not_called()
+            window.root.quit.assert_not_called()
+
+        assert not window.navigation_lock.locked
+        window.root.after.call_args.args[1]()
+
+    save.assert_called_once_with()
+    plugin.on_deactivate.assert_called_once_with()
+    window.root.quit.assert_called_once_with()
 
 
 def _complete_presence_probe(window: ParameterEditorWindow) -> None:
@@ -2793,7 +3035,7 @@ class TestAnalyseLogClick:
         assert captured_progress_callbacks[0] is not None
 
     def test_analysis_rejects_log_from_different_vehicle_type(self, parameter_editor_window: ParameterEditorWindow) -> None:
-        """A log from a different vehicle type should stop before full log extraction."""
+        """Declining a vehicle mismatch should stop before metadata loading or analysis."""
         parameter_editor_window.ui.askopenfilename = MagicMock(return_value="/fake/log.bin")
         parameter_editor_window.ui.ask_yesno = MagicMock(return_value=False)
         parameter_editor_window.parameter_editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs(
@@ -2826,12 +3068,13 @@ class TestAnalyseLogClick:
         message = parameter_editor_window.ui.ask_yesno.call_args.args[1]
         assert "selected log is from ArduPlane" in message
         assert "currently open vehicle is ArduCopter" in message
+        parameter_editor_window.ui.load_apm_doc.assert_not_called()
         parameter_editor_window.ui.analyze_log_data.assert_not_called()
 
     def test_analysis_rejects_log_from_different_firmware_version(
         self, parameter_editor_window: ParameterEditorWindow
     ) -> None:
-        """A log from a different firmware version should stop before full log extraction."""
+        """Declining a firmware mismatch should stop before metadata loading or analysis."""
         parameter_editor_window.ui.askopenfilename = MagicMock(return_value="/fake/log.bin")
         parameter_editor_window.ui.ask_yesno = MagicMock(return_value=False)
         parameter_editor_window.parameter_editor.get_log_analysis_context_inputs.return_value = LogAnalysisInputs(
@@ -2866,19 +3109,27 @@ class TestAnalyseLogClick:
         assert "currently open vehicle firmware version is 4.6.0" in message
         parameter_editor_window.ui.analyze_log_data.assert_not_called()
 
-    def test_analysis_mismatch_loads_log_metadata_before_analysis(
-        self, parameter_editor_window: ParameterEditorWindow
+    @pytest.mark.parametrize("metadata_available", [True, False])
+    def test_analysis_mismatch_uses_metadata_from_log_firmware(
+        self, parameter_editor_window: ParameterEditorWindow, metadata_available: bool
     ) -> None:
-        """A user-approved mismatch should load log firmware metadata through UI services."""
+        """
+        Analyze an approved mismatch with log-specific metadata.
+
+        GIVEN: A Plane project with mode definitions and a Copter flight log
+        WHEN: The user accepts the mismatch and the metadata load succeeds or returns None
+        THEN: Analysis uses the result of that load, including when metadata is unavailable
+        """
         parameter_editor_window.ui.askopenfilename = MagicMock(return_value="/fake/log.bin")
         parameter_editor_window.ui.ask_yesno = MagicMock(return_value=True)
         parameter_editor_window.ui.extract_log_data = MagicMock(return_value=_log_data("ArduCopter", (4, 6, 3)))
-        parameter_editor_window.ui.load_apm_doc = MagicMock(return_value={"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery"}}})
+        log_doc = {"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery"}}} if metadata_available else None
+        parameter_editor_window.ui.load_apm_doc = MagicMock(return_value=log_doc)
         analyze_log_data = MagicMock(return_value=MagicMock())
         parameter_editor_window.ui.analyze_log_data = analyze_log_data
         parameter_editor_window.parameter_editor.get_vehicle_directory.return_value = "C:/vehicle"
         parameter_editor_window.parameter_editor.get_log_analysis_context_inputs = MagicMock(
-            return_value=LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, None)
+            return_value=LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, {"FLTMODE1": {"values": {0: "Manual"}}})
         )
 
         captured_targets = []
@@ -2906,31 +3157,10 @@ class TestAnalyseLogClick:
             check_done()
 
         parameter_editor_window.ui.load_apm_doc.assert_called_once_with("C:/vehicle", "ArduCopter", "4.6.3")
-        assert analyze_log_data.call_args.kwargs["apm_doc"] == {"LOG_BITMASK": {"fields": {"Bitmask": "9:Battery"}}}
+        assert analyze_log_data.call_args.kwargs["apm_doc"] is log_doc
         assert parameter_editor_window._test_progress_windows[0].destroy.call_count == 1  # type: ignore[attr-defined]
         assert parameter_editor_window._test_progress_windows[1].destroy.call_count == 1  # type: ignore[attr-defined]
         mock_thread.assert_called_once()
-
-    def test_accepted_mismatch_with_unavailable_metadata_uses_numeric_modes(
-        self, parameter_editor_window: ParameterEditorWindow
-    ) -> None:
-        """
-        Keep the unrelated project's mode names out of the report.
-
-        GIVEN: A Plane project with mode definitions and a Copter flight log
-        WHEN: The user accepts the mismatch and the metadata download returns None
-        THEN: The Copter analysis receives no mode definitions
-        """
-        window = parameter_editor_window
-        inputs = LogAnalysisInputs("ArduPlane", "4.5.5", {}, {}, {"FLTMODE1": {"values": {0: "Manual"}}})
-        window.parameter_editor.get_log_analysis_context_inputs = MagicMock(return_value=inputs)
-        window.ui.ask_yesno = MagicMock(return_value=True)
-        window.ui.load_apm_doc = MagicMock(return_value=None)
-
-        resolved = window._resolve_log_analysis_inputs("ArduCopter", (4, 6, 3), inputs)
-
-        assert resolved is not None
-        assert resolved.apm_doc is None
 
     def test_analysis_mismatch_metadata_failure_destroys_each_progress_once(
         self, parameter_editor_window: ParameterEditorWindow
@@ -4213,8 +4443,8 @@ class TestPluginLayoutLifecycle:
                 assert parameter_editor.current_file == "01_initial.param"
                 assert not editor._configured_upload_active
                 editor._on_component_data_changed()
-                parameter_editor.update_vehicle_components.assert_called_once_with(components)
-                parameter_editor.rebuild_current_step_parameters.assert_called_once_with(())
+                parameter_editor.apply_component_changes.assert_called_once()
+                assert parameter_editor.apply_component_changes.call_args.args[0] == components
                 load_plugin.assert_not_called()
                 assert editor.current_plugin_view is None
                 if fail:
@@ -5931,17 +6161,14 @@ class TestSkipButtonWorkflows:
         """Skip button selects the next file when workflow returns one."""
         param_editor_mock = cast("MagicMock", parameter_editor_window.parameter_editor)
         param_editor_mock.get_next_non_optional_file.return_value = "02_next.param"
+        _simulate_step_switch(param_editor_mock)
 
-        with (
-            patch.object(parameter_editor_window, "write_changes_to_intermediate_parameter_file") as mock_write,
-            patch.object(parameter_editor_window, "on_param_file_combobox_change") as mock_change,
-        ):
-            parameter_editor_window.on_skip_click()
+        parameter_editor_window.on_skip_click()
 
-        mock_write.assert_called_once()
+        param_editor_mock.handle_write_changes_workflow.assert_called_once()
         combobox_mock = cast("MagicMock", parameter_editor_window.file_selection_combobox)
         combobox_mock.set.assert_called_once_with("02_next.param")
-        mock_change.assert_called_once_with(None)
+        assert param_editor_mock.current_file == "02_next.param"
 
     def test_skip_button_disabled_in_simple_mode(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """Simple mode with required step keeps skip button disabled when FC connected."""
@@ -5979,22 +6206,21 @@ class TestSkipButtonWorkflows:
         parameter_editor_window.previous_button = MagicMock()
         combobox_mock = cast("MagicMock", parameter_editor_window.file_selection_combobox)
         combobox_mock.get.return_value = "02_current.param"
-        parameter_editor_window.parameter_editor.get_previous_non_optional_file.return_value = "01_first.param"
+        model = cast("MagicMock", parameter_editor_window.parameter_editor)
+        model.get_previous_non_optional_file.return_value = "01_first.param"
+        _simulate_step_switch(model)
+        model.current_file = "02_current.param"
 
         # Act
-        with (
-            patch.object(parameter_editor_window, "write_changes_to_intermediate_parameter_file") as mock_write,
-            patch.object(parameter_editor_window, "on_param_file_combobox_change") as mock_change,
-        ):
-            parameter_editor_window.on_previous_click()
+        parameter_editor_window.on_previous_click()
 
         # Assert
-        mock_write.assert_called_once()
-        parameter_editor_window.parameter_editor.get_previous_non_optional_file.assert_called_once_with(
+        model.handle_write_changes_workflow.assert_called_once()
+        model.get_previous_non_optional_file.assert_any_call(
             current_file="02_current.param", gui_complexity=parameter_editor_window.gui_complexity
         )
         combobox_mock.set.assert_called_once_with("01_first.param")
-        mock_change.assert_called_once_with(None)
+        assert model.current_file == "01_first.param"
 
     def test_previous_button_disabled_for_first_file(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """
@@ -6031,22 +6257,18 @@ class TestSkipButtonWorkflows:
         parameter_editor_window.gui_complexity = "simple"
         combobox_mock = cast("MagicMock", parameter_editor_window.file_selection_combobox)
         combobox_mock.get.return_value = "03_current.param"
-        parameter_editor_window.parameter_editor.get_previous_non_optional_file.return_value = "01_required.param"
+        model = cast("MagicMock", parameter_editor_window.parameter_editor)
+        model.get_previous_non_optional_file.return_value = "01_required.param"
+        _simulate_step_switch(model)
 
         # Act (When): Navigate to the preceding configuration step.
-        with (
-            patch.object(parameter_editor_window, "write_changes_to_intermediate_parameter_file") as mock_write,
-            patch.object(parameter_editor_window, "on_param_file_combobox_change") as mock_change,
-        ):
-            parameter_editor_window.on_previous_click()
+        parameter_editor_window.on_previous_click()
 
         # Assert (Then): The optional step is not selected or shown.
-        parameter_editor_window.parameter_editor.get_previous_non_optional_file.assert_called_once_with(
-            current_file="03_current.param", gui_complexity="simple"
-        )
-        mock_write.assert_called_once()
+        model.get_previous_non_optional_file.assert_called_once_with(current_file="03_current.param", gui_complexity="simple")
+        model.handle_write_changes_workflow.assert_called_once()
         combobox_mock.set.assert_called_once_with("01_required.param")
-        mock_change.assert_called_once_with(None)
+        assert model.current_file == "01_required.param"
 
 
 class TestExportFcParamsShortcut:
@@ -6291,19 +6513,20 @@ class TestStepInstructionsPopupWorkflows:
         """
         editor = parameter_editor_window
         param_editor_mock = cast("MagicMock", editor.parameter_editor)
-        param_editor_mock.current_file = "01_first.param"
         param_editor_mock.get_instructions_popup.return_value = {"type": "info", "msg": "Test info message"}
+        _simulate_step_switch(param_editor_mock)
         events: list[str] = []
         editor._pending_fc_value_copy_file = "01_first.param"
-        editor._pending_step_instructions_file = "01_first.param"
 
         with (
+            patch.object(editor, "_queue_parameter_presence_check", return_value=True),
             patch.object(editor, "_should_copy_fc_values_to_file", side_effect=lambda _f: events.append("copy") or True),
             patch.object(editor, "_should_upload_file_to_fc", return_value=True),
             patch.object(editor, "repopulate_parameter_table"),
         ):
             param_editor_mock.complete_param_file_change.side_effect = lambda *_args: events.append("transfer")
             cast("MagicMock", editor.ui.show_info).side_effect = lambda *_args: events.append("instructions")
+            editor.navigate_to_step("01_first.param")
             editor._finish_parameter_presence_check()
 
         assert events == ["copy", "transfer", "instructions"]
@@ -6320,23 +6543,26 @@ class TestStepInstructionsPopupWorkflows:
         """
         editor = parameter_editor_window
         param_editor_mock = cast("MagicMock", editor.parameter_editor)
-        param_editor_mock.current_file = "01_current.param"
         param_editor_mock.get_instructions_popup.side_effect = lambda f: {"type": "info", "msg": f"instructions for {f}"}
-        editor._pending_step_instructions_file = "01_current.param"
-
-        def skip_to_next_step() -> None:
-            editor._pending_step_instructions_file = "02_next.param"
-            editor._parameter_presence_file = "02_next.param"
+        _simulate_step_switch(param_editor_mock)
+        param_editor_mock.get_next_non_optional_file.return_value = "02_next.param"
 
         with (
+            patch.object(editor, "_queue_parameter_presence_check", return_value=True),
             patch.object(editor, "_release_parameter_presence_access"),
             patch.object(editor, "_update_plugin_layout"),
-            patch.object(editor, "repopulate_parameter_table", side_effect=skip_to_next_step),
+            patch.object(editor, "repopulate_parameter_table", side_effect=editor.on_skip_click) as render,
         ):
+            editor.navigate_to_step("01_current.param")
+            editor._finish_parameter_presence_check()
+            show_info = cast("MagicMock", editor.ui.show_info)
+            show_info.assert_not_called()
+            assert param_editor_mock.current_file == "02_next.param"
+
+            render.side_effect = None
             editor._finish_parameter_presence_check()
 
-        shown = [call.args[1] for call in cast("MagicMock", editor.ui.show_info).call_args_list]
-        assert "instructions for 02_next.param" not in shown
+        show_info.assert_called_once_with("Step Instructions", "instructions for 02_next.param")
 
     def test_user_sees_info_popup_when_instructions_exist(self, parameter_editor_window: ParameterEditorWindow) -> None:
         """
@@ -6348,6 +6574,7 @@ class TestStepInstructionsPopupWorkflows:
         """
         param_editor_mock = cast("MagicMock", parameter_editor_window.parameter_editor)
         param_editor_mock.get_instructions_popup.return_value = {"type": "info", "msg": "Test info message"}
+        _simulate_step_switch(param_editor_mock)
 
         parameter_editor_window.on_param_file_combobox_change(None)
 
@@ -6365,6 +6592,7 @@ class TestStepInstructionsPopupWorkflows:
         """
         param_editor_mock = cast("MagicMock", parameter_editor_window.parameter_editor)
         param_editor_mock.get_instructions_popup.return_value = {"type": "warning", "msg": "Test warning message"}
+        _simulate_step_switch(param_editor_mock)
 
         parameter_editor_window.on_param_file_combobox_change(None)
 
@@ -6415,7 +6643,9 @@ class TestInlineComponentEditorCallbacks:
             "LocalFilesystem", SimpleNamespace(vehicle_components_fs=SimpleNamespace(data=stored))
         )
         synchronizer._config_step_processor = SimpleNamespace(variables={"vehicle_components": stored["Components"]})
-        parameter_editor.update_vehicle_components.side_effect = synchronizer.update_vehicle_components
+        parameter_editor.apply_component_changes.side_effect = lambda components, *_args, **_kwargs: (
+            synchronizer.update_vehicle_components(components)
+        )
         editor = _create_editor(parameter_editor)
         editor.repopulate_parameter_table = MagicMock()
         editor._update_plugin_layout = MagicMock()
@@ -6501,18 +6731,17 @@ class TestInlineComponentEditorCallbacks:
             assert parent.winfo_children() == [placeholder]
             assert editor.current_plugin_view is None
             assert sum("Plugin requires flight controller connection" in record.message for record in caplog.records) == 1
-            assert parameter_editor.update_vehicle_components.call_count == 5
+            assert parameter_editor.apply_component_changes.call_count == 5
         finally:
             parent.destroy()
 
     def test_component_data_change_calls_update_and_refresh(self, parameter_editor: MagicMock) -> None:
         """
-        Callback delegates sync to update_vehicle_components() and triggers a refresh.
+        Callback delegates sync to apply_component_changes() and triggers a refresh.
 
         GIVEN: An inline component editor whose data_model contains updated component data
         WHEN: _on_component_data_changed() is called
-        THEN: update_vehicle_components() is called with the editor's component dict
-        AND: rebuild_current_step_parameters() is called on the data model
+        THEN: apply_component_changes() is called with the editor's component dict
         AND: The parameter table is repopulated
         """
         editor = _create_editor(parameter_editor)
@@ -6528,8 +6757,8 @@ class TestInlineComponentEditorCallbacks:
 
         editor._on_component_data_changed()
 
-        parameter_editor.update_vehicle_components.assert_called_once_with(updated_components)
-        parameter_editor.rebuild_current_step_parameters.assert_called_once()
+        parameter_editor.apply_component_changes.assert_called_once()
+        assert parameter_editor.apply_component_changes.call_args.args[0] == updated_components
         parameter_editor.get_plugin.assert_called_once_with("09_esc_telemetry.param")
         editor._update_plugin_layout.assert_called_once_with({"name": "esc_rpm_scale", "placement": "left"})
         editor.repopulate_parameter_table.assert_called_once()
@@ -6541,7 +6770,7 @@ class TestInlineComponentEditorCallbacks:
         GIVEN: inline_component_editor is None (no inline editor active for this step)
         WHEN: _on_component_data_changed() is called
         THEN: No AttributeError is raised
-        AND: rebuild_current_step_parameters() is NOT called (no data to sync)
+        AND: apply_component_changes() is NOT called (no data to sync)
         AND: The parameter table is NOT repopulated
         """
         editor = _create_editor(parameter_editor)
@@ -6550,7 +6779,7 @@ class TestInlineComponentEditorCallbacks:
 
         editor._on_component_data_changed()
 
-        parameter_editor.rebuild_current_step_parameters.assert_not_called()
+        parameter_editor.apply_component_changes.assert_not_called()
         editor.repopulate_parameter_table.assert_not_called()
 
     def test_component_data_change_skips_refresh_when_sync_cannot_update(self, parameter_editor: MagicMock) -> None:
@@ -6560,12 +6789,12 @@ class TestInlineComponentEditorCallbacks:
         GIVEN: vehicle_components_fs.data is None (file was never loaded)
         WHEN: _on_component_data_changed() is called
         THEN: No AttributeError is raised
-        AND: update_vehicle_components() is called (it handles None internally)
-        AND: rebuild_current_step_parameters() is not called
+        AND: apply_component_changes() is called (it handles None internally)
+        AND: The table is not refreshed
         """
         editor = _create_editor(parameter_editor)
         editor.repopulate_parameter_table = MagicMock()
-        parameter_editor.update_vehicle_components.return_value = False
+        parameter_editor.apply_component_changes.return_value = False
 
         mock_inline_editor = MagicMock()
         mock_inline_editor.get_component_data.return_value = {"Components": {"Battery": {}}}
@@ -6573,8 +6802,7 @@ class TestInlineComponentEditorCallbacks:
 
         editor._on_component_data_changed()
 
-        parameter_editor.update_vehicle_components.assert_called_once()
-        parameter_editor.rebuild_current_step_parameters.assert_not_called()
+        parameter_editor.apply_component_changes.assert_called_once()
         editor.repopulate_parameter_table.assert_not_called()
 
     def test_component_data_change_is_skipped_when_already_updating(self, parameter_editor: MagicMock) -> None:
@@ -6583,8 +6811,7 @@ class TestInlineComponentEditorCallbacks:
 
         GIVEN: _updating_inline_editor is True (callback is already executing)
         WHEN: _on_component_data_changed() is called again
-        THEN: update_vehicle_components() is NOT called a second time
-        AND: rebuild_current_step_parameters() is NOT called a second time
+        THEN: apply_component_changes() is NOT called a second time
         """
         editor = _create_editor(parameter_editor)
         editor.repopulate_parameter_table = MagicMock()
@@ -6596,8 +6823,7 @@ class TestInlineComponentEditorCallbacks:
 
         editor._on_component_data_changed()
 
-        parameter_editor.update_vehicle_components.assert_not_called()
-        parameter_editor.rebuild_current_step_parameters.assert_not_called()
+        parameter_editor.apply_component_changes.assert_not_called()
         editor.repopulate_parameter_table.assert_not_called()
 
 
@@ -7072,12 +7298,11 @@ def test_recovery_refreshes_fc_cells_without_advancing_or_overwriting_edits(
     editor = monitored_editor
     parameter = ArduPilotParameter("TEST_GAIN", Par(new_value, "Keep this reason"), fc_value=1.0)
     parameters = {parameter.name: parameter}
-    editor.parameter_editor.current_step_parameters = parameters
-    editor.parameter_editor.flight_controller.fc_parameters = (
-        {parameter.name: refreshed_value} if refreshed_value is not None else {"OTHER_GAIN": 4.0}
-    )
+    model, controller, _filesystem = _install_real_step_model(editor, {}, {parameter.name: 1.0})
+    model.current_step_parameters = parameters
+    controller.fc_parameters = {parameter.name: refreshed_value} if refreshed_value is not None else {"OTHER_GAIN": 4.0}
     editor.show_only_differences.get.return_value = True
-    table = ParameterEditorTable(root, editor.parameter_editor, editor, parameters=parameters)
+    table = ParameterEditorTable(root, model, editor, parameters=parameters)
     editor.parameter_editor_table = table
     editor._connection_recovery._worker = MagicMock()
     editor._connection_recovery._worker.is_alive.return_value = False
@@ -7162,14 +7387,14 @@ def test_user_can_close_bitmask_editor_after_recovery_repaints_rows(
         "TEST_OPTIONS", Par(1, "Keep this reason"), metadata={"Bitmask": {0: "First", 1: "Second"}}, fc_value=1
     )
     parameters = {parameter.name: parameter}
-    editor.parameter_editor.current_step_parameters = parameters
-    editor.parameter_editor.flight_controller.fc_parameters = {parameter.name: 3}
-    editor.parameter_editor.update_parameter_object.side_effect = ParameterEditor.update_parameter_object
+    model, controller, _filesystem = _install_real_step_model(editor, {}, {parameter.name: 1.0})
+    model.current_step_parameters = parameters
+    controller.fc_parameters = {parameter.name: 3.0}
     with patch(
         "ardupilot_methodic_configurator.frontend_tkinter_parameter_editor_table.UsagePopupWindow.should_display",
         return_value=False,
     ):
-        table = ParameterEditorTable(root, editor.parameter_editor, editor, parameters=parameters)
+        table = ParameterEditorTable(root, model, editor, parameters=parameters)
         editor.parameter_editor_table = table
         table.repopulate_table(show_only_differences=False, gui_complexity=editor.gui_complexity)
         entry = table._new_value_widgets[parameter.name]

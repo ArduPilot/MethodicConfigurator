@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 # from sys import exit as sys_exit
+import stat
 from argparse import Action, ArgumentParser, Namespace
 from collections.abc import Mapping, Sequence
 from copy import copy, deepcopy
@@ -32,6 +33,8 @@ from platform import system as platform_system
 from re import compile as re_compile
 from shutil import Error as shutil_Error
 from shutil import copy2 as shutil_copy2
+from shutil import copyfile as shutil_copyfile
+from shutil import copymode as shutil_copymode
 from shutil import copytree as shutil_copytree
 from shutil import rmtree as shutil_rmtree
 from shutil import which as shutil_which
@@ -84,11 +87,50 @@ TOOLTIP_MAX_LENGTH = 105
 PARAMETER_FILES_VERSION_KEY = "Parameter files firmware version"
 
 
+def publish_parameter_snapshots(source: Path, destination: Path) -> None:
+    """Stage both files on the destination volume and undo a partial replacement on failure."""
+    with TemporaryDirectory(dir=destination) as staging:
+        pending: list[tuple[Path, Path, Path | None]] = []
+        for filename in ("complete.param", "00_default.param"):
+            snapshot = source / filename
+            if not snapshot.is_file():
+                continue
+            target = destination / filename
+            staged = Path(staging) / filename
+            backup = None
+            if target.exists():
+                if not target.stat().st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH):
+                    raise PermissionError(target)
+                backup = staged.with_suffix(".bak")
+                shutil_copy2(target, backup)
+            shutil_copyfile(snapshot, staged)
+            if backup is not None:
+                shutil_copymode(backup, staged)
+            pending.append((staged, target, backup))
+
+        replaced: list[tuple[Path, Path | None]] = []
+        try:
+            for staged, target, backup in pending:
+                staged.replace(target)
+                replaced.append((target, backup))
+        except OSError:
+            for target, backup in reversed(replaced):
+                if backup is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    backup.replace(target)
+            raise
+
+
 def is_configuration_step_filename(filename: str) -> bool:
     """Distinguish project steps from numbered files used as loader inputs."""
     return filename not in {"00_default.param", "01_ignore_readonly.param"} and bool(
         _PARAMETER_FILE_PATTERN.fullmatch(filename)
     )
+
+
+class ProjectVehicleTypeMismatchError(ValueError):
+    """The project's firmware family differs from the connected controller's."""
 
 
 def validate_project_vehicle_type(vehicle_dir: str, connected_type: str) -> str:
@@ -135,7 +177,7 @@ def validate_project_vehicle_type(vehicle_dir: str, connected_type: str) -> str:
     if project_type and families.get(project_type, project_type) != families.get(controller_type, controller_type):
         msg = _("Project vehicle type {project_type} does not match connected flight controller type {connected_type}.")
         msg = msg.format(project_type=firmware_type, connected_type=connected_type)
-        raise ValueError(msg)
+        raise ProjectVehicleTypeMismatchError(msg)
     return project_type
 
 
@@ -1122,7 +1164,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         except Exception as e:  # pylint: disable=broad-except
             logging_error(_("Error writing last uploaded filename: %s"), e)
 
-    def __read_last_uploaded_filename(self) -> str:
+    def read_last_uploaded_filename(self) -> str:
         try:
             with open(os_path.join(self.vehicle_dir, "last_uploaded_filename.txt"), encoding="utf-8") as file:
                 return file.read().strip()
@@ -1165,7 +1207,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
             start_file = files[-1]
             info_msg = _("Fewer than three files available; starting with the last file.")
 
-        last_uploaded_filename = self.__read_last_uploaded_filename()
+        last_uploaded_filename = self.read_last_uploaded_filename()
         if last_uploaded_filename:
             logging_info(_("Last uploaded file was %s."), last_uploaded_filename)
         else:
@@ -1202,7 +1244,7 @@ class LocalFilesystem(VehicleComponents, ConfigurationSteps, ProgramSettings):  
         overwrite_existing_file: bool = False,
         even_if_last_uploaded_filename_exists: bool = True,
     ) -> None:
-        if (even_if_last_uploaded_filename_exists or not self.__read_last_uploaded_filename()) and (
+        if (even_if_last_uploaded_filename_exists or not self.read_last_uploaded_filename()) and (
             overwrite_existing_file or not self.vehicle_configuration_file_exists(filename)
         ):
             param_dict_as_par = ParDict({param: Par(float(value), "") for param, value in param_dict.items()})

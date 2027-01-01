@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 import pytest
 from pymavlink import mavutil
 
+from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import ArduPilotParameter
 from ardupilot_methodic_configurator.data_model_par_dict import Par, ParDict
 from ardupilot_methodic_configurator.data_model_parameter_editor import ParameterEditor
@@ -37,6 +38,7 @@ from ardupilot_methodic_configurator.plugins.plugin_protocol import PluginPauseR
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from pathlib import Path
 
     from pytest_mock import MockerFixture
 
@@ -84,16 +86,41 @@ def test_simple_calibration_copy_set_includes_trim_and_all_imu_naming_schemes() 
 
 
 @pytest.fixture
-def calibration_readback(mocker) -> SimpleNamespace:
-    """Provide a display-independent view with real staged parameters and stale-step detection."""
-    editor = ParameterEditor.__new__(ParameterEditor)
-    values = {"INS_ACCOFFS_X": 0.1, "INS_ACC1_CALTEMP": 20.0, "INS4_ACC_CALTEMP": 21.0, "INS_ACCEL_FILTER": 42.0}
-    editor._flight_controller = SimpleNamespace(fc_parameters=dict(values))
-    editor.current_file = "16_accelerometer_calibration.param"
-    editor._local_filesystem = SimpleNamespace(
-        file_parameters={"temperature_only.param": ParDict({"INS_ACC1_CALTEMP": Par(20.0)})}
+def calibration_editor(tmp_path: Path) -> ParameterEditor:
+    """Open a calibration step with old measurements and an unrelated unsaved filter edit."""
+    step = "16_accelerometer_calibration.param"
+    filesystem = LocalFilesystem(
+        str(tmp_path),
+        "ArduCopter",
+        "4.6.3",
+        allow_editing_template_files=False,
+        save_component_to_system_templates=False,
+        load_project=False,
     )
-    editor.current_step_parameters = {name: ArduPilotParameter(name, Par(value)) for name, value in values.items()}
+    values = {
+        "INS_ACCOFFS_X": 0.1,
+        "INS_ACC2SCAL_Y": 1.0,
+        "INS_ACC1_CALTEMP": 20.0,
+        "INS4_ACC_CALTEMP": 21.0,
+        "AHRS_TRIM_X": 0.0,
+        "INS_ACCEL_FILTER": 20.0,
+    }
+    filesystem.file_parameters = {
+        step: ParDict.from_float_dict(values),
+        "other.param": ParDict({"AHRS_TRIM_X": Par(0)}),
+        "temperature_only.param": ParDict({"INS_ACC1_CALTEMP": Par(20)}),
+    }
+    controller = MagicMock(fc_parameters=values, parameter_download_complete=True)
+    editor = ParameterEditor(step, controller, filesystem)
+    editor.rebuild_current_step_parameters()
+    editor.update_parameter_value("INS_ACCEL_FILTER", "42")
+    return editor
+
+
+@pytest.fixture
+def calibration_readback(mocker: MockerFixture, calibration_editor: ParameterEditor) -> SimpleNamespace:
+    """Provide a display-independent view with real staged parameters and stale-step detection."""
+    editor = calibration_editor
     view = object.__new__(AccelerometerCalibrationView)
     view.model = MagicMock(spec=AccelerometerCalibrationDataModel)
     view.model.start_simple_calibration.return_value = (True, "Calibration successful")
@@ -125,14 +152,17 @@ def test_calibration_stages_temperatures_and_reports_temperature_only_stale_step
     THEN: The measured temperatures are staged and the stale file is reported without changing it
     """
     fixture = calibration_readback
-    editor = fixture.editor
-    downloaded_values = dict(editor.fc_parameters, INS_ACC1_CALTEMP=30.0, INS4_ACC_CALTEMP=31.0, INS_ACCEL_FILTER=20.0)
+    editor: ParameterEditor = fixture.editor
+    downloaded_values = dict(editor.fc_parameters, INS_ACCOFFS_X=0.2, INS_ACC1_CALTEMP=30.0, INS4_ACC_CALTEMP=31.0)
 
     def download(*, redownload: bool, response_timeout: float | None = None) -> tuple[dict[str, float], dict[str, float]]:
         assert redownload
         assert response_timeout == (2.0 if calibration == "failed_ack" else None)
-        editor._flight_controller.fc_parameters = downloaded_values
-        return downloaded_values, {}
+        controller = editor.flight_controller
+        assert isinstance(controller, MagicMock)
+        controller.fc_parameters = downloaded_values
+        controller.download_params.return_value = (downloaded_values, {})
+        return editor.download_flight_controller_parameters(response_timeout=response_timeout)
 
     fixture.view.base_window.download_flight_controller_parameters.side_effect = download
     if calibration == "full":
@@ -141,6 +171,8 @@ def test_calibration_stages_temperatures_and_reports_temperature_only_stale_step
         fixture.view.model.start_simple_calibration.return_value = (calibration == "simple", "Calibration result")
         fixture.view._on_simple_calibration()
 
+    assert editor.current_step_parameters["INS_ACCOFFS_X"].get_new_value() == 0.2
+    assert not editor.current_step_parameters["INS_ACCOFFS_X"].is_different_from_fc
     assert editor.current_step_parameters["INS_ACC1_CALTEMP"].get_new_value() == 30.0
     assert editor.current_step_parameters["INS4_ACC_CALTEMP"].get_new_value() == 31.0
     assert editor.current_step_parameters["INS_ACCEL_FILTER"].get_new_value() == 42.0
@@ -533,7 +565,9 @@ class TestFullCalibrationStart:
 class TestFullCalibrationPolling:
     """Test the tkinter after() polling loop that drives the wizard."""
 
-    def test_successful_full_calibration_stages_measured_values_for_later_upload(self, view_with_model) -> None:
+    def test_successful_full_calibration_stages_measured_values_for_later_upload(
+        self, view_with_model, calibration_editor: ParameterEditor
+    ) -> None:
         """
         Completing full calibration preserves the measured results in the staged upload values.
 
@@ -542,23 +576,9 @@ class TestFullCalibrationPolling:
         THEN: Calibration results are staged, the filter edit survives, and other stale steps are reported
         """
         fixture = view_with_model
-        editor = ParameterEditor.__new__(ParameterEditor)
-        editor._flight_controller = SimpleNamespace(fc_parameters={"INS_ACCOFFS_X": 0.1})
-        editor.current_file = "16_accelerometer_calibration.param"
-        editor._local_filesystem = SimpleNamespace(
-            file_parameters={
-                "other.param": ParDict({"AHRS_TRIM_X": Par(0)}),
-                "temperature_only.param": ParDict({"INS_ACC1_CALTEMP": Par(20)}),
-            }
-        )
-        staged_values = {
-            "INS_ACCOFFS_X": 0.1,
-            "INS_ACC2SCAL_Y": 1.0,
-            "INS_ACC1_CALTEMP": 20.0,
-            "AHRS_TRIM_X": 0.0,
-            "INS_ACCEL_FILTER": 42.0,
-        }
-        editor.current_step_parameters = {name: ArduPilotParameter(name, Par(value)) for name, value in staged_values.items()}
+        editor = calibration_editor
+        controller = editor.flight_controller
+        assert isinstance(controller, MagicMock)
         fixture.base_window.parameter_editor = editor
         downloaded_values = {
             "INS_ACCOFFS_X": 0.2,
@@ -571,8 +591,9 @@ class TestFullCalibrationPolling:
 
         def download(*, redownload: bool) -> tuple[dict[str, float], dict[str, float]]:
             assert redownload
-            editor._flight_controller.fc_parameters = downloaded_values
-            return downloaded_values, {}
+            controller.fc_parameters = downloaded_values
+            controller.download_params.return_value = (downloaded_values, {})
+            return editor.download_flight_controller_parameters()
 
         fixture.base_window.download_flight_controller_parameters.side_effect = download
         fixture.model.poll_for_next_position.return_value = mavutil.mavlink.ACCELCAL_VEHICLE_POS_SUCCESS

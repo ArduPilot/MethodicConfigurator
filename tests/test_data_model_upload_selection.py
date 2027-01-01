@@ -93,6 +93,17 @@ def test_selected_names_lists_only_selected_parameters() -> None:
     assert selection.selected_names(params, fc_connected=True) == ["ROLL_P"]
 
 
+def test_excluding_a_disabled_port_does_not_exclude_the_returning_protocol() -> None:
+    """GIVEN a disabled port is excluded, WHEN its active protocol returns, THEN it uses the default selection."""
+    selection = UploadSelection()
+    selection.follow_rename("SERIAL1_PROTOCOL", "SERIAL2_PROTOCOL")
+    selection.set("SERIAL1_PROTOCOL", selected=False)
+
+    selection.follow_rename("SERIAL2_PROTOCOL", "SERIAL1_PROTOCOL")
+
+    assert selection.get("SERIAL1_PROTOCOL", None, fc_connected=True)
+
+
 def test_forgotten_parameter_falls_back_to_default() -> None:
     """Given a deleted parameter with a cleared choice, when it is recreated, then the default rule applies again."""
     selection = UploadSelection()
@@ -113,3 +124,33 @@ def test_reset_clears_choices_and_bulk_state() -> None:
     selection.reset()
 
     assert selection.get("ROLL_P", param, fc_connected=True) is True
+
+
+def test_hidden_choices_are_remembered_across_simple_mode_and_filter_changes() -> None:
+    """Simple mode includes every project row without changing the choices used when the column returns."""
+    selection = UploadSelection()
+    params = {name: ArduPilotParameter(name, Par(2), fc_value=1) for name in ("ROLL_P", "PITCH_P")}
+    selection.set("PITCH_P", selected=False)
+    visible = {"PITCH_P"}
+
+    assert selection.selected_names(params, fc_connected=True, visible_names=visible) == []
+    assert selection.selected_names(params, fc_connected=True, visible_names=visible, simple=True) == list(params)
+    assert selection.selected_names(params, fc_connected=True, visible_names=params.keys()) == ["ROLL_P"]
+
+
+def test_bulk_differences_exclude_unknown_and_readonly_rows_and_header_remembers_the_bulk_action() -> None:
+    """A later individual edit leaves the next header click tied to the last bulk action."""
+    selection = UploadSelection()
+    params = {
+        "CHANGED": ArduPilotParameter("CHANGED", Par(2), fc_value=1),
+        "UNKNOWN": ArduPilotParameter("UNKNOWN", Par(2)),
+        "LOCKED": ArduPilotParameter("LOCKED", Par(2), {"ReadOnly": True}, fc_value=1),
+    }
+    selection.select_writable(params, "different_from_fc")
+    assert selection.selected_names(params, fc_connected=True) == ["CHANGED"]
+
+    selection.set("CHANGED", selected=False)
+    selection.toggle_all(params)
+    assert selection.selected_names(params, fc_connected=True) == []
+    selection.toggle_all(params)
+    assert selection.selected_names(params, fc_connected=True, external=True) == ["CHANGED", "UNKNOWN"]

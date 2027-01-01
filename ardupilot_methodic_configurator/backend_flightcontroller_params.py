@@ -102,6 +102,7 @@ class FlightControllerParams:
         self._connection_manager: FlightControllerConnectionProtocol = connection_manager
         # Use provided fc_parameters dict or create new one
         self.fc_parameters: dict[str, float] = fc_parameters if fc_parameters is not None else {}
+        self.download_complete = False
         self._default_system_id: tuple[MavlinkConnection, str | tuple[int, int], int] | None = None
 
     def _is_current(self, master: "MavlinkConnection", target: tuple[int, int]) -> bool:
@@ -147,6 +148,11 @@ class FlightControllerParams:
             return source[0] == target_system
         return source == target
 
+    def _cache_download(self, parameters: dict[str, float]) -> None:
+        """Only a successful full download establishes which parameters are missing."""
+        self.fc_parameters = parameters
+        self.download_complete = bool(parameters)
+
     def download_params(
         self,
         progress_callback: Callable[[int, int], None] | None = None,
@@ -182,7 +188,7 @@ class FlightControllerParams:
             logging_warning(_("Testing active, will load all parameters from the %s file"), filename)
             par_dict_with_comments = ParDict.from_file(filename)
             param_dict = {k: v.value for k, v in par_dict_with_comments.items()}
-            self.fc_parameters = param_dict
+            self._cache_download(param_dict)
             return param_dict, ParDict()
 
         target = autopilot_request_target(self.info, master)
@@ -202,7 +208,7 @@ class FlightControllerParams:
             if (cancellation_requested is not None and cancellation_requested()) or not self._is_current(master, target):
                 return {}, ParDict()
             if param_dict:
-                self.fc_parameters = param_dict
+                self._cache_download(param_dict)
                 default = default_param_dict.get("MAV_SYSID") or default_param_dict.get("SYSID_THISMAV")
                 self._default_system_id = None
                 if default is not None and 1 <= default.value <= 255 and default.value == int(default.value):
@@ -223,7 +229,7 @@ class FlightControllerParams:
         ):
             logging_error(_("Incomplete parameter download from the %s flight controller"), self.comport_device)
             return {}, ParDict()
-        self.fc_parameters = param_dict
+        self._cache_download(param_dict)
         if parameter_values_filename is not None and param_dict:
             ParDict({name: Par(value) for name, value in param_dict.items()}).export_to_param(str(parameter_values_filename))
         return param_dict, ParDict()
@@ -266,6 +272,8 @@ class FlightControllerParams:
         target = autopilot_request_target(self.info, master)
         master.mav.param_request_list_send(*target)
 
+        expected_count = None
+        indices: dict[int, str] = {}
         progress_deadline = time_monotonic() + response_timeout
         try:
             # Loop to receive all parameters
@@ -283,31 +291,34 @@ class FlightControllerParams:
                     blocking=True,
                     timeout=min(0.1, remaining) if cancellation_requested is not None else remaining,
                 )
-                if cancellation_requested is not None and cancellation_requested():
-                    return parameters, False
-                if m is None:
-                    if cancellation_requested is not None:
-                        continue
-                    return parameters, False
-                if not self._is_from_flight_controller(m, target):
-                    # Another GCS or companion on the link must not supply or complete the download.
+                if (cancellation_requested is not None and cancellation_requested()) or not self._is_current(master, target):
+                    break
+                if m is None and cancellation_requested is None:
+                    break
+                if m is None or not self._is_from_flight_controller(m, target) or not 0 <= m.param_index < m.param_count:
                     continue
-                message = m.to_dict()
-                param_id = message["param_id"]
-                param_value = message["param_value"]
-                if param_id not in parameters:
-                    progress_deadline = time_monotonic() + response_timeout
-                parameters[param_id] = param_value
-                logging_debug(_("Received parameter: %s = %s"), param_id, param_value)
-                progress_reporter(len(parameters), m.param_count)
-                if m.param_count == len(parameters):
+                if expected_count is None:
+                    expected_count = m.param_count
+                param_id = m.param_id.rstrip("\x00")
+                if m.param_count != expected_count or indices.get(m.param_index, param_id) != param_id:
+                    break
+                if m.param_index in indices:
+                    continue
+                if param_id in parameters:
+                    break
+                indices[m.param_index] = param_id
+                parameters[param_id] = m.param_value
+                progress_deadline = time_monotonic() + response_timeout
+                logging_debug(_("Received parameter: %s = %s"), param_id, m.param_value)
+                progress_reporter(len(parameters), expected_count)
+                if expected_count == len(parameters):
                     logging_debug(
-                        _("Fetched %d parameter values from the %s flight controller"), m.param_count, self.comport_device
+                        _("Fetched %d parameter values from the %s flight controller"), expected_count, self.comport_device
                     )
                     return parameters, True
         except Exception as error:  # pylint: disable=broad-except
             logging_error(_("Error: %s"), error)
-            return parameters, False
+        return parameters, False
 
     def _download_params_via_mavftp(
         self,
@@ -612,4 +623,5 @@ class FlightControllerParams:
         to ensure stale parameter data is not retained.
         """
         self.fc_parameters.clear()
+        self.download_complete = False
         self._default_system_id = None

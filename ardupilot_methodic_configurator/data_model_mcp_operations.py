@@ -1,5 +1,5 @@
 """
-Implement MCP file transfers and flight-log analysis.
+Coordinate editor navigation, live controller reads, file transfers and flight-log analysis.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
@@ -16,8 +16,6 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
 from uuid import uuid4
 
 from ardupilot_methodic_configurator import _, backend_mcp_files
-from ardupilot_methodic_configurator.backend_bin_log import extract_log
-from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import canonical_vehicle_type
 from ardupilot_methodic_configurator.backend_flightcontroller_files import (
     LastLogDownloadResult,
     LoadedStepFiles,
@@ -27,15 +25,23 @@ from ardupilot_methodic_configurator.backend_flightcontroller_files import (
 from ardupilot_methodic_configurator.data_model_local_path_policy import LocalPathPolicy
 from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, McpRequestError, WireResult
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_detail_page, build_log_report
+from ardupilot_methodic_configurator.data_model_mcp_services import AmcMcpServices, Result, bounded
 from ardupilot_methodic_configurator.data_model_stages import cancellable_stages, current_stages
-from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
-from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
+from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import (
+    LogAnalysisWorkflow,
+    MissingLogIdentityError,
+    load_log_metadata,
+    require_log_identity,
+)
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary
 
 if TYPE_CHECKING:
     import os
 
     from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile
-    from ardupilot_methodic_configurator.data_model_parameter_editor import LogAnalysisInputs, ParameterEditor
+    from ardupilot_methodic_configurator.data_model_parameter_editor import LiveParameterRefresh, ParameterEditor
+    from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisInputs
+    from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 
 T = TypeVar("T")
 MAX_LOG_SIZE_BYTES = 2 * 1024**3
@@ -47,14 +53,6 @@ class RunWorker(Protocol):  # pylint: disable=too-few-public-methods
     def __call__(self, work: Callable[[], T]) -> T: ...
 
 
-class LogAnalysisPipeline:  # pylint: disable=too-few-public-methods
-    """Worker stages used to analyze a log against the current project."""
-
-    extract = staticmethod(extract_log)
-    load_metadata = staticmethod(backend_mcp_files.load_log_metadata)
-    analyze = staticmethod(analyze_log_data)
-
-
 @dataclass(frozen=True, slots=True)
 class WindowContext:
     """Capabilities and analysis cache shared only while this project window is bound."""
@@ -64,8 +62,17 @@ class WindowContext:
     editor: "ParameterEditor | None" = None
     paths: LocalPathPolicy = field(default_factory=LocalPathPolicy)
     show_report: Callable[[LogSummary], object] = lambda _summary: None
-    analysis: LogAnalysisPipeline = field(default_factory=LogAnalysisPipeline)
+    max_log_size_bytes: int = MAX_LOG_SIZE_BYTES
     log_cache: dict[str, Any] = field(default_factory=dict)
+
+    def validate_log_file(self, local: Path) -> "os.stat_result":
+        """Check the resolved path against the MCP file type and size limits."""
+        stat = backend_mcp_files.require_file(local, "Log does not exist.")
+        if local.suffix.lower() != ".bin" or stat.st_size > self.max_log_size_bytes:
+            raise McpRequestError(
+                McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {self.max_log_size_bytes} bytes."
+            )
+        return stat
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,56 +345,37 @@ class AmcMcpOperations:
     ) -> WireResult:
         """Analyze a local binary flight log and return subsystem availability and findings."""
         local = self._local(path)
-        stat = backend_mcp_files.require_file(local, "Log does not exist.")
-        if local.suffix.lower() != ".bin" or stat.st_size > MAX_LOG_SIZE_BYTES:
-            raise McpRequestError(McpErrorCode.PATH_NOT_ALLOWED, f"Expected a .bin log of at most {MAX_LOG_SIZE_BYTES} bytes.")
-        inputs = self.context.window.analysis_inputs()
+        stat = self.context.window.validate_log_file(local)
         vehicle_dir = self.context.window.vehicle_directory()
         analysis_id = uuid4().hex
 
+        def resolve_mismatch(error: ValueError, vehicle_type: str, version: str) -> "APMDoc | None":
+            if not allow_vehicle_mismatch:
+                raise McpRequestError(McpErrorCode.LOG_MISMATCH, str(error)) from error
+            return load_log_metadata(vehicle_dir or None, vehicle_type, version)
+
+        workflow = LogAnalysisWorkflow(
+            self.context.window.analysis_inputs(),
+            resolve_mismatch=resolve_mismatch,
+            same_vehicle_context_only=True,
+        )
+
         @cancellable_stages(self.context.check_request)
         def analyze() -> tuple[LogSummary, WireResult]:
-            stages = current_stages()
-            pipeline = self.context.window.analysis
-            data = stages.run(pipeline.extract, str(local), self.context.cancellable_progress)
-            doc = inputs.apm_doc
-            if data.vehicle_type is None or data.firmware_version is None:
-                raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.")
-            try:
-                validate_log_matches_vehicle(
-                    data.vehicle_type, data.firmware_version, inputs.project_vehicle_type, inputs.project_firmware_version
-                )
-            except ValueError as exc:
-                if not allow_vehicle_mismatch:
-                    raise McpRequestError(McpErrorCode.LOG_MISMATCH, str(exc)) from exc
-                doc = stages.run(
-                    pipeline.load_metadata,
-                    vehicle_dir,
-                    data.vehicle_type,
-                    ".".join(map(str, data.firmware_version)),
-                )
-            use_project_context = canonical_vehicle_type(data.vehicle_type) == canonical_vehicle_type(
-                inputs.project_vehicle_type
-            )
-            summary = stages.run(
-                pipeline.analyze,
-                data,
-                project_vehicle_type=inputs.project_vehicle_type,
-                project_firmware_version=inputs.project_firmware_version,
-                vehicle_components=inputs.vehicle_components if use_project_context else {},
-                configuration_steps=inputs.configuration_steps if use_project_context else {},
-                apm_doc=doc,
-                validate_project=False,
-            )
-            return summary, stages.run(
+            data = workflow.read(str(local), self.context.cancellable_progress)
+            summary = workflow.complete(data)
+            vehicle_type, version = require_log_identity(data)
+            return summary, current_stages().run(
                 build_log_report,
                 summary,
-                LogIdentity(local, data.vehicle_type, data.firmware_version, analysis_id),
+                LogIdentity(local, vehicle_type, version, analysis_id),
                 detail=detail,
             )
 
         try:
             summary, result = self.context.run_worker(analyze)
+        except MissingLogIdentityError as exc:
+            raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.") from exc
         except (OSError, ValueError, SystemExit) as exc:
             if isinstance(exc, McpRequestError):
                 raise
@@ -412,3 +400,77 @@ class AmcMcpOperations:
             if result.subsystem_key == analysis_key:
                 return build_detail_page(result, cache["path"], analysis_id, offset)
         raise McpRequestError(McpErrorCode.INVALID_VALUE, "Unknown analysis key.")
+
+
+class EditorOperations(AmcMcpServices):
+    """Run editor tools with navigation and live readback supplied by the active window."""
+
+    navigate: Callable[[str], str]
+    refresh_live_parameters: "Callable[[list[str]], LiveParameterRefresh | None]"
+
+    def navigation_target(self, target: str, step: str | None, include_optional: bool) -> str:
+        ed = self.editor
+        files = ed.parameter_files()
+        if target == "step":
+            if step not in files or step is None:
+                raise McpRequestError(McpErrorCode.STEP_NOT_FOUND, "Unknown configuration step.")
+            return step
+        if include_optional:
+            index = files.index(ed.current_file) + (1 if target == "next" else -1)
+            destination = files[index] if 0 <= index < len(files) else None
+        else:
+            adjacent = ed.get_next_non_optional_file if target == "next" else ed.get_previous_non_optional_file
+            destination = adjacent(ed.current_file, self.gui_complexity)
+        if destination is None:
+            raise McpRequestError(
+                McpErrorCode.AT_LAST_STEP if target == "next" else McpErrorCode.STEP_NOT_FOUND, "There is no adjacent step."
+            )
+        return destination
+
+    def amc_navigate(
+        self,
+        expected_step: str,
+        target: Literal["next", "previous", "step"],
+        step: str | None = None,
+        include_optional: bool = False,
+    ) -> Result:
+        """Navigate through the normal AMC workflow. Look at AMC for save or workflow dialogs."""
+        self.check_step(expected_step)
+        destination = self.navigation_target(target, step, include_optional)
+        actual = self.navigate(destination)
+        return {
+            "ok": True,
+            "previous_step": expected_step,
+            "current_step": actual,
+            "requested_step": destination,
+            "jumped": destination != actual,
+            "saved_changes": None,
+            "step": self.amc_get_current_step(include_parameter_docs=False),
+        }
+
+    def amc_get_fc_parameters(
+        self,
+        names: list[str] | None = None,
+        patterns: list[str] | None = None,
+        current_step: bool = False,
+        source: Literal["cache", "live"] = "cache",
+        include_docs: bool = False,
+    ) -> Result:
+        """Read cached or live controller values. Live reads report unanswered names in missing."""
+        result = self.cached_fc_parameters(names, patterns, current_step, include_docs)
+        if source == "cache":
+            return result
+        ed = self.editor
+        if not ed.is_fc_link_connected:
+            raise McpRequestError(McpErrorCode.FC_NOT_CONNECTED, "The controller link is disconnected.")
+        refresh = self.refresh_live_parameters(bounded(result["parameters"], 50))
+        if refresh is None:
+            raise McpRequestError(McpErrorCode.BUSY, "The controller is busy.")
+        if refresh.step_messages is not None:
+            result["step_errors"], result["step_infos"] = refresh.step_messages
+        for name, value in refresh.values.items():
+            result["parameters"][name].update(
+                value=value, text=self._value_text(name, value), in_current_step=name in ed.current_step_parameters
+            )
+        result["missing"] = [name for name, value in refresh.values.items() if value is None]
+        return result

@@ -375,12 +375,17 @@ def test_conditionally_declared_parameters_can_be_discovered_before_their_rows_e
     assert parameter_editor.get_fc_parameter_presence_candidates() == {"NEW_GAIN", "NEW_LIMIT"}
 
 
+@pytest.mark.parametrize("choices", [{}, {"1": "One", "2": "Two"}], ids=["numeric", "undocumented-controller-code"])
 def test_copied_fc_values_remain_dirty_after_presence_results_rebuild_the_step(
-    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock, mock_flight_controller: MagicMock
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    mock_flight_controller: MagicMock,
+    choices: dict[str, str],
 ) -> None:
     """GIVEN YES to copying FC values, WHEN a probe rebuilds the step, THEN retain the copied value for save and upload."""
     filename = "test_file.param"
     mock_local_filesystem.configuration_steps = {}
+    mock_local_filesystem.doc_dict["PARAM1"] = {"values": choices}
     mock_local_filesystem.file_parameters[filename] = ParDict({"PARAM1": Par(1.0), "ABSENT": Par(2.0)})
     mock_local_filesystem.auto_changed_by.return_value = "Autotune"
     mock_flight_controller.fc_parameters = {"PARAM1": 9.0}
@@ -666,16 +671,21 @@ def test_user_added_and_deleted_rows_survive_a_rebuild_until_the_file_is_saved(
     assert set(parameter_editor.current_step_parameters) == {"KEPT", "EXTRA"}
 
 
-def test_unsaved_bitmask_edit_and_reason_survive_a_rebuild(parameter_editor: ParameterEditor) -> None:
+def test_unsaved_bitmask_edit_and_reason_survive_a_rebuild(
+    parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+) -> None:
     """GIVEN an unsaved bitmask edit with a reason, WHEN the step is rebuilt, THEN the edit and reason are restored."""
-    original = ArduPilotParameter("FLAGS", Par(1.0), metadata={"Bitmask": {0: "Option 1", 1: "Option 2"}})
-    original.set_new_value("3")
-    original.set_change_reason("Enable both options")
-    rebuilt = ArduPilotParameter("FLAGS", Par(1.0), metadata={"Bitmask": {0: "Option 1", 1: "Option 2"}})
-    parameter_editor.current_step_parameters = {"FLAGS": rebuilt}
+    filename = "test_file.param"
+    mock_local_filesystem.file_parameters[filename] = ParDict({"FLAGS": Par(1.0)})
+    mock_local_filesystem.doc_dict["FLAGS"] = {"Bitmask": {0: "Option 1", 1: "Option 2"}}
+    parameter_editor.current_file = filename
+    parameter_editor.rebuild_current_step_parameters()
+    parameter_editor.update_parameter_value("FLAGS", "3")
+    parameter_editor.set_change_reason("FLAGS", "Enable both options")
 
-    parameter_editor._restore_unsaved_parameter_edits({"FLAGS": original})  # pylint: disable=protected-access
+    parameter_editor.rebuild_current_step_parameters()
 
+    rebuilt = parameter_editor.current_step_parameters["FLAGS"]
     assert rebuilt.get_new_value() == 3.0
     assert rebuilt.change_reason == "Enable both options"
     assert rebuilt.is_dirty
@@ -694,10 +704,9 @@ def test_presence_rebuild_preserves_manual_edits_and_refreshes_the_underlying_co
     computed = {filename: ParDict({"PARAM1": Par(3.0)})}
     setattr(mock_local_filesystem, computed_kind, computed)
     parameter_editor.rebuild_current_step_parameters()
-    original = parameter_editor.current_step_parameters["PARAM1"]
-    original.set_manual_override(enabled=True)
-    original.set_new_value("9")
-    original.set_change_reason("Measured on this vehicle")
+    parameter_editor.set_manual_override("PARAM1", enabled=True)
+    parameter_editor.update_parameter_value("PARAM1", "9")
+    parameter_editor.set_change_reason("PARAM1", "Measured on this vehicle")
     computed[filename]["PARAM1"] = Par(5.0)
 
     parameter_editor.rebuild_current_step_parameters()
@@ -708,7 +717,7 @@ def test_presence_rebuild_preserves_manual_edits_and_refreshes_the_underlying_co
     assert refreshed.change_reason == "Measured on this vehicle"
     assert refreshed.change_reason_for_file.count("@manual_override") == 1
     assert refreshed.is_dirty
-    refreshed.set_manual_override(enabled=False)
+    parameter_editor.set_manual_override("PARAM1", enabled=False)
     assert refreshed.get_new_value() == 5.0
 
 
@@ -959,6 +968,21 @@ def test_upload_asks_to_reset_for_absent_script_parameters_when_scripting_is_alr
         assert "QUIK_ENABLE" in ask_confirmation.call_args.args[1]
 
 
+def test_absent_row_recovers_pending_edit(step_with_absent_candidate: ParameterEditor) -> None:
+    """GIVEN an excluded edit, WHEN it disappears and returns, THEN its value, reason and exclusion survive."""
+    editor = step_with_absent_candidate
+    editor.update_parameter_value("ABSENT", "5")
+    editor.set_change_reason("ABSENT", "Measured")
+    editor.upload_selection.set("ABSENT", selected=False)
+    editor.rebuild_current_step_parameters({"ABSENT"})
+    assert "ABSENT" not in editor.current_step_parameters
+    editor.rebuild_current_step_parameters()
+    editor.fc_parameters["ABSENT"] = 6.0
+    editor.reconcile_fc_parameter_snapshot()
+    assert editor.get_parameters_as_par_dict()["ABSENT"] == Par(5, "Measured")
+    assert "ABSENT" not in editor.upload_selection.selected_names(editor.current_step_parameters, fc_connected=True)
+
+
 def test_absent_parameters_stay_removed_across_later_rebuilds(step_with_absent_candidate: ParameterEditor) -> None:
     """GIVEN a parameter reported absent, WHEN later probes rebuild the step, THEN it is not brought back from the file."""
     editor = step_with_absent_candidate
@@ -999,7 +1023,7 @@ def test_recovery_keeps_unsaved_additions_and_deletions_when_an_absent_parameter
     editor.delete_parameter_from_current_file("PARAM1")
 
     editor.fc_parameters.update({"ABSENT": 6.0, "NEW_GAIN": 5.0})
-    editor.rebuild_current_step_parameters()
+    editor.reconcile_fc_parameter_snapshot()
 
     assert editor.current_step_parameters["NEW_GAIN"].fc_value_as_string == "5"
     assert editor.handle_write_changes_workflow(
@@ -1102,17 +1126,24 @@ def test_presence_rebuild_reports_each_message_only_once(parameter_editor: Param
     [(True, True, True), (False, True, False), (True, False, False)],
 )
 def test_unsaved_edits_are_restored_only_between_editable_parameters(
-    parameter_editor: ParameterEditor, previous_editable: bool, new_editable: bool, restored: bool
+    parameter_editor: ParameterEditor,
+    mock_local_filesystem: MagicMock,
+    previous_editable: bool,
+    new_editable: bool,
+    restored: bool,
 ) -> None:
     """GIVEN an unsaved edit, WHEN the rebuilt parameter is not editable (or was not), THEN the edit is not forced onto it."""
+    filename = "test_file.param"
     previous = ArduPilotParameter("PARAM", Par(1.0), metadata={"ReadOnly": not previous_editable})
     previous.set_new_value("5")
-    rebuilt = ArduPilotParameter("PARAM", Par(1.0), metadata={"ReadOnly": not new_editable})
-    parameter_editor.current_step_parameters = {"PARAM": rebuilt}
+    parameter_editor.current_file = filename
+    parameter_editor.current_step_parameters = {"PARAM": previous}
+    mock_local_filesystem.file_parameters[filename] = ParDict({"PARAM": Par(1.0)})
+    mock_local_filesystem.doc_dict["PARAM"] = {"ReadOnly": not new_editable}
 
-    parameter_editor._restore_unsaved_parameter_edits({"PARAM": previous})  # pylint: disable=protected-access
+    parameter_editor.rebuild_current_step_parameters()
 
-    assert rebuilt.get_new_value() == (5.0 if restored else 1.0)
+    assert parameter_editor.current_step_parameters["PARAM"].get_new_value() == (5.0 if restored else 1.0)
 
 
 class TestExternalParameterFiles:
@@ -2929,6 +2960,31 @@ class TestUploadSelectionResetOnFileChange:
             "show_error": MagicMock(),
             "show_info": MagicMock(),
         }
+
+    def test_expired_shortcut_keeps_previous_route(
+        self, parameter_editor: ParameterEditor, mock_local_filesystem: MagicMock
+    ) -> None:
+        """GIVEN an accepted route, WHEN another shortcut expires, THEN Next still follows the first route."""
+        start, stop, other, finish = "01_start.param", "02_stop.param", "03_other.param", "04_finish.param"
+        mock_local_filesystem.file_parameters = dict.fromkeys([start, stop, other, finish])
+        mock_local_filesystem.jump_possible.return_value = {stop: {"message": "Skip?", "continue_to": finish}}
+        parameter_editor.current_file = parameter_editor._handle_file_jump_workflow(start, "simple", MagicMock())
+        mock_local_filesystem.jump_possible.return_value = {finish: "Skip?"}
+        callbacks = self._callbacks()
+
+        with pytest.raises(TimeoutError):
+            parameter_editor.handle_param_file_change_workflow(
+                other,
+                forced=False,
+                gui_complexity="advanced",
+                auto_open_documentation=False,
+                before_switch=MagicMock(side_effect=TimeoutError),
+                **callbacks,
+            )
+
+        callbacks["ask_confirmation"].assert_called_once()
+        assert parameter_editor.current_file == stop
+        assert parameter_editor.get_next_non_optional_file(stop) == finish
 
     def test_switching_to_another_file_resets_upload_choices(self, parameter_editor) -> None:
         """
@@ -6700,6 +6756,23 @@ class TestConfigurationStepNumbering:
 class TestStepMetadataAccessors:
     """Test the step and parameter metadata accessors used by callers outside the data model."""
 
+    def test_user_sees_the_phase_whose_step_range_contains_the_step(self, parameter_editor) -> None:
+        """
+        A step is reported under the phase whose step range contains its number.
+
+        GIVEN: A project with a Setup phase (steps 0-9) and a Tune phase (steps 10-29)
+        WHEN: The phase of step 12 is requested
+        THEN: The Tune phase is returned
+        """
+        parameter_editor._local_filesystem.configuration_phases = {"Tune": MagicMock()}
+        parameter_editor._local_filesystem.file_parameters = {"24_last.param": {}}
+        parameter_editor._local_filesystem.get_sorted_phases_with_end_and_weight.return_value = {
+            "Setup": {"start": 0, "end": 10, "weight": 1},
+            "Tune": {"start": 10, "end": 30, "weight": 1},
+        }
+
+        assert parameter_editor.get_phase_for_step("12_tune.param") == "Tune"
+
     @staticmethod
     def _use_real_phase_arithmetic(parameter_editor, tmp_path, phases: dict, file_parameters: dict) -> None:
         """Feed the real phase-range computation of ConfigurationSteps into the editor's filesystem mock."""
@@ -6709,7 +6782,7 @@ class TestStepMetadataAccessors:
         parameter_editor._local_filesystem.file_parameters = file_parameters
         parameter_editor._local_filesystem.get_sorted_phases_with_end_and_weight = steps.get_sorted_phases_with_end_and_weight
 
-    def test_user_sees_the_phase_whose_step_range_contains_the_step(self, parameter_editor, tmp_path) -> None:
+    def test_phase_boundary_uses_real_project_ranges(self, parameter_editor, tmp_path) -> None:
         """
         A step is reported under the phase whose step range contains its number.
 
@@ -7695,16 +7768,34 @@ class TestBulkAddFeedback:
 class TestUnsavedComponentChangesPrompt:
     """Test how unsaved component-data edits are handled when writing changes."""
 
+    @pytest.mark.parametrize("accepted", [True, False])
+    def test_new_edit_immediately_after_prompt_is_offered_for_save(
+        self, step_with_absent_candidate: ParameterEditor, *, accepted: bool
+    ) -> None:
+        """GIVEN a recent save prompt, WHEN another edit arrives, THEN navigation offers to save it."""
+        editor = step_with_absent_candidate
+        editor._local_filesystem.vehicle_components_fs.data = {}
+        ask = MagicMock(return_value=accepted)
+        with patch("ardupilot_methodic_configurator.data_model_parameter_editor.time", return_value=100.0):
+            editor.update_parameter_value("PARAM1", "3")
+            editor.handle_write_changes_workflow(annotate_params_into_files=False, ask_user_confirmation=ask)
+            editor.update_parameter_value("PARAM1", "4")
+            editor.handle_write_changes_workflow(annotate_params_into_files=False, ask_user_confirmation=ask)
+        assert ask.call_count == 2
+
     def test_recent_save_prompt_suppresses_a_second_prompt_during_handoff(self, parameter_editor: ParameterEditor) -> None:
         """A save prompt shown moments earlier is not repeated during the window handoff."""
-        parameter_editor._last_time_asked_to_save = 100.0
-        ask = MagicMock()
+        parameter_editor._local_filesystem.vehicle_components_fs.data = {}
+        ask = MagicMock(return_value=False)
 
         with (
             patch.object(parameter_editor, "_has_unsaved_changes", return_value=True),
             patch.object(parameter_editor, "_export_current_file") as mock_export,
             patch("ardupilot_methodic_configurator.data_model_parameter_editor.time", return_value=100.5),
         ):
+            parameter_editor.handle_write_changes_workflow(annotate_params_into_files=False, ask_user_confirmation=ask)
+            ask.assert_called_once()
+            ask.reset_mock()
             result = parameter_editor.handle_write_changes_workflow(
                 annotate_params_into_files=False,
                 ask_user_confirmation=ask,

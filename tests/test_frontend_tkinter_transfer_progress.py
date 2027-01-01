@@ -605,7 +605,7 @@ def test_outgoing_motor_buttons_and_shortcuts_cannot_interrupt_configured_upload
     editor._updating_inline_editor = False  # pylint: disable=protected-access
     editor.inline_component_editor = MagicMock()
     editor.inline_component_editor.get_component_data.return_value = {"Components": {"Battery": {}}}
-    editor.parameter_editor.rebuild_current_step_parameters.return_value = ([], [])
+    editor.parameter_editor.apply_component_changes.return_value = True
     started, finish = Event(), Event()
     observations: dict[str, Any] = {}
     ui_thread = current_thread()
@@ -620,7 +620,8 @@ def test_outgoing_motor_buttons_and_shortcuts_cannot_interrupt_configured_upload
             # Focus-out/Return from the previous step's inline editor can run inside wait_variable.
             editor._on_component_data_changed()  # pylint: disable=protected-access
             observations["plugin_stays_inactive"] = editor.current_plugin_view is None
-            editor.parameter_editor.update_vehicle_components.assert_called_once_with({"Battery": {}})
+            editor.parameter_editor.apply_component_changes.assert_called_once()
+            assert editor.parameter_editor.apply_component_changes.call_args.args[0] == {"Battery": {}}
             observations["deactivation_stops"] = model.stop_calls
             observations["outgoing_exists"] = bool(view.winfo_exists())
             observations["timer_cancelled"] = view._timer_id is None  # pylint: disable=protected-access

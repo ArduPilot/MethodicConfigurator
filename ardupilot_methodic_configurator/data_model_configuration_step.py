@@ -199,7 +199,7 @@ class ConfigurationStepProcessor:
         self.variables.pop("fc_parameters", None)
         self.variables.pop("new_connection_prefix", None)
 
-    def process_configuration_step(  # pylint: disable=too-many-locals
+    def process_configuration_step(  # pylint: disable=too-many-locals, too-many-arguments
         self,
         selected_file: str,
         fc_parameters: dict[str, float],
@@ -207,6 +207,7 @@ class ConfigurationStepProcessor:
         serial_source: str = "",
         keep_source_protocol: bool = False,
         reserved_destinations: Iterable[str] = (),
+        fc_download_complete: bool = True,
     ) -> tuple[
         dict[str, ArduPilotParameter],
         list[tuple[str, str]],
@@ -222,6 +223,7 @@ class ConfigurationStepProcessor:
         Args:
             selected_file: The name of the selected parameter file
             fc_parameters: Dictionary of flight controller parameters
+            fc_download_complete: Whether missing names can be filtered out of derived parameters
             serial_source: Serial port that owns the connection settings in the file, if known
             keep_source_protocol: Leave the file port's protocol row in place when moving its other settings
             reserved_destinations: Names reserved by pending additions in the editor
@@ -259,11 +261,9 @@ class ConfigurationStepProcessor:
             if derived_error:
                 ui_errors.append((_("Error in derived parameters"), derived_error))
             elif selected_file in self.local_filesystem.derived_parameters:
-                # Filter derived parameters that exist in FC (if fc_parameters provided)
-                fc_param_keys = set(fc_parameters.keys()) if fc_parameters else set()
+                # A partial live read cannot establish that other parameters are missing.
                 for param_name, param in self.local_filesystem.derived_parameters[selected_file].items():
-                    # Only include if no FC filter OR parameter exists in FC
-                    if not fc_param_keys or param_name in fc_param_keys:
+                    if not fc_download_complete or not fc_parameters or param_name in fc_parameters:
                         derived_params_to_apply[param_name] = param
 
             # Compute deletions first so they can be passed to both compute_add_parameters and _apply_auto_imports,
@@ -410,6 +410,7 @@ class ConfigurationStepProcessor:
         auto_importable_parameters = get_auto_importable_parameter_names(
             step_dict, fc_parameters, self.local_filesystem.param_default_dict
         )
+        additions = self.local_filesystem.add_parameters.get(selected_file, ParDict())
         imported_parameters: set[str] = set()
         for live_key, live_value in fc_parameters.items():
             if (
@@ -419,8 +420,11 @@ class ConfigurationStepProcessor:
             ):
                 continue
 
-            # Create the parameter with a blank reason and inject it into the UI domain model
-            param = Par(float(live_value), "")
+            # After an upload a rule-added value can become a non-default auto-import.
+            reason = ""
+            if live_key in additions and is_within_tolerance(live_value, additions[live_key].value):
+                reason = additions[live_key].comment or ""
+            param = Par(float(live_value), reason)
             current_step_parameters[live_key] = self.create_ardupilot_parameter(live_key, param, selected_file, fc_parameters)
             imported_parameters.add(live_key)
 
@@ -776,6 +780,7 @@ class ConfigurationStepProcessor:
 
         # Get FC value if available
         fc_value = fc_parameters.get(param_name)
+        step = self.local_filesystem.configuration_steps.get(selected_file, {})
 
         # Create domain model parameter
         return ArduPilotParameter(
@@ -786,4 +791,6 @@ class ConfigurationStepProcessor:
             fc_value,
             forced_par,
             derived_par,
+            has_override_rule=param_name in step.get("forced_parameters", {})
+            or param_name in step.get("derived_parameters", {}),
         )

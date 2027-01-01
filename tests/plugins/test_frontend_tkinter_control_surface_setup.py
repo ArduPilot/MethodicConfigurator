@@ -12,12 +12,17 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 import tkinter as tk
 from collections.abc import Callable, Generator
+from time import monotonic
 from tkinter import ttk
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from ardupilot_methodic_configurator.backend_filesystem_program_settings import ProgramSettings
+from ardupilot_methodic_configurator.data_model_mcp_dto import McpRequestError
+from ardupilot_methodic_configurator.data_model_mcp_tool_policy import TOOLS
+from ardupilot_methodic_configurator.frontend_tkinter_mcp_bridge import EditorSession, Request
 from ardupilot_methodic_configurator.plugins.data_model_control_surface_setup import (
     TILT_SETTING_PARAMETERS,
     ControlSurfaceSetupDataModel,
@@ -103,6 +108,54 @@ def view_env(tk_root, mocker) -> Generator[SimpleNamespace, None, None]:
     finally:
         view.destroy()
         parent.destroy()
+
+
+@pytest.mark.parametrize("text", ["11", ""], ids=["partial-number", "empty"])
+@pytest.mark.parametrize(
+    ("tool_name", "arguments"),
+    [
+        ("amc_set_parameter_values", {"changes": []}),
+        ("amc_get_fc_parameters", {"names": ["SERVO6_MIN"], "source": "live"}),
+    ],
+    ids=["edit", "live-read"],
+)
+def test_assistant_request_waits_for_uncommitted_tilt_endpoint(
+    view_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, text: str, tool_name: str, arguments: dict
+) -> None:
+    """
+    Keep the assistant from committing an in-progress servo edit.
+
+    GIVEN: The user is typing in a tilt servo endpoint spinbox.
+    WHEN: An assistant requests a parameter edit or a live read.
+    THEN: The editor returns BUSY and preserves the text without sending a servo endpoint.
+    """
+    view = view_env.view
+    spinbox = view._endpoint_spinboxes["tilt_hover_6"]
+    spinbox.delete(0, tk.END)
+    spinbox.insert(0, text)
+    step = "tilt.param"
+    window = MagicMock(editor_workflow_active=False, controller_reader_busy=False)
+    window.current_plugin_view = view
+    window.navigation_lock.locked = False
+    window.parameter_editor.current_file = step
+    window.commit_focused_parameter_edit.side_effect = lambda: spinbox.event_generate("<FocusOut>", when="now")
+    monkeypatch.setattr(ProgramSettings, "get_setting", lambda _key: False)
+    session = EditorSession(window)
+    tool = next(tool for tool in TOOLS if tool.name == tool_name)
+    request = Request(
+        tool, {"editor_session_id": session.session_id, "expected_step": step, **arguments}, monotonic() + 10, MagicMock()
+    )
+
+    with pytest.raises(McpRequestError) as error:
+        session.dispatch(request)
+
+    assert error.value.result.data["code"] == "BUSY"
+    assert spinbox.get() == text
+    view_env.model.set_servo_endpoint.assert_not_called()
+    view_env.dialogs.showerror.assert_not_called()
+    window.commit_focused_parameter_edit.assert_not_called()
+    window.root.focus_set.assert_not_called()
+    window.refresh_live_parameters.assert_not_called()
 
 
 class TestLayout:
