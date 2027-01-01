@@ -37,7 +37,10 @@ from ardupilot_methodic_configurator import _, data_model_parameter_export
 from ardupilot_methodic_configurator.backend_filesystem import LocalFilesystem
 from ardupilot_methodic_configurator.backend_filesystem_configuration_steps import PhaseData
 from ardupilot_methodic_configurator.backend_flightcontroller import FlightController
-from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import parameter_requires_reboot
+from ardupilot_methodic_configurator.backend_flightcontroller_business_logic import (
+    firmware_replaces_baud_rate_at_boot,
+    parameter_requires_reboot,
+)
 from ardupilot_methodic_configurator.backend_flightcontroller_files import FlightControllerLogFile, LastLogDownloadResult
 from ardupilot_methodic_configurator.backend_internet import download_file_from_url, webbrowser_open_url
 from ardupilot_methodic_configurator.data_model_ardupilot_parameter import (
@@ -1198,7 +1201,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                     if parameter_requires_reboot(param_name, self._local_filesystem.doc_dict):
                         success, error_msg = self._flight_controller.set_param(param_name, float(param.value))
                         if not success:
-                            logging_error(_("Failed to set parameter %s: %s"), param_name, error_msg)
+                            error_messages += self._log_failure_before_reset(param_name, error_msg)
                             continue
                         uploaded_params.add(param_name)
                         if param_name in self._flight_controller.fc_parameters:
@@ -1542,6 +1545,44 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                     row.append(value)
                 writer.writerow(row)
 
+    @staticmethod
+    def _log_failure_before_reset(param_name: str, error_msg: str) -> list[str]:
+        """
+        Log a failed write before the reset, and return the messages to show to the user.
+
+        Other parameters are written again after the reset, which shows the error if that fails too.
+        SYSID_THISMAV is not, see _get_params_to_upload_after_reset().
+        """
+        logging_error(_("Failed to set parameter %s: %s"), param_name, error_msg)
+        if param_name != "SYSID_THISMAV":
+            return []
+        return [_("Failed to set parameter %(name)s: %(error)s") % {"name": param_name, "error": error_msg}]
+
+    def _get_params_to_upload_after_reset(self, selected_params: dict, already_uploaded_params: set[str]) -> dict:
+        """
+        Select the parameters to write after the reset workflow.
+
+        These are the ones not written before the reset, with two exceptions:
+        - For some protocols, such as ESC telemetry or FrSky, ArduPilot replaces the port's baud rate at boot.
+          The requested rate is written again, or the validation would report it as failed. On other ports a different
+          rate means that the write before the reset was lost. It is left for the validation to report, because the port
+          is open at the old rate until another reset.
+        - A SYSID_THISMAV that could not be set before the reset is not written again while the connection is up,
+          because some firmware only reads it at boot. If it was not stored, the validation reports it
+          and a retry resets again.
+        """
+        selected = {}
+        for name, param in selected_params.items():
+            fc_value = self.fc_parameters.get(name)
+            differs = fc_value is not None and not is_within_tolerance(fc_value, float(param.value))
+            if name in already_uploaded_params:
+                upload = differs and firmware_replaces_baud_rate_at_boot(name, self.fc_parameters)
+            else:
+                upload = name != "SYSID_THISMAV" or not differs
+            if upload:
+                selected[name] = param
+        return selected
+
     def upload_selected_params_workflow(  # pylint: disable=too-many-arguments, too-many-positional-arguments, too-many-locals
         self,
         selected_params: dict,
@@ -1613,7 +1654,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
                     return False
 
             # Upload remaining parameters (excluding those already uploaded in reset workflow)
-            remaining_params = {k: v for k, v in selected_params.items() if k not in already_uploaded_params}
+            remaining_params = self._get_params_to_upload_after_reset(selected_params, already_uploaded_params)
             nr_changed = self._upload_parameters_to_fc(
                 remaining_params,
                 show_error,
@@ -1622,7 +1663,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             )
 
             # Add count of already uploaded params to total changed count
-            nr_changed += len(already_uploaded_params)
+            nr_changed += len(already_uploaded_params - remaining_params.keys())
 
             if reset_happened or nr_changed > 0:
                 self._at_least_one_changed = True

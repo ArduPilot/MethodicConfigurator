@@ -974,7 +974,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
                 listener(uid, target, new_target)
         if not success or self.master is not master:
             return False, error or _("The flight controller connection changed during the operation.")
-        if new_target != target and self.info.applies_system_id_immediately(param_name):
+        if new_target != target and self.info.applies_system_id_immediately(param_name, self.fc_parameters):
             try:
                 confirmed = self._connection_manager.confirm_autopilot_address(new_target)
             except (OSError, SerialException):
@@ -986,7 +986,7 @@ class FlightController:  # pylint: disable=too-many-public-methods,too-many-inst
             self._pending_system_id = None
             self._notify_autopilot_address_change(self.info.hw_unique_id, target, new_target)
         elif new_target != target or self._pending_system_id is not None:
-            # Older firmware keeps responding at the old address until reboot.
+            # This firmware keeps responding at the old address until reboot.
             # PARAM_SET returning successfully only confirms that the packet was sent.
             try:
                 stored_id = self.fetch_param(param_name)

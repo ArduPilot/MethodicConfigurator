@@ -15,6 +15,7 @@ from typing import Any, TypeVar
 
 from ardupilot_methodic_configurator import _
 from ardupilot_methodic_configurator.backend_filesystem_vehicle_components import VehicleComponents
+from ardupilot_methodic_configurator.data_model_vehicle_components_base import SYSTEM_ID_PATH
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
 
 T = TypeVar("T")
@@ -188,7 +189,8 @@ class ComponentTemplateManager:  # pylint: disable=too-many-instance-attributes
         self.update_data_callback(component_name, template_data)
 
         for path, entry in self.entry_widgets.items():
-            if len(path) >= 1 and path[0] == component_name:
+            # The project keeps its own system ID, see ComponentDataModelTemplates.update_component()
+            if len(path) >= 1 and path[0] == component_name and path != SYSTEM_ID_PATH:
                 value = template_data
                 try:
                     for key in path[1:]:

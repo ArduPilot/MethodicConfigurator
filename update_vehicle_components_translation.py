@@ -139,6 +139,42 @@ def extract_component_names_from_schema(schema_file: str) -> list[str]:
         return []
 
 
+def extract_specification_names_from_schema(schema_file: str) -> list[str]:
+    """
+    Extract the specification names of all components from the schema file.
+
+    A new specification need not appear in any vehicle_components.json template,
+    but its name is still shown in the component editor.
+
+    Args:
+        schema_file: Path to the schema file
+
+    Returns:
+        Sorted list of specification names
+
+    """
+    names: set[str] = set()
+
+    # The specifications are declared in the definitions that the components reference
+    def collect(node: object) -> None:
+        if isinstance(node, dict):
+            specifications = node.get("Specifications")
+            if isinstance(specifications, dict):
+                names.update(specifications.get("properties", {}))
+            for value in node.values():
+                collect(value)
+        elif isinstance(node, list):
+            for value in node:
+                collect(value)
+
+    try:
+        with open(schema_file, encoding="utf-8") as f:
+            collect(json.load(f))
+    except (OSError, json.JSONDecodeError) as e:
+        logger.error("Error reading specification names from schema file %s: %s", schema_file, e)
+    return sorted(names)
+
+
 def generate_vehicle_components_output(sorted_keys: list[str], sorted_descriptions: list[str], output_file: str) -> None:
     """
     Generate the vehicle_components.py file with translatable strings.
@@ -218,7 +254,9 @@ def main() -> None:
 
     # Gather all translatable strings from component files, plus the component names from the schema
     translatable_strings = sorted(
-        set(gather_translatable_strings(templates_dir)) | set(extract_component_names_from_schema(schema_file))
+        set(gather_translatable_strings(templates_dir))
+        | set(extract_component_names_from_schema(schema_file))
+        | set(extract_specification_names_from_schema(schema_file))
     )
 
     # Extract descriptions from schema file

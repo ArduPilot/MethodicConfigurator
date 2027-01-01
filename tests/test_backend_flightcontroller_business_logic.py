@@ -20,6 +20,7 @@ from ardupilot_methodic_configurator.backend_flightcontroller_business_logic imp
     calculate_motor_sequence_number,
     calculate_voltage_thresholds,
     convert_battery_telemetry_units,
+    firmware_replaces_baud_rate_at_boot,
     get_enabled_battery_ids,
     get_frame_info,
     is_battery_monitoring_enabled,
@@ -170,6 +171,49 @@ class TestParameterRequiresReboot:
         """
         assert parameter_requires_reboot(param_name, {param_name: {"RebootRequired": False}})
         assert parameter_requires_reboot(param_name, {})
+
+    @pytest.mark.parametrize("param_name", ["SERIAL0_BAUD", "SERIAL2_BAUD", "SERIAL9_BAUD"])
+    def test_serial_baud_rates_always_require_a_reboot(self, param_name: str) -> None:
+        """
+        Serial port baud rates require a reboot even without metadata.
+
+        GIVEN: A baud rate that the firmware only applies when it opens the port at boot
+        WHEN: Its metadata has no RebootRequired flag
+        THEN: It still requires a reboot
+        """
+        assert parameter_requires_reboot(param_name, {param_name: {"RebootRequired": False}})
+        assert parameter_requires_reboot(param_name, {})
+
+    @pytest.mark.parametrize(
+        ("protocol", "expected"),
+        [
+            *((protocol, True) for protocol in (3.0, 4.0, 7.0, 8.0, 10.0, 14.0, 15.0, 16.0)),
+            *((protocol, False) for protocol in (-1.0, 1.0, 2.0, 5.0, 23.0, 43.0)),
+        ],
+    )
+    def test_only_protocols_with_a_fixed_rate_have_their_baud_rate_replaced(self, protocol: float, expected: bool) -> None:
+        """
+        ArduPilot replaces the baud rate at boot only for protocols with a fixed rate.
+
+        GIVEN: A serial port that uses a given protocol
+        WHEN: Asking whether the firmware replaces its baud rate at boot
+        THEN: Only protocols with a fixed rate say so, and only for the baud rate of that port
+        """
+        parameters = {"SERIAL5_PROTOCOL": protocol}
+        assert firmware_replaces_baud_rate_at_boot("SERIAL5_BAUD", parameters) is expected
+        assert not firmware_replaces_baud_rate_at_boot("SERIAL5_PROTOCOL", parameters)
+        assert not firmware_replaces_baud_rate_at_boot("SERIAL4_BAUD", parameters)
+
+    def test_system_id_before_ardupilot_4_7_always_requires_a_reboot(self) -> None:
+        """
+        The system ID used before ArduPilot 4.7 requires a reboot even without metadata.
+
+        GIVEN: SYSID_THISMAV, which ArduCopter and Heli only read at boot
+        WHEN: Its metadata has no RebootRequired flag
+        THEN: It still requires a reboot
+        """
+        assert parameter_requires_reboot("SYSID_THISMAV", {"SYSID_THISMAV": {"RebootRequired": False}})
+        assert parameter_requires_reboot("SYSID_THISMAV", {})
 
     def test_metadata_flag_decides_for_other_parameters(self) -> None:
         """

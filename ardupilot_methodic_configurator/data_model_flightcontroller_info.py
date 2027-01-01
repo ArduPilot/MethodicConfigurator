@@ -163,8 +163,17 @@ class FlightControllerInfo:  # pylint: disable=too-many-instance-attributes
         uid = getattr(message, "uid", 0)
         return f"0x{uid:016X}" if isinstance(uid, int) and uid else ""
 
-    def applies_system_id_immediately(self, param_name: str) -> bool:
-        """ArduPilot 4.7 and later refresh the live address from MAV_SYSID."""
+    def applies_system_id_immediately(self, param_name: str, parameters: Mapping[str, float]) -> bool:
+        """
+        Tell if the live address follows the parameter without a reboot.
+
+        ArduPilot 4.7 and later do so for MAV_SYSID. Before that, only these vehicles copy SYSID_THISMAV
+        to the live address, once per second. ArduCopter, Heli, Blimp and the released ArduSub only read it at boot.
+        A QuadPlane with Q_MAV_TYPE set can report a copter type, so the firmware banner and
+        the flight controller parameters are checked too.
+        """
+        if param_name == "SYSID_THISMAV":
+            return vehicle_type_for_project_validation(self, parameters) in {"ArduPlane", "Rover", "AntennaTracker"}
         major, _, rest = self.flight_sw_version.partition(".")
         minor, _, _patch = rest.partition(".")
         return param_name == "MAV_SYSID" and major.isdecimal() and minor.isdecimal() and (int(major), int(minor)) >= (4, 7)

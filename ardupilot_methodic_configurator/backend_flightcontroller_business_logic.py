@@ -11,13 +11,71 @@ SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from math import nan
 from typing import Any
 
-# ArduPlane reads these only at boot (QuadPlane::setup() and Tiltrotor::setup()),
-# but the parameter metadata has no RebootRequired flag for them.
-REBOOT_REQUIRED_WITHOUT_METADATA: frozenset[str] = frozenset({"Q_FRAME_CLASS", "Q_FRAME_TYPE", "Q_TILT_TYPE"})
+# ArduPlane reads these three Q_ parameters only at boot (QuadPlane::setup() and Tiltrotor::setup()).
+# ArduCopter and Heli before 4.7 read SYSID_THISMAV only at boot.
+# The parameter metadata has no RebootRequired flag for any of them.
+REBOOT_REQUIRED_WITHOUT_METADATA: frozenset[str] = frozenset({"Q_FRAME_CLASS", "Q_FRAME_TYPE", "Q_TILT_TYPE", "SYSID_THISMAV"})
+
+# ArduPilot opens the serial ports at boot, so a new baud rate has no effect until then,
+# but the parameter metadata has no RebootRequired flag for it.
+_SERIAL_BAUD_PARAMETER = re.compile(r"SERIAL\d_BAUD")
+
+# For these SERIALx_PROTOCOL values ArduPilot replaces SERIALx_BAUD at boot with a fixed rate: FrSky D, FrSky SPort,
+# AlexMos, Gimbal, FrSky SPort Passthrough, Volz, SBUS output and ESC telemetry (AP_SerialManager::init() and drivers).
+_PROTOCOLS_WITH_FIXED_BAUD: frozenset[int] = frozenset({3, 4, 7, 8, 10, 14, 15, 16})
+
+
+def is_serial_baud_parameter(param_name: str) -> bool:
+    """
+    Tell whether a parameter sets the baud rate of a serial port.
+
+    Args:
+        param_name: ArduPilot parameter name
+
+    Returns:
+        bool: True for SERIALx_BAUD
+
+    Examples:
+        >>> is_serial_baud_parameter("SERIAL2_BAUD")
+        True
+
+        >>> is_serial_baud_parameter("SERIAL2_PROTOCOL")
+        False
+
+    """
+    return _SERIAL_BAUD_PARAMETER.fullmatch(param_name) is not None
+
+
+def firmware_replaces_baud_rate_at_boot(param_name: str, parameters: Mapping[str, float]) -> bool:
+    """
+    Tell whether ArduPilot replaces a serial port's baud rate at boot, because its protocol has a fixed rate.
+
+    Args:
+        param_name: ArduPilot parameter name
+        parameters: Flight controller parameter values, used to look up the protocol of the port
+
+    Returns:
+        bool: True if it is a SERIALx_BAUD parameter and the protocol of that port has a fixed baud rate
+
+    Examples:
+        >>> firmware_replaces_baud_rate_at_boot("SERIAL5_BAUD", {"SERIAL5_PROTOCOL": 16.0})
+        True
+
+        >>> firmware_replaces_baud_rate_at_boot("SERIAL2_BAUD", {"SERIAL2_PROTOCOL": 2.0})
+        False
+
+        >>> firmware_replaces_baud_rate_at_boot("SERIAL2_BAUD", {})
+        False
+
+    """
+    if not is_serial_baud_parameter(param_name):
+        return False
+    return parameters.get(param_name.replace("_BAUD", "_PROTOCOL")) in _PROTOCOLS_WITH_FIXED_BAUD
 
 
 def parameter_requires_reboot(param_name: str, doc_dict: Mapping[str, Mapping[str, Any]]) -> bool:
@@ -35,6 +93,9 @@ def parameter_requires_reboot(param_name: str, doc_dict: Mapping[str, Mapping[st
         >>> parameter_requires_reboot("Q_FRAME_CLASS", {})
         True
 
+        >>> parameter_requires_reboot("SERIAL2_BAUD", {})
+        True
+
         >>> parameter_requires_reboot("BATT_MONITOR", {"BATT_MONITOR": {"RebootRequired": True}})
         True
 
@@ -42,7 +103,7 @@ def parameter_requires_reboot(param_name: str, doc_dict: Mapping[str, Mapping[st
         False
 
     """
-    if param_name in REBOOT_REQUIRED_WITHOUT_METADATA:
+    if param_name in REBOOT_REQUIRED_WITHOUT_METADATA or is_serial_baud_parameter(param_name):
         return True
     return bool(doc_dict.get(param_name, {}).get("RebootRequired", False))
 
