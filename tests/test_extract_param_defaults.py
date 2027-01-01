@@ -395,6 +395,62 @@ class TestOutputParams(unittest.TestCase):  # pylint: disable=missing-class-docs
         ]
         mock_print_.assert_has_calls(expected_calls, any_order=False)
 
+    @patch("builtins.print")
+    def test_output_params_qgcs_mav_sysid(self, mock_print_) -> None:
+        defaults = sort_params({"MAV_SYSID": 7.0, "PARAM1": 1.0}, "qgcs")
+        output_params(defaults, "qgcs", -1, 1)
+
+        expected_calls = [
+            call("\n# # Vehicle-Id Component-Id Name Value Type\n"),
+            call(f"7 1 {'MAV_SYSID':<15} {7.0:.6f} 9"),
+            call(f"7 1 {'PARAM1':<15} {1.0:.6f} 9"),
+        ]
+        assert mock_print_.call_args_list == expected_calls
+
+    @patch("builtins.print")
+    def test_output_params_qgcs_mav_sysid_overrides_sysid_thismav(self, mock_print_) -> None:
+        defaults = sort_params({"MAV_SYSID": 7.0, "PARAM1": 1.0, "SYSID_THISMAV": 3.0}, "qgcs")
+        output_params(defaults, "qgcs", -1, 1)
+
+        expected_calls = [
+            call("\n# # Vehicle-Id Component-Id Name Value Type\n"),
+            call(f"7 1 {'MAV_SYSID':<15} {7.0:.6f} 9"),
+            call(f"7 1 {'PARAM1':<15} {1.0:.6f} 9"),
+            call(f"7 1 {'SYSID_THISMAV':<15} {3.0:.6f} 9"),
+        ]
+        assert mock_print_.call_args_list == expected_calls
+
+    @patch("builtins.print")
+    def test_output_params_qgcs_explicit_sysid_overrides_mav_sysid(self, mock_print_) -> None:
+        defaults = sort_params({"MAV_SYSID": 7.0, "PARAM1": 1.0}, "qgcs")
+        output_params(defaults, "qgcs", 42, 1)
+
+        expected_calls = [
+            call("\n# # Vehicle-Id Component-Id Name Value Type\n"),
+            call(f"42 1 {'MAV_SYSID':<15} {7.0:.6f} 9"),
+            call(f"42 1 {'PARAM1':<15} {1.0:.6f} 9"),
+        ]
+        assert mock_print_.call_args_list == expected_calls
+
+    @patch("builtins.print")
+    def test_output_params_qgcs_mav_sysid_zero_not_skipped(self, mock_print_) -> None:
+        defaults = sort_params({"MAV_SYSID": 0.0, "PARAM1": 1.0, "SYSID_THISMAV": 3.0}, "qgcs")
+        output_params(defaults, "qgcs", -1, 1)
+
+        expected_calls = [
+            call("\n# # Vehicle-Id Component-Id Name Value Type\n"),
+            call(f"0 1 {'MAV_SYSID':<15} {0.0:.6f} 9"),
+            call(f"0 1 {'PARAM1':<15} {1.0:.6f} 9"),
+            call(f"0 1 {'SYSID_THISMAV':<15} {3.0:.6f} 9"),
+        ]
+        assert mock_print_.call_args_list == expected_calls
+
+    def test_output_params_qgcs_mav_sysid_invalid_does_not_fall_back(self) -> None:
+        defaults = sort_params({"MAV_SYSID": -1.0, "PARAM1": 1.0, "SYSID_THISMAV": 3.0}, "qgcs")
+        with pytest.raises(SystemExit) as cm:
+            output_params(defaults, "qgcs", -1, 1)
+        assert str(cm.value) == "Invalid system ID parameter -1 must not be negative"
+
     def test_output_params_qgcs_SYSID_INVALID(self) -> None:  # noqa: N802, pylint: disable=invalid-name
         # Prepare a dummy defaults dictionary
         defaults = {"PARAM2": 2.0, "PARAM1": 1.0, "SYSID_THISMAV": -1.0}
@@ -494,7 +550,7 @@ class TestOutputParams(unittest.TestCase):  # pylint: disable=missing-class-docs
             assert bin_path.read_bytes() == b"ORIGINAL_BIN_CONTENT"
 
 
-class TestCreateArgumentParser:  # pylint: disable=too-few-public-methods
+class TestCreateArgumentParser:
     """Tests for the create_argument_parser function."""
 
     def test_parser_defaults(self) -> None:
@@ -507,6 +563,11 @@ class TestCreateArgumentParser:  # pylint: disable=too-few-public-methods
         assert args.sysid == -1
         assert args.compid == -1
         assert args.bin_file == "dummy.bin"
+
+    def test_sysid_help_mentions_mav_sysid_then_sysid_thismav(self) -> None:
+        parser = create_argument_parser()
+        help_text = " ".join(parser.format_help().split())
+        assert "System ID for qgcs output format. Default is MAV_SYSID if defined, else SYSID_THISMAV, else 1." in help_text
 
 
 class TestSortParams:
