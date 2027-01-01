@@ -6,7 +6,7 @@ Behavior-driven tests for ArduPilot parameter upgrade functionality.
 This module contains comprehensive tests for firmware version parameter migrations,
 including 4.6 GPS renames and 4.7+ parameter name/value transformations.
 
-SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
+SPDX-FileCopyrightText: 2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

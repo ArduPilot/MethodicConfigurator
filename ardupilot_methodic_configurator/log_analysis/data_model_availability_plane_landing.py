@@ -1,7 +1,7 @@
 """
 Availability and objective analysis for ArduPlane landing attempts.
 
-SPDX-FileCopyrightText: 2026 Donald Smith
+SPDX-FileCopyrightText: 2027 Donald Smith
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

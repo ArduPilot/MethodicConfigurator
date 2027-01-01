@@ -5,7 +5,7 @@ Tests for the rate-loop availability and analysis models.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2026 L-X-Yao <46416489+L-X-Yao@users.noreply.github.com>
+SPDX-FileCopyrightText: 2027 L-X-Yao <46416489+L-X-Yao@users.noreply.github.com>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

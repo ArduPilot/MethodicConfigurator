@@ -17,7 +17,7 @@ read on the ground; EKF3 uses it as the lowest range it accepts while on the gro
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2026 Sne-k
+SPDX-FileCopyrightText: 2027 Sne-k
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

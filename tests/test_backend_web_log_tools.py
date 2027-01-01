@@ -3,7 +3,7 @@
 """
 Behavior-driven tests for loading local ArduPilot logs in web tools.
 
-SPDX-FileCopyrightText: 2026 ArduPilot Contributors
+SPDX-FileCopyrightText: 2027 ArduPilot Contributors
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 

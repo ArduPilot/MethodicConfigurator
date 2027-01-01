@@ -7,7 +7,7 @@ This module contains comprehensive tests for BatteryLogAvailabilityModel and
 BatteryLogAnalysis, focusing on user workflows and business value rather
 than implementation details.
 
-SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
+SPDX-FileCopyrightText: 2027 Omkar Sarkar <omkarsarkar24@gmail.com>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

@@ -12,7 +12,7 @@ Usage:
 To regenerate the MAVFTP screenshots only, add:
     --screenshots App_screenshot_MAVFTP_open.png App_screenshot_MAVFTP_browser.png App_screenshot_MAVFTP_remote_panel.png
 
-SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
+SPDX-FileCopyrightText: 2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

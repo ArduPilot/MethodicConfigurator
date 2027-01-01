@@ -4,9 +4,9 @@ Focused rendering assertions for the detailed log analysis report.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
+SPDX-FileCopyrightText: 2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 
-SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
+SPDX-FileCopyrightText: 2027 Omkar Sarkar <omkarsarkar24@gmail.com>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

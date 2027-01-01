@@ -1,5 +1,5 @@
 # Verify the installed commands in a new PowerShell session with profiles enabled.
-# SPDX-FileCopyrightText: 2026 ArduPilot Methodic Configurator contributors
+# SPDX-FileCopyrightText: 2027 ArduPilot Methodic Configurator contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:LOCALAPPDATA 'Programs\ardupilot_methodic_configurator'

@@ -5,7 +5,7 @@ The service adapts Methodic Configurator's configuration-step evaluator to a
 small, in-memory API. Analysis models depend on this service rather than on
 the filesystem-oriented ConfigurationSteps class.
 
-SPDX-FileCopyrightText: 2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
+SPDX-FileCopyrightText: 2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

@@ -4,7 +4,7 @@ ArduPlane operational-flight segmentation over AMC-native scaled log data.
 The thresholds are inherited reference heuristics from ArduPilotTools. They
 are not universal ArduPlane flight semantics.
 
-SPDX-FileCopyrightText: 2026 Donald Smith
+SPDX-FileCopyrightText: 2027 Donald Smith
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

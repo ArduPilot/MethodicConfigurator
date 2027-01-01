@@ -3,7 +3,7 @@
 """
 Tests for timestamped ArduPilot parameter history.
 
-SPDX-FileCopyrightText: 2026 Donald Smith
+SPDX-FileCopyrightText: 2027 Donald Smith
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

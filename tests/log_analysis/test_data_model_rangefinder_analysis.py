@@ -5,7 +5,7 @@ Behavior-driven tests for the RFND rangefinder availability and analysis models.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2026 Sne-k
+SPDX-FileCopyrightText: 2027 Sne-k
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

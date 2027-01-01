@@ -5,7 +5,7 @@ Behavior-driven tests for the ERR subsystem error and failsafe log analysis.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2026 PhysicalFleet <360193358+physicalfleet-dev-team@users.noreply.github.com>
+SPDX-FileCopyrightText: 2027 PhysicalFleet <360193358+physicalfleet-dev-team@users.noreply.github.com>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

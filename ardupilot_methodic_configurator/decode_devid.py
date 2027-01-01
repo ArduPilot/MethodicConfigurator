@@ -16,7 +16,7 @@ devid.json from the directory it is in.
 
 AP_FLAKE8_CLEAN
 
-SPDX-FileCopyrightText: 2017-2026 ArduPilot developers
+SPDX-FileCopyrightText: 2017-2027 ArduPilot developers
 
 SPDX-License-Identifier: GPL-3.0-or-later
 
