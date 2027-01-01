@@ -4,7 +4,7 @@ Check ArduPlane battery failsafe defaults against Plane action meanings.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2026 ArduPilot Methodic Configurator contributors
+SPDX-FileCopyrightText: 2027 ArduPilot Methodic Configurator contributors
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

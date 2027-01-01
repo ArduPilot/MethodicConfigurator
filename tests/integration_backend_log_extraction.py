@@ -5,7 +5,7 @@ Integration tests for ardupilot_methodic_configurator/backend_bin_log.py.
 
 These tests exercise real pymavlink parsing against a truncated ArduPilot .bin fixture.
 
-SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
+SPDX-FileCopyrightText: 2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

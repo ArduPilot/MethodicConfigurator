@@ -1,5 +1,5 @@
 # Verify profile registration preserves existing profile bytes and can be removed.
-# SPDX-FileCopyrightText: 2026 ArduPilot Methodic Configurator contributors
+# SPDX-FileCopyrightText: 2027 ArduPilot Methodic Configurator contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 param([string]$Helper = (Join-Path $PSScriptRoot 'powershell_completion_profile.ps1'))
 $ErrorActionPreference = 'Stop'

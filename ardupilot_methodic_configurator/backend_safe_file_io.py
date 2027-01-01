@@ -4,7 +4,7 @@ Crash-safe file writing utilities.
 Provides atomic write operations that prevent data corruption from
 crashes, power loss, or OS-level interruptions during file writes.
 
-SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
+SPDX-FileCopyrightText: 2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

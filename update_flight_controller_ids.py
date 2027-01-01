@@ -5,7 +5,7 @@ Updates the USB VIDs and PIDs of the supported flight controllers.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
+SPDX-FileCopyrightText: 2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """
@@ -261,7 +261,7 @@ def write_to_file(  # pylint: disable=too-many-arguments, too-many-positional-ar
         file.write("Do not edit directly. ALL CHANGES WILL BE OVERWRITTEN\n")
         file.write("\n")
         # REUSE-IgnoreStart
-        file.write("SPDX-FileCopyrightText: 2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>\n")
+        file.write("SPDX-FileCopyrightText: 2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>\n")
         file.write("\n")
         file.write("SPDX-License-Identifier: GPL-3.0-or-later\n")
         # REUSE-IgnoreEnd

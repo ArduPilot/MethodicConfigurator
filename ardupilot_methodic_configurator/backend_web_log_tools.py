@@ -5,7 +5,7 @@ Selenium opens a browser controlled by the application; it does not attach to an
 existing personal browser profile. The file is handed to the site's own file input,
 without reading or uploading its contents through AMC.
 
-SPDX-FileCopyrightText: 2026 ArduPilot Contributors
+SPDX-FileCopyrightText: 2027 ArduPilot Contributors
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 

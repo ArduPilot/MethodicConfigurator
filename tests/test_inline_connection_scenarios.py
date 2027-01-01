@@ -5,7 +5,7 @@ Serial-port detour and deleted-derived-row scenarios for the inline component ed
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2026 Amilcar Lucas
+SPDX-FileCopyrightText: 2027 Amilcar Lucas
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

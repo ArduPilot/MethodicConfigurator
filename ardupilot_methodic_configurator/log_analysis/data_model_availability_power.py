@@ -15,7 +15,7 @@ the log, and never with a limit of its own.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2026 Arcco Chakraborty <f20250719@pilani.bits-pilani.ac.in>
+SPDX-FileCopyrightText: 2027 Arcco Chakraborty <f20250719@pilani.bits-pilani.ac.in>
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

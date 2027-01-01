@@ -1,5 +1,5 @@
 # Manage PowerShell profile registration for ArduPilot Methodic Configurator.
-# SPDX-FileCopyrightText: 2026 ArduPilot Methodic Configurator contributors
+# SPDX-FileCopyrightText: 2027 ArduPilot Methodic Configurator contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 [CmdletBinding()]
 param(

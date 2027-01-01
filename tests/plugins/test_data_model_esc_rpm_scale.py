@@ -5,7 +5,7 @@ Tests for the ESC RPM scale plugin data model.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2026 Erwan Billard
+SPDX-FileCopyrightText: 2027 Erwan Billard
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

@@ -3,7 +3,7 @@ GUI for the plane servo output setup plugin.
 
 This file is part of ArduPilot Methodic Configurator. https://github.com/ArduPilot/MethodicConfigurator
 
-SPDX-FileCopyrightText: 2026 Allister779
+SPDX-FileCopyrightText: 2027 Allister779
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """

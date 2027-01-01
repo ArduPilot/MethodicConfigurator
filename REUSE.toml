@@ -2,7 +2,7 @@ version = 1
 
 [[annotations]]
 path = "ardupilot_methodic_configurator/plotjuggler_layout.pj4.xml.j2"
-SPDX-FileCopyrightText = "2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
@@ -12,37 +12,37 @@ SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
 path = ".github/**"
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ".vscode/*"
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = "ardupilot_methodic_configurator/vehicle_templates/**"
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = "images/**"
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = [".coveragerc", ".gitignore", ".markdown-link-check.json", ".markdownlint.yaml", ".pre-commit-config.yaml", ".pylintrc"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["35_inflight_magnetometer_fit_setup.pdef.xml", "REUSE.toml", "SECURITY.md", "SetupDeveloperPC.bat", "SetupDeveloperPC.sh", "renovate-config.json", "renovate.json"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["ardupilot_methodic_configurator/images/*.png", "ardupilot_methodic_configurator/*.json", "ardupilot_methodic_configurator/log_analysis/*.json", "ardupilot_methodic_configurator/plugins/*.json"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
@@ -52,7 +52,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["ardupilot_methodic_configurator/locale/**"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
@@ -64,27 +64,27 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 [[annotations]]
 path = ["ardupilot_methodic_configurator/vehicle_templates/ArduCopter/Holybro_X500/**", "ardupilot_methodic_configurator/vehicle_templates/ArduCopter/Holybro_X500_V2/**"]
 precedence = "override"
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>, 2025 Jonas Vermeulen"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>, 2025 Jonas Vermeulen"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["pyrightconfig.json", "pyproject.toml", "ty.toml", "pytest.ini", "test_pip_package.sh", "ardupilot_methodic_configurator_command_line_completion.psm1", "sitl/copter.parm"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["uv.lock", ".codespell-exclude-file", "code_lines_statistics.json"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["tests/*.po"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["*.md"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
@@ -104,12 +104,12 @@ SPDX-License-Identifier = "MPL-2.0"
 
 [[annotations]]
 path = "credits/ArduPilot_tempcal_IMU.py-COPYING.txt"
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = "credits/argcomplete-LICENSE.rst"
-SPDX-FileCopyrightText = "2012-2026 Andrey Kislyuk"
+SPDX-FileCopyrightText = "2012-2027 Andrey Kislyuk"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
@@ -168,7 +168,7 @@ SPDX-License-Identifier = "PSF-2.0"
 
 [[annotations]]
 path = "credits/numpy-LICENSE.txt"
-SPDX-FileCopyrightText = "Copyright (c) 2005-2026, NumPy Developers."
+SPDX-FileCopyrightText = "Copyright (c) 2005-2027, NumPy Developers."
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
@@ -193,17 +193,17 @@ SPDX-License-Identifier = "MIT"
 
 [[annotations]]
 path = ["windows/ardupilot_methodic_configurator*", "windows/settings_template.json"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["linux/ardupilot_methodic_configurator*", "linux/AppRun"]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = [".dockerignore", "docker-compose.yml", "Dockerfile"]
-SPDX-FileCopyrightText = "2026 ArduPilot methodic configurator developers"
+SPDX-FileCopyrightText = "2027 ArduPilot methodic configurator developers"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
@@ -213,7 +213,7 @@ SPDX-License-Identifier = "MIT"
 
 [[annotations]]
 path = "credits/skybrush-log-analyzer-LICENSE"
-SPDX-FileCopyrightText = "Copyright (c) 2026 Collmot Robotics Ltd."
+SPDX-FileCopyrightText = "Copyright (c) 2027 Collmot Robotics Ltd."
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
@@ -283,12 +283,12 @@ SPDX-License-Identifier = "MIT"
 
 [[annotations]]
 path = "credits/httpx2-LICENSE.md"
-SPDX-FileCopyrightText = ["Copyright © 2026 to present Pydantic Services Inc. and individual contributors.", "Copyright © 2019, Encode OSS Ltd"]
+SPDX-FileCopyrightText = ["Copyright © 2027 to present Pydantic Services Inc. and individual contributors.", "Copyright © 2019, Encode OSS Ltd"]
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
 path = "credits/httpcore2-LICENSE.md"
-SPDX-FileCopyrightText = ["Copyright © 2026 to present Pydantic Services Inc. and individual contributors.", "Copyright © 2020, Encode OSS Ltd"]
+SPDX-FileCopyrightText = ["Copyright © 2027 to present Pydantic Services Inc. and individual contributors.", "Copyright © 2020, Encode OSS Ltd"]
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
@@ -328,12 +328,12 @@ SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
 path = "credits/Inno_Setup-license.txt"
-SPDX-FileCopyrightText = "Copyright (C) 1997-2026 Jordan Russell. Portions Copyright (C) 2000-2026 Martijn Laan."
+SPDX-FileCopyrightText = "Copyright (C) 1997-2027 Jordan Russell. Portions Copyright (C) 2000-2027 Martijn Laan."
 SPDX-License-Identifier = "LicenseRef-Inno-Setup"
 
 [[annotations]]
 path = "tests/fixtures/backend_log_80k.bin"
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
@@ -343,7 +343,7 @@ path = [
     "tests/fixtures/migration_configuration_steps.json",
     "tests/fixtures/versioned_migration_project.json",
 ]
-SPDX-FileCopyrightText = "2024-2026 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
+SPDX-FileCopyrightText = "2024-2027 Amilcar do Carmo Lucas <amilcar.lucas@iav.de>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
