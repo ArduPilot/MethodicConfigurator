@@ -3,10 +3,10 @@
     "generated_by": "scripts/calculate_code_statistics.py",
     "description": "This file is auto-generated. Do not edit manually - it will be overwritten"
   },
-  "test_lines": 101497,
-  "app_lines": 50124,
-  "generated_lines": 1629,
-  "script_lines": 8996,
-  "documentation_lines": 16842,
-  "configuration_lines": 23061
+  "test_lines": 131704,
+  "app_lines": 63918,
+  "generated_lines": 1754,
+  "script_lines": 11365,
+  "documentation_lines": 19432,
+  "configuration_lines": 24377
 }
