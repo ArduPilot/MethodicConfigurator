@@ -22,6 +22,7 @@ The current Log Analysis system provides **detailed analysis** for:
 * GPS/GNSS consistency and interference indicators
 * IMU
 * Plane landing attempts (ArduPlane 4.7.x)
+* Plane RC failsafe evidence (ArduPlane 4.7.x)
 * Rangefinder
 * Rate loop
 * Vibration
@@ -503,7 +504,8 @@ It does not assess D-term noise or suggest parameter changes yet.
 
 ## Error and Failsafe Analysis
 
-ArduPilot writes an `ERR` message whenever a subsystem reports an error or a failsafe triggers, and usually another one when it recovers.
+This analysis reads subsystem events recorded in `ERR` messages and pairs their recorded resolution codes where supported.
+Some vehicle-specific failsafes use other message types; an empty ERR report does not establish that no failsafe occurred.
 Error and Failsafe Analysis lists these events in time order. Each finding shows:
 
 * When it happened, and when it was resolved if the firmware logged the recovery
@@ -674,3 +676,12 @@ Errors and Failsafes, GPS/GNSS, IMU, Plane Landing, Rate Loop, and Vibration.
 The system also performs data availability checks for other vehicle subsystems (FFT, Performance Monitor, and Flight Mode).
 The best results come from a correctly configured vehicle, a complete flight log, and investigating the reported findings
 rather than blindly changing parameters.
+
+## Plane RC Failsafe Analysis
+
+ArduPlane 4.7.x logs are analysed using independent RC input, short/long stage, mode-response and recovery evidence.
+Logged configuration describes intent; only MODE reason evidence establishes an observed transition.
+Missing or unreadable data cannot establish a passed test. Failsafe to recovery measures sampled endpoint elapsed, not confirmed continuous RF loss.
+Unknown intervening states qualify that elapsed time. Input recovery need not restore the previous mode.
+The live Step 05 receiver plugin checks current receiver telemetry; this offline analysis complements it with recorded chronology.
+ERR analysis reads ERR records only; absence of ERR does not exclude vehicle-specific failsafes logged elsewhere.

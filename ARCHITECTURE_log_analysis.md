@@ -40,6 +40,7 @@ The main components are:
    * ARM
    * MODE
    * Plane landing
+   * Plane RC failsafe
 
 4. **Result Models** - Provides common result structures consumed by the frontend and report-generation layers.
 
@@ -723,3 +724,18 @@ The current implementation provides:
 * Structured log-analysis JSON output
 
 The architecture allows additional availability checks and analysis modules to be introduced without changing the fundamental log extraction and orchestration pipeline.
+
+## Plane RC Failsafe Analysis
+
+The `plane_rc_failsafe` registry entry uses the RC-local
+[evidence detector](ardupilot_methodic_configurator/log_analysis/data_model_plane_rc_failsafe.py) and
+[availability/report models](ardupilot_methodic_configurator/log_analysis/data_model_availability_plane_rc_failsafe.py).
+The detector accepts existing `LogData` and `ParameterHistory`; it does not parse files, depend on live receiver telemetry or require flight segmentation.
+Immutable evidence separates sampled RC conditions, exact short/long messages, logged configuration, actual MODE reasons and recovery/clearance.
+ArduPlane 4.7.x is supported; stable 4.7.0-4.7.3 source contracts are verified, with later patch compatibility explicitly qualified.
+
+The report reuses existing availability/results, serialization and native rendering. INFO results carry no issues; material evidence limits are counted once.
+Qualified timestamps are canonical seconds internally and converted once to report microseconds; unknown source chronology remains unassigned/untimed.
+Unchanged configuration presentation is condensed without discarding detector observations or numeric evidence. Unknown values and uncertainty remain explicit.
+Failsafe to recovery describes sampled endpoint elapsed, not a confirmed continuous failsafe or RF outage.
+The live receiver plugin retains its existing polling, freshness and session-level check responsibilities; no shared RC abstraction is introduced.
