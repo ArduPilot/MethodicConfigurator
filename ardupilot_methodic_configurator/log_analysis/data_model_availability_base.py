@@ -34,6 +34,9 @@ if TYPE_CHECKING:
     from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysisResult
     from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
 
+# Flight-mode parameters whose documented values name the vehicle's flight modes (Copter and Plane, then Rover)
+_FLIGHT_MODE_NAME_PARAMS = ("FLTMODE1", "MODE1")
+
 
 class BaseLogModel:
     """Common log-data services shared by availability and analysis models."""
@@ -55,6 +58,15 @@ class BaseLogModel:
             return find_configuration_step_for_parameter(self.configuration_steps, param_name) or ""
         except ValueError:
             return ""
+
+    def flight_mode_name(self, mode_number: int) -> str:
+        """Name a flight mode number from the vehicle's flight-mode parameter documentation, or by number."""
+        if self.apm_doc:
+            for param_name in _FLIGHT_MODE_NAME_PARAMS:
+                mode_names = self.apm_doc.get(param_name, {}).get("values", {})
+                if isinstance(mode_names, dict) and str(mode_number) in mode_names:
+                    return str(mode_names[str(mode_number)])
+        return _("mode {number}").format(number=mode_number)
 
     def resolve_message_step(self, message_name: str, fallback_name: str) -> tuple[str, str]:
         """

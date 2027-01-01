@@ -19,6 +19,7 @@ The current Log Analysis system provides **detailed analysis** for:
 * Board power
 * ESC
 * Errors and failsafes
+* Flight mode changes
 * GPS/GNSS consistency and interference indicators
 * IMU
 * Plane landing attempts (ArduPlane 4.7.x)
@@ -30,7 +31,6 @@ It also performs **data availability checks only** (no detailed analysis yet) fo
 
 * FFT
 * Performance Monitor
-* Flight Mode
 
 Subsystems are checked for data availability first.
 Those listed above can also produce detailed findings.
@@ -519,6 +519,24 @@ A failsafe usually means that something outside the parameters went wrong first,
 Investigate that cause before changing the failsafe parameters.
 See the [ArduPilot failsafe documentation](https://ardupilot.org/copter/docs/failsafe-landing-page.html) for what each failsafe does.
 
+## Flight Mode Analysis
+
+ArduPilot writes a `MODE` message whenever the flight mode changes, with the reason for the change.
+Flight Mode Analysis looks at the changes made while the vehicle was armed.
+If the log has no `ARM` messages, it uses every change in the log and says so.
+
+* Changes made by the pilot or a ground station (radio, auxiliary switch, ground station, FrSky or DDS command)
+  are counted in the summary but not listed
+* Every other change is listed with its time, the mode the vehicle left, the mode it entered and the reason,
+  for example "Switched from Loiter to RTL: radio failsafe"
+* Changes caused by a failsafe or another protective check (for example radio, battery, EKF, fence, crash or
+  ADS-B avoidance) are marked as needing attention; other automatic changes, such as the end of a mission, are informational
+
+A failsafe usually appears in both analyses: Error and Failsafe Analysis shows what triggered it,
+and Flight Mode Analysis shows what the vehicle did in response.
+ArduPilot also writes the current mode again when a log starts and, on Copter, when the vehicle arms.
+These records are not counted as changes.
+
 ## When an analysis is unavailable
 
 You may see a result such as:
@@ -670,7 +688,7 @@ Because an analysis based on missing or invalid data could produce a misleading 
 The Log Analysis feature makes it easier to understand what happened during an ArduPilot flight.
 
 Current detailed analyses include Arming and Safety, Attitude Saturation, Automatic Dynamic Notch, Battery, Board Power, ESC,
-Errors and Failsafes, GPS/GNSS, IMU, Plane Landing, Rate Loop, and Vibration.
-The system also performs data availability checks for other vehicle subsystems (FFT, Performance Monitor, and Flight Mode).
+Errors and Failsafes, Flight Mode, GPS/GNSS, IMU, Plane Landing, Rate Loop, and Vibration.
+The system also performs data availability checks for other vehicle subsystems (FFT and Performance Monitor).
 The best results come from a correctly configured vehicle, a complete flight log, and investigating the reported findings
 rather than blindly changing parameters.
