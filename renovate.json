@@ -56,8 +56,7 @@
       "matchManagers": ["pep621"],
       "matchJsonata": [
         "packageName = 'astroid' and currentValue = '==4.3.4'",
-        "packageName = 'matplotlib' and currentValue in ['==3.10.3', '==3.10.9']",
-        "packageName = 'numpy' and currentValue in ['==2.0.2', '==2.3.4']",
+        "packageName = 'numpy' and currentValue = '==2.4.6'",
         "packageName = 'pyinstaller' and currentValue = '==6.20.0'",
         "packageName = 'pyinstaller-hooks-contrib' and currentValue = '==2026.6'"
       ],

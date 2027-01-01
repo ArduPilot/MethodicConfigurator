@@ -47,6 +47,12 @@ class ImuCalibrationParameters:
             return f"INS{self.instance}_{sensor}OFFS_{axis}"
         return f"INS_{sensor}{self._legacy_suffix}OFFS_{axis}"
 
+    def accel_scale(self, axis: str) -> str:
+        """Return the accelerometer scale parameter for an axis."""
+        if self._auxiliary:
+            return f"INS{self.instance}_ACCSCAL_{axis}"
+        return f"INS_ACC{self._legacy_suffix}SCAL_{axis}"
+
     def device_id(self, sensor: ImuSensor) -> str:
         """Return the sensor identification parameter."""
         if self._auxiliary:

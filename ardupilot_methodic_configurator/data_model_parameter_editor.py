@@ -83,7 +83,7 @@ from ardupilot_methodic_configurator.data_model_safe_evaluator import Configurat
 from ardupilot_methodic_configurator.data_model_upload_selection import UploadSelection
 from ardupilot_methodic_configurator.log_analysis.utils import APMDoc
 from ardupilot_methodic_configurator.plugins.plugin_factory import PluginModelContext, plugin_factory
-from ardupilot_methodic_configurator.tempcal_imu import CalibrationError, IMUfit
+from ardupilot_methodic_configurator.tempcal_imu import CalibrationError, FitOptions, IMUfit
 
 _ENABLE_PARAMETER_SUFFIXES = ("_EN", "_ENABLE")
 _NO_SERIAL_PORT = "None"  # tells the rename plan that no port in the step file belongs to the component
@@ -581,6 +581,7 @@ class ParameterEditor:  # pylint: disable=too-many-public-methods, too-many-inst
             result = IMUfit(
                 logfile=log_file,
                 outfile=tempcal_imu_result_param_fullpath,
+                options=FitOptions(log_parm=True),
                 figpath=self._local_filesystem.vehicle_dir,
                 progress_callback=get_progress_callback() if get_progress_callback else None,
                 show_figures=show_figures,

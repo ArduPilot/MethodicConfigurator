@@ -47,7 +47,7 @@ from ardupilot_methodic_configurator.plugins.plugin_constants import (
     PLUGIN_PLANE_SERVO_SETUP,
     PLUGIN_SERVO_OUT,
 )
-from ardupilot_methodic_configurator.tempcal_imu import CalibrationError, CalibrationResult
+from ardupilot_methodic_configurator.tempcal_imu import CalibrationError, CalibrationResult, FitOptions
 
 # pylint: disable=redefined-outer-name, too-many-lines, protected-access
 
@@ -3835,6 +3835,7 @@ class TestIMUTemperatureCalibrationMethods:
         mock_imufit.assert_called_once_with(
             logfile="/path/to/logfile.bin",
             outfile="/path/to/25_imu_temperature_calibration.param",
+            options=FitOptions(log_parm=True),
             figpath="/vehicle/dir",
             progress_callback=progress_callback_mock,
             show_figures=None,
