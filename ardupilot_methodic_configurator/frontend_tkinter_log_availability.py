@@ -13,7 +13,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial
 from tkinter import messagebox, ttk
 from typing import cast
@@ -23,7 +23,11 @@ from ardupilot_methodic_configurator.backend_internet import webbrowser_open_url
 from ardupilot_methodic_configurator.data_model_par_dict import Par
 from ardupilot_methodic_configurator.formatting import format_filesize
 from ardupilot_methodic_configurator.frontend_tkinter_base_window import BaseWindow
-from ardupilot_methodic_configurator.frontend_tkinter_log_analysis import LogAnalysisReportWindow
+from ardupilot_methodic_configurator.frontend_tkinter_log_analysis import (
+    LogAnalysisReportWindow,
+    current_parameter_value,
+    is_same_parameter_value,
+)
 from ardupilot_methodic_configurator.frontend_tkinter_log_hardware_availability import build_hardware_tab
 from ardupilot_methodic_configurator.frontend_tkinter_scroll_frame import ScrollFrame
 from ardupilot_methodic_configurator.frontend_tkinter_show import show_tooltip
@@ -61,6 +65,7 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
         upload_callback: Callable[[dict[str, Par]], bool | None] | None = None,
         navigate_callback: Callable[[str], None] | None = None,
         report: dict | None = None,
+        current_parameter_values: Callable[[], Mapping[str, float]] | None = None,
     ) -> None:
         super().__init__(root_tk)
         self.summary = summary
@@ -68,6 +73,9 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
         self.is_fc_connected = is_fc_connected
         self.upload_callback = upload_callback
         self.navigate_callback = navigate_callback
+        self.current_parameter_values = current_parameter_values
+        # Fixes applied from the report windows update the summary, so keep the values the log recorded apart.
+        self.logged_parameter_values = dict(summary.related_parameter_values)
         self._parent_root = root_tk
         self.root.title(_("Log Availability Report"))
         self.root.geometry(self.calculate_scaled_geometry(1000, 750))
@@ -165,11 +173,13 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
             self.summary,
             is_fc_connected=self.is_fc_connected,
             upload_callback=self.upload_callback,
+            current_parameter_values=self.current_parameter_values,
+            logged_parameter_values=self.logged_parameter_values,
             report=self.report,
         )
 
     def _review_fixes_for_issues(self, issues: list[AvailabilityIssue]) -> None:
-        """Review fixes against the parameter values after any earlier uploads."""
+        """Review fixes against the controller's current parameter values, or the logged ones without a controller."""
         fixes = self._fixes_for_issues(issues)
         if fixes:
             self._open_review_dialog(fixes)
@@ -248,14 +258,32 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
         self._parent_root.lift()
         self._parent_root.focus_force()
 
-    def _fixes_for_issues(self, issues: list[AvailabilityIssue]) -> list[tuple[str, float, float, list[str]]]:
-        """Return proposed parameter changes and their reasons for the GUI."""
+    def _fixes_for_issues(
+        self, issues: list[AvailabilityIssue], *, from_log: bool = False
+    ) -> list[tuple[str, float, float, list[str]]]:
+        """
+        Return proposed parameter changes and their reasons for the GUI.
+
+        Changes start from the current parameter values, or from the logged ones when from_log is set.
+        """
+        current_values = self.logged_parameter_values if from_log else self._current_values(issues)
         return [
             (name, current, proposed, [issue.message for issue in param_issues])
             for name, current, proposed, param_issues in availability_parameter_fixes(
-                issues, self.summary.related_parameter_values
+                issues, current_values, self.logged_parameter_values
             )
+            if not is_same_parameter_value(proposed, current)
         ]
+
+    def _current_values(self, issues: list[AvailabilityIssue]) -> dict[str, float]:
+        """Return the current value of each parameter named by the issues, where one is known."""
+        logged_values = self.summary.related_parameter_values
+        return {
+            issue.param_name: value
+            for issue in issues
+            if issue.param_name is not None
+            and (value := current_parameter_value(issue.param_name, logged_values, self.current_parameter_values)) is not None
+        }
 
     def _build_stats_cards(self) -> None:
         card_container = ttk.Frame(self.main_frame)
@@ -393,7 +421,7 @@ class LogAvailabilityReportWindow(BaseWindow):  # pylint: disable=too-many-insta
             show_tooltip(issue_lbl, tooltip)
             show_tooltip(card, tooltip)
 
-            if self._fixes_for_issues(result.issues):
+            if self._fixes_for_issues(result.issues, from_log=True):
                 fix_button = ttk.Button(card, text=_("Fix"), command=partial(self._review_fixes_for_issues, result.issues))
                 fix_button.pack(side=tk.RIGHT, padx=(0, 8))
 

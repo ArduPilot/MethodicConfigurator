@@ -10,7 +10,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 from unittest.mock import MagicMock
 
+import pytest
+
+from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import AvailabilityIssue
 from ardupilot_methodic_configurator.log_analysis.data_model_log_report import (
+    availability_parameter_fixes,
     build_report_status,
     clean_devtype,
     firmware_release_link,
@@ -43,6 +47,32 @@ def test_report_status_is_healthy_when_no_issues() -> None:
 
     assert status.problem_count == 0
     assert status.color == "darkgreen"
+
+
+@pytest.mark.parametrize(
+    ("current", "logged_values", "proposed"),
+    [
+        pytest.param(1.0, None, 129.0, id="log-values-only"),
+        pytest.param(0.0, {"LOG_BITMASK": 1.0}, 128.0, id="logged-bit-cleared-since-the-flight"),
+        pytest.param(513.0, {"LOG_BITMASK": 1.0}, 641.0, id="bit-added-since-the-flight"),
+        pytest.param(0.0, {}, 129.0, id="mask-not-logged"),
+    ],
+)
+def test_log_bitmask_fix_keeps_the_bits_changed_since_the_flight(
+    current: float, logged_values: dict[str, float] | None, proposed: float
+) -> None:
+    """
+    Add only the bits a log is missing to a LOG_BITMASK that changed since the flight.
+
+    GIVEN: an issue suggesting 129, which is the logged mask 1 plus the missing bit 128
+    WHEN: the fix is worked out from the current mask, with or without the separate logged values
+    THEN: without them the whole suggestion is merged, and with them only the bits missing from the log are added
+    """
+    issue = AvailabilityIssue("IMU is not logged", "step", "LOG_BITMASK", 129.0)
+
+    fixes = availability_parameter_fixes([issue], {"LOG_BITMASK": current}, logged_values)
+
+    assert fixes == [("LOG_BITMASK", current, proposed, [issue])]
 
 
 def test_firmware_release_link_formats_ardupilot_tag() -> None:

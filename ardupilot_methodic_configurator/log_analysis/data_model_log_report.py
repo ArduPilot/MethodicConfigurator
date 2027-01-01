@@ -66,9 +66,16 @@ def build_report_status(summary: LogSummary) -> ReportStatus:
 
 
 def availability_parameter_fixes(
-    issues: Iterable[AvailabilityIssue], current_values: Mapping[str, float]
+    issues: Iterable[AvailabilityIssue],
+    current_values: Mapping[str, float],
+    logged_values: Mapping[str, float] | None = None,
 ) -> list[tuple[str, float, float, list[AvailabilityIssue]]]:
-    """Combine LOG_BITMASK fixes and use the first proposal for other parameters."""
+    """
+    Combine LOG_BITMASK fixes and use the first proposal for other parameters.
+
+    A LOG_BITMASK suggestion is the logged mask plus the missing bits. Pass logged_values when current_values
+    are newer than the log: only the missing bits are then added, so bits changed since the flight are kept.
+    """
     by_param: dict[str, list[tuple[AvailabilityIssue, float]]] = {}
     for issue in issues:
         if issue.param_name is not None and issue.suggested_value is not None:
@@ -82,8 +89,9 @@ def availability_parameter_fixes(
         proposed = proposals[0][1]
         if name == "LOG_BITMASK":
             bits = int(current)
+            logged_bits = int((logged_values or {}).get(name, 0))
             for _issue, value in proposals:
-                bits |= int(value)
+                bits |= int(value) & ~logged_bits
             proposed = float(bits)
         if proposed != current:
             fixes.append((name, current, proposed, [issue for issue, _ in proposals]))
