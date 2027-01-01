@@ -288,6 +288,8 @@ def create_doc_dict(root: ET.Element, vehicle_type: str, max_line_length: int = 
             vehicle_type = "Helicopter"
         # Remove the <vehicle_type>: prefix from the name if it exists
         name = remove_prefix(name, vehicle_type + ":")
+        if vehicle_type == "Helicopter":
+            name = remove_prefix(name, "ArduCopter:")
 
         human_name = param.get("humanName")
         documentation = param.get("documentation")

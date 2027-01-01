@@ -29,7 +29,11 @@ from ardupilot_methodic_configurator.data_model_mcp_dto import McpErrorCode, Mcp
 from ardupilot_methodic_configurator.data_model_mcp_log_report import LogIdentity, build_detail_page, build_log_report
 from ardupilot_methodic_configurator.data_model_stages import cancellable_stages, current_stages
 from ardupilot_methodic_configurator.log_analysis.backend_log_analysis import analyze_log_data
-from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import LogSummary, validate_log_matches_vehicle
+from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import (
+    LogSummary,
+    log_vehicle_type_for_project,
+    validate_log_matches_vehicle,
+)
 
 if TYPE_CHECKING:
     import os
@@ -353,9 +357,10 @@ class AmcMcpOperations:
             doc = inputs.apm_doc
             if data.vehicle_type is None or data.firmware_version is None:
                 raise McpRequestError(McpErrorCode.LOG_ANALYSIS_FAILED, "Missing vehicle or firmware identity.")
+            log_vehicle_type = log_vehicle_type_for_project(data, inputs.project_vehicle_type)
             try:
                 validate_log_matches_vehicle(
-                    data.vehicle_type, data.firmware_version, inputs.project_vehicle_type, inputs.project_firmware_version
+                    log_vehicle_type, data.firmware_version, inputs.project_vehicle_type, inputs.project_firmware_version
                 )
             except ValueError as exc:
                 if not allow_vehicle_mismatch:
@@ -366,7 +371,7 @@ class AmcMcpOperations:
                     data.vehicle_type,
                     ".".join(map(str, data.firmware_version)),
                 )
-            use_project_context = canonical_vehicle_type(data.vehicle_type) == canonical_vehicle_type(
+            use_project_context = canonical_vehicle_type(log_vehicle_type) == canonical_vehicle_type(
                 inputs.project_vehicle_type
             )
             summary = stages.run(
