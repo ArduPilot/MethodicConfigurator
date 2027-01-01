@@ -41,6 +41,7 @@ from ardupilot_methodic_configurator.backend_release_assets import download_veri
 GITHUB_API_URL_RELEASES = "https://api.github.com/repos/ArduPilot/MethodicConfigurator/releases/"
 DOWNLOAD_BLOCK_SIZE = 8192
 PE_MAGIC_BYTES = b"MZ"  # Windows PE executable DOS header signature
+_RETRYABLE_4XX_STATUS_CODES = frozenset({408, 429})
 
 
 def _existing_size_and_headers(path: str, resume: bool) -> tuple[int, dict[str, str]]:
@@ -188,6 +189,14 @@ def download_file_from_url(  # pylint: disable=too-many-arguments, too-many-posi
             return False
         except httpx2_TimeoutException:
             logging_error(_("Download timed out (attempt %d)"), attempt + 1)
+        except httpx2_HTTPStatusError as e:
+            status_code = e.response.status_code if e.response is not None else None
+            if isinstance(status_code, int) and 400 <= status_code < 500 and status_code not in _RETRYABLE_4XX_STATUS_CODES:
+                logging_error(_("HTTP error during download (status %d): %s"), status_code, e)
+                with contextlib.suppress(OSError, FileNotFoundError):
+                    os.remove(local_filename)
+                return False
+            logging_error(_("Network error during download (attempt %d): %s"), attempt + 1, e)
         except httpx2_HTTPError as e:
             logging_error(_("Network error during download (attempt %d): %s"), attempt + 1, e)
         except OSError as e:
