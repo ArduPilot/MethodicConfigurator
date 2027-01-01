@@ -60,7 +60,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "--sysid",
         type=int,
         default=-1,
-        help="System ID for qgcs output format. Default is SYSID_THISMAV if defined else 1.",
+        help="System ID for qgcs output format. Default is MAV_SYSID if defined, else SYSID_THISMAV, else 1.",
     )
     parser.add_argument(
         "-c",
@@ -255,8 +255,13 @@ def sort_params(params: dict[str, float], sort_type: str = "none") -> dict[str, 
 
 def _validate_qgcs_ids(params: dict[str, float], sysid: int, compid: int) -> tuple[int, int]:
     if sysid == -1:
-        # if unspecified, default to 1
-        sysid = int(params["SYSID_THISMAV"]) if "SYSID_THISMAV" in params else 1
+        # if unspecified, prefer MAV_SYSID, fall back to SYSID_THISMAV, then 1
+        if "MAV_SYSID" in params:
+            sysid = int(params["MAV_SYSID"])
+        elif "SYSID_THISMAV" in params:
+            sysid = int(params["SYSID_THISMAV"])
+        else:
+            sysid = 1
     if compid == -1:
         compid = 1  # if unspecified, default to 1
     if sysid < 0:
