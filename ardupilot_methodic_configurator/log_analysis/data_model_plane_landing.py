@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import has_verified_timestamp_scaling
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -327,7 +329,11 @@ class PlaneLandingAttemptDetector:  # pylint: disable=too-few-public-methods
         start_s: float,
     ) -> list[tuple[float, PlaneLandingEndReason]]:
         messages = log_data.get_message_columns("MSG")
-        if messages is None or not {"TimeUS", "Message"}.issubset(messages.dtype.names or ()):
+        if (
+            messages is None
+            or not {"TimeUS", "Message"}.issubset(messages.dtype.names or ())
+            or not has_verified_timestamp_scaling(log_data, "MSG", "TimeUS")
+        ):
             return []
 
         events: list[tuple[float, PlaneLandingEndReason]] = []
@@ -478,7 +484,11 @@ class PlaneLandingFirmwareMessageExtractor:  # pylint: disable=too-few-public-me
     def extract(cls, log_data: LogData, attempt: PlaneLandingAttempt) -> tuple[PlaneLandingFirmwareEvidence, ...]:
         """Return chronological, complete firmware flare and glide-slope evidence."""
         messages = log_data.get_message_columns("MSG")
-        if messages is None or not {"TimeUS", "Message"}.issubset(messages.dtype.names or ()):
+        if (
+            messages is None
+            or not {"TimeUS", "Message"}.issubset(messages.dtype.names or ())
+            or not has_verified_timestamp_scaling(log_data, "MSG", "TimeUS")
+        ):
             return ()
 
         candidates: list[tuple[float, str]] = []
@@ -809,7 +819,7 @@ class _PlaneLandingRangefinderSelector:  # pylint: disable=too-many-locals
     ) -> tuple[_PlaneLandingRangefinderSample, ...]:
         """Preserve instance-zero or single-stream behavior when Orient is absent."""
         records = log_data.get_message_columns("RFND")
-        if records is None:
+        if records is None or not has_verified_timestamp_scaling(log_data, "RFND", "TimeUS"):
             return ()
         names = records.dtype.names or ()
         samples: list[_PlaneLandingRangefinderSample] = []
@@ -837,7 +847,7 @@ class _PlaneLandingRangefinderSelector:  # pylint: disable=too-many-locals
     def _rows(cls, log_data: LogData) -> list[_RangefinderRow]:
         """Return finite-timestamp RFND rows in logged order."""
         records = log_data.get_message_columns("RFND")
-        if records is None:
+        if records is None or not has_verified_timestamp_scaling(log_data, "RFND", "TimeUS"):
             return []
         names = records.dtype.names or ()
         rows: list[_RangefinderRow] = []
@@ -1192,7 +1202,11 @@ class PlaneLandingMissionTargetExtractor:
     def _cmd_records(cls, log_data: LogData) -> list[_MissionCommandRecord]:
         """Return finite-timestamp CMD fields in their scaled representation."""
         cmd = log_data.get_message_columns("CMD")
-        if cmd is None or not cls._CMD_FIELDS.issubset(cmd.dtype.names or ()):
+        if (
+            cmd is None
+            or not cls._CMD_FIELDS.issubset(cmd.dtype.names or ())
+            or not has_verified_timestamp_scaling(log_data, "CMD", "TimeUS")
+        ):
             return []
 
         records: list[_MissionCommandRecord] = []
@@ -1493,7 +1507,7 @@ class PlaneLandingEvidenceExtractor:  # pylint: disable=too-many-locals
     ) -> float | None:
         """Return nearest usable primary ARSP value without falling back to another sensor."""
         records = log_data.get_message_columns("ARSP")
-        if records is None:
+        if records is None or not has_verified_timestamp_scaling(log_data, "ARSP", "TimeUS"):
             return None
         names = records.dtype.names or ()
         selector_fields = {"I", "H", "Pri"}

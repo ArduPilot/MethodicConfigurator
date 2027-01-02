@@ -13,6 +13,8 @@ SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+# pylint: disable=too-many-lines
+
 from __future__ import annotations
 
 import contextlib
@@ -544,12 +546,21 @@ def _build_first_pass_parameter_history(
 ) -> ParameterHistory:
     """Freeze the compact parameter state captured during the first log pass."""
     schema = log_data.schemas.get("PARM")
+    timestamp_scaling_verified = schema is None or schema.has_verified_scaling("TimeUS")
     if schema is None:
         time_multiplier = value_multiplier = 1.0
     else:
         time_multiplier = _schema_field_multiplier(schema, "TimeUS")
         value_multiplier = _schema_field_multiplier(schema, "Value")
-    return _finalize_parameter_history(log_data, parameter_state, time_multiplier, value_multiplier)
+        if not timestamp_scaling_verified and parameter_state.changes:
+            logging_warning(_("PARM messages lack FMTU TimeUS scaling; parameter change timestamps are unverified"))
+    return _finalize_parameter_history(
+        log_data,
+        parameter_state,
+        time_multiplier,
+        value_multiplier,
+        timestamp_scaling_verified=timestamp_scaling_verified,
+    )
 
 
 def _finalize_parameter_history(
@@ -557,6 +568,8 @@ def _finalize_parameter_history(
     parameter_state: _ParameterHistoryState,
     time_multiplier: float,
     value_multiplier: float,
+    *,
+    timestamp_scaling_verified: bool = True,
 ) -> ParameterHistory:
     """Scale compact extractor state and finalize it as a timeline model."""
     initial_values = {
@@ -574,7 +587,11 @@ def _finalize_parameter_history(
     log_data.parameter_defaults = {
         name: float(cast("Any", value)) * value_multiplier for name, value in parameter_state.default_values.items()
     }
-    return ParameterHistory(initial_values, {name: tuple(values) for name, values in changes.items()})
+    return ParameterHistory(
+        initial_values,
+        {name: tuple(values) for name, values in changes.items()},
+        timestamp_scaling_verified=timestamp_scaling_verified,
+    )
 
 
 def _extract_parameter_snapshots_from_log_data(
@@ -703,6 +720,24 @@ def _resolve_multipliers(fmt: Any, mult_ids: str | None, mult_lookup: dict[str, 
             resolved.append(None)
 
     return resolved
+
+
+def _resolve_unverified_scaling_fields(
+    fmt: Any,  # noqa: ANN401
+    multipliers: list[float | None],
+    scaled_units: list[str],
+) -> tuple[str, ...]:
+    """Identify TimeUS fields whose conversion to canonical seconds lacks verified scaling."""
+    unverified: list[str] = []
+    for index, field_name in enumerate(fmt.columns):
+        if field_name != "TimeUS":
+            continue
+        fixed_mult = fmt.msg_mults[index] if index < len(fmt.msg_mults) else None
+        resolved_mult = multipliers[index] if index < len(multipliers) else None
+        scaled_unit = scaled_units[index] if index < len(scaled_units) else ""
+        if (fixed_mult is None and resolved_mult is None) or scaled_unit in {"us", "ms"}:
+            unverified.append(field_name)
+    return tuple(unverified)
 
 
 def _resolve_multipliers_applied_at_ingest(fmt: Any, multipliers: list[float | None]) -> list[bool]:  # noqa: ANN401
@@ -877,6 +912,12 @@ def extract_schemas(
             fmtu_definition.unit_ids if fmtu_definition is not None else None,
             schema_source.unit_lookup,
         )
+        unverified_scaling_fields = _resolve_unverified_scaling_fields(fmt, multipliers, scaled_units)
+        record_count = log_data.msg_count.get(fmt.name, 0)
+        if unverified_scaling_fields and record_count > 0:
+            logging_warning(
+                _("Missing FMTU timestamp-scaling metadata for {message_type}.TimeUS").format(message_type=fmt.name)
+            )
         log_data.schemas[fmt.name] = data_model_log_data.MessageSchema(
             name=fmt.name,
             msg_type=fmt.type,
@@ -886,12 +927,13 @@ def extract_schemas(
             scaled_units=scaled_units,
             multipliers=multipliers,
             multipliers_applied_at_ingest=multipliers_applied_at_ingest,
-            records=log_data.msg_count.get(fmt.name, 0),
+            records=record_count,
             stored_units=_resolve_stored_units(
                 scaled_units,
                 multipliers,
                 multipliers_applied_at_ingest,
             ),
+            unverified_scaling_fields=unverified_scaling_fields,
         )
 
 
@@ -917,8 +959,8 @@ def compute_flight_duration(log_data: data_model_log_data.LogData) -> float | No
         ("EV", "Id", 10, 11),
     )
 
-    try:
-        for message_name, state_field, start_value, stop_value in message_info:
+    for message_name, state_field, start_value, stop_value in message_info:
+        try:
             records = log_data.get_message_columns(message_name)
             if records is None or records.size == 0:
                 continue
@@ -945,8 +987,8 @@ def compute_flight_duration(log_data: data_model_log_data.LogData) -> float | No
             if total_time > 0:
                 return float(total_time)
 
-    except (KeyError, ValueError) as error:
-        logging_error(_("Could not compute flight duration: {error}").format(error=error))
+        except (KeyError, ValueError) as error:
+            logging_error(_("Could not compute flight duration: {error}").format(error=error))
 
     return None
 

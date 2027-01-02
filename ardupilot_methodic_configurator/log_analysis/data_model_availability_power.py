@@ -228,15 +228,30 @@ class PowerLogAnalysis(_PowerStepMixin, BaseLogAnalysisModel):
 
         windows = self._armed_windows(time_seconds)
         armed_note = ""
+        arm_records = self.log_data.get_message_columns("ARM")
+        arm_missing_scaling = (
+            arm_records is not None and len(arm_records) > 0 and not self.timestamp_scaling_verified("ARM", "TimeUS")
+        )
         if windows is not None:
             armed = _ArmedTime.from_windows(time_seconds, windows)
         else:
             safety_mask = self._safety_armed_mask()
             if safety_mask is None:
-                reason = _("No ARM message and no POWR Safety field, so the armed time is unknown")
+                reason = (
+                    _(
+                        "Missing FMTU timestamp-scaling metadata for ARM.TimeUS and no POWR Safety field, "
+                        "so the armed time is unknown"
+                    )
+                    if arm_missing_scaling
+                    else _("No ARM message and no POWR Safety field, so the armed time is unknown")
+                )
                 return LogAnalysisResult(available=False, outcomes=[], name=name, reason=reason)
             armed = _ArmedTime.from_mask(safety_mask)
-            armed_note = _("No ARM message; armed time taken from the POWR Safety field")
+            armed_note = (
+                _("Missing FMTU timestamp-scaling metadata for ARM.TimeUS; armed time taken from the POWR Safety field")
+                if arm_missing_scaling
+                else _("No ARM message; armed time taken from the POWR Safety field")
+            )
         if not armed.mask.any():
             return LogAnalysisResult(available=False, outcomes=[], name=name, reason=_("No armed POWR samples"))
 
@@ -258,7 +273,7 @@ class PowerLogAnalysis(_PowerStepMixin, BaseLogAnalysisModel):
         second correction its voltage dip would fall outside armed time.
         """
         arm = self.log_data.get_message_columns("ARM")
-        if arm is None or len(arm) == 0:
+        if arm is None or len(arm) == 0 or not self.timestamp_scaling_verified("ARM", "TimeUS"):
             return None
         names = tuple(arm.dtype.names or ())
         if "ArmState" not in names or "TimeUS" not in names or len(time_seconds) == 0:

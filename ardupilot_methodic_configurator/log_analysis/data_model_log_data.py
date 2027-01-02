@@ -16,7 +16,10 @@ from typing import Any
 import numpy as np
 
 from ardupilot_methodic_configurator import _
-from ardupilot_methodic_configurator.log_analysis.data_model_parameter_history import ParameterHistory
+from ardupilot_methodic_configurator.log_analysis.data_model_parameter_history import (
+    MissingTimestampScalingError,
+    ParameterHistory,
+)
 
 
 @dataclass
@@ -35,6 +38,30 @@ class MessageSchema:  # pylint: disable=too-many-instance-attributes
     multipliers_applied_at_ingest: list[bool]
 
     records: int = 0
+    unverified_scaling_fields: tuple[str, ...] = ()
+
+    def has_verified_scaling(self, field_name: str) -> bool:
+        """Return whether ``field_name`` can safely be exposed in canonical units."""
+        if field_name in self.unverified_scaling_fields:
+            return False
+
+        try:
+            field_index = self.fields.index(field_name)
+        except ValueError:
+            return True
+
+        if field_index < len(self.multipliers_applied_at_ingest) and self.multipliers_applied_at_ingest[field_index]:
+            return True
+
+        if field_index < len(self.multipliers) and self.multipliers[field_index] is not None:
+            return True
+
+        return (
+            field_index < len(self.scaled_units)
+            and field_index < len(self.stored_units)
+            and bool(self.scaled_units[field_index])
+            and self.scaled_units[field_index] == self.stored_units[field_index]
+        )
 
 
 @dataclass
@@ -109,8 +136,35 @@ class LogData:  # pylint: disable=too-many-instance-attributes
         if not scaled:
             return values
 
+        self._require_verified_timestamp_scaling(message_name, field_name)
         multiplier = self._field_multiplier(message_name, field_name)
         return scale_field_values(values, multiplier)
+
+    def has_verified_timestamp_scaling(self, message_name: str, field_name: str = "TimeUS") -> bool:
+        """Return whether scaled access to ``message_name.field_name`` is backed by verified scaling."""
+        schema = self.schemas.get(message_name)
+        if schema is None:
+            return True
+        return schema.has_verified_scaling(field_name)
+
+    def unverified_timestamp_messages(self, field_name: str = "TimeUS") -> tuple[str, ...]:
+        """Return populated message names whose ``field_name`` lacks verified scaling metadata."""
+        return tuple(
+            sorted(
+                message_name
+                for message_name, array in self._raw_messages.items()
+                if array.size > 0
+                and field_name in (array.dtype.names or ())
+                and not self.has_verified_timestamp_scaling(message_name, field_name)
+            )
+        )
+
+    def _require_verified_timestamp_scaling(self, message_name: str, field_name: str) -> None:
+        if field_name == "TimeUS" and not self.has_verified_timestamp_scaling(message_name, field_name):
+            error_message = _("Missing FMTU timestamp-scaling metadata for {message_type}.{field_name}").format(
+                message_type=message_name, field_name=field_name
+            )
+            raise MissingTimestampScalingError(error_message)
 
     def iter_message_records(self, message_name: str, scaled: bool = True) -> Iterator[dict[str, Any]]:
         """
@@ -128,6 +182,9 @@ class LogData:  # pylint: disable=too-many-instance-attributes
         if schema is None:
             return
 
+        if scaled and "TimeUS" in schema.fields:
+            self._require_verified_timestamp_scaling(message_name, "TimeUS")
+
         for row in array:
             record: dict[str, Any] = {}
             for field_name in schema.fields:
@@ -141,6 +198,7 @@ class LogData:  # pylint: disable=too-many-instance-attributes
                     value = value.decode("ascii", "ignore")
 
                 if scaled:
+                    self._require_verified_timestamp_scaling(message_name, field_name)
                     multiplier = self._field_multiplier(message_name, field_name)
                     if multiplier is not None and multiplier != 1 and not isinstance(value, str):
                         if isinstance(value, list):
@@ -168,6 +226,14 @@ class LogData:  # pylint: disable=too-many-instance-attributes
             return None
 
         return schema.multipliers[field_index]
+
+
+def has_verified_timestamp_scaling(log_data: object, message_name: str, field_name: str = "TimeUS") -> bool:
+    """Return whether scaled timestamp access is verified, tolerating minimal test doubles."""
+    checker = getattr(log_data, "has_verified_timestamp_scaling", None)
+    if callable(checker):
+        return bool(checker(message_name, field_name))
+    return True
 
 
 def scale_field_values(values: np.ndarray, multiplier: float | None) -> np.ndarray:

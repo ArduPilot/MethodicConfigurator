@@ -219,19 +219,48 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         """Return the sample mask, its scope note, and the reason to use when it is empty."""
         armed = self._armed_mask(time_seconds)
         flight = self._flight_mask(time_seconds)
+        arm_records = self.log_data.get_message_columns("ARM")
+        arm_unverified = (
+            arm_records is not None and len(arm_records) > 0 and not self.timestamp_scaling_verified("ARM", "TimeUS")
+        )
+        ev_records = self.log_data.get_message_columns("EV")
+        ev_unverified = ev_records is not None and len(ev_records) > 0 and not self.timestamp_scaling_verified("EV", "TimeUS")
         if armed is None:
             if flight is None:
-                note = _("No ARM message; all RATE samples were used")
+                if arm_unverified or ev_unverified:
+                    missing = ", ".join(
+                        field
+                        for field, unverified in (("ARM.TimeUS", arm_unverified), ("EV.TimeUS", ev_unverified))
+                        if unverified
+                    )
+                    note = _("Missing FMTU timestamp-scaling metadata for {fields}; all RATE samples were used").format(
+                        fields=missing
+                    )
+                else:
+                    note = _("No ARM message; all RATE samples were used")
                 return np.ones(len(time_seconds), dtype=bool), note, _("No RATE samples in flight")
-            return flight, _("No ARM message; in-flight samples were used"), _("No RATE samples in flight")
+            note = (
+                _("Missing FMTU timestamp-scaling metadata for ARM.TimeUS; in-flight samples were used")
+                if arm_unverified
+                else _("No ARM message; in-flight samples were used")
+            )
+            return flight, note, _("No RATE samples in flight")
         if flight is None:
-            note = _("No in-flight evidence; all armed RATE samples were used")
+            note = (
+                _("Missing FMTU timestamp-scaling metadata for EV.TimeUS; all armed RATE samples were used")
+                if ev_unverified
+                else _("No in-flight evidence; all armed RATE samples were used")
+            )
             return armed, note, _("ARM data present but no armed RATE samples")
         return armed & flight, "", _("ARM data present but no armed in-flight RATE samples")
 
     def _flight_mask(self, time_seconds: np.ndarray) -> np.ndarray | None:
         """Return the in-flight RATE window, or None when the log has no land-detector marks."""
-        if not self.field_available("EV", "Id") or not self.field_available("EV", "TimeUS"):
+        if (
+            not self.field_available("EV", "Id")
+            or not self.field_available("EV", "TimeUS")
+            or not self.timestamp_scaling_verified("EV", "TimeUS")
+        ):
             return None
         event_ids = self.log_data.get_field("EV", "Id")
         event_times = self.log_data.get_field("EV", "TimeUS")
@@ -260,7 +289,7 @@ class RateLoopLogAnalysis(BaseLogAnalysisModel):
         saturation model.
         """
         arm = self.log_data.get_message_columns("ARM")
-        if arm is None or len(arm) == 0:
+        if arm is None or len(arm) == 0 or not self.timestamp_scaling_verified("ARM", "TimeUS"):
             return None
         names = tuple(arm.dtype.names or ())
         mask = np.zeros(len(time_seconds), dtype=bool)

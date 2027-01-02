@@ -22,6 +22,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_availability im
     LogAvailabilityResult,
     LogAvailabilityState,
 )
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import has_verified_timestamp_scaling
 from ardupilot_methodic_configurator.log_analysis.data_model_parameter_derivation import ParameterDerivationInputs
 from ardupilot_methodic_configurator.log_analysis.utils import (
     find_configuration_step_for_message,
@@ -76,6 +77,10 @@ class BaseLogModel:
         columns = self.log_data.get_message_columns(message_name)
         return columns is not None and field_name in (columns.dtype.names or ())
 
+    def timestamp_scaling_verified(self, message_name: str, field_name: str = "TimeUS") -> bool:
+        """Check whether scaled timestamp access is verified for ``message_name``."""
+        return has_verified_timestamp_scaling(self.log_data, message_name, field_name)
+
     def field_values_or_issue(
         self,
         message_name: str,
@@ -89,6 +94,14 @@ class BaseLogModel:
         issues: list[AvailabilityIssue] = []
         if not self.field_available(message_name, field_name):
             issues.append(AvailabilityIssue(missing_field_message))
+            return None, issues
+
+        if scaled and field_name == "TimeUS" and not self.timestamp_scaling_verified(message_name, field_name):
+            issues.append(
+                AvailabilityIssue(
+                    _("Missing FMTU timestamp-scaling metadata for {msg}.{field}").format(msg=message_name, field=field_name)
+                )
+            )
             return None, issues
 
         values = self.log_data.get_field(message_name, field_name, scaled=scaled)
@@ -220,7 +233,12 @@ class BaseLogAnalysisModel(BaseLogModel):
         """Build canonical-second arm/disarm windows from ARM message transitions."""
         columns = self.log_data.get_message_columns("ARM")
         names = tuple(columns.dtype.names or ()) if columns is not None else ()
-        if columns is None or "ArmState" not in names or "TimeUS" not in names:
+        if (
+            columns is None
+            or "ArmState" not in names
+            or "TimeUS" not in names
+            or not self.timestamp_scaling_verified("ARM", "TimeUS")
+        ):
             return []
 
         arm_state = self.log_data.get_field("ARM", "ArmState")

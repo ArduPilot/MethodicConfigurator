@@ -35,7 +35,7 @@ from ardupilot_methodic_configurator.log_analysis.data_model_log_availability im
     LogAvailabilityResult,
     LogAvailabilityState,
 )
-from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
+from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData, has_verified_timestamp_scaling
 
 FloatArray = NDArray[np.float64]
 _PREFIX = "INS_HNTCH_"
@@ -495,6 +495,8 @@ def _columns(log_data: LogData, message: str, names: Sequence[str]) -> dict[str,
     records = log_data.get_message_columns(message)
     if records is None or len(records) == 0 or not set(names).issubset(records.dtype.names or ()):
         raise ValueError(_("Missing {message} fields: {fields}").format(message=message, fields=", ".join(names)))
+    if "TimeUS" in names and not has_verified_timestamp_scaling(log_data, message, "TimeUS"):
+        raise ValueError(_("Missing FMTU timestamp-scaling metadata for {message}.TimeUS").format(message=message))
     columns = {name: log_data.get_field(message, name) for name in names}
     if any(not np.issubdtype(values.dtype, np.number) for values in columns.values()):
         raise ValueError(_("Non-numeric fields in {message}").format(message=message))
@@ -761,6 +763,10 @@ class _FitInputs:
         history = self.context.parameter_history
         start = self.settings.start_time_s or 0
         end = self.settings.end_time_s if self.settings.end_time_s is not None else float("inf")
+        if not history.timestamp_scaling_verified and any(
+            name.startswith(_INTERPRETATION_PREFIXES) and changes for name, changes in history.changes.items()
+        ):
+            raise ValueError(_("Missing FMTU timestamp-scaling metadata for PARM.TimeUS"))
         for name, changes in history.changes.items():
             relevant = name.startswith(_INTERPRETATION_PREFIXES)
             if relevant and any(start < change.time_s <= end for change in changes):
