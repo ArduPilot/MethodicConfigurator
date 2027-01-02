@@ -8,8 +8,6 @@ SPDX-FileCopyrightText: 2026 Omkar Sarkar <omkarsarkar24@gmail.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-from typing import Any
-
 import numpy as np
 
 from ardupilot_methodic_configurator import _
@@ -21,8 +19,9 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_base i
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis, LogAnalysisResult
 from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import LogAvailabilityState
-from ardupilot_methodic_configurator.log_analysis.data_model_log_samples import sensor_series
+from ardupilot_methodic_configurator.log_analysis.data_model_log_samples import continuous_slices, sensor_series
 
+_VIBE_ACCEPTABLE_THRESHOLD = 20.0
 _VIBE_WARNING_THRESHOLD = 30.0
 _VIBE_SEVERE_THRESHOLD = 60.0
 
@@ -101,9 +100,7 @@ class VibeLogAnalysis(BaseLogAnalysisModel):
                 reason=_("No VIBE data available for analysis"),
             )
 
-        outcomes: list[LogAnalysis] = []
-        for check in (self.check_vibration_levels, self.check_clipping):
-            outcomes += check()
+        outcomes = self.summarise_events(self.check_vibration_levels()) + self.check_clipping()
 
         step, _name = self.resolve_message_step("VIBE", "VIBE")
         return LogAnalysisResult(
@@ -114,79 +111,122 @@ class VibeLogAnalysis(BaseLogAnalysisModel):
             related_step=step,
         )
 
-    def _time_seconds(self) -> Any | None:  # noqa: ANN401
-        """Return canonical TimeUS values in seconds, or None if unavailable."""
-        time_seconds, _issues = self.field_values_or_issue(
-            "VIBE",
-            "TimeUS",
-            missing_field_message=_("TimeUS field not present in this firmware's VIBE schema"),
-            missing_values_message=_("TimeUS missing from VIBE records"),
-        )
-        return time_seconds
-
     def check_vibration_levels(self) -> list[LogAnalysis]:
-        """Check peak vibration per axis against the ArduPilot wiki's 30/60 m/s/s guidance."""
-        outcomes: list[LogAnalysis] = []
+        """Find every stretch where an IMU's vibration is above its baseline."""
+        events: list[LogAnalysis] = []
 
-        samples = sensor_series(self.log_data, "VIBE", _VIBE_AXES)
-        for imu_instance in samples:
-            for axis_field in _VIBE_AXES:
-                values = imu_instance.fields[axis_field]
+        for series in sensor_series(self.log_data, "VIBE", (*_VIBE_AXES, "Clip")):
+            times = series.times
+            axes = np.stack([series.fields[axis] for axis in _VIBE_AXES])
+            valid = np.isfinite(axes).any(axis=0)
+            if not valid.any():
+                continue
+            axes = np.where(np.isfinite(axes), axes, 0.0)
+            level = np.max(axes, axis=0)
+            average = float(np.mean(level[valid]))
 
-                if not np.isfinite(values).all():
+            # A threshold(20 as ceiling) set just from observation, as even if we mean the entire flight, that might vary with
+            # different people having diff IMUs, and can be ieither too low or to high.
+            detection_threshold = min(average, _VIBE_ACCEPTABLE_THRESHOLD)
+
+            intervals = np.diff(times)
+            intervals = intervals[intervals > 0]
+            period = float(np.median(intervals)) if intervals.size else 0.0
+
+            clip = series.fields["Clip"]
+            new_clips = np.zeros(len(clip))
+            new_clips[1:] = np.diff(clip)
+            new_clips = np.where(new_clips > 0, new_clips, 0)
+
+            for run in continuous_slices(times, level > detection_threshold, np.inf):
+                peak_idx = run.start + int(np.argmax(level[run]))
+                peak = float(level[peak_idx])
+                start, end = float(times[run.start]), float(times[run.stop - 1])
+
+                events.append(
+                    LogAnalysis(
+                        message=_("IMU {instance}: {axis} peak {peak:.1f}").format(
+                            instance=series.instance,
+                            axis=_VIBE_AXES[int(np.argmax(axes[:, peak_idx]))],
+                            peak=peak,
+                        ),
+                        timestamp_us=start * 1e6,
+                        end_timestamp_us=end * 1e6,
+                        value=peak,
+                        instance=series.instance,
+                        evidence={
+                            "duration_s": end - start + period,
+                            "new_clips": float(new_clips[run].sum()),
+                            "average_level": average,
+                            "sample_period_s": period,
+                            "longest_gap_s": float(np.max(np.diff(times[run]), initial=0.0)),
+                        },
+                    )
+                )
+
+        return events
+
+    def summarise_events(self, events: list[LogAnalysis]) -> list[LogAnalysis]:
+        """Group events that overlap in time to compare the IMUs."""
+        windows: list[list[LogAnalysis]] = []
+        window_end = 0.0
+        for event in sorted(events, key=lambda item: item.timestamp_us or 0):
+            if (event.value or 0) < _VIBE_ACCEPTABLE_THRESHOLD:
+                continue
+            if not windows or (event.timestamp_us or 0) > window_end:
+                windows.append([])
+            windows[-1].append(event)
+            window_end = max(window_end, event.end_timestamp_us or 0)
+
+        instances = sorted({event.instance for event in events if event.instance is not None})
+        summary: list[LogAnalysis] = []
+        for window in windows:
+            start = min(event.timestamp_us or 0 for event in window)
+            end = max(event.end_timestamp_us or 0 for event in window)
+            top = max(event.value or 0 for event in window)
+
+            if top >= _VIBE_SEVERE_THRESHOLD:
+                status = _("SEVERE")
+            elif top >= _VIBE_WARNING_THRESHOLD:
+                status = _("HIGH")
+            else:
+                status = _("raised, within limit")
+
+            parts = []
+            for instance in instances:
+                own = [event for event in window if event.instance == instance]
+                if not own:
                     continue
-
-                peak_idx = int(np.argmax(values))
-                peak_value = float(values[peak_idx])
-                peak_timestamp_us = float(imu_instance.times[peak_idx] * 1e6)
-
-                if peak_value >= _VIBE_SEVERE_THRESHOLD:
-                    outcomes.append(
-                        LogAnalysis(
-                            message=_(
-                                "IMU {instance}, {axis} peaked at {peak:.1f} m/s/s, above the {severe:.0f} m/s/s level at "
-                                " which position/altitude hold problems are nearly always present."
-                            ).format(
-                                instance=imu_instance.instance, axis=axis_field, peak=peak_value, severe=_VIBE_SEVERE_THRESHOLD
-                            ),
-                            timestamp_us=peak_timestamp_us,
-                            value=peak_value,
-                            instance=imu_instance.instance,
-                        )
+                peak = max(event.value or 0 for event in own)
+                clips = sum((event.evidence or {}).get("new_clips", 0) for event in own)
+                parts.append(
+                    _("IMU {instance} peak {peak:.1f} with {clips:.0f} clips").format(
+                        instance=instance, peak=peak, clips=clips
                     )
-                elif peak_value >= _VIBE_WARNING_THRESHOLD:
-                    outcomes.append(
-                        LogAnalysis(
-                            message=_(
-                                "IMU {instance}, {axis} peaked at {peak:.1f} m/s/s, above the {warn:.0f} m/s/s level that may "
-                                "cause position/altitude hold problems."
-                            ).format(
-                                instance=imu_instance.instance, axis=axis_field, peak=peak_value, warn=_VIBE_WARNING_THRESHOLD
-                            ),
-                            timestamp_us=peak_timestamp_us,
-                            value=peak_value,
-                            instance=imu_instance.instance,
-                        )
-                    )
+                )
 
-        return outcomes
+            summary.append(
+                LogAnalysis(
+                    message=_("From {start:.1f} to {end:.1f} seconds, {status}. {imus}.").format(
+                        start=start / 1e6,
+                        end=end / 1e6,
+                        status=status,
+                        imus=", ".join(parts),
+                    ),
+                    timestamp_us=start,
+                    end_timestamp_us=end,
+                    value=top,
+                )
+            )
+        return summary
 
     def check_clipping(self) -> list[LogAnalysis]:
-        """Report accelerometer clipping events separately for each IMU."""
+        """Report total accelerometer clipping events for each IMU."""
         outcomes: list[LogAnalysis] = []
 
-        clip = sensor_series(self.log_data, "VIBE", ("Clip",))
-        for series in clip:
+        for series in sensor_series(self.log_data, "VIBE", ("Clip",)):
             new_clips = np.diff(series.fields["Clip"])
-
-            clip_increase = []
-            for value in new_clips:
-                if value > 0:
-                    clip_increase.append(value)
-                else:
-                    clip_increase.append(0)
-            new_clips = np.array(clip_increase)
-
+            new_clips = np.where(new_clips > 0, new_clips, 0)
             total_clips = float(new_clips.sum())
             if total_clips == 0:
                 continue
@@ -195,14 +235,12 @@ class VibeLogAnalysis(BaseLogAnalysisModel):
 
             outcomes.append(
                 LogAnalysis(
-                    message=_(
-                        "IMU {instance}: accelerometer reported {count:.0f} clipping event(s) "
-                        "during the log, meaning the sensor physically saturated."
-                    ).format(instance=series.instance, count=total_clips),
+                    message=_("IMU {instance}: accelerometer reported {count:.0f} clipping event(s) during the log.").format(
+                        instance=series.instance, count=total_clips
+                    ),
                     timestamp_us=float(series.times[worst_idx] * 1e6),
                     value=total_clips,
                     instance=series.instance,
-                    severity="warning",
                 )
             )
 
