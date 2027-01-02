@@ -59,9 +59,12 @@ class PlaneLandingAvailabilityModel(BaseLogAvailabilityModel):
     def check(self) -> LogAvailabilityResult:
         """Validate identity, firmware, required fields, and operational-flight scope."""
         if self.log_data.vehicle_type != "ArduPlane":
-            return self._unavailable(
-                _("Plane landing analysis is available only for ArduPlane logs"),
-                _("Log vehicle type is not ArduPlane"),
+            return LogAvailabilityResult(
+                available=False,
+                state=LogAvailabilityState.INFO,
+                reason=_("Plane landing analysis is available only for ArduPlane logs"),
+                issues=[],
+                name=_("Plane Landing"),
             )
 
         firmware_version = self.log_data.firmware_version

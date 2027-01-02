@@ -24,7 +24,10 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_plane_
 from ardupilot_methodic_configurator.log_analysis.data_model_flight_segment import FlightSegment
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis
-from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import LogAvailabilityResult
+from ardupilot_methodic_configurator.log_analysis.data_model_log_availability import (
+    LogAvailabilityResult,
+    LogAvailabilityState,
+)
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData, MessageSchema
 from ardupilot_methodic_configurator.log_analysis.data_model_parameter_history import ParameterChange, ParameterHistory
 from ardupilot_methodic_configurator.log_analysis.data_model_plane_flight_segment import PlaneFlightSegmentDetector
@@ -233,6 +236,8 @@ def test_non_arduplane_log_is_unavailable() -> None:
     result = _availability(_plane_log(vehicle_type="ArduCopter"))
 
     assert result.available is False
+    assert result.state == LogAvailabilityState.INFO
+    assert result.issues == []
     assert result.reason == "Plane landing analysis is available only for ArduPlane logs"
 
 

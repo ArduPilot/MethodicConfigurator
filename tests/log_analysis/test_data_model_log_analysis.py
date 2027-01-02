@@ -222,6 +222,53 @@ def test_subsystem_component_metadata_is_declared_by_the_registry() -> None:
     assert component_keys["esc"] == ("ESC", "Motors")
 
 
+def test_subsystem_vehicle_types_are_declared_by_the_registry() -> None:
+    """Vehicle-specific subsystems declare which firmware vehicle types they apply to."""
+    vehicle_types = {spec.key: spec.vehicle_types for spec in data_model_log_analysis.LOG_ANALYSIS_SUBSYSTEMS}
+
+    assert vehicle_types["plane_landing"] == ("ArduPlane",)
+    assert vehicle_types["attitude_saturation"] == ("ArduCopter", "Heli")
+    assert vehicle_types["battery"] == ()
+
+
+def test_analyze_log_skips_vehicle_specific_subsystems_for_other_vehicles() -> None:
+    """
+    Skip registered subsystems that do not apply to the log's vehicle type.
+
+    GIVEN logs for ArduCopter, ArduPlane, Heli, ArduRover, and unknown vehicle types,
+    WHEN analyze_log runs with the default subsystem registry,
+    THEN vehicle-specific subsystems are omitted for non-matching vehicles.
+    """
+    context = LogAnalysisContext(parameters={}, configuration_steps={})
+
+    copter_summary = data_model_log_analysis.analyze_log(LogData(vehicle_type="ArduCopter"), context)
+    copter_keys = {result.subsystem_key for result in copter_summary.availability_results}
+    assert "plane_landing" not in copter_keys
+    assert "plane_landing" not in copter_summary.analysis_subsystem_keys
+    assert "attitude_saturation" in copter_keys
+
+    plane_summary = data_model_log_analysis.analyze_log(LogData(vehicle_type="ArduPlane"), context)
+    plane_keys = {result.subsystem_key for result in plane_summary.availability_results}
+    assert "plane_landing" in plane_keys
+    assert "attitude_saturation" not in plane_keys
+    assert "attitude_saturation" not in plane_summary.analysis_subsystem_keys
+
+    heli_summary = data_model_log_analysis.analyze_log(LogData(vehicle_type="Heli"), context)
+    heli_keys = {result.subsystem_key for result in heli_summary.availability_results}
+    assert "plane_landing" not in heli_keys
+    assert "attitude_saturation" in heli_keys
+
+    rover_summary = data_model_log_analysis.analyze_log(LogData(vehicle_type="ArduRover"), context)
+    rover_keys = {result.subsystem_key for result in rover_summary.availability_results}
+    assert "plane_landing" not in rover_keys
+    assert "attitude_saturation" not in rover_keys
+
+    unknown_summary = data_model_log_analysis.analyze_log(LogData(vehicle_type=None), context)
+    unknown_keys = {result.subsystem_key for result in unknown_summary.availability_results}
+    assert "plane_landing" not in unknown_keys
+    assert "attitude_saturation" not in unknown_keys
+
+
 def test_base_availability_model_tolerates_ambiguous_configuration_metadata() -> None:
     """
     Keep report generation alive when configuration metadata has duplicate references.
