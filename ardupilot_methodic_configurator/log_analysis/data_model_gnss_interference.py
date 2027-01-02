@@ -17,15 +17,17 @@ from ardupilot_methodic_configurator.log_analysis.data_model_availability_base i
 from ardupilot_methodic_configurator.log_analysis.data_model_gnss_consistency import GnssConsistencyChecks
 from ardupilot_methodic_configurator.log_analysis.data_model_gnss_samples import (
     RECEIVER_FIELDS,
-    SensorSeries,
-    continuous_slices,
     event_intervals,
-    numeric_fields,
     receiver_gap_limit,
-    sensor_series,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis, LogAnalysisResult
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData
+from ardupilot_methodic_configurator.log_analysis.data_model_log_samples import (
+    SensorSeries,
+    continuous_slices,
+    numeric_fields,
+    sensor_series,
+)
 
 FindingSeverity = Literal["informational", "warning", "critical"]
 

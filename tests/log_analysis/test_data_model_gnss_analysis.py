@@ -33,14 +33,13 @@ from ardupilot_methodic_configurator.log_analysis.data_model_gnss_samples import
     SensorSeries,
     aligned_values,
     event_intervals,
-    numeric_fields,
     receiver_gap_limit,
-    sensor_series,
 )
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis import analyze_log
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_context import LogAnalysisContext
 from ardupilot_methodic_configurator.log_analysis.data_model_log_analysis_result import LogAnalysis
 from ardupilot_methodic_configurator.log_analysis.data_model_log_data import LogData, MessageSchema
+from ardupilot_methodic_configurator.log_analysis.data_model_log_samples import numeric_fields, sensor_series
 from ardupilot_methodic_configurator.log_analysis.data_model_parameter_history import ParameterChange, ParameterHistory
 
 
